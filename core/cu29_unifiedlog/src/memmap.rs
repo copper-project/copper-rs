@@ -34,6 +34,9 @@ impl MappedFile {
         let (mapping, pointer, length) = unsafe {
             if writable {
                 let mut mapping = MmapMut::map_mut(&file)?;
+                // Readahead can populate large folios that small slab updates dirty repeatedly.
+                #[cfg(target_os = "linux")]
+                let _ = mapping.advise(memmap2::Advice::Random);
                 let pointer = mapping.as_mut_ptr();
                 let length = mapping.len();
                 (
