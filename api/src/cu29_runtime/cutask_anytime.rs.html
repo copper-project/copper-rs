@@ -824,8 +824,8 @@
 <a href=#824 id=824 data-nosnippet>824</a>    /// budget 1ms, age 2ms, target 0.9, floor 0.3, stall 2.
 <a href=#825 id=825 data-nosnippet>825</a>    </span><span class="kw">struct </span>FullPolicy;
 <a href=#826 id=826 data-nosnippet>826</a>    <span class="kw">impl </span>AnytimePolicy&lt;Quality&gt; <span class="kw">for </span>FullPolicy {
-<a href=#827 id=827 data-nosnippet>827</a>        <span class="kw">const </span>TIME_BUDGET: <span class="prelude-ty">Option</span>&lt;CuDuration&gt; = <span class="prelude-val">Some</span>(CuDuration(<span class="number">1_000_000</span>));
-<a href=#828 id=828 data-nosnippet>828</a>        <span class="kw">const </span>MAX_AGE: <span class="prelude-ty">Option</span>&lt;CuDuration&gt; = <span class="prelude-val">Some</span>(CuDuration(<span class="number">2_000_000</span>));
+<a href=#827 id=827 data-nosnippet>827</a>        <span class="kw">const </span>TIME_BUDGET: <span class="prelude-ty">Option</span>&lt;CuDuration&gt; = <span class="prelude-val">Some</span>(CuDuration::from_millis(<span class="number">1</span>));
+<a href=#828 id=828 data-nosnippet>828</a>        <span class="kw">const </span>MAX_AGE: <span class="prelude-ty">Option</span>&lt;CuDuration&gt; = <span class="prelude-val">Some</span>(CuDuration::from_millis(<span class="number">2</span>));
 <a href=#829 id=829 data-nosnippet>829</a>        <span class="kw">const </span>MAX_STALL: <span class="prelude-ty">Option</span>&lt;u32&gt; = <span class="prelude-val">Some</span>(<span class="number">2</span>);
 <a href=#830 id=830 data-nosnippet>830</a>        <span class="kw">const </span>MAX_REFINES: <span class="prelude-ty">Option</span>&lt;u32&gt; = <span class="prelude-val">Some</span>(<span class="number">8</span>);
 <a href=#831 id=831 data-nosnippet>831</a>
@@ -1045,7 +1045,7 @@
 <a href=#1045 id=1045 data-nosnippet>1045</a>    /// so only the budget closes the loop.
 <a href=#1046 id=1046 data-nosnippet>1046</a>    </span><span class="kw">struct </span>BudgetOnlyPolicy;
 <a href=#1047 id=1047 data-nosnippet>1047</a>    <span class="kw">impl</span>&lt;Q: Copy + PartialOrd&gt; AnytimePolicy&lt;Q&gt; <span class="kw">for </span>BudgetOnlyPolicy {
-<a href=#1048 id=1048 data-nosnippet>1048</a>        <span class="kw">const </span>TIME_BUDGET: <span class="prelude-ty">Option</span>&lt;CuDuration&gt; = <span class="prelude-val">Some</span>(CuDuration(<span class="number">1_000_000</span>));
+<a href=#1048 id=1048 data-nosnippet>1048</a>        <span class="kw">const </span>TIME_BUDGET: <span class="prelude-ty">Option</span>&lt;CuDuration&gt; = <span class="prelude-val">Some</span>(CuDuration::from_millis(<span class="number">1</span>));
 <a href=#1049 id=1049 data-nosnippet>1049</a>        <span class="kw">const </span>MAX_AGE: <span class="prelude-ty">Option</span>&lt;CuDuration&gt; = <span class="prelude-val">None</span>;
 <a href=#1050 id=1050 data-nosnippet>1050</a>        <span class="kw">const </span>MAX_STALL: <span class="prelude-ty">Option</span>&lt;u32&gt; = <span class="prelude-val">None</span>;
 <a href=#1051 id=1051 data-nosnippet>1051</a>        <span class="kw">const </span>MAX_REFINES: <span class="prelude-ty">Option</span>&lt;u32&gt; = <span class="prelude-val">None</span>;
@@ -1350,7 +1350,7 @@
 <a href=#1350 id=1350 data-nosnippet>1350</a>    <span class="doccomment">/// Mirrors codegen for `anytime: (time_budget_ms: 1.0, quality_floor: 0.8)`.
 <a href=#1351 id=1351 data-nosnippet>1351</a>    </span><span class="kw">struct </span>FloorPolicy;
 <a href=#1352 id=1352 data-nosnippet>1352</a>    <span class="kw">impl </span>AnytimePolicy&lt;Quality&gt; <span class="kw">for </span>FloorPolicy {
-<a href=#1353 id=1353 data-nosnippet>1353</a>        <span class="kw">const </span>TIME_BUDGET: <span class="prelude-ty">Option</span>&lt;CuDuration&gt; = <span class="prelude-val">Some</span>(CuDuration(<span class="number">1_000_000</span>));
+<a href=#1353 id=1353 data-nosnippet>1353</a>        <span class="kw">const </span>TIME_BUDGET: <span class="prelude-ty">Option</span>&lt;CuDuration&gt; = <span class="prelude-val">Some</span>(CuDuration::from_millis(<span class="number">1</span>));
 <a href=#1354 id=1354 data-nosnippet>1354</a>        <span class="kw">const </span>MAX_AGE: <span class="prelude-ty">Option</span>&lt;CuDuration&gt; = <span class="prelude-val">None</span>;
 <a href=#1355 id=1355 data-nosnippet>1355</a>        <span class="kw">const </span>MAX_STALL: <span class="prelude-ty">Option</span>&lt;u32&gt; = <span class="prelude-val">None</span>;
 <a href=#1356 id=1356 data-nosnippet>1356</a>        <span class="kw">const </span>MAX_REFINES: <span class="prelude-ty">Option</span>&lt;u32&gt; = <span class="prelude-val">None</span>;

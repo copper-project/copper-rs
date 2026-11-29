@@ -4624,7 +4624,7 @@
 <a href=#4624 id=4624 data-nosnippet>4624</a>    <span class="kw">match </span>ms {
 <a href=#4625 id=4625 data-nosnippet>4625</a>        <span class="prelude-val">Some</span>(ms) =&gt; {
 <a href=#4626 id=4626 data-nosnippet>4626</a>            <span class="kw">let </span>nanos = anytime_ms_to_nanos(ms);
-<a href=#4627 id=4627 data-nosnippet>4627</a>            <span class="macro">quote!</span> { <span class="prelude-val">Some</span>(cu29::clock::CuDuration(#nanos)) }
+<a href=#4627 id=4627 data-nosnippet>4627</a>            <span class="macro">quote!</span> { <span class="prelude-val">Some</span>(cu29::clock::CuDuration::from_nanos(#nanos)) }
 <a href=#4628 id=4628 data-nosnippet>4628</a>        }
 <a href=#4629 id=4629 data-nosnippet>4629</a>        <span class="prelude-val">None </span>=&gt; <span class="macro">quote!</span> { <span class="prelude-val">None </span>},
 <a href=#4630 id=4630 data-nosnippet>4630</a>    }
@@ -4987,7 +4987,7 @@
 <a href=#4987 id=4987 data-nosnippet>4987</a>        <span class="kw">let </span>max_age_nanos = anytime_ms_to_nanos(max_age_ms);
 <a href=#4988 id=4988 data-nosnippet>4988</a>        <span class="macro">quote!</span> {
 <a href=#4989 id=4989 data-nosnippet>4989</a>            <span class="kw">let </span>__cu_any_anchor = cu29::cutask_anytime::anchor_from_tov(cumsg_input.tov, __cu_any_now);
-<a href=#4990 id=4990 data-nosnippet>4990</a>            <span class="kw">if </span>__cu_any_now &gt;= __cu_any_anchor + cu29::clock::CuDuration(#max_age_nanos) {
+<a href=#4990 id=4990 data-nosnippet>4990</a>            <span class="kw">if </span>__cu_any_now &gt;= __cu_any_anchor + cu29::clock::CuDuration::from_nanos(#max_age_nanos) {
 <a href=#4991 id=4991 data-nosnippet>4991</a>                <span class="kw">let </span>__cu_any_outcome = cu29::cutask_anytime::skip_stale(cumsg_output);
 <a href=#4992 id=4992 data-nosnippet>4992</a>                <span class="macro">debug!</span>(ctx, <span class="string">"Anytime task {}: input dead on arrival, job skipped."</span>, #task_id);
 <a href=#4993 id=4993 data-nosnippet>4993</a>                <span class="kw">let _ </span>= __cu_any_outcome;
