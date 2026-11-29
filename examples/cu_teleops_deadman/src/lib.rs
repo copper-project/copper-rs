@@ -24,7 +24,7 @@ impl ResourceBundle for Ops {
 }
 
 /// Maximum age of a permit, 150 ms in robot time.
-pub const PERMIT_LIFETIME: CuDuration = CuDuration(150_000_000);
+pub const PERMIT_LIFETIME: CuDuration = CuDuration::from_millis(150);
 
 pub const RETURN_PACKET_BYTES: usize = 256;
 

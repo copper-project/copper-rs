@@ -1433,7 +1433,7 @@ mod tests {
         mock.increment(CuDuration::from_millis(100));
         let t2 = clock.now();
         assert!(t2 > t1);
-        assert_eq!(t2 - t1, CuDuration(100_000_000)); // 100ms in nanoseconds
+        assert_eq!(t2 - t1, CuDuration::from_millis(100));
     }
 
     #[test]
@@ -1480,7 +1480,7 @@ mod tests {
     #[test]
     fn test_busy_wait_uses_raw_timeline_with_reference_epoch() {
         let clock = RobotClock::from_ref_time(5_000_000_000);
-        let duration = CuDuration(100_000);
+        let duration = CuDuration::from_micros(100);
         let deadline = clock.raw_now() + duration;
         clock.busy_wait_until(deadline);
         assert!(clock.raw_now() >= deadline);
@@ -1612,22 +1612,22 @@ mod tests {
         let nano = CuDuration(42);
         assert_eq!(nano.to_string(), "42 ns");
 
-        let micro = CuDuration(42_000);
+        let micro = CuDuration::from_micros(42);
         assert_eq!(micro.to_string(), "42.000 µs");
 
-        let milli = CuDuration(42_000_000);
+        let milli = CuDuration::from_millis(42);
         assert_eq!(milli.to_string(), "42.000 ms");
 
-        let sec = CuDuration(1_500_000_000);
+        let sec = CuDuration::from_millis(1_500);
         assert_eq!(sec.to_string(), "1.500 s");
 
-        let min = CuDuration(90_000_000_000);
+        let min = CuDuration::from_secs(90);
         assert_eq!(min.to_string(), "1.500 m");
 
-        let hour = CuDuration(3_600_000_000_000);
+        let hour = CuDuration::from_secs(3_600);
         assert_eq!(hour.to_string(), "1.000 h");
 
-        let day = CuDuration(86_400_000_000_000);
+        let day = CuDuration::from_secs(86_400);
         assert_eq!(day.to_string(), "1.000 d");
     }
 

@@ -6,8 +6,8 @@ use cu29_clock::sync::{
 };
 use std::{collections::VecDeque, fmt};
 
-const PROBE_INTERVAL: CuDuration = CuDuration(100_000_000);
-const READING_LIFETIME: CuDuration = CuDuration(1_000_000_000);
+const PROBE_INTERVAL: CuDuration = CuDuration::from_millis(100);
+const READING_LIFETIME: CuDuration = CuDuration::from_secs(1);
 
 #[derive(Default)]
 pub struct LinkStatus {

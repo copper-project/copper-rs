@@ -125,8 +125,12 @@ mod tests {
         let sample = provider.poll(&clock).unwrap().unwrap();
         assert_eq!(sample.parent_ns, 1_400_000_000_000_000_000);
         assert_eq!(sample.origin, origin);
-        let mut sync =
-            ClockSync::new(&clock, domain, SyncConfig::new(CuDuration(200_000))).unwrap();
+        let mut sync = ClockSync::new(
+            &clock,
+            domain,
+            SyncConfig::new(CuDuration::from_micros(200)),
+        )
+        .unwrap();
         sync.observe(sample).unwrap();
         sync.update().unwrap();
         assert_eq!(clock.origin(), origin);

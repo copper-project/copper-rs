@@ -11,7 +11,7 @@ use cu29_clock::{CuDuration, CuTime};
 
 /// Autonomous repetition period, measured by the sender's local RobotClock.
 /// Repetition is coalesced while the previous transmission is still pending.
-pub const RECOVERY_REPEAT_INTERVAL: CuDuration = CuDuration(250_000_000);
+pub const RECOVERY_REPEAT_INTERVAL: CuDuration = CuDuration::from_millis(250);
 const MAX_SENDS_PER_POLL: usize = 64;
 const PENDING_BOUNDARIES: usize = 4;
 const PENDING_KEYFRAMES: usize = 2;

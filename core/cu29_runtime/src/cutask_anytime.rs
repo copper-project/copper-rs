@@ -824,8 +824,8 @@ mod tests {
     /// budget 1ms, age 2ms, target 0.9, floor 0.3, stall 2.
     struct FullPolicy;
     impl AnytimePolicy<Quality> for FullPolicy {
-        const TIME_BUDGET: Option<CuDuration> = Some(CuDuration(1_000_000));
-        const MAX_AGE: Option<CuDuration> = Some(CuDuration(2_000_000));
+        const TIME_BUDGET: Option<CuDuration> = Some(CuDuration::from_millis(1));
+        const MAX_AGE: Option<CuDuration> = Some(CuDuration::from_millis(2));
         const MAX_STALL: Option<u32> = Some(2);
         const MAX_REFINES: Option<u32> = Some(8);
 
@@ -1045,7 +1045,7 @@ mod tests {
     /// so only the budget closes the loop.
     struct BudgetOnlyPolicy;
     impl<Q: Copy + PartialOrd> AnytimePolicy<Q> for BudgetOnlyPolicy {
-        const TIME_BUDGET: Option<CuDuration> = Some(CuDuration(1_000_000));
+        const TIME_BUDGET: Option<CuDuration> = Some(CuDuration::from_millis(1));
         const MAX_AGE: Option<CuDuration> = None;
         const MAX_STALL: Option<u32> = None;
         const MAX_REFINES: Option<u32> = None;
@@ -1350,7 +1350,7 @@ mod tests {
     /// Mirrors codegen for `anytime: (time_budget_ms: 1.0, quality_floor: 0.8)`.
     struct FloorPolicy;
     impl AnytimePolicy<Quality> for FloorPolicy {
-        const TIME_BUDGET: Option<CuDuration> = Some(CuDuration(1_000_000));
+        const TIME_BUDGET: Option<CuDuration> = Some(CuDuration::from_millis(1));
         const MAX_AGE: Option<CuDuration> = None;
         const MAX_STALL: Option<u32> = None;
         const MAX_REFINES: Option<u32> = None;

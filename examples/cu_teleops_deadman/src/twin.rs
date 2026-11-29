@@ -11,7 +11,7 @@ use std::error::Error;
 #[copper_runtime(config = "copperconfig.ron", sim_mode = true)]
 struct Replay {}
 
-const CONFIRM_TIMEOUT: CuDuration = CuDuration(5_000_000_000);
+const CONFIRM_TIMEOUT: CuDuration = CuDuration::from_secs(5);
 
 #[derive(Default)]
 enum Measurement {

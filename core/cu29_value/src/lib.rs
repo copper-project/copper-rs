@@ -1175,10 +1175,7 @@ mod tests {
             (Value::I32(42), "42"),
             (Value::String("test".to_string()), "test"),
             (Value::Unit, "()"),
-            (
-                Value::CuTime(CuTime::from(CuDuration(1_000_000_000))),
-                "1.000 s",
-            ),
+            (Value::CuTime(CuTime::from_secs(1)), "1.000 s"),
         ];
 
         for (val, expected) in values {
