@@ -2544,15 +2544,15 @@ mod tests {
 
     #[test]
     fn test_duration_stats_large_samples_do_not_overflow() {
-        let mut stats = CuDurationStatistics::new(CuDuration(10_000_000_000));
-        stats.record(CuDuration(5_000_000_000));
-        stats.record(CuDuration(8_000_000_000));
+        let mut stats = CuDurationStatistics::new(CuDuration::from_secs(10));
+        stats.record(CuDuration::from_secs(5));
+        stats.record(CuDuration::from_secs(8));
 
-        assert_eq!(stats.min(), CuDuration(5_000_000_000));
-        assert_eq!(stats.max(), CuDuration(8_000_000_000));
-        assert_eq!(stats.mean(), CuDuration(6_500_000_000));
+        assert_eq!(stats.min(), CuDuration::from_secs(5));
+        assert_eq!(stats.max(), CuDuration::from_secs(8));
+        assert_eq!(stats.mean(), CuDuration::from_millis(6_500));
         assert!(stats.stddev().as_nanos().abs_diff(1_500_000_000) <= 1);
-        assert_eq!(stats.jitter_mean(), CuDuration(3_000_000_000));
+        assert_eq!(stats.jitter_mean(), CuDuration::from_secs(3));
     }
 
     #[test]

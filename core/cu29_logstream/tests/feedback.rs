@@ -2,9 +2,6 @@ use cu29_clock::{CuDuration, CuTime};
 use cu29_logstream::feedback::*;
 use cu29_logstream::*;
 
-fn time(ms: u64) -> CuTime {
-    CuTime::from_nanos(ms * 1_000_000)
-}
 fn policy(adaptive: bool) -> FeedbackPolicy {
     FeedbackPolicy {
         report_interval_ms: 500,
@@ -107,13 +104,13 @@ fn intact_reordered_and_duplicate_reports_do_not_refresh_health() {
             .encode_into(&mut buffer)
             .unwrap();
         let decoded = ReceiverReport::decode(&buffer[..len]).unwrap();
-        c.receive(decoded, time(1000 + index as u64 * 500));
+        c.receive(decoded, CuTime::from_millis(1000 + index as u64 * 500));
     }
     assert_eq!(c.snapshot().accepted_reports, 1);
     assert_eq!(c.snapshot().rejected_reports, 3);
     assert_eq!(c.snapshot().report.unwrap().sequence, 3);
-    assert_eq!(c.snapshot().last_received, Some(time(1000)));
-    c.tick(time(3000));
+    assert_eq!(c.snapshot().last_received, Some(CuTime::from_millis(1000)));
+    c.tick(CuTime::from_millis(3000));
     assert_eq!(c.snapshot().state, FeedbackState::Stale);
 }
 
@@ -121,21 +118,21 @@ fn intact_reordered_and_duplicate_reports_do_not_refresh_health() {
 fn adaptive_fec_moves_both_directions_and_stale_returns_to_baseline() {
     let mut c = controller(true);
     for i in 1..=40 {
-        c.receive(report(i, i * 100, i * 100, 0), time(i * 500));
+        c.receive(report(i, i * 100, i * 100, 0), CuTime::from_millis(i * 500));
     }
     assert_eq!(c.snapshot().effective_repair_every_source_symbols, 16);
     assert_eq!(c.snapshot().receiver_bytes_per_second, 2000);
     assert_eq!(c.snapshot().receiver_packets_per_second, 20);
-    c.receive(report(41, 4100, 4050, 20), time(20_500));
+    c.receive(report(41, 4100, 4050, 20), CuTime::from_millis(20_500));
     assert!(c.snapshot().effective_repair_every_source_symbols < 16);
-    c.tick(time(22_500));
+    c.tick(CuTime::from_millis(22_500));
     assert_eq!(c.snapshot().state, FeedbackState::Stale);
     for ms in (23_000..=32_000).step_by(500) {
-        c.tick(time(ms));
+        c.tick(CuTime::from_millis(ms));
     }
     assert_eq!(c.snapshot().effective_repair_every_source_symbols, 4);
     // Same receiver resumes with cumulative counters, even when reports were lost.
-    c.receive(report(60, 6000, 5000, 500), time(32_500));
+    c.receive(report(60, 6000, 5000, 500), CuTime::from_millis(32_500));
     assert_eq!(c.snapshot().state, FeedbackState::Active);
     assert!((1..=16).contains(&c.snapshot().effective_repair_every_source_symbols));
 }
@@ -143,19 +140,19 @@ fn adaptive_fec_moves_both_directions_and_stale_returns_to_baseline() {
 fn stale_duplicate_wrong_session_and_competing_receivers_do_not_refresh_health() {
     let mut c = controller(true);
     let first = report(1, 100, 100, 0);
-    c.receive(first, time(500));
-    c.receive(first, time(1000));
+    c.receive(first, CuTime::from_millis(500));
+    c.receive(first, CuTime::from_millis(1000));
     let mut foreign = report(2, 200, 200, 0);
     foreign.destination = destination_key("other");
-    c.receive(foreign, time(1000));
+    c.receive(foreign, CuTime::from_millis(1000));
     foreign = report(2, 200, 200, 0);
     foreign.receiver_id = [3; 16];
-    c.receive(foreign, time(1500));
+    c.receive(foreign, CuTime::from_millis(1500));
     assert_eq!(c.snapshot().accepted_reports, 1);
     assert_eq!(c.snapshot().rejected_reports, 3);
-    c.tick(time(2500));
+    c.tick(CuTime::from_millis(2500));
     assert_eq!(c.snapshot().state, FeedbackState::Stale);
-    c.receive(foreign, time(2600));
+    c.receive(foreign, CuTime::from_millis(2600));
     assert_eq!(c.snapshot().accepted_reports, 2);
     assert_eq!(c.snapshot().report.unwrap().receiver_id, [3; 16]);
     assert!(!c.snapshot().receiver_rates_available);
@@ -165,18 +162,18 @@ fn stale_duplicate_wrong_session_and_competing_receivers_do_not_refresh_health()
 fn reporting_only_idle_and_cadence_never_reduce_protection() {
     let mut c = controller(false);
     for i in 1..=8 {
-        c.receive(report(i, i * 100, i * 50, 0), time(i * 500));
+        c.receive(report(i, i * 100, i * 50, 0), CuTime::from_millis(i * 500));
     }
     assert_eq!(c.snapshot().effective_repair_every_source_symbols, 4);
     let mut c = controller(true);
     for i in 1..=20 {
-        c.receive(report(i, 0, 0, 0), time(i * 500));
+        c.receive(report(i, 0, 0, 0), CuTime::from_millis(i * 500));
     }
     assert_eq!(c.snapshot().effective_repair_every_source_symbols, 4);
     let mut request = report(21, 0, 0, 0);
     request.request_recovery = true;
-    assert!(c.receive(request, time(10_500)));
-    assert!(!c.receive(report(22, 100, 100, 0), time(10_501)));
+    assert!(c.receive(request, CuTime::from_millis(10_500)));
+    assert!(!c.receive(report(22, 100, 100, 0), CuTime::from_millis(10_501)));
 }
 #[test]
 fn invalid_policy_and_baseline_are_rejected() {
@@ -296,13 +293,24 @@ fn reporter_uses_local_cadence_and_advertised_capability() {
     );
     let decoded = SessionManifest::decode_record(&manifest.encode_record().unwrap()).unwrap();
     assert_eq!(decoded, manifest);
-    let mut reporter = FeedbackReporter::new(&manifest, [2; 16], time(1000)).unwrap();
-    assert!(reporter.report(time(1499), report(1, 0, 0, 0)).is_none());
-    let first = reporter.report(time(1500), report(1, 0, 0, 0)).unwrap();
+    let mut reporter =
+        FeedbackReporter::new(&manifest, [2; 16], CuTime::from_millis(1000)).unwrap();
+    assert!(
+        reporter
+            .report(CuTime::from_millis(1499), report(1, 0, 0, 0))
+            .is_none()
+    );
+    let first = reporter
+        .report(CuTime::from_millis(1500), report(1, 0, 0, 0))
+        .unwrap();
     assert_eq!(
         first.elapsed_us,
         CuDuration::from_millis(500).as_nanos() / 1000
     );
     assert_eq!(first.sequence, 1);
-    assert!(reporter.report(time(1500), report(1, 0, 0, 0)).is_none());
+    assert!(
+        reporter
+            .report(CuTime::from_millis(1500), report(1, 0, 0, 0))
+            .is_none()
+    );
 }

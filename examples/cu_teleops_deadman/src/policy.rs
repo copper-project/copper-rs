@@ -260,7 +260,7 @@ mod tests {
         policy.process(&ctx, &(&button, &tick), &mut out).unwrap();
         let expected = Safety::ButtonTrip {
             pressed: CuTime::from_millis(119),
-            flipped: CuTime(120_000_002),
+            flipped: CuTime::from_nanos(120_000_002),
         };
         assert_eq!(out.payload(), Some(&expected));
         let mut permit = CuMsg::default();

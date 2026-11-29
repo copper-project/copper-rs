@@ -397,8 +397,8 @@ pub struct Packet {
     pub tail: Tail,
 }
 
-const FIRING_OFFSET: CuDuration = CuDuration(5_632); // this is in ns
-const FIRING_DELAY: CuDuration = CuDuration(50_000);
+const FIRING_OFFSET: CuDuration = CuDuration::from_nanos(5_632);
+const FIRING_DELAY: CuDuration = CuDuration::from_micros(50);
 const DUAL_RETURN_OFFSETS: [i32; 8] = [3, 3, 2, 2, 1, 1, 0, 0];
 const SINGLE_RETURN_OFFSETS: [i32; 8] = [7, 6, 5, 4, 3, 2, 1, 0];
 

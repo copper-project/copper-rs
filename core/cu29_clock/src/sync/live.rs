@@ -401,7 +401,7 @@ mod tests {
     }
 
     fn locked() -> (RobotClock, crate::RobotClockMock, ClockSync) {
-        locked_with_config(SyncConfig::new(CuDuration(200_000)))
+        locked_with_config(SyncConfig::new(CuDuration::from_micros(200)))
     }
 
     fn locked_with_config(config: SyncConfig) -> (RobotClock, crate::RobotClockMock, ClockSync) {
@@ -424,8 +424,12 @@ mod tests {
         };
         let (clock, raw) = RobotClock::mock();
         let clone = clock.clone();
-        let mut sync =
-            ClockSync::new(&clock, DOMAIN, SyncConfig::new(CuDuration(200_000))).unwrap();
+        let mut sync = ClockSync::new(
+            &clock,
+            DOMAIN,
+            SyncConfig::new(CuDuration::from_micros(200)),
+        )
+        .unwrap();
         assert_eq!(clone.origin().epoch, ClockEpoch::Local);
         sync.observe(ClockObservation {
             raw_local: raw.raw_now(),
@@ -494,8 +498,12 @@ mod tests {
     fn test_tai_offset_and_provenance_updates_keep_the_epoch() {
         use crate::{ClockEpoch, ClockSource};
         let (clock, raw) = RobotClock::mock();
-        let mut sync =
-            ClockSync::new(&clock, DOMAIN, SyncConfig::new(CuDuration(200_000))).unwrap();
+        let mut sync = ClockSync::new(
+            &clock,
+            DOMAIN,
+            SyncConfig::new(CuDuration::from_micros(200)),
+        )
+        .unwrap();
         for (index, offset) in [None, Some(37), Some(38)].into_iter().enumerate() {
             raw.set_value(index as u64 * 1_000_000_000);
             let origin = ClockOrigin {
@@ -525,11 +533,11 @@ mod tests {
     #[test]
     fn test_updates_preserve_curve_when_readers_advance_after_raw_capture() {
         for config in [
-            SyncConfig::new(CuDuration(200_000)),
+            SyncConfig::new(CuDuration::from_micros(200)),
             SyncConfig {
                 drift_bound_ppb: 0,
                 max_slew_ppb: 0,
-                ..SyncConfig::new(CuDuration(200_000))
+                ..SyncConfig::new(CuDuration::from_micros(200))
             },
         ] {
             let (clock, mock, mut sync) = locked_with_config(config);
@@ -626,7 +634,7 @@ mod tests {
     fn test_two_boot_epochs_and_counter_rates_share_reference() {
         let (a, ma) = RobotClock::mock();
         let (b, mb) = RobotClock::mock();
-        let config = SyncConfig::new(CuDuration(200_000));
+        let config = SyncConfig::new(CuDuration::from_micros(200));
         let mut sa = ClockSync::new(&a, DOMAIN, config).unwrap();
         let mut sb = ClockSync::new(&b, DOMAIN, config).unwrap();
         for second in 0..10u64 {
@@ -678,7 +686,7 @@ mod tests {
     fn test_resync_after_age_or_error_expiry_reacquires_without_step() {
         for (config, elapsed) in [
             (
-                SyncConfig::new(CuDuration(200_000)),
+                SyncConfig::new(CuDuration::from_micros(200)),
                 CuDuration::from_secs(2),
             ),
             (
@@ -904,7 +912,7 @@ mod tests {
             Err(SyncError::InvalidConfig)
         ));
         let mut sync =
-            ClockSync::new(&clock, DOMAIN, SyncConfig::new(CuDuration(1_000_000))).unwrap();
+            ClockSync::new(&clock, DOMAIN, SyncConfig::new(CuDuration::from_millis(1))).unwrap();
         assert!(matches!(
             ClockSync::new(&clock.clone(), DOMAIN, sync.config),
             Err(SyncError::AlreadyControlled)

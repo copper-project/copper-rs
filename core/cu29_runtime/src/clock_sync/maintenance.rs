@@ -427,7 +427,7 @@ mod tests {
         let config = MaintenanceConfig {
             acquisition_timeout: Duration::from_millis(4),
             sample_interval: Duration::from_millis(1),
-            sync: SyncConfig::new(cu29_clock::CuDuration(100_000)),
+            sync: SyncConfig::new(cu29_clock::CuDuration::from_micros(100)),
         };
         let mut maintenance =
             ClockMaintenance::new(Box::new(reference), RobotClock::new(), config).unwrap();
@@ -453,7 +453,7 @@ mod tests {
         let config = MaintenanceConfig {
             acquisition_timeout: Duration::from_millis(4),
             sample_interval: Duration::from_millis(1),
-            sync: SyncConfig::new(cu29_clock::CuDuration(100_000)),
+            sync: SyncConfig::new(cu29_clock::CuDuration::from_micros(100)),
         };
         let mut maintenance =
             ClockMaintenance::new(Box::new(reference), RobotClock::new(), config).unwrap();

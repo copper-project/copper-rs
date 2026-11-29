@@ -4624,7 +4624,7 @@ fn anytime_option_duration_tokens(ms: Option<f64>) -> proc_macro2::TokenStream {
     match ms {
         Some(ms) => {
             let nanos = anytime_ms_to_nanos(ms);
-            quote! { Some(cu29::clock::CuDuration(#nanos)) }
+            quote! { Some(cu29::clock::CuDuration::from_nanos(#nanos)) }
         }
         None => quote! { None },
     }
@@ -4987,7 +4987,7 @@ fn generate_anytime_base_block(
         let max_age_nanos = anytime_ms_to_nanos(max_age_ms);
         quote! {
             let __cu_any_anchor = cu29::cutask_anytime::anchor_from_tov(cumsg_input.tov, __cu_any_now);
-            if __cu_any_now >= __cu_any_anchor + cu29::clock::CuDuration(#max_age_nanos) {
+            if __cu_any_now >= __cu_any_anchor + cu29::clock::CuDuration::from_nanos(#max_age_nanos) {
                 let __cu_any_outcome = cu29::cutask_anytime::skip_stale(cumsg_output);
                 debug!(ctx, "Anytime task {}: input dead on arrival, job skipped.", #task_id);
                 let _ = __cu_any_outcome;
