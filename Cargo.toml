@@ -48,6 +48,7 @@ members = [
   "components/codecs/cu_png_codec",
   "components/libs/cu_msp_lib",
   "components/libs/cu_fec",
+  "components/libs/cu_asset_cache",
   "components/libs/cu_transform",
   "core/cu29_units",
   "components/libs/cu_tuimon",
@@ -423,8 +424,7 @@ bevy_anti_alias = "0.20.1"
 bevy_ecs = { version = "0.20.1", default-features = false }
 buddy_system_allocator = { version = "0.13", default-features = false }
 bytemuck = "1.23.0"
-# Use ZIP >=9 until https://github.com/epwalsh/rust-cached-path/pull/92 is released.
-cached-path = { git = "https://github.com/valkum/rust-cached-path", rev = "651a398e140f081dbf300aa15954204d7bf19c7b", default-features = false }
+cu-asset-cache = { path = "components/libs/cu_asset_cache", version = "~1.4.0-rc.1" }
 cfg_aliases = "0.2.1"
 jiff = "0.2.46"
 circular-buffer = { version = "2.0.0", default-features = false }
