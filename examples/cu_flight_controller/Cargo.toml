@@ -139,10 +139,7 @@ bevy = { workspace = true, default-features = false, features = [
   "png",
   "zstd_rust",
 ], optional = true }
-cached-path = { workspace = true, features = [
-  "progress-bar",
-  "rustls-tls",
-], optional = true }
+cu-asset-cache = { workspace = true, optional = true }
 evdev = { version = "0.13.2", optional = true }
 winit = { version = "=0.30.13", default-features = false, optional = true }
 
@@ -307,7 +304,7 @@ sim = [
   "cu29/reflect",
   "cu-msp-bridge/reflect",
   "dep:cu-consolemon",
-  "dep:cached-path",
+  "dep:cu-asset-cache",
   "dep:evdev",
   "dep:image",
   "dep:winit",
@@ -320,7 +317,7 @@ rerun = ["sim-debug", "cu29/rerun", "cu-ahrs/rerun"]
 bevymon = [
   "sim_core",
   "dep:cu-bevymon",
-  "dep:cached-path",
+  "dep:cu-asset-cache",
   "dep:evdev",
   "dep:image",
   "dep:winit",

@@ -22,7 +22,7 @@ mkl = ["candle-core/mkl", "candle-nn/mkl"]
 [dependencies]
 candle-core = { workspace = true }
 candle-nn = { workspace = true }
-cached-path = { workspace = true, features = ["progress-bar", "rustls-tls"] }
+cu-asset-cache = { workspace = true }
 cu-ahrs = { workspace = true }
 cu-zed = { workspace = true }
 cu29 = { workspace = true, features = ["reflect", "std", "units"] }
