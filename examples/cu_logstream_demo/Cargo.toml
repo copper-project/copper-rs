@@ -55,8 +55,8 @@ required-features = ["replay"]
 
 [dependencies]
 cu29 = { workspace = true, optional = true }
-cu-transform = { version = "~1.4.0-dev", path = "../../components/libs/cu_transform", optional = true }
-cu-consolemon = { version = "~1.4.0-dev", path = "../../components/monitors/cu_consolemon", default-features = false, features = [
+cu-transform = { version = "~1.5.0-dev", path = "../../components/libs/cu_transform", optional = true }
+cu-consolemon = { version = "~1.5.0-dev", path = "../../components/monitors/cu_consolemon", default-features = false, features = [
   "dag",
   "hop",
 ], optional = true }

@@ -19,14 +19,14 @@ environments = ["host", "embedded"]
 
 [dependencies]
 bincode = { workspace = true }
-cu29 = { path = "../../../core/cu29", version = "~1.4.0-dev", default-features = false, features = [
+cu29 = { path = "../../../core/cu29", version = "~1.5.0-dev", default-features = false, features = [
   "units",
 ] }
 cu29-soa-derive = { workspace = true }
 libm = { version = "0.2", default-features = false }
 serde = { workspace = true }
 rerun = { workspace = true, optional = true }
-cu-rerun = { path = "../../libs/cu_rerun", version = "~1.4.0-dev", optional = true }
+cu-rerun = { path = "../../libs/cu_rerun", version = "~1.5.0-dev", optional = true }
 
 faer = { version = "0.24.0", optional = true, default-features = false }
 nalgebra = { version = "0.35.0", optional = true, default-features = false }

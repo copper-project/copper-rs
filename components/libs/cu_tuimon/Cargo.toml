@@ -35,7 +35,7 @@ sysinfo_pane = [
 [dependencies]
 compact_str = { workspace = true }
 jiff = { workspace = true }
-cu29 = { path = "../../../core/cu29", version = "~1.4.0-dev", default-features = false, features = [
+cu29 = { path = "../../../core/cu29", version = "~1.5.0-dev", default-features = false, features = [
   "std",
 ] }
 cu29-log = { workspace = true, optional = true }
