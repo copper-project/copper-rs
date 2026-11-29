@@ -1080,38 +1080,36 @@ impl<T: Debug + Send + Sync> Default for CuHandle<T> {
     }
 }
 
-impl<Context, U: ElementType + Decode<Context> + 'static> Decode<Context> for CuHandle<Vec<U>> {
-    fn decode<D: Decoder<Context = Context>>(decoder: &mut D) -> Result<Self, DecodeError> {
+impl<U: ElementType + Decode<()> + 'static> Decode<()> for CuHandle<Vec<U>> {
+    fn decode<D: Decoder<Context = ()>>(decoder: &mut D) -> Result<Self, DecodeError> {
         let vec: Vec<U> = Vec::decode(decoder)?;
         Ok(CuHandle::new_detached(vec))
     }
 }
 
-impl<'de, Context, U: ElementType + Decode<Context> + 'static> BorrowDecode<'de, Context>
-    for CuHandle<Vec<U>>
-{
-    fn borrow_decode<D: BorrowDecoder<'de, Context = Context>>(
+// The handle owns its buffer, so borrow-decoding is plain decoding. `#[derive(Decode)]` asks for this impl.
+impl<'de, U: ElementType + Decode<()> + 'static> BorrowDecode<'de, ()> for CuHandle<Vec<U>> {
+    fn borrow_decode<D: BorrowDecoder<'de, Context = ()>>(
         decoder: &mut D,
     ) -> Result<Self, DecodeError> {
-        <Self as Decode<Context>>::decode(decoder)
+        <Self as Decode<()>>::decode(decoder)
     }
 }
 
-impl<Context, U: ElementType + 'static> Decode<Context> for CuHandle<CuSharedMemoryBuffer<U>> {
-    fn decode<D: Decoder<Context = Context>>(decoder: &mut D) -> Result<Self, DecodeError> {
-        // The buffer decodes its elements through ElementType, which only takes `()`.
-        let buffer = CuSharedMemoryBuffer::<U>::decode(&mut decoder.with_context(()))?;
+impl<U: ElementType + Decode<()> + 'static> Decode<()> for CuHandle<CuSharedMemoryBuffer<U>> {
+    fn decode<D: Decoder<Context = ()>>(decoder: &mut D) -> Result<Self, DecodeError> {
+        let buffer = CuSharedMemoryBuffer::<U>::decode(decoder)?;
         Ok(CuHandle::new_detached(buffer))
     }
 }
 
-impl<'de, Context, U: ElementType + 'static> BorrowDecode<'de, Context>
+impl<'de, U: ElementType + Decode<()> + 'static> BorrowDecode<'de, ()>
     for CuHandle<CuSharedMemoryBuffer<U>>
 {
-    fn borrow_decode<D: BorrowDecoder<'de, Context = Context>>(
+    fn borrow_decode<D: BorrowDecoder<'de, Context = ()>>(
         decoder: &mut D,
     ) -> Result<Self, DecodeError> {
-        <Self as Decode<Context>>::decode(decoder)
+        <Self as Decode<()>>::decode(decoder)
     }
 }
 

@@ -298,13 +298,13 @@ where
     };
 }
 
-impl<Context, A, E> Decode<Context> for CuDepthMap<A, E>
+impl<A, E> Decode<()> for CuDepthMap<A, E>
 where
     E: CuDepthEncoding,
     A: ArrayLike<Element = E::Sample> + Send + Sync + 'static,
-    CuHandle<A>: Decode<Context>,
+    CuHandle<A>: Decode<()>,
 {
-    fn decode<D: Decoder<Context = Context>>(decoder: &mut D) -> Result<Self, DecodeError> {
+    fn decode<D: Decoder<Context = ()>>(decoder: &mut D) -> Result<Self, DecodeError> {
         Ok(Self {
             format: Decode::decode(decoder)?,
             buffer_handle: Decode::decode(decoder)?,
@@ -313,16 +313,16 @@ where
     }
 }
 
-impl<'de, Context, A, E> BorrowDecode<'de, Context> for CuDepthMap<A, E>
+impl<'de, A, E> BorrowDecode<'de, ()> for CuDepthMap<A, E>
 where
     E: CuDepthEncoding,
     A: ArrayLike<Element = E::Sample> + Send + Sync + 'static,
-    CuHandle<A>: Decode<Context>,
+    CuHandle<A>: Decode<()>,
 {
-    fn borrow_decode<D: BorrowDecoder<'de, Context = Context>>(
+    fn borrow_decode<D: BorrowDecoder<'de, Context = ()>>(
         decoder: &mut D,
     ) -> Result<Self, DecodeError> {
-        <Self as Decode<Context>>::decode(decoder)
+        <Self as Decode<()>>::decode(decoder)
     }
 }
 

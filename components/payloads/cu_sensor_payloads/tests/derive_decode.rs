@@ -1,3 +1,5 @@
+use bincode::de::Decoder;
+use bincode::error::DecodeError;
 use bincode::{Decode, Encode};
 use cu_sensor_payloads::{
     CuDepthLength, CuDepthMap, CuDepthMapFormat, CuImage, CuImageBufferFormat,
@@ -7,8 +9,9 @@ use cu29::prelude::*;
 use cu29::units::si::f32::Length;
 use cu29::units::si::length::meter;
 
-// `#[derive(Decode)]` requires every field to decode under any context.
+// The derive also implements `BorrowDecode`, so every field needs `BorrowDecode<'_, ()>`.
 #[derive(Debug, Encode, Decode)]
+#[bincode(decode_context = "()")]
 struct HandlePayload {
     image: CuImage<Vec<u8>>,
     depth: CuDepthMap<Vec<Length>, CuDepthLength>,
@@ -55,4 +58,33 @@ fn test_payload_holding_handles_derives_decode() {
         assert_eq!(payload.raw.with_inner(|inner| inner.to_vec()), [4, 5]);
         assert_eq!(payload.shared.with_inner(|inner| inner.to_vec()), [6, 7]);
     }
+}
+
+// A downstream crate owns its context type, so it can give a handle its own decoding.
+// This must keep compiling: a generic `Decode<Context>` impl on the handle would overlap with it.
+struct MyContext {
+    frames: Vec<Vec<u8>>,
+}
+
+impl Decode<MyContext> for CuHandle<Vec<u8>> {
+    fn decode<D: Decoder<Context = MyContext>>(decoder: &mut D) -> Result<Self, DecodeError> {
+        let frame: u32 = Decode::decode(decoder)?;
+        let bytes = decoder.context().frames.get(frame as usize).cloned();
+        bytes
+            .map(CuHandle::new_detached)
+            .ok_or(DecodeError::Other("unknown frame"))
+    }
+}
+
+#[test]
+fn test_downstream_context_can_decode_a_handle_its_own_way() {
+    let config = bincode::config::standard();
+    let encoded = bincode::encode_to_vec(1u32, config).unwrap();
+    let context = MyContext {
+        frames: vec![vec![1], vec![2, 3]],
+    };
+
+    let (handle, _): (CuHandle<Vec<u8>>, _) =
+        bincode::decode_from_slice_with_context(&encoded, config, context).unwrap();
+    assert_eq!(handle.with_inner(|inner| inner.to_vec()), [2, 3]);
 }
