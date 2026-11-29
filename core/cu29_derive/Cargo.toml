@@ -31,7 +31,7 @@ walkdir = "2.5"
 [dev-dependencies]
 ui_test = { version = "0.30.7", default-features = false, features = ["rustc"] }
 # Runtime planning tests.
-cu29 = { workspace = true }
+cu29 = { path = "../cu29" }
 
 [features]
 teleops = []

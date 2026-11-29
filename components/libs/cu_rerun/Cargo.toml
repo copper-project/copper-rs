@@ -8,7 +8,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-cu29-traits = { path = "../../../core/cu29_traits", version = "~1.4.0-dev", features = [
+cu29-traits = { path = "../../../core/cu29_traits", version = "~1.4.0-rc.1", features = [
   "rerun",
 ] }
 bevy_reflect = { workspace = true }

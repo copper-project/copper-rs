@@ -72,7 +72,7 @@
 //! [`net::TcpStream`]: std::net::TcpStream
 //!
 
-#![doc(html_root_url = "https://docs.rs/cu-bincode/2.2.0")]
+#![doc(html_root_url = "https://docs.rs/cu-bincode/2.3.0-rc.1")]
 #![crate_name = "cu_bincode"]
 #![crate_type = "rlib"]
 

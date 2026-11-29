@@ -182,7 +182,7 @@ fn resolve_options(
 
     let versions = match versions_override {
         Some(versions) => versions,
-        None if cli.source == SourceKind::CratesIo => fetch_stable_versions()?,
+        None if cli.source == SourceKind::CratesIo => fetch_registry_versions()?,
         None => CopperVersions {
             cu29: DEFAULT_COPPER_VERSION.to_owned(),
             cu29_export: DEFAULT_COPPER_VERSION.to_owned(),
@@ -346,7 +346,7 @@ fn is_copper_root(path: &Path) -> bool {
         && path.join("support/cargo_cunew/templates").is_dir()
 }
 
-fn fetch_stable_versions() -> Result<CopperVersions> {
+fn fetch_registry_versions() -> Result<CopperVersions> {
     let client: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(10)))
         .user_agent(format!("cargo-cunew/{}", env!("CARGO_PKG_VERSION")))
@@ -374,21 +374,31 @@ fn fetch_crate_version(
         .body_mut()
         .read_json()
         .with_context(|| format!("failed to decode crates.io response for {crate_name}"))?;
-    select_stable_version(&payload, crate_name, release)
+    select_registry_version(&payload, crate_name, release)
 }
 
-fn select_stable_version(
+fn select_registry_version(
     payload: &CratesIoResponse,
     crate_name: &str,
     release: &Version,
 ) -> Result<String> {
-    payload.versions.iter()
+    let requirement = if release.pre.is_empty() {
+        format!("~{}.{}.0", release.major, release.minor)
+    } else {
+        format!("~{release}")
+    };
+    let requirement = semver::VersionReq::parse(&requirement)?;
+    payload
+        .versions
+        .iter()
         .filter(|version| !version.yanked)
         .filter_map(|version| Version::parse(&version.num).ok())
-        .filter(|version| version.pre.is_empty() && version.major == release.major && version.minor == release.minor)
+        .filter(|version| requirement.matches(version))
         .max()
         .map(|version| version.to_string())
-        .ok_or_else(|| anyhow!("no stable {crate_name} version is published for Copper {}.{}; use --source local|git", release.major, release.minor))
+        .ok_or_else(|| {
+            anyhow!("no {crate_name} version matches {requirement}; use --source local|git")
+        })
 }
 
 #[derive(Debug, Deserialize)]
@@ -546,11 +556,22 @@ mod tests {
         };
         let release = Version::parse("1.2.4").expect("version");
         assert_eq!(
-            select_stable_version(&payload, "cu29", &release).expect("stable version"),
+            select_registry_version(&payload, "cu29", &release).expect("stable version"),
             "1.2.3"
         );
-        let release = Version::parse("1.1.4").expect("version");
-        assert!(select_stable_version(&payload, "cu29", &release).is_err());
+        let payload = CratesIoResponse {
+            versions: vec![CratesIoVersion {
+                num: "1.4.0-rc.2".to_owned(),
+                yanked: false,
+            }],
+        };
+        let release = Version::parse("1.4.0-rc.1").expect("version");
+        assert_eq!(
+            select_registry_version(&payload, "cu29", &release).expect("release candidate"),
+            "1.4.0-rc.2"
+        );
+        let release = Version::parse("1.4.0").expect("version");
+        assert!(select_registry_version(&payload, "cu29", &release).is_err());
     }
 
     #[test]

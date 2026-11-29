@@ -21,12 +21,12 @@ environments = ["host", "embedded"]
 [dependencies]
 bincode = { workspace = true }
 cu29-soa-derive = { workspace = true }
-cu29-clock = { path = "../../../core/cu29_clock", version = "~1.4.0-dev", default-features = false }
-cu29 = { path = "../../../core/cu29", version = "~1.4.0-dev", default-features = false, features = [
+cu29-clock = { path = "../../../core/cu29_clock", version = "~1.4.0-rc.1", default-features = false }
+cu29 = { path = "../../../core/cu29", version = "~1.4.0-rc.1", default-features = false, features = [
   "units",
 ] }
 rerun = { workspace = true, optional = true }
-cu-rerun = { path = "../../libs/cu_rerun", version = "~1.4.0-dev", optional = true }
+cu-rerun = { path = "../../libs/cu_rerun", version = "~1.4.0-rc.1", optional = true }
 image = { workspace = true, default-features = false, optional = true }
 kornia-image = { version = "0.2.0", optional = true }
 kornia-tensor = { version = "0.2.0", optional = true }
