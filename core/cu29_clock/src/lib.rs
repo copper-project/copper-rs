@@ -162,7 +162,7 @@ impl CuDuration {
         CuDuration(micros * 1_000)
     }
 
-    pub fn from_millis(millis: u64) -> Self {
+    pub const fn from_millis(millis: u64) -> Self {
         CuDuration(millis * 1_000_000)
     }
 
@@ -1329,7 +1329,7 @@ mod tests {
     fn test_raw_instant_arithmetic_and_mock_readings() {
         let (clock, mock) = RobotClock::mock();
         let start = clock.raw_now();
-        let duration = CuDuration::from_millis(1);
+        let duration = const { CuDuration::from_millis(1) };
         mock.increment(duration);
         assert_eq!(clock.raw_now(), start + duration);
         assert_eq!(mock.raw_now(), clock.raw_now());
