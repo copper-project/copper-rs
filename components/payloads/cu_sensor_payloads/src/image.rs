@@ -1,6 +1,6 @@
-use bincode::de::Decoder;
+use bincode::de::{BorrowDecoder, Decoder};
 use bincode::error::DecodeError;
-use bincode::{Decode, Encode};
+use bincode::{BorrowDecode, Decode, Encode};
 use core::fmt::Debug;
 use core::ops::Range;
 use cu29::prelude::*;
@@ -229,12 +229,12 @@ where
     }
 }
 
-impl<A> Decode<()> for CuImage<A>
+impl<Context, A> Decode<Context> for CuImage<A>
 where
     A: ArrayLike<Element = u8> + Send + Sync + 'static,
-    CuHandle<A>: Decode<()>,
+    CuHandle<A>: Decode<Context>,
 {
-    fn decode<D: Decoder<Context = ()>>(decoder: &mut D) -> Result<Self, DecodeError> {
+    fn decode<D: Decoder<Context = Context>>(decoder: &mut D) -> Result<Self, DecodeError> {
         let seq: u64 = Decode::decode(decoder)?;
         let format: CuImageBufferFormat = Decode::decode(decoder)?;
         let buffer_handle: CuHandle<A> = Decode::decode(decoder)?;
@@ -244,6 +244,18 @@ where
             format,
             buffer_handle,
         })
+    }
+}
+
+impl<'de, Context, A> BorrowDecode<'de, Context> for CuImage<A>
+where
+    A: ArrayLike<Element = u8> + Send + Sync + 'static,
+    CuHandle<A>: Decode<Context>,
+{
+    fn borrow_decode<D: BorrowDecoder<'de, Context = Context>>(
+        decoder: &mut D,
+    ) -> Result<Self, DecodeError> {
+        <Self as Decode<Context>>::decode(decoder)
     }
 }
 

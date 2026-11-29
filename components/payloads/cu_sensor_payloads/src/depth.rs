@@ -1,7 +1,7 @@
-use bincode::de::Decoder;
+use bincode::de::{BorrowDecoder, Decoder};
 use bincode::enc::Encoder;
 use bincode::error::{DecodeError, EncodeError};
-use bincode::{Decode, Encode};
+use bincode::{BorrowDecode, Decode, Encode};
 use core::fmt::Debug;
 use core::marker::PhantomData;
 use cu29::prelude::*;
@@ -298,18 +298,31 @@ where
     };
 }
 
-impl<A, E> Decode<()> for CuDepthMap<A, E>
+impl<Context, A, E> Decode<Context> for CuDepthMap<A, E>
 where
     E: CuDepthEncoding,
     A: ArrayLike<Element = E::Sample> + Send + Sync + 'static,
-    CuHandle<A>: Decode<()>,
+    CuHandle<A>: Decode<Context>,
 {
-    fn decode<D: Decoder<Context = ()>>(decoder: &mut D) -> Result<Self, DecodeError> {
+    fn decode<D: Decoder<Context = Context>>(decoder: &mut D) -> Result<Self, DecodeError> {
         Ok(Self {
             format: Decode::decode(decoder)?,
             buffer_handle: Decode::decode(decoder)?,
             encoding: PhantomData,
         })
+    }
+}
+
+impl<'de, Context, A, E> BorrowDecode<'de, Context> for CuDepthMap<A, E>
+where
+    E: CuDepthEncoding,
+    A: ArrayLike<Element = E::Sample> + Send + Sync + 'static,
+    CuHandle<A>: Decode<Context>,
+{
+    fn borrow_decode<D: BorrowDecoder<'de, Context = Context>>(
+        decoder: &mut D,
+    ) -> Result<Self, DecodeError> {
+        <Self as Decode<Context>>::decode(decoder)
     }
 }
 
