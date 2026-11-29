@@ -29,7 +29,7 @@ cu-transform = { workspace = true }
 cu29 = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-cu29 = { path = "../../../core/cu29", version = "~1.4.0-dev", default-features = false, features = [
+cu29 = { path = "../../../core/cu29", version = "~1.5.0-dev", default-features = false, features = [
   "std",
   "textlogs",
   "units",
