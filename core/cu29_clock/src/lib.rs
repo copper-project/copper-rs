@@ -122,51 +122,44 @@ impl CuDuration {
     // Highest value a CuDuration can have reserving the max value for None.
     pub const MAX: CuDuration = CuDuration(NONE_VALUE - 1);
 
-    pub fn max(self, other: CuDuration) -> CuDuration {
-        let Self(lhs) = self;
-        let Self(rhs) = other;
-        CuDuration(lhs.max(rhs))
+    pub const fn max(self, other: CuDuration) -> CuDuration {
+        if self.0 > other.0 { self } else { other }
     }
 
-    pub fn min(self, other: CuDuration) -> CuDuration {
-        let Self(lhs) = self;
-        let Self(rhs) = other;
-        CuDuration(lhs.min(rhs))
+    pub const fn min(self, other: CuDuration) -> CuDuration {
+        if self.0 < other.0 { self } else { other }
     }
 
-    pub fn as_nanos(&self) -> u64 {
+    pub const fn as_nanos(&self) -> u64 {
         let Self(nanos) = self;
         *nanos
     }
 
-    pub fn as_micros(&self) -> u64 {
-        let Self(nanos) = self;
-        nanos / 1_000
+    pub const fn as_micros(&self) -> u64 {
+        self.as_nanos() / 1_000
     }
 
-    pub fn as_millis(&self) -> u64 {
-        let Self(nanos) = self;
-        nanos / 1_000_000
+    pub const fn as_millis(&self) -> u64 {
+        self.as_nanos() / 1_000_000
     }
 
-    pub fn as_secs(&self) -> u64 {
-        let Self(nanos) = self;
-        nanos / 1_000_000_000
+    pub const fn as_secs(&self) -> u64 {
+        self.as_nanos() / 1_000_000_000
     }
 
-    pub fn from_nanos(nanos: u64) -> Self {
+    pub const fn from_nanos(nanos: u64) -> Self {
         CuDuration(nanos)
     }
 
-    pub fn from_micros(micros: u64) -> Self {
+    pub const fn from_micros(micros: u64) -> Self {
         CuDuration(micros * 1_000)
     }
 
-    pub fn from_millis(millis: u64) -> Self {
+    pub const fn from_millis(millis: u64) -> Self {
         CuDuration(millis * 1_000_000)
     }
 
-    pub fn from_secs(secs: u64) -> Self {
+    pub const fn from_secs(secs: u64) -> Self {
         CuDuration(secs * 1_000_000_000)
     }
 }
@@ -364,49 +357,45 @@ impl CuTime {
     pub const MIN: CuTime = CuTime(0u64);
     pub const MAX: CuTime = CuTime(NONE_VALUE - 1);
 
-    pub fn max(self, other: CuTime) -> CuTime {
-        let Self(lhs) = self;
-        let Self(rhs) = other;
-        CuTime(lhs.max(rhs))
+    pub const fn max(self, other: CuTime) -> CuTime {
+        if self.0 > other.0 { self } else { other }
     }
 
-    pub fn min(self, other: CuTime) -> CuTime {
-        let Self(lhs) = self;
-        let Self(rhs) = other;
-        CuTime(lhs.min(rhs))
+    pub const fn min(self, other: CuTime) -> CuTime {
+        if self.0 < other.0 { self } else { other }
     }
 
-    pub fn as_nanos(&self) -> u64 {
+    pub const fn as_nanos(&self) -> u64 {
         let Self(nanos) = self;
         *nanos
     }
 
-    pub fn as_micros(&self) -> u64 {
+    pub const fn as_micros(&self) -> u64 {
         self.as_nanos() / 1_000
     }
 
-    pub fn as_millis(&self) -> u64 {
+    pub const fn as_millis(&self) -> u64 {
         self.as_nanos() / 1_000_000
     }
 
-    pub fn as_secs(&self) -> u64 {
+    pub const fn as_secs(&self) -> u64 {
         self.as_nanos() / 1_000_000_000
     }
 
-    pub fn from_nanos(nanos: u64) -> Self {
+    pub const fn from_nanos(nanos: u64) -> Self {
         CuTime(nanos)
     }
 
-    pub fn from_micros(micros: u64) -> Self {
-        CuTime::from(CuDuration::from_micros(micros))
+    pub const fn from_micros(micros: u64) -> Self {
+        CuTime(CuDuration::from_micros(micros).as_nanos())
     }
 
-    pub fn from_millis(millis: u64) -> Self {
-        CuTime::from(CuDuration::from_millis(millis))
+    pub const fn from_millis(millis: u64) -> Self {
+        CuTime(CuDuration::from_millis(millis).as_nanos())
     }
 
-    pub fn from_secs(secs: u64) -> Self {
-        CuTime::from(CuDuration::from_secs(secs))
+    pub const fn from_secs(secs: u64) -> Self {
+        CuTime(CuDuration::from_secs(secs).as_nanos())
     }
 }
 
@@ -1385,6 +1374,28 @@ mod tests {
     }
 
     #[test]
+    fn time_unit_conversions_are_const() {
+        let values = const {
+            [
+                CuDuration::from_nanos(1_000_000_000).as_secs(),
+                CuDuration::from_micros(1_000_000).as_millis(),
+                CuDuration::from_millis(1_000).as_micros(),
+                CuDuration::from_secs(1).as_nanos(),
+            ]
+        };
+        assert_eq!(values, [1, 1_000, 1_000_000, 1_000_000_000]);
+        let values = const {
+            [
+                CuTime::from_nanos(1_000_000_000).as_secs(),
+                CuTime::from_micros(1_000_000).as_millis(),
+                CuTime::from_millis(1_000).as_micros(),
+                CuTime::from_secs(1).as_nanos(),
+            ]
+        };
+        assert_eq!(values, [1, 1_000, 1_000_000, 1_000_000_000]);
+    }
+
+    #[test]
     fn test_cuduration_comparison_operators() {
         let a = CuDuration(100);
         let b = CuDuration(200);
@@ -1683,6 +1694,20 @@ mod tests {
             CuTime::from_nanos(CuDuration::from_secs(30).as_nanos())
         );
         assert_eq!(mock.value(), 30_000_000_000);
+    }
+
+    #[test]
+    fn time_bounds_are_const() {
+        assert_eq!(
+            const { CuDuration::MAX.min(CuDuration::MIN) },
+            CuDuration::MIN
+        );
+        assert_eq!(
+            const { CuDuration::MIN.max(CuDuration::MAX) },
+            CuDuration::MAX
+        );
+        assert_eq!(const { CuTime::MAX.min(CuTime::MIN) }, CuTime::MIN);
+        assert_eq!(const { CuTime::MIN.max(CuTime::MAX) }, CuTime::MAX);
     }
 
     #[test]
