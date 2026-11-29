@@ -79,10 +79,7 @@ bevy = { workspace = true, default-features = false, features = [
   "trace",
   "reflect_auto_register",
 ], optional = true }
-cached-path = { workspace = true, features = [
-  "progress-bar",
-  "rustls-tls",
-], optional = true }
+cu-asset-cache = { workspace = true, optional = true }
 winit = { version = "=0.30.13", default-features = false, optional = true }
 bevy_anti_alias = { workspace = true, optional = true }
 
@@ -127,7 +124,7 @@ sim = [
   "dep:bevy",
   "dep:bevy_anti_alias",
   "dep:avian3d",
-  "dep:cached-path",
+  "dep:cu-asset-cache",
   "dep:image",
   "dep:winit",
 ]
