@@ -70,7 +70,7 @@ use bevy::render::renderer::{RenderContext, ViewQuery};
 use bevy::render::texture::GpuImage;
 use bevy::render::view::ViewDepthStencilTexture;
 #[cfg(not(target_arch = "wasm32"))]
-use cached_path::{Cache, Error as CacheError, ProgressBar};
+use cu_asset_cache::ensure_asset;
 #[cfg(feature = "bevymon")]
 use cu_bevymon::{
     CuBevyMonFocus, CuBevyMonPlugin, CuBevyMonSplitLayoutConfig, CuBevyMonSplitStyle,
@@ -964,8 +964,6 @@ const BASE_ASSETS_URL: &str = "https://cdn.copper-robotics.com/";
 const SKYBOX: &str = "skybox.ktx2";
 const SPECULAR_MAP: &str = "specular_map.ktx2";
 const QUADCOPTER: &str = "quadcopter.glb";
-#[cfg(not(target_arch = "wasm32"))]
-const SCENE_ASSET_CACHE_DIR: &str = ".download-cache";
 
 struct SimWorldConfig {
     asset_name: &'static str,
@@ -1044,11 +1042,6 @@ fn scene_asset_root() -> PathBuf {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn scene_asset_cache_root() -> PathBuf {
-    scene_asset_root().join(SCENE_ASSET_CACHE_DIR)
-}
-
-#[cfg(not(target_arch = "wasm32"))]
 fn path_string(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
@@ -1066,90 +1059,14 @@ fn asset_progress_bar(done: usize, total: usize) -> String {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn link_or_copy_cached_asset(src: &Path, dst: &Path) -> io::Result<()> {
-    if fs::symlink_metadata(dst).is_ok() {
-        fs::remove_file(dst)?;
-    }
-
-    #[cfg(unix)]
-    {
-        match std::os::unix::fs::symlink(src, dst) {
-            Ok(()) => Ok(()),
-            Err(symlink_err) => fs::copy(src, dst).map(|_| ()).map_err(|copy_err| {
-                io::Error::new(
-                    copy_err.kind(),
-                    format!("failed to symlink ({symlink_err}) or copy ({copy_err})"),
-                )
-            }),
-        }
-    }
-
-    #[cfg(windows)]
-    {
-        match std::os::windows::fs::symlink_file(src, dst) {
-            Ok(()) => Ok(()),
-            Err(symlink_err) => fs::copy(src, dst).map(|_| ()).map_err(|copy_err| {
-                io::Error::new(
-                    copy_err.kind(),
-                    format!("failed to symlink ({symlink_err}) or copy ({copy_err})"),
-                )
-            }),
-        }
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn get_asset_path(
-    online_cache: &Cache,
-    offline_cache: &Cache,
-    asset_url: &str,
-    asset_name: &str,
-) -> Result<PathBuf, CacheError> {
-    match offline_cache.cached_path(asset_url) {
-        Ok(path) => Ok(path),
-        Err(err) => {
-            if matches!(
-                err,
-                CacheError::NoCachedVersions(_) | CacheError::CacheCorrupted(_)
-            ) {
-                eprintln!("  {asset_name}: cache miss; downloading from {asset_url}");
-                online_cache.cached_path(asset_url)
-            } else {
-                Err(err)
-            }
-        }
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
 fn precached_asset_path(
-    online_cache: &Cache,
-    offline_cache: &Cache,
     asset_root: &Path,
     index: usize,
     total: usize,
     asset_name: &str,
-) -> Result<String, CacheError> {
+) -> io::Result<String> {
     let plain_path = asset_root.join(asset_name);
-    if plain_path.is_file() {
-        eprintln!(
-            "  {} {asset_name}: cached",
-            asset_progress_bar(index, total)
-        );
-        return Ok(path_string(&plain_path));
-    }
-
-    if fs::symlink_metadata(&plain_path).is_ok() {
-        fs::remove_file(&plain_path)?;
-    }
-
-    eprintln!(
-        "  {} {asset_name}: resolving",
-        asset_progress_bar(index.saturating_sub(1), total)
-    );
-    let asset_url = format!("{BASE_ASSETS_URL}{asset_name}");
-    let hashed_path = get_asset_path(online_cache, offline_cache, &asset_url, asset_name)?;
-    link_or_copy_cached_asset(&hashed_path, &plain_path)?;
+    ensure_asset(&format!("{BASE_ASSETS_URL}{asset_name}"), &plain_path, None)?;
     eprintln!("  {} {asset_name}: ready", asset_progress_bar(index, total));
     Ok(path_string(&plain_path))
 }
@@ -1157,7 +1074,6 @@ fn precached_asset_path(
 #[cfg(not(target_arch = "wasm32"))]
 fn prepare_scene_assets() -> SceneAssetPaths {
     let asset_root = scene_asset_root();
-    let cache_root = scene_asset_cache_root();
     fs::create_dir_all(&asset_root).expect("failed to create scene asset directory");
 
     eprintln!(
@@ -1166,32 +1082,13 @@ fn prepare_scene_assets() -> SceneAssetPaths {
     );
     let _ = io::stderr().flush();
 
-    let online_cache = Cache::builder()
-        .dir(cache_root.clone())
-        .progress_bar(Some(ProgressBar::Full))
-        .build()
-        .expect("failed to create online scene asset cache");
-    let offline_cache = Cache::builder()
-        .dir(cache_root)
-        .offline(true)
-        .progress_bar(None)
-        .build()
-        .expect("failed to create offline scene asset cache");
-
     let scene_assets = [QUADCOPTER, SIM_WORLD.asset_name, SKYBOX, SPECULAR_MAP];
     let total = scene_assets.len();
     let mut paths = Vec::with_capacity(total);
     for (index, asset_name) in scene_assets.iter().enumerate() {
         paths.push(
-            precached_asset_path(
-                &online_cache,
-                &offline_cache,
-                &asset_root,
-                index + 1,
-                total,
-                asset_name,
-            )
-            .unwrap_or_else(|err| panic!("failed to prepare {asset_name}: {err}")),
+            precached_asset_path(&asset_root, index + 1, total, asset_name)
+                .unwrap_or_else(|err| panic!("failed to prepare {asset_name}: {err}")),
         );
     }
 

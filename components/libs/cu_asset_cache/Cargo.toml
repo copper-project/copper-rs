@@ -1,0 +1,15 @@
+[package]
+name = "cu-asset-cache"
+description = "Offline-first downloads for Copper model and simulator assets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+
+[dependencies]
+serde = { workspace = true, features = ["derive", "std"] }
+serde_json = { workspace = true, features = ["std"] }
+tempfile.workspace = true
+ureq = { version = "~3.5", default-features = false, features = ["rustls"] }
