@@ -182,7 +182,7 @@ fn configured_twin_archives_large_camera_records_and_keyframes_across_slabs() {
         finite_objects: FiniteObjectLimits::new(128 * 1024, 1128, 2),
         ..Default::default()
     };
-    let slab_size = 1024 * 1024;
+    let slab_size = 1024 * 1024 + 512;
     let (mut twin, mut reader) = CuTwin::<App>::builder(Rx(packets(128 * 1024, 8)))
         .with_log_path(&path)
         .with_slab_size(slab_size)
