@@ -222,6 +222,9 @@ impl SlabEntry {
             unsafe { MmapMut::map_mut(&file) }
                 .map_err(|e| io::Error::new(e.kind(), format!("Failed to map file: {e}")))?,
         );
+        // Readahead can populate large folios that small slab updates dirty repeatedly.
+        #[cfg(target_os = "linux")]
+        let _ = mmap_buffer.advise(memmap2::Advice::Random);
         Ok(Self {
             file,
             mmap_buffer,
