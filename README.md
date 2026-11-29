@@ -131,6 +131,9 @@ runtime, then records messages, timing, and state into one replayable log.
 - <img src="https://raw.githubusercontent.com/copper-project/copper-rs/master/doc/static/version-1.3.svg" alt="v1.3" align="absmiddle" />&nbsp;&nbsp;&nbsp;**[Profile Guided Scheduling (PGS)](https://copper-project.github.io/copper-rs-book/profile-guided-scheduling.html)**<br>
   Profile-Guided Scheduling turns measured timings, sensor rates, and deadlines into candidate schedules. Measure, select, and compile one into your runtime.
 
+- <img src="https://raw.githubusercontent.com/copper-project/copper-rs/master/doc/static/version-1.4.svg" alt="v1.4" align="absmiddle" />&nbsp;&nbsp;&nbsp;**[Teleoperation over a Resilient Telemetry Link](examples/cu_teleops_deadman)**<br>
+  Send typed operator inputs with explicit semantics for latched values, latest values, and event batches. Each action is linked to the robot frame the operator saw in the twin, preserving an audit trail.
+
 ## Explore Copper
 
 <table>
