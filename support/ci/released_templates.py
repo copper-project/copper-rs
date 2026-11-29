@@ -46,7 +46,7 @@ def main():
         project = output / ("hello_copper" if template == "project" else "hello-workspace")
         run([str(generator), str(project), "--template", template, "--no-vcs"], cwd=root)
         metadata = json.loads(subprocess.check_output(
-            cargo + ["metadata", "--format-version", "1"], cwd=project, env=env, text=True
+            cargo + ["metadata", "--all-features", "--format-version", "1"], cwd=project, env=env, text=True
         ))
         versions = {p["name"]: p["version"] for p in metadata["packages"] if p["name"] in {"cu29", "cu29-build", "cu29-export"}}
         assert versions == dict.fromkeys(("cu29", "cu29-build", "cu29-export"), "1.4.0-rc.1"), versions
