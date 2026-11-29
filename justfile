@@ -93,7 +93,8 @@ weekly-audit:
 # Publish the current workspace versions to crates.io, pacing registry updates.
 [confirm("Publish all unpublished workspace crates to crates.io?")]
 publish:
-	cargo ws publish --publish-as-is --publish-interval 25
+	# Cargo verifies default-feature archives in isolation, including std/no_std dependencies.
+	CARGO_BUILD_WARNINGS=warn cargo ws publish --publish-as-is --publish-interval 25
 
 # Compile fixtures: error codes/messages and successful downstream applications.
 compile-tests toolchain="stable":
