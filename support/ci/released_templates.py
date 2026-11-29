@@ -33,7 +33,7 @@ def main():
     if args.source == "checkout":
         install += ["--path", str(root / "support" / "cargo_cunew")]
     else:
-        install += ["cargo-cunew"]
+        install += ["cargo-cunew", "--version", "=1.4.0-rc.1"]
     started = time.monotonic()
     run(install)
     print(f"Installed cargo-cunew in {time.monotonic() - started:.1f} seconds", flush=True)
@@ -48,6 +48,9 @@ def main():
         metadata = json.loads(subprocess.check_output(
             cargo + ["metadata", "--format-version", "1"], cwd=project, env=env, text=True
         ))
+        versions = {p["name"]: p["version"] for p in metadata["packages"] if p["name"] in {"cu29", "cu29-build", "cu29-export"}}
+        assert versions == dict.fromkeys(("cu29", "cu29-build", "cu29-export"), "1.4.0-rc.1"), versions
+        print(f"{template}: {versions}", flush=True)
         workspace_members = set(metadata["workspace_members"])
         for manifest_path in project.rglob("Cargo.toml"):
             manifest = tomllib.loads(manifest_path.read_text())
