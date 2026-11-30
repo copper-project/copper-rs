@@ -1,8 +1,8 @@
 use arrayvec::ArrayString;
-use bincode::de::Decoder;
+use bincode::de::{BorrowDecoder, Decoder};
 use bincode::enc::Encoder;
 use bincode::error::{DecodeError, EncodeError};
-use bincode::{Decode, Encode};
+use bincode::{BorrowDecode, Decode, Encode};
 use cu29_traits::CuResult;
 use hashbrown::HashMap;
 use object_pool::{Pool, ReusableOwned};
@@ -1087,10 +1087,29 @@ impl<U: ElementType + Decode<()> + 'static> Decode<()> for CuHandle<Vec<U>> {
     }
 }
 
+// The handle owns its buffer, so borrow-decoding is plain decoding. `#[derive(Decode)]` asks for this impl.
+impl<'de, U: ElementType + Decode<()> + 'static> BorrowDecode<'de, ()> for CuHandle<Vec<U>> {
+    fn borrow_decode<D: BorrowDecoder<'de, Context = ()>>(
+        decoder: &mut D,
+    ) -> Result<Self, DecodeError> {
+        <Self as Decode<()>>::decode(decoder)
+    }
+}
+
 impl<U: ElementType + Decode<()> + 'static> Decode<()> for CuHandle<CuSharedMemoryBuffer<U>> {
     fn decode<D: Decoder<Context = ()>>(decoder: &mut D) -> Result<Self, DecodeError> {
         let buffer = CuSharedMemoryBuffer::<U>::decode(decoder)?;
         Ok(CuHandle::new_detached(buffer))
+    }
+}
+
+impl<'de, U: ElementType + Decode<()> + 'static> BorrowDecode<'de, ()>
+    for CuHandle<CuSharedMemoryBuffer<U>>
+{
+    fn borrow_decode<D: BorrowDecoder<'de, Context = ()>>(
+        decoder: &mut D,
+    ) -> Result<Self, DecodeError> {
+        <Self as Decode<()>>::decode(decoder)
     }
 }
 
