@@ -163,6 +163,8 @@ uses allocation-free `SyncError`; runtime adapters return `CuError`.
   `ValueDecodeScalar` and `ValueDecodeShape` aliases in `cu29_value::decode`.
 - Standard `ValueDecode` implementations for Copper time, compact strings,
   quantities, `CuArray`, `CuArrayVec`, and pooled buffer handles.
+- `CuStdDecode<T>`: field wrapper that decodes `T` with the `()` context under any
+  bincode decode context. It encodes exactly like `T`.
 
 - Background empty-input dispatch policy: `background_process_empty` and the defaulted
   `CuAsyncTask<T, O, const PROCESS_EMPTY: bool = false>` parameter.

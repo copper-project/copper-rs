@@ -1958,6 +1958,26 @@ pub fn cu29_runtime::payload::CuArrayVec<T, N>::module_path() -> core::option::O
 pub fn cu29_runtime::payload::CuArrayVec<T, N>::short_type_path() -> &'static str
 pub fn cu29_runtime::payload::CuArrayVec<T, N>::type_ident() -> core::option::Option<&'static str>
 pub fn cu29_runtime::payload::CuArrayVec<T, N>::type_path() -> &'static str
+pub struct cu29_runtime::payload::CuStdDecode<T>(pub T)
+impl<'de, Context, T: cu_bincode::de::BorrowDecode<'de, ()>> cu_bincode::de::BorrowDecode<'de, Context> for cu29_runtime::payload::CuStdDecode<T>
+pub fn cu29_runtime::payload::CuStdDecode<T>::borrow_decode<D: cu_bincode::de::BorrowDecoder<'de, Context = Context>>(decoder: &mut D) -> core::result::Result<Self, cu_bincode::error::DecodeError>
+impl<Context, T: cu_bincode::de::Decode<()>> cu_bincode::de::Decode<Context> for cu29_runtime::payload::CuStdDecode<T>
+pub fn cu29_runtime::payload::CuStdDecode<T>::decode<D: cu_bincode::de::Decoder<Context = Context>>(decoder: &mut D) -> core::result::Result<Self, cu_bincode::error::DecodeError>
+impl<T: cu_bincode::enc::Encode> cu_bincode::enc::Encode for cu29_runtime::payload::CuStdDecode<T>
+pub fn cu29_runtime::payload::CuStdDecode<T>::encode<E: cu_bincode::enc::Encoder>(&self, encoder: &mut E) -> core::result::Result<(), cu_bincode::error::EncodeError>
+impl<T: cu_bincode::value_decode::ValueDecode> cu_bincode::value_decode::ValueDecode for cu29_runtime::payload::CuStdDecode<T>
+pub const cu29_runtime::payload::CuStdDecode<T>::DECODE: &'static cu_bincode::value_decode::ValueDecodeSpec
+impl<T> core::ops::deref::Deref for cu29_runtime::payload::CuStdDecode<T>
+pub type cu29_runtime::payload::CuStdDecode<T>::Target = T
+pub fn cu29_runtime::payload::CuStdDecode<T>::deref(&self) -> &T
+impl<T> core::ops::deref::DerefMut for cu29_runtime::payload::CuStdDecode<T>
+pub fn cu29_runtime::payload::CuStdDecode<T>::deref_mut(&mut self) -> &mut T
+impl<T> cu29_runtime::reflect::TypePath for cu29_runtime::payload::CuStdDecode<T>
+pub fn cu29_runtime::payload::CuStdDecode<T>::crate_name() -> core::option::Option<&'static str>
+pub fn cu29_runtime::payload::CuStdDecode<T>::module_path() -> core::option::Option<&'static str>
+pub fn cu29_runtime::payload::CuStdDecode<T>::short_type_path() -> &'static str
+pub fn cu29_runtime::payload::CuStdDecode<T>::type_ident() -> core::option::Option<&'static str>
+pub fn cu29_runtime::payload::CuStdDecode<T>::type_path() -> &'static str
 pub mod cu29_runtime::planner
 pub enum cu29_runtime::planner::CuPlanBackgroundResult
 pub cu29_runtime::planner::CuPlanBackgroundResult::Lag
@@ -2427,6 +2447,12 @@ pub fn cu29_runtime::payload::CuLatchedStateUpdate<T>::module_path() -> core::op
 pub fn cu29_runtime::payload::CuLatchedStateUpdate<T>::short_type_path() -> &'static str
 pub fn cu29_runtime::payload::CuLatchedStateUpdate<T>::type_ident() -> core::option::Option<&'static str>
 pub fn cu29_runtime::payload::CuLatchedStateUpdate<T>::type_path() -> &'static str
+impl<T> cu29_runtime::reflect::TypePath for cu29_runtime::payload::CuStdDecode<T>
+pub fn cu29_runtime::payload::CuStdDecode<T>::crate_name() -> core::option::Option<&'static str>
+pub fn cu29_runtime::payload::CuStdDecode<T>::module_path() -> core::option::Option<&'static str>
+pub fn cu29_runtime::payload::CuStdDecode<T>::short_type_path() -> &'static str
+pub fn cu29_runtime::payload::CuStdDecode<T>::type_ident() -> core::option::Option<&'static str>
+pub fn cu29_runtime::payload::CuStdDecode<T>::type_path() -> &'static str
 impl<Tx: cu29_runtime::cubridge::BridgeChannelSet + 'static, Rx: cu29_runtime::cubridge::BridgeChannelSet + 'static> cu29_runtime::reflect::TypePath for cu29_runtime::simulation::CuSimBridge<Tx, Rx>
 pub fn cu29_runtime::simulation::CuSimBridge<Tx, Rx>::crate_name() -> core::option::Option<&'static str>
 pub fn cu29_runtime::simulation::CuSimBridge<Tx, Rx>::module_path() -> core::option::Option<&'static str>

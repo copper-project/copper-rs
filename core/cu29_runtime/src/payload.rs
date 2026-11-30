@@ -18,6 +18,7 @@ use bincode::de::{BorrowDecoder, Decoder};
 use bincode::enc::Encoder;
 use bincode::error::{DecodeError, EncodeError};
 use bincode::{Decode, Encode};
+use core::ops::{Deref, DerefMut};
 use serde_derive::{Deserialize, Serialize};
 
 #[cfg(not(feature = "std"))]
@@ -212,6 +213,69 @@ where
     }
 }
 
+/// Field wrapper that decodes `T` with Copper's standard `()` context, whatever context the
+/// enclosing type is decoded with.
+///
+/// `#[derive(Decode)]` with `#[bincode(decode_context = "...")]` needs every field to decode
+/// under that context, while Copper types such as `CuHandle` and `CuImage` implement
+/// `Decode<()>` only. Wrap those fields so the other fields can use the caller's context.
+/// The wrapper encodes exactly like `T`.
+///
+/// # Example
+///
+/// ```
+/// use bincode::{Decode, Encode};
+/// use cu29_runtime::payload::CuStdDecode;
+/// use cu29_runtime::pool::CuHandle;
+///
+/// struct RecordingIndex;
+///
+/// #[derive(Encode, Decode)]
+/// #[bincode(decode_context = "RecordingIndex")]
+/// struct ReplayedFrame {
+///     frame_id: u32,
+///     mask: CuStdDecode<CuHandle<Vec<u8>>>,
+/// }
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Reflect)]
+#[serde(transparent)]
+#[reflect(from_reflect = false)]
+pub struct CuStdDecode<T>(pub T);
+
+impl<T> Deref for CuStdDecode<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+impl<T> DerefMut for CuStdDecode<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.0
+    }
+}
+
+impl<T: Encode> Encode for CuStdDecode<T> {
+    fn encode<E: Encoder>(&self, encoder: &mut E) -> Result<(), EncodeError> {
+        self.0.encode(encoder)
+    }
+}
+
+impl<Context, T: Decode<()>> Decode<Context> for CuStdDecode<T> {
+    fn decode<D: Decoder<Context = Context>>(decoder: &mut D) -> Result<Self, DecodeError> {
+        T::decode(&mut decoder.with_context(())).map(Self)
+    }
+}
+
+impl<'de, Context, T: BorrowDecode<'de, ()>> BorrowDecode<'de, Context> for CuStdDecode<T> {
+    fn borrow_decode<D: BorrowDecoder<'de, Context = Context>>(
+        decoder: &mut D,
+    ) -> Result<Self, DecodeError> {
+        T::borrow_decode(&mut decoder.with_context(())).map(Self)
+    }
+}
+
 /// Producer-side update for a stateful value cached by downstream consumers.
 ///
 /// Use this when a value is logically "sticky" across cycles, but you still want its
@@ -378,4 +442,9 @@ impl<T: Clone + bincode::ValueDecode, const N: usize> bincode::ValueDecode for C
         count: bincode::value_decode::Scalar::U64,
         capacity: Some(N),
     };
+}
+
+impl<T: bincode::ValueDecode> bincode::ValueDecode for CuStdDecode<T> {
+    const DECODE: &'static bincode::ValueDecodeSpec =
+        &bincode::ValueDecodeSpec::Delegate(bincode::value_decode::ValueDecodeRef::of::<T>());
 }
