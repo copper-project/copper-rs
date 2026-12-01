@@ -66,6 +66,8 @@ pub struct MmapRegion {
     first: usize,
     slab_size: usize,
     length: u64,
+    #[cfg(test)]
+    flushed: Vec<(usize, usize)>,
 }
 impl MmapRegion {
     fn visit(
@@ -141,23 +143,32 @@ impl ByteRegion for MmapRegion {
         Ok(())
     }
     fn flush(&mut self) -> CuResult<()> {
-        for map in self.maps.iter().flatten() {
-            match &map.mapping {
-                Mapping::Write(mapping) => {
-                    // SAFETY: Flushing observes the mapping without creating payload slices.
-                    unsafe { &*mapping.get() }
-                        .flush()
-                        .map_err(|e| CuError::new_with_cause("Cannot flush mapped section", e))?;
-                    #[cfg(feature = "mmap-fsync")]
-                    map.file
-                        .sync_all()
-                        .map_err(|e| CuError::new_with_cause("Cannot sync backing file", e))?;
-                }
+        let length = usize::try_from(self.length)
+            .map_err(|_| CuError::from("Section exceeds address space"))?;
+        #[cfg(test)]
+        let mut flushed = Vec::new();
+        self.visit(0, length, |map, local, _, count| {
+            let mapping = match &map.mapping {
+                // SAFETY: Flushing observes the mapping without creating payload slices.
+                Mapping::Write(mapping) => unsafe { &*mapping.get() },
                 Mapping::Read(mapping) => {
                     let _ = mapping.len();
+                    return Ok(());
                 }
-            }
-        }
+            };
+            // A blocking flush stalls the writer behind storage; only `mmap-fsync` waits.
+            #[cfg(not(feature = "mmap-fsync"))]
+            let result = mapping.flush_async_range(local, count);
+            #[cfg(feature = "mmap-fsync")]
+            let result = mapping
+                .flush_range(local, count)
+                .and_then(|()| map.file.sync_all());
+            #[cfg(test)]
+            flushed.push((local, count));
+            result.map_err(|e| CuError::new_with_cause("Cannot flush mapped section", e))
+        })?;
+        #[cfg(test)]
+        self.flushed.extend(flushed);
         Ok(())
     }
 }
@@ -418,6 +429,8 @@ impl ByteStorage for MmapStorage {
             first: (offset % self.slab_size as u64) as usize,
             slab_size: self.slab_size,
             length,
+            #[cfg(test)]
+            flushed: Vec::new(),
         })
     }
 }
@@ -720,5 +733,21 @@ impl Read for UnifiedLoggerIOReader {
         bytes[..count].copy_from_slice(&self.buffer[self.buffer_pos..self.buffer_pos + count]);
         self.buffer_pos += count;
         Ok(count)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn section_flush_is_limited_to_its_own_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut storage = MmapStorage::create(&dir.path().join("log.copper"), 4096).unwrap();
+        storage.grow(3 * 4096).unwrap();
+        let mut region = storage.region(4000, 4200).unwrap();
+        region.write(0, &[0xAB; 4200]).unwrap();
+        region.flush().unwrap();
+        assert_eq!(region.flushed, [(4000, 96), (0, 4096), (0, 8)]);
     }
 }
