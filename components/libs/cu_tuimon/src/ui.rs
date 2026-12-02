@@ -940,14 +940,10 @@ impl MonitorUi {
                 "Device writes",
                 format!("{} KiB/s", bw_kib(sample.device_write_bytes_per_second)),
             ));
-            let (label, reference) = match self.writeback_graph.calibrated_bps {
-                Some(rate) => ("Calibrated device BW", Some(rate)),
-                None => (
-                    "Observed busy peak",
-                    sample.device_busy_peak_bytes_per_second,
-                ),
-            };
-            disk_rows.push(row(label, format!("{} KiB/s", bw_kib(reference))));
+            disk_rows.push(row(
+                "Observed busy peak",
+                format!("{} KiB/s", bw_kib(sample.device_busy_peak_bytes_per_second)),
+            ));
         }
         let disk_height = disk_rows.len() + 4;
         let table = |rows, title: String| {

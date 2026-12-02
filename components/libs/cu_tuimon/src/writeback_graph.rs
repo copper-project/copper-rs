@@ -12,26 +12,11 @@ enum Load {
     Active(f64),
 }
 
+#[derive(Default)]
 pub(crate) struct WritebackGraph {
     samples: VecDeque<Load>,
     last: Option<Instant>,
     cache_bytes: Option<(u64, u64)>,
-    pub calibrated_bps: Option<f64>,
-}
-
-impl Default for WritebackGraph {
-    fn default() -> Self {
-        let calibrated_bps = std::env::var("CU_LOG_DEVICE_WRITE_BPS")
-            .ok()
-            .and_then(|v| v.parse::<f64>().ok())
-            .filter(|v| v.is_finite() && *v > 0.0);
-        Self {
-            samples: VecDeque::new(),
-            last: None,
-            cache_bytes: None,
-            calibrated_bps,
-        }
-    }
 }
 
 impl WritebackGraph {
@@ -42,10 +27,7 @@ impl WritebackGraph {
         self.last = Some(sample.time);
         self.cache_bytes = sample.dirty_bytes.zip(sample.writeback_bytes);
         let input: f64 = sample.by_type.iter().map(|t| t.bytes_per_second).sum();
-        let load = match self
-            .calibrated_bps
-            .or(sample.device_busy_peak_bytes_per_second)
-        {
+        let load = match sample.device_busy_peak_bytes_per_second {
             Some(_) if input == 0.0 => Load::Idle,
             Some(reference) => Load::Active(100.0 * input / reference),
             None => Load::Unavailable,
@@ -123,10 +105,7 @@ impl WritebackGraph {
 #[test]
 fn low_rate_has_no_inferred_capacity_and_uses_independent_reference() {
     use std::time::Duration;
-    let mut graph = WritebackGraph {
-        calibrated_bps: None,
-        ..Default::default()
-    };
+    let mut graph = WritebackGraph::default();
     let mut sample = LogIoSample {
         time: Instant::now(),
         by_type: Default::default(),
