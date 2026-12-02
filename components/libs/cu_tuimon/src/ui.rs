@@ -202,6 +202,7 @@ pub struct MonitorUi {
     latency_scroll_state: ScrollViewState,
     bandwidth_scroll_state: ScrollViewState,
     pub(super) clock_scroll_state: ScrollViewState,
+    writeback_graph: crate::writeback_graph::WritebackGraph,
     stream_rates: Vec<crate::stream_panel::StreamRates>,
 
     #[cfg(feature = "sysinfo_pane")]
@@ -247,6 +248,7 @@ impl MonitorUi {
             bandwidth_scroll_state: ScrollViewState::default(),
             clock_scroll_state: ScrollViewState::default(),
             stream_rates,
+            writeback_graph: Default::default(),
 
             #[cfg(feature = "sysinfo_pane")]
             system_info: default_system_info(),
@@ -888,6 +890,7 @@ impl MonitorUi {
         ];
 
         if let Some(sample) = self.model.log_io.as_ref().and_then(|io| io.latest()) {
+            self.writeback_graph.update(&sample);
             disk_rows.truncate(6);
             for (kind, counts) in cu29::prelude::io_stats::LOG_TYPES
                 .iter()
@@ -956,6 +959,13 @@ impl MonitorUi {
             .iter()
             .map(|(_, rows)| rows.len() + 4)
             .sum::<usize>();
+        let area = if self.model.log_io.is_some() {
+            let split = Layout::vertical([Constraint::Length(8), Constraint::Min(0)]).split(area);
+            f.render_widget(self.writeback_graph.panel(split[0].width), split[0]);
+            split[1]
+        } else {
+            area
+        };
         let content_size = Size::new(
             area.width.max(if self.model.log_io.is_some() {
                 150

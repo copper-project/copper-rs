@@ -22,3 +22,5 @@ pub use ui::{
 
 #[cfg(feature = "log_pane")]
 pub use log_pane::{MonitorLogCapture, StyledLine, StyledRun};
+
+mod writeback_graph;
