@@ -891,7 +891,12 @@ impl MonitorUi {
         ];
         let mut disk_rows = Vec::new();
         if let Some(sample) = self.model.log_io.as_ref().and_then(|io| io.latest()) {
-            self.writeback_graph.update(&sample);
+            self.writeback_graph.update(
+                &sample,
+                stats
+                    .dropped_copperlists_total
+                    .saturating_add(stats.dropped_keyframes_total),
+            );
             self.log_sample = Some(sample);
         }
         if let Some(sample) = &self.log_sample {
