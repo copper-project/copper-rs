@@ -30,6 +30,10 @@ pub struct LogIoSample {
     pub by_type: [LogTypeStats; LOG_TYPES.len()],
     pub dirty_bytes: Option<u64>,
     pub writeback_bytes: Option<u64>,
+    /// Completed writes across the backing block device per wall-clock second.
+    pub device_write_bytes_per_second: Option<f64>,
+    /// Peak observed bytes per device-active second during qualified write-only transfers.
+    pub device_busy_peak_bytes_per_second: Option<f64>,
     pub drain_bytes_per_second: Option<f64>,
 }
 

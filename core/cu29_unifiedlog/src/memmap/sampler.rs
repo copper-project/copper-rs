@@ -13,7 +13,7 @@ use std::sync::{Arc, Weak, mpsc};
 use std::time::{Duration, Instant};
 
 const PERIOD: Duration = Duration::from_millis(100);
-const WINDOW: Duration = Duration::from_secs(2);
+const WINDOW: Duration = Duration::from_secs(5);
 const SCAN_LIMIT: usize = 4;
 
 pub(super) struct Sampler {
@@ -34,6 +34,7 @@ impl Sampler {
             .spawn(move || {
                 // SAFETY: sysconf takes a constant and has no pointer arguments.
                 let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+                let mut device = super::device_stats::DeviceStats::open(&path);
                 let mut slabs = BTreeMap::new();
                 let mut cursor = 0;
                 let mut history = VecDeque::new();
@@ -53,6 +54,8 @@ impl Sampler {
                         .then(|| scan(&path, &mut slabs, &mut cursor))
                         .flatten();
                     let now = Instant::now();
+                    let (device_write_bytes_per_second, device_busy_peak_bytes_per_second) =
+                        device.sample(now);
                     let backlog = pages.map(|(d, w)| (d * page as u64, w * page as u64));
                     let total = std::array::from_fn::<_, { LOG_TYPES.len() }, _>(|i| {
                         worker.counts[i][1].load(Relaxed)
@@ -83,6 +86,8 @@ impl Sampler {
                     }
                     if let Ok(mut slot) = worker.latest.try_lock() {
                         *slot = Some(LogIoSample {
+                            device_write_bytes_per_second,
+                            device_busy_peak_bytes_per_second,
                             time: now,
                             by_type,
                             dirty_bytes: backlog.map(|v| v.0),

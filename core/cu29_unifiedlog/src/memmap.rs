@@ -12,6 +12,8 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
+mod device_stats;
+#[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
 mod sampler;
 
 const MAX_SPANS: usize = 64;
