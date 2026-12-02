@@ -1,4 +1,6 @@
 //! Linux block completions for the device containing the log.
+use super::sampler::bytes_per_second;
+use core::num::NonZeroU64;
 use std::{
     collections::VecDeque,
     fs::File,
@@ -41,7 +43,7 @@ impl Counts {
 pub(super) struct DeviceStats {
     file: Option<File>,
     history: VecDeque<(Instant, Counts)>,
-    peak: Option<f64>,
+    peak: Option<NonZeroU64>,
 }
 
 impl DeviceStats {
@@ -67,7 +69,7 @@ impl DeviceStats {
         }
     }
 
-    pub fn sample(&mut self, now: Instant) -> (Option<f64>, Option<f64>) {
+    pub fn sample(&mut self, now: Instant) -> (Option<u64>, Option<NonZeroU64>) {
         let Some(counts) = self.file.as_ref().and_then(Counts::read) else {
             self.history.clear();
             return (None, None);
@@ -75,7 +77,7 @@ impl DeviceStats {
         self.observe(now, counts)
     }
 
-    fn observe(&mut self, now: Instant, counts: Counts) -> (Option<f64>, Option<f64>) {
+    fn observe(&mut self, now: Instant, counts: Counts) -> (Option<u64>, Option<NonZeroU64>) {
         self.history.push_back((now, counts));
         while self.history.len() > 1
             && now.duration_since(self.history[1].0) >= Duration::from_secs(5)
@@ -83,8 +85,8 @@ impl DeviceStats {
             self.history.pop_front();
         }
         let (start, old) = self.history[0];
-        let elapsed = now.duration_since(start).as_secs_f64();
-        if elapsed == 0.0 {
+        let elapsed = now.duration_since(start).as_millis() as u64;
+        if elapsed == 0 {
             return (None, self.peak);
         }
         let Some(bytes) = counts.written.checked_sub(old.written) else {
@@ -100,10 +102,10 @@ impl DeviceStats {
             && counts.reads == old.reads
             && counts.discards == old.discards
         {
-            let rate = bytes as f64 * 1000.0 / busy as f64;
-            self.peak = Some(self.peak.unwrap_or(0.0).max(rate));
+            let rate = bytes_per_second(bytes, busy).and_then(NonZeroU64::new);
+            self.peak = self.peak.max(rate);
         }
-        (Some(bytes as f64 / elapsed), self.peak)
+        (bytes_per_second(bytes, elapsed), self.peak)
     }
 }
 
@@ -122,12 +124,12 @@ fn low_traffic_does_not_establish_device_capacity() {
     c.busy_ms = 1;
     assert_eq!(
         device.observe(now + Duration::from_secs(1), c),
-        (Some(1536.0), None)
+        (Some(1536), None)
     );
     c.written = 1_000_000_000;
     c.busy_ms = 100;
     assert_eq!(
         device.observe(now + Duration::from_secs(2), c),
-        (Some(500_000_000.0), Some(10_000_000_000.0))
+        (Some(500_000_000), NonZeroU64::new(10_000_000_000))
     );
 }

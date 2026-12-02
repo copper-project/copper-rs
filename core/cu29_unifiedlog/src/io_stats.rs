@@ -22,19 +22,25 @@ pub const LOG_TYPES: [UnifiedLogType; 9] = {
 pub struct LogTypeStats {
     pub records: u64,
     pub bytes: u64,
-    pub bytes_per_second: f64,
+    pub bytes_per_second: u64,
 }
+#[derive(Clone, Copy, Debug)]
+pub struct PageCacheStats {
+    pub dirty_bytes: u64,
+    pub writeback_bytes: u64,
+}
+
 #[derive(Clone, Debug)]
 pub struct LogIoSample {
     pub time: Instant,
     pub by_type: [LogTypeStats; LOG_TYPES.len()],
-    pub dirty_bytes: Option<u64>,
-    pub writeback_bytes: Option<u64>,
+    /// Both counts come from the same completed page-cache scan.
+    pub page_cache: Option<PageCacheStats>,
     /// Completed writes across the backing block device per wall-clock second.
-    pub device_write_bytes_per_second: Option<f64>,
+    pub device_write_bytes_per_second: Option<u64>,
     /// Peak observed bytes per device-active second during qualified write-only transfers.
-    pub device_busy_peak_bytes_per_second: Option<f64>,
-    pub drain_bytes_per_second: Option<f64>,
+    pub device_busy_peak_bytes_per_second: Option<core::num::NonZeroU64>,
+    pub drain_bytes_per_second: Option<u64>,
 }
 
 #[derive(Debug, Clone)]

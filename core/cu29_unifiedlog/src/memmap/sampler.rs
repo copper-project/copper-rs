@@ -1,6 +1,6 @@
 //! Only the sampler opens and scans a slab. The allocator sends one weak reference per mapping.
 use super::{MappedFile, slab_path};
-use crate::io_stats::{LOG_TYPES, LogIoMonitor, LogIoSample, LogTypeStats};
+use crate::io_stats::{LOG_TYPES, LogIoMonitor, LogIoSample, LogTypeStats, PageCacheStats};
 use linux_raw_sys::general::{__NR_cachestat, cachestat, cachestat_range};
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
@@ -62,20 +62,26 @@ impl Sampler {
                     });
                     let (start, previous, base) =
                         *history.front().unwrap_or(&(now, total, backlog));
-                    let seconds = now.duration_since(start).as_secs_f64();
-                    let by_type = std::array::from_fn(|i| LogTypeStats {
-                        records: worker.counts[i][0].load(Relaxed),
-                        bytes: total[i],
-                        bytes_per_second: if seconds > 0.0 {
-                            (total[i] - previous[i]) as f64 / seconds
-                        } else {
-                            0.0
-                        },
+                    let elapsed_ms = now.duration_since(start).as_millis() as u64;
+                    let mut input_bytes = 0u64;
+                    let by_type = std::array::from_fn(|i| {
+                        let delta = total[i].wrapping_sub(previous[i]);
+                        input_bytes = input_bytes.saturating_add(delta);
+                        LogTypeStats {
+                            records: worker.counts[i][0].load(Relaxed),
+                            bytes: total[i],
+                            bytes_per_second: bytes_per_second(delta, elapsed_ms).unwrap_or(0),
+                        }
                     });
-                    let input = by_type.iter().map(|r| r.bytes_per_second).sum::<f64>();
                     let drain = backlog.zip(base).and_then(|((d, w), (pd, pw))| {
-                        let value = input - ((d + w) as f64 - (pd + pw) as f64) / seconds;
-                        (value.is_finite() && value >= 0.0).then_some(value)
+                        let current = d + w;
+                        let previous = pd + pw;
+                        let drained = if current >= previous {
+                            input_bytes.checked_sub(current - previous)?
+                        } else {
+                            input_bytes.saturating_add(previous - current)
+                        };
+                        bytes_per_second(drained, elapsed_ms)
                     });
                     if backlog.is_none() {
                         history.clear();
@@ -90,8 +96,12 @@ impl Sampler {
                             device_busy_peak_bytes_per_second,
                             time: now,
                             by_type,
-                            dirty_bytes: backlog.map(|v| v.0),
-                            writeback_bytes: backlog.map(|v| v.1),
+                            page_cache: backlog.map(|(dirty_bytes, writeback_bytes)| {
+                                PageCacheStats {
+                                    dirty_bytes,
+                                    writeback_bytes,
+                                }
+                            }),
                             drain_bytes_per_second: drain,
                         });
                     }
@@ -112,6 +122,16 @@ impl Sampler {
             let _ = self.registrations.send((index, Arc::downgrade(map)));
         }
     }
+}
+
+pub(super) fn bytes_per_second(bytes: u64, elapsed_ms: u64) -> Option<u64> {
+    let elapsed = core::num::NonZeroU64::new(elapsed_ms)?;
+    Some(match bytes.checked_mul(1000) {
+        Some(scaled) => scaled / elapsed,
+        None => {
+            u64::try_from(u128::from(bytes) * 1000 / u128::from(elapsed.get())).unwrap_or(u64::MAX)
+        }
+    })
 }
 
 fn scan(

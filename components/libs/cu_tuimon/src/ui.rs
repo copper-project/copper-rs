@@ -910,20 +910,20 @@ impl MonitorUi {
                         "{} / {} / {}/s",
                         counts.records,
                         format_bytes_or(counts.bytes, "0 B"),
-                        format_bytes_or(counts.bytes_per_second as u64, "0 B")
+                        format_bytes_or(counts.bytes_per_second, "0 B")
                     ),
                 ));
             }
-            let input: f64 = sample.by_type.iter().map(|r| r.bytes_per_second).sum();
+            let input: u64 = sample.by_type.iter().map(|r| r.bytes_per_second).sum();
             disk_rows.push(row(
                 "Accepted BW",
-                format!("{}/s", format_bytes_or(input as u64, "0 B")),
+                format!("{}/s", format_bytes_or(input, "0 B")),
             ));
             disk_rows.push(row(
                 "Estimated drain",
                 sample.drain_bytes_per_second.map_or_else(
                     || "n/a".into(),
-                    |v| format!("{}/s", format_bytes_or(v as u64, "0 B")),
+                    |v| format!("{}/s", format_bytes_or(v, "0 B")),
                 ),
             ));
         }
