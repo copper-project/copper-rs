@@ -1,8 +1,8 @@
 //! Linux block completions for the device containing the log.
-use super::sampler::bytes_per_second;
+use super::sampler::{HISTORY, bytes_per_second, record};
 use core::num::NonZeroU64;
+use heapless::Deque;
 use std::{
-    collections::VecDeque,
     fs::File,
     os::unix::fs::{FileExt, MetadataExt},
     path::Path,
@@ -42,7 +42,7 @@ impl Counts {
 #[derive(Default)]
 pub(super) struct DeviceStats {
     file: Option<File>,
-    history: VecDeque<(Instant, Counts)>,
+    history: Deque<(Instant, Counts), HISTORY>,
     peak: Option<NonZeroU64>,
 }
 
@@ -78,13 +78,13 @@ impl DeviceStats {
     }
 
     fn observe(&mut self, now: Instant, counts: Counts) -> (Option<u64>, Option<NonZeroU64>) {
-        self.history.push_back((now, counts));
+        record(&mut self.history, (now, counts));
         while self.history.len() > 1
-            && now.duration_since(self.history[1].0) >= Duration::from_secs(5)
+            && now.duration_since(self.history.get(1).unwrap().0) >= Duration::from_secs(5)
         {
             self.history.pop_front();
         }
-        let (start, old) = self.history[0];
+        let (start, old) = *self.history.front().unwrap();
         let elapsed = now.duration_since(start).as_millis() as u64;
         if elapsed == 0 {
             return (None, self.peak);
