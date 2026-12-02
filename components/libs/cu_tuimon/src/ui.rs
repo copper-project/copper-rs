@@ -897,6 +897,11 @@ impl MonitorUi {
         }
         if let Some(sample) = &self.log_sample {
             disk_rows.truncate(6);
+            let peak = sample.device_busy_peak_bytes_per_second.map_or_else(
+                || format!("{:>20}", "n/a"),
+                |bps| format!("{:>20}", bps.round() as u64),
+            );
+            disk_rows.insert(0, row("Est. max device write BW", format!("{peak} B/s")));
             disk_rows.push(row(
                 "Type",
                 format!("{:>10} {:>11} {:>11}", "Records", "KiB", "KiB/s"),
@@ -939,10 +944,6 @@ impl MonitorUi {
             disk_rows.push(row(
                 "Device writes",
                 format!("{} KiB/s", bw_kib(sample.device_write_bytes_per_second)),
-            ));
-            disk_rows.push(row(
-                "Observed busy peak",
-                format!("{} KiB/s", bw_kib(sample.device_busy_peak_bytes_per_second)),
             ));
         }
         let disk_height = disk_rows.len() + 4;
