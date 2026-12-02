@@ -1640,6 +1640,7 @@ pub fn cu29_runtime::monitoring::CuMonitoringMetadata::with_instance_id(self, in
 pub fn cu29_runtime::monitoring::CuMonitoringMetadata::with_monitor_config(self, monitor_config: core::option::Option<cu29_runtime::config::ComponentConfig>) -> Self
 pub fn cu29_runtime::monitoring::CuMonitoringMetadata::with_subsystem_id(self, subsystem_id: core::option::Option<&str>) -> Self
 pub struct cu29_runtime::monitoring::CuMonitoringRuntime
+pub cu29_runtime::monitoring::CuMonitoringRuntime::log_io: core::option::Option<cu29_unifiedlog::io_stats::LogIoMonitor>
 impl cu29_runtime::monitoring::CuMonitoringRuntime
 pub fn cu29_runtime::monitoring::CuMonitoringRuntime::execution_probe(&self) -> &cu29_runtime::monitoring::MonitorExecutionProbe
 pub fn cu29_runtime::monitoring::CuMonitoringRuntime::log_streams(&self) -> core::option::Option<alloc::sync::Arc<[cu29_runtime::monitoring::LogStreamMonitor]>>

@@ -964,7 +964,11 @@ impl MonitorUi {
             .map(|(_, rows)| rows.len() + 4)
             .sum::<usize>();
         let content_size = Size::new(
-            area.width.max(150),
+            area.width.max(if self.model.log_io.is_some() {
+                150
+            } else {
+                126
+            }),
             area.height
                 .max(disk_height as u16)
                 .max(telemetry_height.min(u16::MAX as usize) as u16),
