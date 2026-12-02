@@ -1,4 +1,5 @@
 use crate::palette;
+use cu29::clock::CuTime;
 use cu29::prelude::io_stats::LogIoSample;
 use heapless::HistoryBuf;
 use ratatui::{
@@ -8,7 +9,6 @@ use ratatui::{
     widgets::{Block, Widget},
 };
 use std::fmt::Write;
-use std::time::Instant;
 
 #[derive(Clone, Copy)]
 enum Load {
@@ -21,7 +21,7 @@ enum Load {
 pub(crate) struct WritebackGraph {
     samples: HistoryBuf<(Load, bool), 256>,
     previous_drops: Option<u64>,
-    last: Option<Instant>,
+    last: Option<CuTime>,
 }
 
 impl WritebackGraph {
@@ -30,10 +30,14 @@ impl WritebackGraph {
             return;
         }
         self.last = Some(sample.time);
-        let input: f64 = sample.by_type.iter().map(|t| t.bytes_per_second).sum();
+        let input: f64 = sample
+            .by_type
+            .iter()
+            .map(|t| t.bytes_per_second as f64)
+            .sum();
         let load = match sample.device_busy_peak_bytes_per_second {
             Some(_) if input == 0.0 => Load::Idle,
-            Some(reference) => Load::Active(100.0 * input / reference),
+            Some(reference) => Load::Active(100.0 * input / reference.get() as f64),
             None => Load::Unavailable,
         };
         let dropped = self
@@ -117,25 +121,24 @@ impl Widget for &WritebackGraph {
 
 #[test]
 fn low_rate_has_no_inferred_capacity_and_uses_independent_reference() {
-    use std::time::Duration;
+    use cu29::clock::CuDuration;
     let mut graph = WritebackGraph::default();
     let mut sample = LogIoSample {
-        time: Instant::now(),
+        time: CuTime::MIN,
         by_type: Default::default(),
-        dirty_bytes: Some(12 << 20),
-        writeback_bytes: Some(0),
-        drain_bytes_per_second: Some(1500.0),
-        device_write_bytes_per_second: Some(1500.0),
+        page_cache: None,
+        drain_bytes_per_second: Some(1500),
+        device_write_bytes_per_second: Some(1500),
         device_busy_peak_bytes_per_second: None,
     };
-    sample.by_type[0].bytes_per_second = 1500.0;
+    sample.by_type[0].bytes_per_second = 1500;
     graph.update(&sample, 4);
     assert!(matches!(
         graph.samples.recent(),
         Some((Load::Unavailable, false))
     ));
-    sample.time += Duration::from_millis(100);
-    sample.device_busy_peak_bytes_per_second = Some(10e9);
+    sample.time += CuDuration::from_millis(100);
+    sample.device_busy_peak_bytes_per_second = core::num::NonZeroU64::new(10_000_000_000);
     graph.update(&sample, 5);
     assert!(
         matches!(graph.samples.recent(),Some((Load::Active(p), true)) if (*p-0.000015).abs()<1e-12)

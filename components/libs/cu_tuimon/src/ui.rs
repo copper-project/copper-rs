@@ -909,32 +909,37 @@ impl MonitorUi {
             disk_rows.push(
                 metric(
                     "Est. max device write BW",
-                    byte_display::rate(sample.device_busy_peak_bytes_per_second),
+                    byte_display::rate(
+                        sample
+                            .device_busy_peak_bytes_per_second
+                            .map(|v| v.get() as f64),
+                    ),
                 )
                 .style(Style::default().add_modifier(Modifier::BOLD)),
             );
-            let raw_peak = sample.device_busy_peak_bytes_per_second.map_or_else(
-                || "n/a".to_string(),
-                |n| format!("{} B/s", n.round() as u64),
-            );
-            disk_rows.push(metric("Raw peak", raw_peak));
-            let input: f64 = sample.by_type.iter().map(|r| r.bytes_per_second).sum();
-            disk_rows.push(metric("Accepted BW", byte_display::rate(Some(input))));
+            let input = sample
+                .by_type
+                .iter()
+                .fold(0u64, |sum, r| sum.saturating_add(r.bytes_per_second));
+            disk_rows.push(metric(
+                "Accepted BW",
+                byte_display::rate(Some(input as f64)),
+            ));
             disk_rows.push(metric(
                 "Est. log drain",
-                byte_display::rate(sample.drain_bytes_per_second),
+                byte_display::rate(sample.drain_bytes_per_second.map(|v| v as f64)),
             ));
             disk_rows.push(metric(
                 "Device writes",
-                byte_display::rate(sample.device_write_bytes_per_second),
+                byte_display::rate(sample.device_write_bytes_per_second.map(|v| v as f64)),
             ));
             disk_rows.push(metric(
                 "Dirty",
-                byte_display::size(sample.dirty_bytes.map(|b| b as f64)),
+                byte_display::size(sample.page_cache.map(|p| p.dirty_bytes as f64)),
             ));
             disk_rows.push(metric(
                 "Writeback",
-                byte_display::size(sample.writeback_bytes.map(|b| b as f64)),
+                byte_display::size(sample.page_cache.map(|p| p.writeback_bytes as f64)),
             ));
             disk_rows.push(spacer.clone());
             disk_rows.extend(encoding_rows);
@@ -975,7 +980,7 @@ impl MonitorUi {
                             counts.records.to_string()
                         },
                         byte_display::size(Some(counts.bytes as f64)),
-                        byte_display::rate(Some(counts.bytes_per_second))
+                        byte_display::rate(Some(counts.bytes_per_second as f64))
                     ),
                 ));
             }
