@@ -878,7 +878,7 @@ impl MonitorUi {
             row("RAM BW (raw)", raw_bw),
         ];
 
-        let mut disk_rows = vec![
+        let encoding_rows = vec![
             row("Dropped CopperLists", dropped_copperlists_display)
                 .style(dropped_copperlists_style),
             row("Dropped keyframes", dropped_keyframes_display).style(dropped_keyframes_style),
@@ -886,26 +886,54 @@ impl MonitorUi {
             row("CL serialized size", encoded_display),
             row("Space saved", space_saved_display),
             row("Structured log / CL", structured_display),
-            row("Structured BW", structured_bw),
-            spacer.clone(),
-            row("Total disk BW", disk_total_bw),
         ];
-
+        let mut disk_rows = Vec::new();
         if let Some(sample) = self.model.log_io.as_ref().and_then(|io| io.latest()) {
             self.writeback_graph.update(&sample);
             self.log_sample = Some(sample);
         }
         if let Some(sample) = &self.log_sample {
-            disk_rows.truncate(6);
+            let metric = |label: &'static str, value: String| {
+                Row::new([
+                    Cell::from(label).style(Style::default().fg(palette::CYAN)),
+                    Cell::from(Line::from(value).alignment(Alignment::Right)),
+                ])
+            };
             let peak = sample.device_busy_peak_bytes_per_second.map_or_else(
                 || format!("{:>20}", "n/a"),
                 |bps| format!("{:>20}", bps.round() as u64),
             );
-            disk_rows.insert(0, row("Est. max device write BW", format!("{peak} B/s")));
-            disk_rows.push(row(
-                "Type",
-                format!("{:>10} {:>11} {:>11}", "Records", "KiB", "KiB/s"),
+            disk_rows.push(
+                metric("Est. max device write BW", format!("{peak} B/s"))
+                    .style(Style::default().add_modifier(Modifier::BOLD)),
+            );
+            let input: f64 = sample.by_type.iter().map(|r| r.bytes_per_second).sum();
+            disk_rows.push(metric(
+                "Accepted BW",
+                format!("{} KiB/s", bw_kib(Some(input))),
             ));
+            disk_rows.push(metric(
+                "Est. log drain",
+                format!("{} KiB/s", bw_kib(sample.drain_bytes_per_second)),
+            ));
+            disk_rows.push(metric(
+                "Device writes",
+                format!("{} KiB/s", bw_kib(sample.device_write_bytes_per_second)),
+            ));
+            disk_rows.push(spacer.clone());
+            disk_rows.extend(encoding_rows);
+            disk_rows.push(spacer.clone());
+            disk_rows.push(
+                row(
+                    "Type",
+                    format!("{:>10} {:>11} {:>11}", "Records", "KiB", "KiB/s"),
+                )
+                .style(
+                    Style::default()
+                        .fg(palette::YELLOW)
+                        .add_modifier(Modifier::BOLD),
+                ),
+            );
             for (kind, counts) in cu29::prelude::io_stats::LOG_TYPES
                 .iter()
                 .zip(sample.by_type)
@@ -935,18 +963,15 @@ impl MonitorUi {
                     ),
                 ));
             }
-            let input: f64 = sample.by_type.iter().map(|r| r.bytes_per_second).sum();
-            disk_rows.push(row("Accepted BW", format!("{} KiB/s", bw_kib(Some(input)))));
-            disk_rows.push(row(
-                "Est. log drain",
-                format!("{} KiB/s", bw_kib(sample.drain_bytes_per_second)),
-            ));
-            disk_rows.push(row(
-                "Device writes",
-                format!("{} KiB/s", bw_kib(sample.device_write_bytes_per_second)),
-            ));
+        } else {
+            disk_rows.extend(encoding_rows);
+            disk_rows.extend([
+                row("Structured BW", structured_bw),
+                spacer.clone(),
+                row("Total disk BW", disk_total_bw),
+            ]);
         }
-        let disk_height = disk_rows.len() + 4;
+        let disk_height = disk_rows.len() + 4 + usize::from(self.log_sample.is_some());
         let table = |rows, title: String| {
             Table::new(rows, [Constraint::Length(24), Constraint::Min(12)])
                 .header(header.clone())
@@ -958,7 +983,10 @@ impl MonitorUi {
                 )
         };
         let mem_table = table(mem_rows, " Memory BW ".into());
-        let disk_table = table(disk_rows, " Disk / Encoding ".into());
+        let mut disk_table = table(disk_rows, " Disk / Encoding ".into());
+        if self.log_sample.is_some() {
+            disk_table = disk_table.header(header.clone().top_margin(1));
+        }
 
         let mut telemetry = Vec::new();
         if let Some(streams) = &self.model.streams {
