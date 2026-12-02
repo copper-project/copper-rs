@@ -4238,7 +4238,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
             )?;
         };
         let buffered_structured = std && cfg!(feature = "async-cl-io");
-        let bind_log_io = std.then(|| quote!(let log_io = unified_logger.lock().map_err(|_| CuError::from("Logger mutex poisoned"))?.io_stats();));
+        let bind_log_io = std.then(|| quote!(let log_io = unified_logger.lock().map_err(|_| CuError::from("Logger mutex poisoned"))?.monitor_io(&clock);));
         let log_io_builder = std.then(|| quote!(.with_log_io(log_io)));
         let buffered_builder = buffered_structured.then(|| quote!(.with_structured_log(structured_worker)));
         let (early_structured_logger_init, late_structured_logger_init) = if buffered_structured {

@@ -191,7 +191,7 @@ pub trait ByteRegion: Send + Sync {
 pub trait ByteStorage: Send + Sync {
     type Region: ByteRegion;
     #[cfg(feature = "std")]
-    fn io_stats(&self) -> Option<crate::io_stats::LogIoMonitor> {
+    fn monitor_io(&self, _clock: &cu29_clock::RobotClock) -> Option<crate::io_stats::LogIoMonitor> {
         None
     }
     fn len(&self) -> u64;
@@ -1226,8 +1226,8 @@ fn aligned(size: u64) -> CuResult<u64> {
 }
 impl<B: ByteStorage> UnifiedLogWrite<ByteSection<B::Region>> for ByteLogger<B> {
     #[cfg(feature = "std")]
-    fn io_stats(&self) -> Option<crate::io_stats::LogIoMonitor> {
-        self.storage.io_stats()
+    fn monitor_io(&self, clock: &cu29_clock::RobotClock) -> Option<crate::io_stats::LogIoMonitor> {
+        self.storage.monitor_io(clock)
     }
     fn seal_metadata<C: Encode>(
         &mut self,

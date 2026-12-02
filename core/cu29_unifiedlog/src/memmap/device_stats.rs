@@ -1,12 +1,12 @@
 //! Linux block completions for the device containing the log.
 use super::sampler::{HISTORY, bytes_per_second, record};
 use core::num::NonZeroU64;
+use cu29_clock::{CuDuration, CuTime};
 use heapless::Deque;
 use std::{
     fs::File,
     os::unix::fs::{FileExt, MetadataExt},
     path::Path,
-    time::{Duration, Instant},
 };
 
 #[derive(Clone, Copy)]
@@ -42,7 +42,7 @@ impl Counts {
 #[derive(Default)]
 pub(super) struct DeviceStats {
     file: Option<File>,
-    history: Deque<(Instant, Counts), HISTORY>,
+    history: Deque<(CuTime, Counts), HISTORY>,
     peak: Option<NonZeroU64>,
 }
 
@@ -69,7 +69,12 @@ impl DeviceStats {
         }
     }
 
-    pub fn sample(&mut self, now: Instant) -> (Option<u64>, Option<NonZeroU64>) {
+    pub(super) fn reset(&mut self) {
+        self.history.clear();
+        self.peak = None;
+    }
+
+    pub fn sample(&mut self, now: CuTime) -> (Option<u64>, Option<NonZeroU64>) {
         let Some(counts) = self.file.as_ref().and_then(Counts::read) else {
             self.history.clear();
             return (None, None);
@@ -77,15 +82,15 @@ impl DeviceStats {
         self.observe(now, counts)
     }
 
-    fn observe(&mut self, now: Instant, counts: Counts) -> (Option<u64>, Option<NonZeroU64>) {
+    fn observe(&mut self, now: CuTime, counts: Counts) -> (Option<u64>, Option<NonZeroU64>) {
         record(&mut self.history, (now, counts));
         while self.history.len() > 1
-            && now.duration_since(self.history.get(1).unwrap().0) >= Duration::from_secs(5)
+            && now - self.history.get(1).unwrap().0 >= CuDuration::from_secs(5)
         {
             self.history.pop_front();
         }
         let (start, old) = *self.history.front().unwrap();
-        let elapsed = now.duration_since(start).as_millis() as u64;
+        let elapsed = (now - start).as_millis();
         if elapsed == 0 {
             return (None, self.peak);
         }
@@ -112,7 +117,7 @@ impl DeviceStats {
 #[test]
 fn low_traffic_does_not_establish_device_capacity() {
     let mut device = DeviceStats::default();
-    let now = Instant::now();
+    let now = CuTime::MIN;
     let mut c = Counts {
         written: 0,
         busy_ms: 0,
@@ -123,13 +128,13 @@ fn low_traffic_does_not_establish_device_capacity() {
     c.written = 1536;
     c.busy_ms = 1;
     assert_eq!(
-        device.observe(now + Duration::from_secs(1), c),
+        device.observe(now + CuDuration::from_secs(1), c),
         (Some(1536), None)
     );
     c.written = 1_000_000_000;
     c.busy_ms = 100;
     assert_eq!(
-        device.observe(now + Duration::from_secs(2), c),
+        device.observe(now + CuDuration::from_secs(2), c),
         (Some(500_000_000), NonZeroU64::new(10_000_000_000))
     );
 }

@@ -39,7 +39,8 @@ fn scans_and_section_acquisitions_use_no_heap_after_startup() {
     else {
         unreachable!()
     };
-    let monitor = logger.io_stats().unwrap();
+    let (clock, mock) = cu29_clock::RobotClock::mock();
+    let monitor = logger.monitor_io(&clock).unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     let sample = || loop {
         if let Some(sample) = monitor.latest() {
@@ -56,7 +57,10 @@ fn scans_and_section_acquisitions_use_no_heap_after_startup() {
             .unwrap();
         logger.try_flush_section(&mut section).unwrap();
     }
-    while sample().time.duration_since(first.time) < Duration::from_secs(1) {
+    std::thread::sleep(Duration::from_millis(150));
+    assert_eq!(sample().time, first.time);
+    mock.increment(cu29_clock::CuDuration::from_secs(1));
+    while sample().time != clock.now() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(10));
     }

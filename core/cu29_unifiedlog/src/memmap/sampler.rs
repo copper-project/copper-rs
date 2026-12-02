@@ -1,6 +1,7 @@
 //! Slab registration and sampling use storage embedded in mappings and fixed windows.
 use super::MappedFile;
 use crate::io_stats::{LOG_TYPES, LogIoMonitor, LogIoSample, LogTypeStats, PageCacheStats};
+use cu29_clock::{CuDuration, CuTime};
 use heapless::Deque;
 use linux_raw_sys::general::{__NR_cachestat, cachestat, cachestat_range};
 use std::fs::File;
@@ -14,10 +15,9 @@ use std::sync::atomic::{
     AtomicBool, AtomicPtr,
     Ordering::{AcqRel, Acquire, Relaxed},
 };
-use std::time::{Duration, Instant};
 
-const PERIOD: Duration = Duration::from_millis(100);
-const WINDOW: Duration = Duration::from_secs(5);
+const PERIOD: CuDuration = CuDuration::from_millis(100);
+const WINDOW: CuDuration = CuDuration::from_secs(5);
 // One extra point on each side of the five-second window for timer jitter.
 pub(super) const HISTORY: usize = (WINDOW.as_millis() / PERIOD.as_millis()) as usize + 2;
 
@@ -56,16 +56,31 @@ impl Sampler {
                 let extension = path.extension().and_then(|s| s.to_str()).unwrap_or("");
                 let mut slabs = Slabs::default();
                 let mut history = Deque::<_, HISTORY>::new();
-                let mut deadline = Instant::now() + PERIOD;
+                let mut last_sample: Option<(u64, CuTime)> = None;
                 loop {
-                    std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+                    std::thread::sleep(PERIOD.into());
                     if active.stop.load(Acquire) {
                         break;
                     }
+                    let (generation, now) = {
+                        let Ok(slot) = worker.latest.lock() else {
+                            break;
+                        };
+                        let Some(clock) = &slot.clock else { continue };
+                        (slot.generation, clock.now())
+                    };
+                    if let Some((last_generation, last)) = last_sample {
+                        if generation != last_generation || now < last {
+                            history.clear();
+                            device.reset();
+                        } else if now - last < PERIOD {
+                            continue;
+                        }
+                    }
+                    last_sample = Some((generation, now));
                     let pages = (growing && page > 0)
                         .then(|| scan(&prefix, extension, &active.pending, &mut slabs))
                         .flatten();
-                    let now = Instant::now();
                     let (device_write_bytes_per_second, device_busy_peak_bytes_per_second) =
                         device.sample(now);
                     let backlog = pages.map(|(d, w)| (d * page as u64, w * page as u64));
@@ -74,7 +89,7 @@ impl Sampler {
                     });
                     let (start, previous, base) =
                         *history.front().unwrap_or(&(now, total, backlog));
-                    let elapsed_ms = now.duration_since(start).as_millis() as u64;
+                    let elapsed_ms = (now - start).as_millis();
                     let mut input_bytes = 0u64;
                     let by_type = std::array::from_fn(|i| {
                         let delta = total[i].wrapping_sub(previous[i]);
@@ -99,13 +114,13 @@ impl Sampler {
                         history.clear();
                     }
                     record(&mut history, (now, total, backlog));
-                    while history.len() > 1
-                        && now.duration_since(history.get(1).unwrap().0) >= WINDOW
-                    {
+                    while history.len() > 1 && (now - history.get(1).unwrap().0) >= WINDOW {
                         history.pop_front();
                     }
-                    if let Ok(mut slot) = worker.latest.try_lock() {
-                        *slot = Some(LogIoSample {
+                    if let Ok(mut slot) = worker.latest.lock()
+                        && slot.generation == generation
+                    {
+                        slot.sample = Some(LogIoSample {
                             device_write_bytes_per_second,
                             device_busy_peak_bytes_per_second,
                             time: now,
@@ -118,10 +133,6 @@ impl Sampler {
                             }),
                             drain_bytes_per_second: drain,
                         });
-                    }
-                    deadline += PERIOD;
-                    if deadline <= now {
-                        deadline = now + PERIOD;
                     }
                 }
             })?;

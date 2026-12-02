@@ -269,7 +269,8 @@ pub struct EndOfLogMarker {
 /// they drop them.
 pub trait UnifiedLogWrite<S: SectionStorage>: Send + Sync {
     #[cfg(feature = "std")]
-    fn io_stats(&self) -> Option<io_stats::LogIoMonitor> {
+    /// Bind I/O sampling to this execution clock and begin a fresh sampling window.
+    fn monitor_io(&self, _clock: &cu29_clock::RobotClock) -> Option<io_stats::LogIoMonitor> {
         None
     }
     /// A section is a contiguous chunk of memory that can be used to write data.

@@ -868,7 +868,14 @@ fn sampled_totals_reconcile_after_rollover() {
     logger
         .seal_metadata(&metadata(), Some(&[7u8; 100]))
         .unwrap();
-    let stats = logger.io_stats().unwrap();
+    let (clock, control) = cu29_clock::RobotClock::mock();
+    control.set_value(123_000_000_000);
+    let stats = logger.monitor_io(&clock).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while stats.latest().is_none() {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     let context = logger.construction_context(1, 1).unwrap();
     let logger = Arc::new(Mutex::new(logger));
     let mut stream =
@@ -876,11 +883,13 @@ fn sampled_totals_reconcile_after_rollover() {
     for i in 0..2000u32 {
         stream.log(&i).unwrap();
     }
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    control.increment(cu29_clock::CuDuration::from_secs(2));
     loop {
         if let Some(s) = stats.latest() {
             let cl = s.by_type[UnifiedLogType::CopperList as usize];
             if cl.records == 2000 {
+                assert_eq!(s.time, clock.now());
+                assert_eq!(cl.bytes_per_second, cl.bytes / 2);
                 assert_eq!(cl.bytes, 251 + (2000 - 251) * 3);
                 assert_eq!(
                     s.by_type[UnifiedLogType::ApplicationMetadata as usize].records,

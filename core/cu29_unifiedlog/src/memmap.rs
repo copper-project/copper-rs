@@ -350,8 +350,13 @@ fn mark_sparse(file: &File) -> io::Result<()> {
 impl ByteStorage for MmapStorage {
     type Region = MmapRegion;
     #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
-    fn io_stats(&self) -> Option<crate::io_stats::LogIoMonitor> {
-        self.sampler.as_ref().map(|s| s.stats.clone())
+    fn monitor_io(&self, clock: &cu29_clock::RobotClock) -> Option<crate::io_stats::LogIoMonitor> {
+        let stats = &self.sampler.as_ref()?.stats;
+        let mut slot = stats.latest.lock().ok()?;
+        slot.clock = Some(clock.clone());
+        slot.generation = slot.generation.wrapping_add(1);
+        slot.sample = None;
+        Some(stats.clone())
     }
     fn len(&self) -> u64 {
         self.maps.last().map_or(0, |last| {
@@ -479,7 +484,7 @@ impl ByteStorage for MmapStorage {
         }
         Ok(MmapRegion {
             #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
-            stats: self.io_stats(),
+            stats: self.sampler.as_ref().map(|s| s.stats.clone()),
             maps,
             first: (offset % self.slab_size as u64) as usize,
             slab_size: self.slab_size,
