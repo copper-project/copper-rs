@@ -112,3 +112,31 @@ fn overload_uses_input_over_drain() {
     assert!(matches!(Load::measure(0.0, Some(0.0)), Load::Idle));
     assert!(matches!(Load::measure(1.0, None), Load::Unavailable));
 }
+
+#[test]
+fn clipped_bars_keep_the_fixed_scale_and_actual_load() {
+    use ratatui::{buffer::Buffer, layout::Rect, widgets::Widget};
+
+    let mut graph = WritebackGraph::default();
+    graph
+        .samples
+        .extend([Load::Active(50.0), Load::Unavailable, Load::Active(200.0)]);
+    let area = Rect::new(0, 0, 64, 8);
+    let mut buffer = Buffer::empty(area);
+    graph.panel(area.width).render(area, &mut buffer);
+    let text = |y| {
+        (0..area.width)
+            .map(|x| buffer[(x, y)].symbol())
+            .collect::<String>()
+    };
+    assert!(text(0).contains("200%"));
+    assert!(text(1).contains("150%"));
+    assert!(text(3).contains("100%"));
+    let bar = (0..area.width)
+        .find(|&x| buffer[(x, 1)].symbol() == "█")
+        .unwrap();
+    assert_eq!(buffer[(bar, 1)].fg, palette::RED);
+    assert_eq!(buffer[(bar - 1, 6)].symbol(), " ");
+    assert_eq!(buffer[(bar - 2, 6)].fg, palette::GREEN);
+    assert_eq!(buffer[(bar - 2, 4)].symbol(), " ");
+}

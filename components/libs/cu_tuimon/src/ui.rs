@@ -203,6 +203,7 @@ pub struct MonitorUi {
     bandwidth_scroll_state: ScrollViewState,
     pub(super) clock_scroll_state: ScrollViewState,
     writeback_graph: crate::writeback_graph::WritebackGraph,
+    log_sample: Option<cu29::prelude::io_stats::LogIoSample>,
     stream_rates: Vec<crate::stream_panel::StreamRates>,
 
     #[cfg(feature = "sysinfo_pane")]
@@ -249,6 +250,7 @@ impl MonitorUi {
             clock_scroll_state: ScrollViewState::default(),
             stream_rates,
             writeback_graph: Default::default(),
+            log_sample: None,
 
             #[cfg(feature = "sysinfo_pane")]
             system_info: default_system_info(),
@@ -805,7 +807,7 @@ impl MonitorUi {
     }
 
     fn draw_copperlist_stats(&mut self, f: &mut Frame, area: Rect) {
-        let stats = self.model.inner.copperlist_stats.lock().unwrap();
+        let stats = self.model.inner.copperlist_stats.lock().unwrap().clone();
         let size_display = format_bytes_or(stats.size_bytes as u64, "unknown");
         let raw_total = stats.raw_culist_bytes.max(stats.size_bytes as u64);
         let handles_display = format_bytes_or(stats.handle_bytes, "0 B");
@@ -891,7 +893,11 @@ impl MonitorUi {
 
         if let Some(sample) = self.model.log_io.as_ref().and_then(|io| io.latest()) {
             self.writeback_graph.update(&sample);
+            self.log_sample = Some(sample);
+        }
+        if let Some(sample) = &self.log_sample {
             disk_rows.truncate(6);
+            disk_rows.push(row("Type", "Records / bytes / BW".into()));
             for (kind, counts) in cu29::prelude::io_stats::LOG_TYPES
                 .iter()
                 .zip(sample.by_type)
@@ -937,7 +943,6 @@ impl MonitorUi {
         let mem_table = table(mem_rows, " Memory BW ".into());
         let disk_table = table(disk_rows, " Disk / Encoding ".into());
 
-        drop(stats);
         let mut telemetry = Vec::new();
         if let Some(streams) = &self.model.streams {
             for (monitor, rates) in streams.iter().zip(&mut self.stream_rates) {
