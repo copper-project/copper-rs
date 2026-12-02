@@ -923,6 +923,14 @@ impl MonitorUi {
                 "Device writes",
                 byte_display::rate(sample.device_write_bytes_per_second),
             ));
+            disk_rows.push(metric(
+                "Dirty",
+                byte_display::size(sample.dirty_bytes.map(|b| b as f64)),
+            ));
+            disk_rows.push(metric(
+                "Writeback",
+                byte_display::size(sample.writeback_bytes.map(|b| b as f64)),
+            ));
             disk_rows.push(spacer.clone());
             disk_rows.extend(encoding_rows);
             disk_rows.push(spacer.clone());
@@ -1012,13 +1020,7 @@ impl MonitorUi {
             .iter()
             .map(|(_, rows)| rows.len() + 4)
             .sum::<usize>();
-        let area = if self.model.log_io.is_some() {
-            let split = Layout::vertical([Constraint::Length(8), Constraint::Min(0)]).split(area);
-            f.render_widget(self.writeback_graph.panel(split[0].width), split[0]);
-            split[1]
-        } else {
-            area
-        };
+        let graph_height = if self.model.log_io.is_some() { 8 } else { 0 };
         let content_size = Size::new(
             area.width.max(if self.model.log_io.is_some() {
                 192
@@ -1026,7 +1028,7 @@ impl MonitorUi {
                 126
             }),
             area.height
-                .max(disk_height as u16)
+                .max(disk_height as u16 + graph_height)
                 .max(telemetry_height.min(u16::MAX as usize) as u16),
         );
         let offset = self.bandwidth_scroll_state.offset();
@@ -1048,7 +1050,13 @@ impl MonitorUi {
             content_size.height,
         ));
         scroll.render_widget(mem_table, panels[0]);
-        scroll.render_widget(disk_table, panels[1]);
+        let [graph_area, disk_area] =
+            Layout::vertical([Constraint::Length(graph_height), Constraint::Min(0)])
+                .areas(panels[1]);
+        if graph_height > 0 {
+            scroll.render_widget(self.writeback_graph.panel(graph_area.width), graph_area);
+        }
+        scroll.render_widget(disk_table, disk_area);
         let mut y = 0;
         let last = telemetry.len() - 1;
         for (index, (title, rows)) in telemetry.into_iter().enumerate() {

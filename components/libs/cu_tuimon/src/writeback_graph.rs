@@ -16,7 +16,6 @@ enum Load {
 pub(crate) struct WritebackGraph {
     samples: VecDeque<Load>,
     last: Option<Instant>,
-    cache_bytes: Option<(u64, u64)>,
 }
 
 impl WritebackGraph {
@@ -25,7 +24,6 @@ impl WritebackGraph {
             return;
         }
         self.last = Some(sample.time);
-        self.cache_bytes = sample.dirty_bytes.zip(sample.writeback_bytes);
         let input: f64 = sample.by_type.iter().map(|t| t.bytes_per_second).sum();
         let load = match sample.device_busy_peak_bytes_per_second {
             Some(_) if input == 0.0 => Load::Idle,
@@ -81,12 +79,10 @@ impl WritebackGraph {
             Some(Load::Active(p)) => format!("{p:10.6}%"),
             _ => "n/a".into(),
         };
-        let dirty = crate::byte_display::size(self.cache_bytes.map(|(d, _)| d as f64));
-        let writeback = crate::byte_display::size(self.cache_bytes.map(|(_, w)| w as f64));
         Paragraph::new(lines).block(
             Block::default()
                 .borders(Borders::ALL)
-                .title(format!(" Logger input / device BW (5 s) · {current:>11} · dirty {dirty} · writeback {writeback} ")),
+                .title(format!(" Logger input / device BW (5 s) · {current:>11} ")),
         )
     }
 }
@@ -142,29 +138,24 @@ fn clipped_bars_keep_the_fixed_scale_and_actual_load() {
 }
 
 #[test]
-fn title_labels_keep_their_columns_across_states_and_digit_changes() {
+fn load_field_keeps_the_title_width_fixed() {
     use ratatui::{buffer::Buffer, layout::Rect, widgets::Widget};
-    let area = Rect::new(0, 0, 110, 8);
-    let mut positions = None;
-    for (load, cache) in [
-        (Load::Unavailable, None),
-        (Load::Idle, Some((0, 0))),
-        (Load::Active(100.0), Some((12 << 20, 1024))),
-        (Load::Active(142.3), Some((1024 << 20, 100 << 20))),
-        (Load::Active(f64::INFINITY), Some((u64::MAX, u64::MAX))),
+    let area = Rect::new(0, 0, 64, 8);
+    let mut end = None;
+    for load in [
+        Load::Unavailable,
+        Load::Idle,
+        Load::Active(0.01),
+        Load::Active(142.3),
+        Load::Active(200.0),
     ] {
         let mut graph = WritebackGraph::default();
         graph.samples.push_back(load);
-        graph.cache_bytes = cache;
         let mut buffer = Buffer::empty(area);
         graph.panel(area.width).render(area, &mut buffer);
-        let title = (0..area.width)
-            .map(|x| buffer[(x, 0)].symbol())
-            .collect::<String>();
-        let columns = (
-            title.find("dirty").unwrap(),
-            title.find("writeback").unwrap(),
-        );
-        assert_eq!(*positions.get_or_insert(columns), columns);
+        let border = (1..area.width)
+            .find(|&x| buffer[(x, 0)].symbol() == "─")
+            .unwrap();
+        assert_eq!(*end.get_or_insert(border), border);
     }
 }
