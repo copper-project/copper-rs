@@ -1,8 +1,13 @@
 use crate::palette;
 use cu29::prelude::io_stats::LogIoSample;
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Paragraph};
-use std::collections::VecDeque;
+use heapless::HistoryBuf;
+use ratatui::{
+    buffer::Buffer,
+    layout::Rect,
+    style::Style,
+    widgets::{Block, Widget},
+};
+use std::fmt::Write;
 use std::time::Instant;
 
 #[derive(Clone, Copy)]
@@ -14,7 +19,7 @@ enum Load {
 
 #[derive(Default)]
 pub(crate) struct WritebackGraph {
-    samples: VecDeque<(Load, bool)>,
+    samples: HistoryBuf<(Load, bool), 256>,
     previous_drops: Option<u64>,
     last: Option<Instant>,
 }
@@ -31,63 +36,82 @@ impl WritebackGraph {
             Some(reference) => Load::Active(100.0 * input / reference),
             None => Load::Unavailable,
         };
-        if self.samples.len() == 256 {
-            self.samples.pop_front();
-        }
         let dropped = self
             .previous_drops
             .replace(total_drops)
             .is_some_and(|last| total_drops > last);
-        self.samples.push_back((load, dropped));
+        self.samples.write((load, dropped));
     }
+}
 
-    pub fn panel(&self, width: u16) -> Paragraph<'static> {
-        let columns = usize::from(width.saturating_sub(8));
-        let visible = self.samples.len().min(columns);
-        let mut lines = Vec::new();
-        for level in (0..6).rev() {
-            let mut spans = vec![
-                Span::raw(match level {
-                    5 => "120% ",
-                    4 => "100% ",
-                    2 => " 60% ",
-                    _ => "     ",
-                }),
-                Span::raw(" ".repeat(columns - visible)),
-            ];
-            for &(load, dropped) in self.samples.iter().skip(self.samples.len() - visible) {
+impl Widget for &WritebackGraph {
+    fn render(self, area: Rect, buf: &mut Buffer) {
+        let area = area.intersection(buf.area);
+        let block = Block::bordered();
+        let inner = block.inner(area);
+        block.render(area, buf);
+        if inner.width == 0 || area.height == 0 {
+            return;
+        }
+        let mut title = heapless::String::<64>::new();
+        title
+            .push_str(" Logger input / device BW (5 s) · ")
+            .unwrap();
+        match self.samples.recent().map(|(load, _)| load) {
+            Some(Load::Active(p)) if *p <= 120.0 => write!(title, "{p:10.6}% "),
+            Some(Load::Active(_)) => write!(title, "{:>11} ", ">120%"),
+            Some(Load::Idle) => write!(title, "{:>11} ", "idle"),
+            _ => write!(title, "{:>11} ", "n/a"),
+        }
+        .unwrap();
+        buf.set_stringn(
+            inner.x,
+            area.y,
+            title.as_str(),
+            usize::from(inner.width),
+            Style::default(),
+        );
+
+        let columns = area.width.saturating_sub(8);
+        let visible = self.samples.len().min(usize::from(columns));
+        for (row, label) in ["120% ", "100% ", "     ", " 60% ", "     ", "     "]
+            .iter()
+            .take(usize::from(inner.height))
+            .enumerate()
+        {
+            let y = inner.y + row as u16;
+            buf.set_stringn(
+                inner.x,
+                y,
+                label,
+                usize::from(inner.width),
+                Style::default(),
+            );
+            let level = 5 - row;
+            let start = inner.x.saturating_add(5 + columns - visible as u16);
+            for (i, &(load, dropped)) in self
+                .samples
+                .oldest_ordered()
+                .skip(self.samples.len() - visible)
+                .enumerate()
+            {
+                let symbol = match load {
+                    Load::Active(pct) => {
+                        let height =
+                            ((pct / 20.0 - level as f64).clamp(0.0, 1.0) * 8.0).ceil() as usize;
+                        [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"][height]
+                    }
+                    _ if level == 0 && (dropped || matches!(load, Load::Idle)) => "·",
+                    _ => " ",
+                };
                 let color = if dropped {
                     palette::RED
                 } else {
                     palette::GREEN
                 };
-                let span = match load {
-                    Load::Active(pct) => {
-                        let height =
-                            ((pct / 20.0 - f64::from(level)).clamp(0.0, 1.0) * 8.0).ceil() as usize;
-                        let ch = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"][height];
-                        Span::styled(ch, color)
-                    }
-                    _ if dropped && level == 0 => Span::styled("·", color),
-                    Load::Idle if level == 0 => Span::styled("·", color),
-                    _ => Span::raw(" "),
-                };
-                spans.push(span);
+                buf[(start + i as u16, y)].set_symbol(symbol).set_fg(color);
             }
-            lines.push(Line::from(spans));
         }
-        let current = match self.samples.back().map(|(load, _)| load) {
-            Some(Load::Idle) => "idle".into(),
-            Some(Load::Active(p)) if *p > 120.0 => ">120%".into(),
-
-            Some(Load::Active(p)) => format!("{p:10.6}%"),
-            _ => "n/a".into(),
-        };
-        Paragraph::new(lines).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .title(format!(" Logger input / device BW (5 s) · {current:>11} ")),
-        )
     }
 }
 
@@ -107,14 +131,14 @@ fn low_rate_has_no_inferred_capacity_and_uses_independent_reference() {
     sample.by_type[0].bytes_per_second = 1500.0;
     graph.update(&sample, 4);
     assert!(matches!(
-        graph.samples.back(),
+        graph.samples.recent(),
         Some((Load::Unavailable, false))
     ));
     sample.time += Duration::from_millis(100);
     sample.device_busy_peak_bytes_per_second = Some(10e9);
     graph.update(&sample, 5);
     assert!(
-        matches!(graph.samples.back(),Some((Load::Active(p), true)) if (*p-0.000015).abs()<1e-12)
+        matches!(graph.samples.recent(),Some((Load::Active(p), true)) if (*p-0.000015).abs()<1e-12)
     );
 }
 
@@ -130,7 +154,7 @@ fn clipped_bars_keep_the_fixed_scale_and_actual_load() {
     ]);
     let area = Rect::new(0, 0, 64, 8);
     let mut buffer = Buffer::empty(area);
-    graph.panel(area.width).render(area, &mut buffer);
+    (&graph).render(area, &mut buffer);
     let text = |y| {
         (0..area.width)
             .map(|x| buffer[(x, y)].symbol())
@@ -139,6 +163,15 @@ fn clipped_bars_keep_the_fixed_scale_and_actual_load() {
     assert!(text(0).contains(">120%"));
     assert!(text(1).contains("120%"));
     assert!(text(2).contains("100%"));
+    let counter = cu29::monitoring::ScopedAllocCounter::new();
+    for _ in 0..300 {
+        graph.samples.write((Load::Active(12.5), false));
+    }
+    assert_eq!(counter.allocated(), 0);
+    let mut redraw = buffer.clone();
+    let render_counter = cu29::monitoring::ScopedAllocCounter::new();
+    (&graph).render(area, &mut redraw);
+    assert_eq!(render_counter.allocated(), 0);
     let bar = (0..area.width)
         .find(|&x| buffer[(x, 1)].symbol() == "█")
         .unwrap();
@@ -161,9 +194,9 @@ fn load_field_keeps_the_title_width_fixed() {
         Load::Active(200.0),
     ] {
         let mut graph = WritebackGraph::default();
-        graph.samples.push_back((load, false));
+        graph.samples.write((load, false));
         let mut buffer = Buffer::empty(area);
-        graph.panel(area.width).render(area, &mut buffer);
+        (&graph).render(area, &mut buffer);
         let border = (1..area.width)
             .find(|&x| buffer[(x, 0)].symbol() == "─")
             .unwrap();

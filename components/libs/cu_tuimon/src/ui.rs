@@ -1059,7 +1059,7 @@ impl MonitorUi {
             Layout::vertical([Constraint::Length(graph_height), Constraint::Min(0)])
                 .areas(panels[1]);
         if graph_height > 0 {
-            scroll.render_widget(self.writeback_graph.panel(graph_area.width), graph_area);
+            scroll.render_widget(&self.writeback_graph, graph_area);
         }
         scroll.render_widget(disk_table, disk_area);
         let mut y = 0;
