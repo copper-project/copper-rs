@@ -12,8 +12,8 @@ enum Load {
     Active(f64),
 }
 
-const WINDOW: Duration = Duration::from_secs(10);
-const WARMUP: Duration = Duration::from_secs(4);
+const WINDOW: Duration = Duration::from_secs(5);
+const WARMUP: Duration = Duration::from_secs(2);
 const NOISE_BYTES: f64 = 64.0 * 1024.0;
 
 #[derive(Clone, Copy)]
@@ -150,7 +150,7 @@ impl WritebackGraph {
         Paragraph::new(lines).block(
             Block::default()
                 .borders(Borders::ALL)
-                .title(format!(" Writeback balance (10 s) · {current:>8} · dirty {dirty:>8} MiB · writeback {writeback:>8} MiB ")),
+                .title(format!(" Writeback balance (5 s) · {current:>8} · dirty {dirty:>8} MiB · writeback {writeback:>8} MiB ")),
         )
     }
 }
