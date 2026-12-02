@@ -1,0 +1,175 @@
+//! Only the sampler opens and scans a slab. The allocator sends one weak reference per mapping.
+use super::{MappedFile, slab_path};
+use crate::io_stats::{LOG_TYPES, LogIoMonitor, LogIoSample, LogTypeStats};
+use linux_raw_sys::general::{__NR_cachestat, cachestat, cachestat_range};
+use std::collections::{BTreeMap, VecDeque};
+use std::fs::File;
+use std::io;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering::{AcqRel, Relaxed};
+use std::sync::{Arc, Weak, mpsc};
+use std::time::{Duration, Instant};
+
+const PERIOD: Duration = Duration::from_millis(100);
+const WINDOW: Duration = Duration::from_secs(2);
+const SCAN_LIMIT: usize = 4;
+
+pub(super) struct Sampler {
+    pub stats: LogIoMonitor,
+    registrations: mpsc::Sender<(usize, Weak<MappedFile>)>,
+}
+
+impl Sampler {
+    pub fn new(path: PathBuf, growing: bool) -> io::Result<Self> {
+        let stats = LogIoMonitor {
+            latest: Default::default(),
+            counts: Default::default(),
+        };
+        let worker = stats.clone();
+        let (registrations, rx) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("cu-log-io".into())
+            .spawn(move || {
+                // SAFETY: sysconf takes a constant and has no pointer arguments.
+                let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+                let mut slabs = BTreeMap::new();
+                let mut cursor = 0;
+                let mut history = VecDeque::new();
+                let mut deadline = Instant::now() + PERIOD;
+                loop {
+                    if Instant::now() < deadline {
+                        match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                            Ok((index, map)) => {
+                                slabs.insert(index, map);
+                                continue;
+                            }
+                            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                            Err(mpsc::RecvTimeoutError::Timeout) => {}
+                        }
+                    }
+                    let pages = (growing && page > 0)
+                        .then(|| scan(&path, &mut slabs, &mut cursor))
+                        .flatten();
+                    let now = Instant::now();
+                    let backlog = pages.map(|(d, w)| (d * page as u64, w * page as u64));
+                    let total = std::array::from_fn::<_, { LOG_TYPES.len() }, _>(|i| {
+                        worker.counts[i][1].load(Relaxed)
+                    });
+                    let (start, previous, base) =
+                        *history.front().unwrap_or(&(now, total, backlog));
+                    let seconds = now.duration_since(start).as_secs_f64();
+                    let by_type = std::array::from_fn(|i| LogTypeStats {
+                        records: worker.counts[i][0].load(Relaxed),
+                        bytes: total[i],
+                        bytes_per_second: if seconds > 0.0 {
+                            (total[i] - previous[i]) as f64 / seconds
+                        } else {
+                            0.0
+                        },
+                    });
+                    let input = by_type.iter().map(|r| r.bytes_per_second).sum::<f64>();
+                    let drain = backlog.zip(base).and_then(|((d, w), (pd, pw))| {
+                        let value = input - ((d + w) as f64 - (pd + pw) as f64) / seconds;
+                        (value.is_finite() && value >= 0.0).then_some(value)
+                    });
+                    if backlog.is_none() {
+                        history.clear();
+                    }
+                    history.push_back((now, total, backlog));
+                    while history.len() > 1 && now.duration_since(history[1].0) >= WINDOW {
+                        history.pop_front();
+                    }
+                    if let Ok(mut slot) = worker.latest.try_lock() {
+                        *slot = Some(LogIoSample {
+                            time: now,
+                            by_type,
+                            dirty_bytes: backlog.map(|v| v.0),
+                            writeback_bytes: backlog.map(|v| v.1),
+                            drain_bytes_per_second: drain,
+                        });
+                    }
+                    deadline += PERIOD;
+                    if deadline <= now {
+                        deadline = now + PERIOD;
+                    }
+                }
+            })?;
+        Ok(Self {
+            stats,
+            registrations,
+        })
+    }
+
+    pub fn track(&self, index: usize, map: &Arc<MappedFile>) {
+        if map.tracked.swap(2, AcqRel) == 0 {
+            let _ = self.registrations.send((index, Arc::downgrade(map)));
+        }
+    }
+}
+
+fn scan(
+    path: &Path,
+    slabs: &mut BTreeMap<usize, Weak<MappedFile>>,
+    cursor: &mut usize,
+) -> Option<(u64, u64)> {
+    let mut total = (0, 0);
+    let complete = slabs.len() <= SCAN_LIMIT;
+    let mut keys = [0; SCAN_LIMIT];
+    let mut count = 0;
+    for (&key, _) in slabs
+        .range(*cursor..)
+        .chain(slabs.range(..*cursor))
+        .take(SCAN_LIMIT)
+    {
+        keys[count] = key;
+        count += 1;
+    }
+    for &i in &keys[..count] {
+        *cursor = i + 1;
+        let Some(map) = slabs[&i].upgrade() else {
+            slabs.remove(&i);
+            continue;
+        };
+        map.tracked.swap(1, AcqRel);
+        // Storage and the scanner each own a reference. A live section can write again.
+        let live = Arc::strong_count(&map) > 2;
+        let file = File::open(slab_path(path, i).ok()?).ok()?;
+        let meta = file.metadata().ok()?;
+        if (meta.dev(), meta.ino()) != map.identity {
+            return None;
+        }
+        let (dirty, writeback) = pages(&file)?;
+        total.0 += dirty;
+        total.1 += writeback;
+        // An acquisition during the scan sets state 2, keeping the slab on the next pass.
+        if !live
+            && dirty + writeback == 0
+            && map.tracked.compare_exchange(1, 0, AcqRel, Relaxed).is_ok()
+        {
+            slabs.remove(&i);
+        }
+    }
+    complete.then_some(total)
+}
+
+fn pages(file: &File) -> Option<(u64, u64)> {
+    let range = cachestat_range { off: 0, len: 0 };
+    let mut out = std::mem::MaybeUninit::<cachestat>::uninit();
+    // SAFETY: the FD is open and both buffers have the kernel UAPI layout.
+    unsafe {
+        if libc::syscall(
+            libc::c_long::from(__NR_cachestat),
+            file.as_raw_fd(),
+            &range,
+            out.as_mut_ptr(),
+            0_u32,
+        ) != 0
+        {
+            return None;
+        }
+        let value = out.assume_init();
+        Some((value.nr_dirty, value.nr_writeback))
+    }
+}

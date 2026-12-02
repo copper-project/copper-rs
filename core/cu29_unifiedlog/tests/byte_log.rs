@@ -858,3 +858,42 @@ fn sparse_volume_allocates_only_touched_ranges_while_writer_is_live() {
     }
     drop(logger);
 }
+
+#[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
+#[test]
+fn sampled_totals_reconcile_after_rollover() {
+    let dir = test_dir();
+    let path = dir.path().join("counts.copper");
+    let mut logger = writer(&path, 8192, 8192, false, CapacityPolicy::Grow);
+    logger
+        .seal_metadata(&metadata(), Some(&[7u8; 100]))
+        .unwrap();
+    let stats = logger.io_stats().unwrap();
+    let context = logger.construction_context(1, 1).unwrap();
+    let logger = Arc::new(Mutex::new(logger));
+    let mut stream =
+        LogStream::with_context(UnifiedLogType::CopperList, logger.clone(), 2048, context).unwrap();
+    for i in 0..2000u32 {
+        stream.log(&i).unwrap();
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        if let Some(s) = stats.latest() {
+            let cl = s.by_type[UnifiedLogType::CopperList as usize];
+            if cl.records == 2000 {
+                assert_eq!(cl.bytes, 251 + (2000 - 251) * 3);
+                assert_eq!(
+                    s.by_type[UnifiedLogType::ApplicationMetadata as usize].records,
+                    1
+                );
+                assert_eq!(
+                    s.by_type[UnifiedLogType::ValueDecodeCatalog as usize].records,
+                    1
+                );
+                break;
+            }
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}

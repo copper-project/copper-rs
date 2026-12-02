@@ -6,6 +6,8 @@ extern crate core;
 #[doc(hidden)]
 pub mod byte_log;
 #[cfg(feature = "std")]
+pub mod io_stats;
+#[cfg(feature = "std")]
 pub mod memmap;
 pub mod noop;
 
@@ -266,6 +268,10 @@ pub struct EndOfLogMarker {
 /// Writing is "almost" linear as various streams can allocate sections and track them until
 /// they drop them.
 pub trait UnifiedLogWrite<S: SectionStorage>: Send + Sync {
+    #[cfg(feature = "std")]
+    fn io_stats(&self) -> Option<io_stats::LogIoMonitor> {
+        None
+    }
     /// A section is a contiguous chunk of memory that can be used to write data.
     /// It can store various types of data as specified by the entry_type.
     /// The requested_section_size is the size of the section to allocate.

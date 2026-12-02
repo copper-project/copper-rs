@@ -161,6 +161,8 @@ impl Drop for Claims<'_> {
 
 /// A bounded byte range owned by a section. Adapters write native encoder output directly.
 pub trait ByteRegion: Send + Sync {
+    #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
+    fn accepted(&self, _kind: UnifiedLogType, _bytes: u64) {}
     fn len(&self) -> u64;
     fn is_empty(&self) -> bool {
         self.len() == 0
@@ -188,6 +190,10 @@ pub trait ByteRegion: Send + Sync {
 /// Maps byte ranges to backing allocations or partition blocks.
 pub trait ByteStorage: Send + Sync {
     type Region: ByteRegion;
+    #[cfg(feature = "std")]
+    fn io_stats(&self) -> Option<crate::io_stats::LogIoMonitor> {
+        None
+    }
     fn len(&self) -> u64;
     fn is_empty(&self) -> bool {
         self.len() == 0
@@ -668,7 +674,11 @@ impl<R: ByteRegion> SectionStorage for ByteSection<R> {
             }
         }
         let release = guard.finish(IDLE).map_err(encode_error);
-        result.and_then(|count| release.map(|()| SectionAppendOutcome::Appended(count)))
+        let count = result?;
+        release?;
+        #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
+        self.region.accepted(self.header.entry_type, count as u64);
+        Ok(SectionAppendOutcome::Appended(count))
     }
     fn flush(&mut self) -> CuResult<usize> {
         if (self.append_only && self.header.is_open)
@@ -1161,7 +1171,10 @@ impl<B: ByteStorage> ByteLogger<B> {
             },
             offset,
             0,
-        )
+        )?;
+        #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
+        region.accepted(kind, used);
+        Ok(())
     }
     pub fn close(&mut self) -> CuResult<()> {
         self.finish(false)
@@ -1212,6 +1225,10 @@ fn aligned(size: u64) -> CuResult<u64> {
         .ok_or_else(|| CuError::from("Section size overflow"))
 }
 impl<B: ByteStorage> UnifiedLogWrite<ByteSection<B::Region>> for ByteLogger<B> {
+    #[cfg(feature = "std")]
+    fn io_stats(&self) -> Option<crate::io_stats::LogIoMonitor> {
+        self.storage.io_stats()
+    }
     fn seal_metadata<C: Encode>(
         &mut self,
         metadata: &ApplicationMetadata,

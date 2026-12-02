@@ -874,7 +874,7 @@ impl MonitorUi {
             row("RAM BW (raw)", raw_bw),
         ];
 
-        let disk_rows = vec![
+        let mut disk_rows = vec![
             row("Dropped CopperLists", dropped_copperlists_display)
                 .style(dropped_copperlists_style),
             row("Dropped keyframes", dropped_keyframes_display).style(dropped_keyframes_style),
@@ -887,6 +887,47 @@ impl MonitorUi {
             row("Total disk BW", disk_total_bw),
         ];
 
+        if let Some(sample) = self.model.log_io.as_ref().and_then(|io| io.latest()) {
+            disk_rows.truncate(6);
+            for (kind, counts) in cu29::prelude::io_stats::LOG_TYPES
+                .iter()
+                .zip(sample.by_type)
+            {
+                use cu29::prelude::UnifiedLogType::*;
+                let label = match kind {
+                    Empty | LastEntry => continue,
+                    StructuredLogLine => "Structured lines",
+                    CopperList => "CopperLists",
+                    FrozenTasks => "Keyframes",
+                    RuntimeLifecycle => "Lifecycle",
+                    StreamContinuity => "Continuity",
+                    ApplicationMetadata => "Metadata",
+                    ValueDecodeCatalog => "Catalog",
+                };
+                disk_rows.push(row(
+                    label,
+                    format!(
+                        "{} / {} / {}/s",
+                        counts.records,
+                        format_bytes_or(counts.bytes, "0 B"),
+                        format_bytes_or(counts.bytes_per_second as u64, "0 B")
+                    ),
+                ));
+            }
+            let input: f64 = sample.by_type.iter().map(|r| r.bytes_per_second).sum();
+            disk_rows.push(row(
+                "Accepted BW",
+                format!("{}/s", format_bytes_or(input as u64, "0 B")),
+            ));
+            disk_rows.push(row(
+                "Estimated drain",
+                sample.drain_bytes_per_second.map_or_else(
+                    || "n/a".into(),
+                    |v| format!("{}/s", format_bytes_or(v as u64, "0 B")),
+                ),
+            ));
+        }
+        let disk_height = disk_rows.len() + 4;
         let table = |rows, title: String| {
             Table::new(rows, [Constraint::Length(24), Constraint::Min(12)])
                 .header(header.clone())
@@ -923,8 +964,9 @@ impl MonitorUi {
             .map(|(_, rows)| rows.len() + 4)
             .sum::<usize>();
         let content_size = Size::new(
-            area.width.max(126),
+            area.width.max(150),
             area.height
+                .max(disk_height as u16)
                 .max(telemetry_height.min(u16::MAX as usize) as u16),
         );
         let offset = self.bandwidth_scroll_state.offset();

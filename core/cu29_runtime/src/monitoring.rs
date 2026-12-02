@@ -740,6 +740,8 @@ impl CuMonitoringMetadata {
 /// This context may expose live runtime state (for example execution progress probes).
 #[derive(Debug, Clone, Default)]
 pub struct CuMonitoringRuntime {
+    #[cfg(feature = "std")]
+    pub log_io: Option<cu29_unifiedlog::io_stats::LogIoMonitor>,
     execution_probe: MonitorExecutionProbe,
     #[cfg(feature = "logstream-monitoring")]
     log_streams: Option<Arc<[LogStreamMonitor]>>,
@@ -751,6 +753,7 @@ impl CuMonitoringRuntime {
         ensure_runtime_panic_hook_installed();
         Self {
             execution_probe,
+            log_io: None,
             #[cfg(feature = "logstream-monitoring")]
             log_streams: None,
         }

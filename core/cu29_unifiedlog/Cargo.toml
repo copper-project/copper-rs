@@ -22,6 +22,10 @@ portable-atomic = { version = "1.11", default-features = false, features = [
   "fallback",
 ] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = { workspace = true, optional = true }
+linux-raw-sys = { version = "0.12", optional = true }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", optional = true, features = [
   "Win32_System_IO",
@@ -42,4 +46,5 @@ multi-build-log-append = []
 default = ["std", "compact"]
 std = ["dep:memmap2", "dep:windows-sys", "cu29-traits/std", "bincode/std"]
 compact = []                                                               # favor compactness over pure memory page alignment in the log
+mmap-writeback-stats = ["std", "dep:libc", "dep:linux-raw-sys"]
 mmap-fsync = ["std"]

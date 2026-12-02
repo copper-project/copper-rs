@@ -11,12 +11,19 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+#[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
+mod sampler;
+
 const MAX_SPANS: usize = 64;
 enum Mapping {
     Read(Mmap),
     Write(core::cell::UnsafeCell<MmapMut>),
 }
 struct MappedFile {
+    #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
+    tracked: std::sync::atomic::AtomicU8,
+    #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
+    identity: (u64, u64),
     mapping: Mapping,
     pointer: *mut u8,
     length: usize,
@@ -51,6 +58,14 @@ impl MappedFile {
             }
         };
         Ok(Self {
+            #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
+            tracked: 0.into(),
+            #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
+            identity: {
+                use std::os::unix::fs::MetadataExt;
+                let meta = file.metadata()?;
+                (meta.dev(), meta.ino())
+            },
             mapping,
             pointer,
             length,
@@ -62,6 +77,8 @@ impl MappedFile {
 
 /// A range keeps mappings alive even after the logger is dropped.
 pub struct MmapRegion {
+    #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
+    stats: Option<crate::io_stats::LogIoMonitor>,
     maps: [Option<Arc<MappedFile>>; MAX_SPANS],
     first: usize,
     slab_size: usize,
@@ -105,6 +122,12 @@ impl MmapRegion {
     }
 }
 impl ByteRegion for MmapRegion {
+    #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
+    fn accepted(&self, kind: UnifiedLogType, bytes: u64) {
+        if let Some(stats) = &self.stats {
+            stats.accepted(kind, bytes);
+        }
+    }
     fn len(&self) -> u64 {
         self.length
     }
@@ -175,6 +198,8 @@ impl ByteRegion for MmapRegion {
 
 #[doc(hidden)]
 pub struct MmapStorage {
+    #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
+    sampler: Option<sampler::Sampler>,
     path: PathBuf,
     slab_size: usize,
     maps: Vec<Arc<MappedFile>>,
@@ -232,6 +257,8 @@ impl MmapStorage {
             maps.push(Arc::new(MappedFile::new(file, writable)?));
         }
         Ok(Self {
+            #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
+            sampler: None,
             path: path.to_path_buf(),
             slab_size: stride.expect("slab zero was opened"),
             maps,
@@ -247,6 +274,8 @@ impl MmapStorage {
             ));
         }
         let mut storage = Self {
+            #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
+            sampler: None,
             path: path.to_path_buf(),
             slab_size,
             maps: Vec::new(),
@@ -310,6 +339,10 @@ fn mark_sparse(file: &File) -> io::Result<()> {
 
 impl ByteStorage for MmapStorage {
     type Region = MmapRegion;
+    #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
+    fn io_stats(&self) -> Option<crate::io_stats::LogIoMonitor> {
+        self.sampler.as_ref().map(|s| s.stats.clone())
+    }
     fn len(&self) -> u64 {
         self.maps.last().map_or(0, |last| {
             (self.maps.len() - 1) as u64 * self.slab_size as u64 + last.length as u64
@@ -351,6 +384,10 @@ impl ByteStorage for MmapStorage {
                 .push(Arc::new(MappedFile::new(file, true).map_err(|e| {
                     CuError::new_with_cause("Cannot map backing slab", e)
                 })?));
+            #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
+            if let Some(sampler) = &self.sampler {
+                sampler.track(self.maps.len() - 1, self.maps.last().unwrap());
+            }
             self.restore_tail = false;
         }
         Ok(())
@@ -424,7 +461,15 @@ impl ByteStorage for MmapStorage {
         for (slot, mapping) in maps.iter_mut().zip(self.maps[begin..begin + count].iter()) {
             *slot = Some(mapping.clone());
         }
+        #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
+        if let Some(sampler) = &self.sampler {
+            for (offset, map) in self.maps[begin..begin + count].iter().enumerate() {
+                sampler.track(begin + offset, map);
+            }
+        }
         Ok(MmapRegion {
+            #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
+            stats: self.io_stats(),
             maps,
             first: (offset % self.slab_size as u64) as usize,
             slab_size: self.slab_size,
@@ -502,15 +547,32 @@ impl MmapUnifiedLoggerBuilder {
             / 512
             * 512;
         let slab_size = slab_size.max(1024);
+        let storage = if self.append {
+            MmapStorage::open(&path, Some(slab_size))?
+        } else {
+            MmapStorage::create(&path, slab_size)?
+        };
+        #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
+        let storage = {
+            let mut storage = storage;
+            let sampler = sampler::Sampler::new(
+                path.clone(),
+                self.policy != CapacityPolicy::OverwriteOldest,
+            )?;
+            for (idx, map) in storage.maps.iter().enumerate() {
+                sampler.track(idx, map);
+            }
+            storage.sampler = Some(sampler);
+            storage
+        };
         let logger = if self.append {
-            let storage = MmapStorage::open(&path, Some(slab_size))?;
             let capacity = self
                 .capacity
                 .unwrap_or(storage.maps.len() as u64 * slab_size as u64);
             ByteLogger::append(storage, self.policy, capacity)
         } else {
             ByteLogger::new(
-                MmapStorage::create(&path, slab_size)?,
+                storage,
                 512,
                 self.policy,
                 self.capacity.unwrap_or(slab_size as u64),

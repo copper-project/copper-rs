@@ -4238,6 +4238,8 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
             )?;
         };
         let buffered_structured = std && cfg!(feature = "async-cl-io");
+        let bind_log_io = std.then(|| quote!(let log_io = unified_logger.lock().map_err(|_| CuError::from("Logger mutex poisoned"))?.io_stats();));
+        let log_io_builder = std.then(|| quote!(.with_log_io(log_io)));
         let buffered_builder = buffered_structured.then(|| quote!(.with_structured_log(structured_worker)));
         let (early_structured_logger_init, late_structured_logger_init) = if buffered_structured {
             let observe_record = if logstream_enabled {
@@ -4378,6 +4380,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
 
                 #[cfg(target_os = "none")]
                 ::cu29::prelude::info!("CuApp new: building runtime");
+                #bind_log_io
                 let copper_runtime = CuRuntimeBuilder::<#mission_mod::#tasks_type, #mission_mod::CuBridges, #mission_mod::CuStampedDataSet, #monitor_type, #copperlist_count_tokens, _, _, _, _, _>::new(
                     clock,
                     &config,
@@ -4395,6 +4398,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                     keyframe_sink,
                     output_requirements,
                 )
+                #log_io_builder
                 #buffered_builder
                 .with_subsystem(#application_name::subsystem())
                 .with_instance_id(instance_id)
