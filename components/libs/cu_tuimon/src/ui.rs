@@ -897,7 +897,10 @@ impl MonitorUi {
         }
         if let Some(sample) = &self.log_sample {
             disk_rows.truncate(6);
-            disk_rows.push(row("Type", "Records / bytes / BW".into()));
+            disk_rows.push(row(
+                "Type",
+                format!("{:>10} {:>11} {:>11}", "Records", "KiB", "KiB/s"),
+            ));
             for (kind, counts) in cu29::prelude::io_stats::LOG_TYPES
                 .iter()
                 .zip(sample.by_type)
@@ -916,17 +919,22 @@ impl MonitorUi {
                 disk_rows.push(row(
                     label,
                     format!(
-                        "{} / {} / {}/s",
-                        counts.records,
-                        format_bytes_or(counts.bytes, "0 B"),
-                        format_bytes_or(counts.bytes_per_second, "0 B")
+                        "{:>10} {} {}",
+                        if counts.records > 9_999_999_999 {
+                            ">999999999".into()
+                        } else {
+                            counts.records.to_string()
+                        },
+                        bw_kib(Some(counts.bytes as f64)),
+                        bw_kib(Some(counts.bytes_per_second))
                     ),
                 ));
             }
-            let input: u64 = sample.by_type.iter().map(|r| r.bytes_per_second).sum();
+            let input: f64 = sample.by_type.iter().map(|r| r.bytes_per_second).sum();
+            disk_rows.push(row("Accepted BW", format!("{} KiB/s", bw_kib(Some(input)))));
             disk_rows.push(row(
-                "Accepted BW",
-                format!("{}/s", format_bytes_or(input, "0 B")),
+                "Estimated drain",
+                format!("{} KiB/s", bw_kib(sample.drain_bytes_per_second)),
             ));
         }
         let disk_height = disk_rows.len() + 4;
@@ -973,7 +981,7 @@ impl MonitorUi {
         };
         let content_size = Size::new(
             area.width.max(if self.model.log_io.is_some() {
-                150
+                186
             } else {
                 126
             }),
@@ -1519,6 +1527,14 @@ pub(crate) fn format_bytes(bytes: f64) -> String {
         format!("{:.0} {}", value, UNITS[unit_idx])
     } else {
         format!("{:.2} {}", value, UNITS[unit_idx])
+    }
+}
+
+fn bw_kib(bytes: Option<f64>) -> String {
+    match bytes.map(|n| n / 1024.0) {
+        Some(n) if n < 99_999_999.995 => format!("{n:11.2}"),
+        Some(_) => format!("{:>11}", ">99999999"),
+        None => format!("{:>11}", "n/a"),
     }
 }
 
