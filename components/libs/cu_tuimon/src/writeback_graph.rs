@@ -81,23 +81,12 @@ impl WritebackGraph {
             Some(Load::Active(p)) => format!("{p:10.6}%"),
             _ => "n/a".into(),
         };
-        let mib = |value: Option<u64>| match value {
-            Some(bytes) => {
-                let value = bytes as f64 / 1048576.0;
-                if value >= 999999.95 {
-                    ">999999".into()
-                } else {
-                    format!("{value:8.1}")
-                }
-            }
-            None => format!("{:>8}", "n/a"),
-        };
-        let dirty = mib(self.cache_bytes.map(|v| v.0));
-        let writeback = mib(self.cache_bytes.map(|v| v.1));
+        let dirty = crate::byte_display::size(self.cache_bytes.map(|(d, _)| d as f64));
+        let writeback = crate::byte_display::size(self.cache_bytes.map(|(_, w)| w as f64));
         Paragraph::new(lines).block(
             Block::default()
                 .borders(Borders::ALL)
-                .title(format!(" Logger input / device BW (5 s) · {current:>11} · dirty {dirty:>8} MiB · writeback {writeback:>8} MiB ")),
+                .title(format!(" Logger input / device BW (5 s) · {current:>11} · dirty {dirty} · writeback {writeback} ")),
         )
     }
 }
@@ -175,7 +164,6 @@ fn title_labels_keep_their_columns_across_states_and_digit_changes() {
         let columns = (
             title.find("dirty").unwrap(),
             title.find("writeback").unwrap(),
-            title.rfind("MiB").unwrap(),
         );
         assert_eq!(*positions.get_or_insert(columns), columns);
     }

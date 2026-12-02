@@ -1,4 +1,5 @@
 use crate::MonitorModel;
+use crate::byte_display;
 use crate::model::MonitorFooterIdentity;
 use crate::palette;
 #[cfg(feature = "dag")]
@@ -756,22 +757,23 @@ impl MonitorUi {
                 } else {
                     0.0
                 };
-                let mb_unit = 1024.0 * 1024.0;
 
                 Row::new(vec![
                     Cell::from(Line::from(stat.id.to_string()).alignment(Alignment::Right))
                         .light_blue(),
                     Cell::from(
                         Line::from(format!(
-                            "{:.2} MB / {:.2} MB ({:.1}%)",
-                            used as f64 * stat.buffer_size as f64 / mb_unit,
-                            stat.total_size as f64 * stat.buffer_size as f64 / mb_unit,
+                            "{} / {} ({:5.1}%)",
+                            byte_display::size(Some(used as f64 * stat.buffer_size as f64)),
+                            byte_display::size(Some(
+                                stat.total_size as f64 * stat.buffer_size as f64
+                            )),
                             percent
                         ))
                         .alignment(Alignment::Right),
                     ),
                     Cell::from(
-                        Line::from(format!("{} KB", stat.buffer_size / 1024))
+                        Line::from(byte_display::size(Some(stat.buffer_size as f64)))
                             .alignment(Alignment::Right),
                     ),
                     Cell::from(
@@ -788,11 +790,11 @@ impl MonitorUi {
         let table = Table::new(
             rows,
             &[
-                Constraint::Percentage(30),
-                Constraint::Percentage(20),
-                Constraint::Percentage(15),
-                Constraint::Percentage(15),
-                Constraint::Percentage(20),
+                Constraint::Fill(1),
+                Constraint::Length(36),
+                Constraint::Length(13),
+                Constraint::Length(15),
+                Constraint::Length(12),
             ],
         )
         .header(header)
@@ -810,7 +812,7 @@ impl MonitorUi {
         let stats = self.model.inner.copperlist_stats.lock().unwrap().clone();
         let size_display = format_bytes_or(stats.size_bytes as u64, "unknown");
         let raw_total = stats.raw_culist_bytes.max(stats.size_bytes as u64);
-        let handles_display = format_bytes_or(stats.handle_bytes, "0 B");
+        let handles_display = byte_display::size(Some(stats.handle_bytes as f64));
         let mem_total = raw_total
             .saturating_add(stats.keyframe_bytes)
             .saturating_add(stats.structured_bytes_per_cl);
@@ -824,8 +826,8 @@ impl MonitorUi {
         };
         let rate_display = format!("{:.2} Hz", stats.rate_hz);
         let raw_bw = format_rate_bytes_or_na(mem_total, stats.rate_hz);
-        let keyframe_display = format_bytes_or(stats.keyframe_bytes, "0 B");
-        let structured_display = format_bytes_or(stats.structured_bytes_per_cl, "0 B");
+        let keyframe_display = byte_display::size(Some(stats.keyframe_bytes as f64));
+        let structured_display = byte_display::size(Some(stats.structured_bytes_per_cl as f64));
         let structured_bw = format_rate_bytes_or_na(stats.structured_bytes_per_cl, stats.rate_hz);
         let disk_total_bytes = stats
             .encoded_bytes
@@ -899,26 +901,27 @@ impl MonitorUi {
                     Cell::from(Line::from(value).alignment(Alignment::Right)),
                 ])
             };
-            let peak = sample.device_busy_peak_bytes_per_second.map_or_else(
-                || format!("{:>20}", "n/a"),
-                |bps| format!("{:>20}", bps.round() as u64),
-            );
             disk_rows.push(
-                metric("Est. max device write BW", format!("{peak} B/s"))
-                    .style(Style::default().add_modifier(Modifier::BOLD)),
+                metric(
+                    "Est. max device write BW",
+                    byte_display::rate(sample.device_busy_peak_bytes_per_second),
+                )
+                .style(Style::default().add_modifier(Modifier::BOLD)),
             );
+            let raw_peak = sample.device_busy_peak_bytes_per_second.map_or_else(
+                || "n/a".to_string(),
+                |n| format!("{} B/s", n.round() as u64),
+            );
+            disk_rows.push(metric("Raw peak", raw_peak));
             let input: f64 = sample.by_type.iter().map(|r| r.bytes_per_second).sum();
-            disk_rows.push(metric(
-                "Accepted BW",
-                format!("{} KiB/s", bw_kib(Some(input))),
-            ));
+            disk_rows.push(metric("Accepted BW", byte_display::rate(Some(input))));
             disk_rows.push(metric(
                 "Est. log drain",
-                format!("{} KiB/s", bw_kib(sample.drain_bytes_per_second)),
+                byte_display::rate(sample.drain_bytes_per_second),
             ));
             disk_rows.push(metric(
                 "Device writes",
-                format!("{} KiB/s", bw_kib(sample.device_write_bytes_per_second)),
+                byte_display::rate(sample.device_write_bytes_per_second),
             ));
             disk_rows.push(spacer.clone());
             disk_rows.extend(encoding_rows);
@@ -926,7 +929,7 @@ impl MonitorUi {
             disk_rows.push(
                 row(
                     "Type",
-                    format!("{:>10} {:>11} {:>11}", "Records", "KiB", "KiB/s"),
+                    format!("{:>10} {:>11} {:>13}", "Records", "Size", "Rate"),
                 )
                 .style(
                     Style::default()
@@ -958,8 +961,8 @@ impl MonitorUi {
                         } else {
                             counts.records.to_string()
                         },
-                        bw_kib(Some(counts.bytes as f64)),
-                        bw_kib(Some(counts.bytes_per_second))
+                        byte_display::size(Some(counts.bytes as f64)),
+                        byte_display::rate(Some(counts.bytes_per_second))
                     ),
                 ));
             }
@@ -1018,7 +1021,7 @@ impl MonitorUi {
         };
         let content_size = Size::new(
             area.width.max(if self.model.log_io.is_some() {
-                186
+                192
             } else {
                 126
             }),
@@ -1552,32 +1555,9 @@ fn spans_from_runs(line: &StyledLine) -> Vec<Span<'static>> {
     spans
 }
 
-pub(crate) fn format_bytes(bytes: f64) -> String {
-    const UNITS: [&str; 4] = ["B", "KiB", "MiB", "GiB"];
-    let mut value = bytes;
-    let mut unit_idx = 0;
-    while value >= 1024.0 && unit_idx < UNITS.len() - 1 {
-        value /= 1024.0;
-        unit_idx += 1;
-    }
-    if unit_idx == 0 {
-        format!("{:.0} {}", value, UNITS[unit_idx])
-    } else {
-        format!("{:.2} {}", value, UNITS[unit_idx])
-    }
-}
-
-fn bw_kib(bytes: Option<f64>) -> String {
-    match bytes.map(|n| n / 1024.0) {
-        Some(n) if n < 99_999_999.995 => format!("{n:11.2}"),
-        Some(_) => format!("{:>11}", ">99999999"),
-        None => format!("{:>11}", "n/a"),
-    }
-}
-
 fn format_bytes_or(bytes: u64, fallback: &str) -> String {
     if bytes > 0 {
-        format_bytes(bytes as f64)
+        byte_display::size(Some(bytes as f64))
     } else {
         fallback.to_string()
     }
@@ -1585,7 +1565,7 @@ fn format_bytes_or(bytes: u64, fallback: &str) -> String {
 
 fn format_rate_bytes_or_na(bytes: u64, rate_hz: f64) -> String {
     if bytes > 0 {
-        format!("{}/s", format_bytes((bytes as f64) * rate_hz))
+        byte_display::rate(Some(bytes as f64 * rate_hz))
     } else {
         "n/a".to_string()
     }

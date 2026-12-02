@@ -349,11 +349,7 @@ fn device_memory_string(navigator: &Navigator) -> Option<String> {
     let memory = Reflect::get(navigator.as_ref(), &JsValue::from_str("deviceMemory"))
         .ok()?
         .as_f64()?;
-    Some(if memory.fract() == 0.0 {
-        format!("{memory:.0} GiB")
-    } else {
-        format!("{memory:.1} GiB")
-    })
+    Some(crate::byte_display::size(Some(memory * 1073741824.0)))
 }
 
 fn max_touch_points(navigator: &Navigator) -> u32 {
