@@ -3,7 +3,7 @@ use cu29::prelude::io_stats::LogIoSample;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 use std::collections::VecDeque;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 #[derive(Clone, Copy)]
 enum Load {
@@ -12,23 +12,26 @@ enum Load {
     Active(f64),
 }
 
-const WINDOW: Duration = Duration::from_secs(5);
-const WARMUP: Duration = Duration::from_secs(2);
-const NOISE_BYTES: f64 = 64.0 * 1024.0;
-
-#[derive(Clone, Copy)]
-struct Reading {
-    time: Instant,
-    accepted: u64,
-    backlog: u64,
-}
-
-#[derive(Default)]
 pub(crate) struct WritebackGraph {
     samples: VecDeque<Load>,
-    readings: VecDeque<Reading>,
     last: Option<Instant>,
     cache_bytes: Option<(u64, u64)>,
+    pub calibrated_bps: Option<f64>,
+}
+
+impl Default for WritebackGraph {
+    fn default() -> Self {
+        let calibrated_bps = std::env::var("CU_LOG_DEVICE_WRITE_BPS")
+            .ok()
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|v| v.is_finite() && *v > 0.0);
+        Self {
+            samples: VecDeque::new(),
+            last: None,
+            cache_bytes: None,
+            calibrated_bps,
+        }
+    }
 }
 
 impl WritebackGraph {
@@ -36,59 +39,21 @@ impl WritebackGraph {
         if self.last == Some(sample.time) {
             return;
         }
-        if self
-            .last
-            .is_some_and(|t| sample.time.saturating_duration_since(t) > Duration::from_secs(1))
-        {
-            self.readings.clear();
-        }
         self.last = Some(sample.time);
         self.cache_bytes = sample.dirty_bytes.zip(sample.writeback_bytes);
-        let load = if let Some((dirty, writeback)) = self.cache_bytes {
-            self.measure(Reading {
-                time: sample.time,
-                accepted: sample.by_type.iter().map(|r| r.bytes).sum(),
-                backlog: dirty.saturating_add(writeback),
-            })
-        } else {
-            self.readings.clear();
-            Load::Unavailable
+        let input: f64 = sample.by_type.iter().map(|t| t.bytes_per_second).sum();
+        let load = match self
+            .calibrated_bps
+            .or(sample.device_busy_peak_bytes_per_second)
+        {
+            Some(_) if input == 0.0 => Load::Idle,
+            Some(reference) => Load::Active(100.0 * input / reference),
+            None => Load::Unavailable,
         };
         if self.samples.len() == 256 {
             self.samples.pop_front();
         }
         self.samples.push_back(load);
-    }
-
-    fn measure(&mut self, now: Reading) -> Load {
-        self.readings.push_back(now);
-        while self.readings.len() > 1 && now.time.duration_since(self.readings[1].time) >= WINDOW {
-            self.readings.pop_front();
-        }
-        let first = self.readings[0];
-        let span = now.time.duration_since(first.time);
-        if span < WARMUP {
-            return Load::Unavailable;
-        }
-        let middle = self.readings[self
-            .readings
-            .partition_point(|r| r.time < first.time + span / 2)];
-        let growing = |a: Reading, b: Reading| {
-            let input = b.accepted.saturating_sub(a.accepted) as f64;
-            b.backlog.saturating_sub(a.backlog) as f64 > NOISE_BYTES.max(input * 0.01)
-        };
-        let persistent = growing(first, middle) && growing(middle, now);
-        let input = now.accepted.saturating_sub(first.accepted) as f64;
-        let growth = now.backlog as f64 - first.backlog as f64;
-        let tolerance = NOISE_BYTES.max(input * 0.01);
-        if input == 0.0 {
-            Load::Idle
-        } else if persistent || growth < -tolerance {
-            let drain = (input - growth).max(0.0);
-            Load::Active(100.0 * input / drain)
-        } else {
-            Load::Active(100.0)
-        }
     }
 
     pub fn panel(&self, width: u16) -> Paragraph<'static> {
@@ -130,8 +95,8 @@ impl WritebackGraph {
         let current = match self.samples.back() {
             Some(Load::Idle) => "idle".into(),
             Some(Load::Active(p)) if *p > 150.0 => ">150%".into(),
-            Some(Load::Active(100.0)) => "balanced".into(),
-            Some(Load::Active(p)) => format!("{p:5.1}%"),
+
+            Some(Load::Active(p)) => format!("{p:10.6}%"),
             _ => "n/a".into(),
         };
         let mib = |value: Option<u64>| match value {
@@ -150,51 +115,34 @@ impl WritebackGraph {
         Paragraph::new(lines).block(
             Block::default()
                 .borders(Borders::ALL)
-                .title(format!(" Writeback balance (5 s) · {current:>8} · dirty {dirty:>8} MiB · writeback {writeback:>8} MiB ")),
+                .title(format!(" Logger input / device BW (5 s) · {current:>11} · dirty {dirty:>8} MiB · writeback {writeback:>8} MiB ")),
         )
     }
 }
 
 #[test]
-fn tiny_appends_and_one_large_burst_stay_balanced() {
-    let start = Instant::now();
-    let mut graph = WritebackGraph::default();
-    for i in 0..160u64 {
-        let burst = u64::from(i >= 30) * 6 * 1048576;
-        let mut sample = LogIoSample {
-            time: start + Duration::from_millis(i * 100),
-            by_type: Default::default(),
-            dirty_bytes: Some(12 * 1048576 + (i / 27) * 4096 + burst),
-            writeback_bytes: Some(0),
-            drain_bytes_per_second: None,
-        };
-        sample.by_type[0].bytes = i * 151 + burst;
-        graph.update(&sample);
-        if i >= 40 {
-            assert!(matches!(graph.samples.back(), Some(Load::Active(100.0))));
-        }
-    }
-}
-
-#[test]
-fn sustained_growth_triggers_and_draining_recovers() {
-    let start = Instant::now();
-    let mut graph = WritebackGraph::default();
-    for i in 0..=140u64 {
-        let mut sample = LogIoSample {
-            time: start + Duration::from_millis(100 * i),
-            by_type: Default::default(),
-            dirty_bytes: Some((140 - i.abs_diff(40)) * 10000),
-            writeback_bytes: Some(0),
-            drain_bytes_per_second: None,
-        };
-        sample.by_type[0].bytes = i * 30000;
-        graph.update(&sample);
-        if i == 40 {
-            assert!(matches!(graph.samples.back(), Some(Load::Active(150.0))));
-        }
-    }
-    assert!(matches!(graph.samples.back(), Some(Load::Active(75.0))));
+fn low_rate_has_no_inferred_capacity_and_uses_independent_reference() {
+    use std::time::Duration;
+    let mut graph = WritebackGraph {
+        calibrated_bps: None,
+        ..Default::default()
+    };
+    let mut sample = LogIoSample {
+        time: Instant::now(),
+        by_type: Default::default(),
+        dirty_bytes: Some(12 << 20),
+        writeback_bytes: Some(0),
+        drain_bytes_per_second: Some(1500.0),
+        device_write_bytes_per_second: Some(1500.0),
+        device_busy_peak_bytes_per_second: None,
+    };
+    sample.by_type[0].bytes_per_second = 1500.0;
+    graph.update(&sample);
+    assert!(matches!(graph.samples.back(), Some(Load::Unavailable)));
+    sample.time += Duration::from_millis(100);
+    sample.device_busy_peak_bytes_per_second = Some(10e9);
+    graph.update(&sample);
+    assert!(matches!(graph.samples.back(),Some(Load::Active(p)) if (*p-0.000015).abs()<1e-12));
 }
 
 #[test]
