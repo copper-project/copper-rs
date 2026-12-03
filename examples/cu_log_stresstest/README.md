@@ -12,7 +12,10 @@ different volume, for example `cargo run -r -- /mnt/test-volume --seconds 10`.
 
 ## Measure sequential bandwidth
 
-Run a separate forward-only write pass on the filesystem that will hold the logs.
+To measure the reference independently of Copper, follow the
+[fio recipe for `logging.sustained_write_bytes_per_second`](../../core/cu29_unifiedlog/README.md#measuring-sustained-write-bandwidth).
+
+You can also run a forward-only write pass with this example on the filesystem that will hold the logs.
 Choose a size in GiB that fits and runs long enough to see whether throughput settles.
 
 ```sh
