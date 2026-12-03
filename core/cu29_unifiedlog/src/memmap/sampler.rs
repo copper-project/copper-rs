@@ -37,6 +37,20 @@ pub(super) fn record<T, const N: usize>(history: &mut Deque<(CuTime, T), N>, val
     let _ = history.push_back(value);
 }
 
+// One slow sync includes fixed latency. Estimate the rate for subsequent bytes
+// from the median, while following a persistent slowdown after two checkpoints.
+fn update_drain_rate(recent: &mut [u64; 3], measured: u64) -> u64 {
+    if recent[0] == 0 {
+        recent.fill(measured);
+    } else {
+        recent.rotate_left(1);
+        recent[2] = measured;
+    }
+    let mut sorted = *recent;
+    sorted.sort_unstable();
+    sorted[1]
+}
+
 pub(super) struct Sampler {
     pub stats: LogIoMonitor,
     registrations: Arc<Registrations>,
@@ -71,7 +85,6 @@ impl Sampler {
                 let mut history = Deque::<_, HISTORY>::new();
                 let mut drain_rate = None;
                 let mut recent_rates = [0u64; 3];
-                let mut rate_index = 0;
                 let mut last_sample: Option<(u64, CuTime)> = None;
                 let mut last_poll = Instant::now();
                 loop {
@@ -98,7 +111,6 @@ impl Sampler {
                         device.reset();
                         drain_rate = sustained_write_bytes_per_second.map(|r| r.get());
                         recent_rates.fill(drain_rate.unwrap_or(0));
-                        rate_index = 0;
                     } else if lag_ms == 0
                         && last_sample.is_some_and(|(_, last)| now - last < period)
                     {
@@ -138,16 +150,7 @@ impl Sampler {
                             if bytes > 0 && !sync_time.is_zero() {
                                 let measured =
                                     (bytes as f64 / sync_time.as_secs_f64()).max(1.0) as u64;
-                                // One slow sync includes its fixed latency. Keep it from
-                                // setting the transfer rate for the backlog that arrived meanwhile.
-                                if drain_rate.is_none() {
-                                    recent_rates.fill(measured);
-                                }
-                                recent_rates[rate_index] = measured;
-                                rate_index = (rate_index + 1) % recent_rates.len();
-                                let mut sorted = recent_rates;
-                                sorted.sort_unstable();
-                                drain_rate = Some(sorted[1]);
+                                drain_rate = Some(update_drain_rate(&mut recent_rates, measured));
                             }
                             if let Some(rate) = drain_rate {
                                 worker.pressure.drained.store(total.iter().sum(), Relaxed);
@@ -327,4 +330,15 @@ fn pages(file: &File) -> Option<(u64, u64)> {
         let value = out.assume_init();
         Some((value.nr_dirty, value.nr_writeback))
     }
+}
+
+#[test]
+fn drain_rate_rejects_one_slow_checkpoint_and_tracks_repeated_slowdowns() {
+    let mut recent = [0; 3];
+    assert_eq!(update_drain_rate(&mut recent, 60), 60);
+    assert_eq!(update_drain_rate(&mut recent, 3), 60);
+    assert_eq!(update_drain_rate(&mut recent, 55), 55);
+    assert_eq!(update_drain_rate(&mut recent, 60), 55);
+    assert_eq!(update_drain_rate(&mut recent, 5), 55);
+    assert_eq!(update_drain_rate(&mut recent, 4), 5);
 }
