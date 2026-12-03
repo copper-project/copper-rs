@@ -13,7 +13,7 @@ different volume, for example `cargo run -r -- /mnt/test-volume --seconds 10`.
 ## Measure sequential bandwidth
 
 To measure the reference independently of Copper, follow the
-[fio recipe for `logging.sustained_write_mb_s`](../../core/cu29_unifiedlog/README.md#measuring-sustained-write-bandwidth).
+[fio recipe for `logging.sustained_write_mib_s`](../../core/cu29_unifiedlog/README.md#measuring-sustained-write-bandwidth).
 
 You can also run a forward-only write pass with this example on the filesystem that will hold the logs.
 Choose a size in GiB that fits and runs long enough to see whether throughput settles.
@@ -30,8 +30,8 @@ of the slowest. The suggested rate covers those three quarters through sync and 
 Use a larger pass if the later quarters are still slowing or the SSD cache can
 hold the entire pass. These rates describe this filesystem under the measured load.
 
-Set `logging.sustained_write_mb_s` in the application's RON, or pass
-`--sustained-write-mb-s 81` to override it in memory for one run. Normal logging starts without a benchmark. The
+Set `logging.sustained_write_mib_s` in the application's RON, or pass
+`--sustained-write-mib-s 81` to override it in memory for one run. Normal logging starts without a benchmark. The
 stress test uses the reference as its offered rate when provided. For a different
 load, `--mib-per-second` overrides the offered rate independently. `--config`
 accepts a runtime RON file for the compiled stress-test graph, and `--hz` sets
