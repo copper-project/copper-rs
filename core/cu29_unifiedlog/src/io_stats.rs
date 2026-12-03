@@ -41,13 +41,15 @@ pub struct LogIoSample {
     pub page_cache: Option<PageCacheStats>,
     /// Completed writes across the backing block device per second of robot time.
     pub device_write_bytes_per_second: Option<u64>,
-    /// First-slab write rate measured at creation, including the final data sync.
-    pub calibrated_write_bytes_per_second: Option<core::num::NonZeroU64>,
+    /// Configured sustained sequential write rate for the local log volume.
+    pub sustained_write_bytes_per_second: Option<core::num::NonZeroU64>,
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct SampleSlot {
     pub sample: Option<LogIoSample>,
+    #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
+    pub sustained_rate: Option<core::num::NonZeroU64>,
     #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
     pub clock: Option<RobotClock>,
     #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]

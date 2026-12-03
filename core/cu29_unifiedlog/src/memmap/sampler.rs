@@ -37,11 +37,7 @@ pub(super) struct Sampler {
 }
 
 impl Sampler {
-    pub fn new(
-        path: PathBuf,
-        calibrated_write_bytes_per_second: Option<core::num::NonZeroU64>,
-        growing: bool,
-    ) -> io::Result<Self> {
+    pub fn new(path: PathBuf, growing: bool) -> io::Result<Self> {
         let stats = LogIoMonitor {
             latest: Default::default(),
             counts: Default::default(),
@@ -109,7 +105,7 @@ impl Sampler {
                     {
                         slot.sample = Some(LogIoSample {
                             device_write_bytes_per_second,
-                            calibrated_write_bytes_per_second,
+                            sustained_write_bytes_per_second: slot.sustained_rate,
                             time: now,
                             by_type,
                             page_cache: backlog.map(|(dirty_bytes, writeback_bytes)| {

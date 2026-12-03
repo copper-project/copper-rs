@@ -870,7 +870,7 @@ fn sampled_totals_reconcile_after_rollover() {
         .unwrap();
     let (clock, control) = cu29_clock::RobotClock::mock();
     control.set_value(123_000_000_000);
-    let stats = logger.monitor_io(&clock).unwrap();
+    let stats = logger.monitor_io(&clock, None).unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while stats.latest().is_none() {
         assert!(std::time::Instant::now() < deadline);

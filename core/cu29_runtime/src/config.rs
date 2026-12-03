@@ -1955,6 +1955,10 @@ pub struct LoggingConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub copperlist_count: Option<usize>,
 
+    /// Sustained sequential write rate of the local log volume in bytes per second.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sustained_write_bytes_per_second: Option<u64>,
+
     /// Size of each slab in the log file. (it is the size of the memory mapped file at a time)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub slab_size_mib: Option<u64>,
@@ -1988,6 +1992,7 @@ impl Default for LoggingConfig {
             enable_task_logging: true,
             enable_keyframe_logging: true,
             copperlist_count: None,
+            sustained_write_bytes_per_second: None,
             slab_size_mib: None,
             section_size_mib: None,
             keyframe_interval: default_keyframe_interval(),
@@ -4063,6 +4068,11 @@ fn escape_dot_id(value: &str) -> String {
 impl LoggingConfig {
     /// Validate the logging configuration to ensure section pre-allocation sizes do not exceed slab sizes.
     pub fn validate(&self) -> CuResult<()> {
+        if self.sustained_write_bytes_per_second == Some(0) {
+            return Err(CuError::from(
+                "sustained_write_bytes_per_second must be positive",
+            ));
+        }
         if let Some(copperlist_count) = self.copperlist_count
             && copperlist_count == 0
         {

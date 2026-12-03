@@ -40,7 +40,7 @@ fn scans_and_section_acquisitions_use_no_heap_after_startup() {
         unreachable!()
     };
     let (clock, mock) = cu29_clock::RobotClock::mock();
-    let monitor = logger.monitor_io(&clock).unwrap();
+    let monitor = logger.monitor_io(&clock, None).unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     let sample = || loop {
         if let Some(sample) = monitor.latest() {

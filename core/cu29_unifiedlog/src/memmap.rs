@@ -350,10 +350,16 @@ fn mark_sparse(file: &File) -> io::Result<()> {
 impl ByteStorage for MmapStorage {
     type Region = MmapRegion;
     #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
-    fn monitor_io(&self, clock: &cu29_clock::RobotClock) -> Option<crate::io_stats::LogIoMonitor> {
-        let stats = &self.sampler.as_ref()?.stats;
+    fn monitor_io(
+        &self,
+        clock: &cu29_clock::RobotClock,
+        sustained_rate: Option<core::num::NonZeroU64>,
+    ) -> Option<crate::io_stats::LogIoMonitor> {
+        let sampler = self.sampler.as_ref()?;
+        let stats = &sampler.stats;
         let mut slot = stats.latest.lock().ok()?;
         slot.clock = Some(clock.clone());
+        slot.sustained_rate = sustained_rate;
         slot.generation = slot.generation.wrapping_add(1);
         slot.sample = None;
         Some(stats.clone())
@@ -562,12 +568,6 @@ impl MmapUnifiedLoggerBuilder {
             / 512
             * 512;
         let slab_size = slab_size.max(1024);
-        #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
-        let calibrated = if self.append {
-            None
-        } else {
-            device_stats::calibrate(&slab_path(&path, 0)?, slab_size)?
-        };
         let storage = if self.append {
             MmapStorage::open(&path, Some(slab_size))?
         } else {
@@ -578,7 +578,6 @@ impl MmapUnifiedLoggerBuilder {
             let mut storage = storage;
             let sampler = sampler::Sampler::new(
                 path.clone(),
-                calibrated,
                 self.policy != CapacityPolicy::OverwriteOldest,
             )?;
             for map in &storage.maps {
