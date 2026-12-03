@@ -108,7 +108,9 @@ cortex-m = { workspace = true, features = [
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Use CUDA 13.4 bindings with newer CUDA 13 toolkits. Candle enables dynamic-linking.
-cudarc = { version = "0.19.10", default-features = false, features = ["cuda-13040"], optional = true }
+cudarc = { version = "0.19.10", default-features = false, features = [
+  "cuda-13040",
+], optional = true }
 cu-vitfly = { workspace = true, optional = true }
 cu-consolemon = { workspace = true, optional = true }
 cu-bevymon = { workspace = true, optional = true }
