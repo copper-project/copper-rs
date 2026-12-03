@@ -29,7 +29,7 @@ struct Args {
     /// Target stop-to-disk lag in milliseconds (0 disables shedding)
     #[arg(long)]
     writeback_lag_ms: Option<u32>,
-    /// Override the sustained volume bandwidth for this run in whole decimal MB/s
+    /// Override the sustained volume bandwidth for this run in whole MiB/s
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
     sustained_write_mb_s: Option<u32>,
     /// Offered payload in MiB/s (defaults to the configured sustained rate, otherwise 80 MiB/s)
@@ -102,7 +102,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let clock = RobotClock::new();
     let sustained_rate = logging.sustained_write_rate();
     if let Some(mb_s) = logging.sustained_write_mb_s {
-        println!("Configured sustained volume bandwidth: {mb_s} MB/s");
+        println!("Configured sustained volume bandwidth: {mb_s} MiB/s");
     }
     let target = args
         .mib_per_second
