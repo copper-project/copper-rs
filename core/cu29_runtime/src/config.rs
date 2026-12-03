@@ -1955,9 +1955,9 @@ pub struct LoggingConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub copperlist_count: Option<usize>,
 
-    /// Sustained sequential write rate of the local log volume in decimal MB/s (1 MB = 1,000,000 bytes).
+    /// Sustained sequential write rate of the local log volume in MiB/s (1 MiB = 1,048,576 bytes).
     /// Measure on the log filesystem using the fio recipe in the `cu29-unifiedlog` README.
-    /// Divide fio’s `write.bw_bytes` by 1,000,000 and round to the nearest whole MB/s.
+    /// Divide fio’s `write.bw_bytes` by 1,048,576 and round to the nearest whole MiB/s.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sustained_write_mb_s: Option<u32>,
 
@@ -4070,14 +4070,14 @@ fn escape_dot_id(value: &str) -> String {
 impl LoggingConfig {
     /// Configured volume bandwidth in bytes per second.
     pub fn sustained_write_rate(&self) -> Option<core::num::NonZeroU64> {
-        core::num::NonZeroU64::new(u64::from(self.sustained_write_mb_s?) * 1_000_000)
+        core::num::NonZeroU64::new(u64::from(self.sustained_write_mb_s?) * 1_048_576)
     }
 
     /// Validate the logging configuration to ensure section pre-allocation sizes do not exceed slab sizes.
     pub fn validate(&self) -> CuResult<()> {
         if self.sustained_write_mb_s == Some(0) {
             return Err(CuError::from(
-                "sustained_write_mb_s must be at least 1 MB/s",
+                "sustained_write_mb_s must be at least 1 MiB/s",
             ));
         }
         if let Some(copperlist_count) = self.copperlist_count

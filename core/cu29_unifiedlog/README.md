@@ -28,13 +28,13 @@ logs. The pass needs 4 GiB of free space and removes its temporary file on exit.
     --rw=write --bs=1MiB --ioengine=psync --iodepth=1 --numjobs=1 \
     --direct=0 --fallocate=none --fdatasync=1024 --end_fsync=1 \
     --size=4GiB --output-format=json |
-    jq -er '.jobs[0] | select(.error == 0) | (.write.bw_bytes / 1000000 | round) | select(. >= 1)'
+    jq -er '.jobs[0] | select(.error == 0) | (.write.bw_bytes / 1048576 | round) | select(. >= 1)'
 )
 ```
 
 One writer advances through a new file in 1 MiB buffered writes, syncing each
 GiB and again at the end. The printed number is the whole-pass rate in
-**decimal MB/s** (1 MB = 1,000,000 bytes), including sync time, rounded to the nearest integer.
+**MiB/s** (1 MiB = 1,048,576 bytes), including sync time, rounded to the nearest integer.
 If the rate rounds to zero, leave the setting unset. Repeat with `--size=8GiB` on an
 SD card. On a fast SSD, choose sizes representative of your recording length
 and available space. If a larger pass is appreciably slower, the shorter pass
@@ -42,10 +42,10 @@ included a burst the volume could not sustain. Leave the optional field unset
 until repeated, representative passes agree.
 
 Copy the resulting number into the existing `logging` block in
-`copperconfig.ron`. This example rounds the SD card measurement of 80.887553 MB/s to 81.
+`copperconfig.ron`. This example rounds the SD card measurement of 77.14 MiB/s to 77.
 
 ```ron
-logging: (sustained_write_mb_s: 81),
+logging: (sustained_write_mb_s: 77),
 ```
 
 ## Encapsulation and application content
