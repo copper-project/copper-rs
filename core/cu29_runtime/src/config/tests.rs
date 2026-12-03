@@ -544,21 +544,19 @@ fn test_render_topology_multi_input_ports() {
 
 #[test]
 fn sustained_write_rate_uses_decimal_megabytes() {
-    let config =
-        CuConfig::deserialize_ron("(logging: (sustained_write_mb_s: 80.887553),)").unwrap();
+    let config = CuConfig::deserialize_ron("(logging: (sustained_write_mb_s: 81),)").unwrap();
     let logging = config.logging.unwrap();
-    assert_eq!(logging.sustained_write_rate().unwrap().get(), 80_887_553);
+    assert_eq!(logging.sustained_write_rate().unwrap().get(), 81_000_000);
 
-    for rate in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::MAX] {
-        assert!(
-            LoggingConfig {
-                sustained_write_mb_s: Some(rate),
-                ..Default::default()
-            }
-            .validate()
-            .is_err()
-        );
-    }
+    assert!(CuConfig::deserialize_ron("(logging: (sustained_write_mb_s: 80.5),)").is_err());
+    assert!(
+        LoggingConfig {
+            sustained_write_mb_s: Some(0),
+            ..Default::default()
+        }
+        .validate()
+        .is_err()
+    );
 }
 
 #[test]

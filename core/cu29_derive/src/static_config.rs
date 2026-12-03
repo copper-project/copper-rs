@@ -144,7 +144,7 @@ macro_rules! literals {
         }
     )*};
 }
-literals!(usize, u16, u32, u64, f64);
+literals!(usize, u16, u32, u64);
 
 macro_rules! config_struct {
     ($name:ident { $($field:ident),* $(,)? }) => {

@@ -1957,9 +1957,9 @@ pub struct LoggingConfig {
 
     /// Sustained sequential write rate of the local log volume in decimal MB/s (1 MB = 1,000,000 bytes).
     /// Measure on the log filesystem using the fio recipe in the `cu29-unifiedlog` README.
-    /// Divide fio’s `write.bw_bytes` by 1,000,000. Fractional rates are supported.
+    /// Divide fio’s `write.bw_bytes` by 1,000,000 and round to the nearest whole MB/s.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sustained_write_mb_s: Option<f64>,
+    pub sustained_write_mb_s: Option<u32>,
 
     /// Size of each slab in the log file. (it is the size of the memory mapped file at a time)
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -4068,20 +4068,16 @@ fn escape_dot_id(value: &str) -> String {
 }
 
 impl LoggingConfig {
-    /// Configured volume bandwidth in whole bytes per second, when representable.
+    /// Configured volume bandwidth in bytes per second.
     pub fn sustained_write_rate(&self) -> Option<core::num::NonZeroU64> {
-        let bytes_per_second = self.sustained_write_mb_s? * 1_000_000.0;
-        if !(1.0..u64::MAX as f64).contains(&bytes_per_second) {
-            return None;
-        }
-        core::num::NonZeroU64::new((bytes_per_second + 0.5) as u64)
+        core::num::NonZeroU64::new(u64::from(self.sustained_write_mb_s?) * 1_000_000)
     }
 
     /// Validate the logging configuration to ensure section pre-allocation sizes do not exceed slab sizes.
     pub fn validate(&self) -> CuResult<()> {
-        if self.sustained_write_mb_s.is_some() && self.sustained_write_rate().is_none() {
+        if self.sustained_write_mb_s == Some(0) {
             return Err(CuError::from(
-                "sustained_write_mb_s must represent a finite rate between 1 and u64::MAX bytes per second",
+                "sustained_write_mb_s must be at least 1 MB/s",
             ));
         }
         if let Some(copperlist_count) = self.copperlist_count
