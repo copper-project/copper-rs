@@ -3063,6 +3063,7 @@ fn primary_window(split_monitor: bool) -> Window {
         Window {
             title: title.into(),
             name: Some(app_id.into()),
+            present_mode: bevy::window::PresentMode::AutoNoVsync,
             resolution: (1680, 960).into(),
             ..default()
         }
