@@ -928,6 +928,9 @@ impl MonitorUi {
                 "Device writes",
                 byte_display::rate(sample.device_write_bytes_per_second.map(|v| v as f64)),
             ));
+            if let Some(ms) = sample.estimated_drain_ms {
+                disk_rows.push(metric("Estimated drain", format!("{ms} ms")));
+            }
             disk_rows.push(metric(
                 "Dirty",
                 byte_display::size(sample.page_cache.map(|p| p.dirty_bytes as f64)),

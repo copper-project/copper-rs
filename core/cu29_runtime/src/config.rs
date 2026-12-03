@@ -1955,7 +1955,13 @@ pub struct LoggingConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub copperlist_count: Option<usize>,
 
+    /// Target time to drain retained local output to disk if production stops, in milliseconds.
+    /// Zero or absent disables shedding. Currently estimated by the Linux async mmap backend.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writeback_lag_ms: Option<u32>,
+
     /// Sustained sequential write rate of the local log volume in MiB/s (1 MiB = 1,048,576 bytes).
+    /// Used as a monitoring reference and an initial rate for writeback lag estimation.
     /// Measure on the log filesystem using the fio recipe in the `cu29-unifiedlog` README.
     /// Divide fio’s `write.bw_bytes` by 1,048,576 and round to the nearest whole MiB/s.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1994,7 +2000,8 @@ impl Default for LoggingConfig {
             enable_task_logging: true,
             enable_keyframe_logging: true,
             copperlist_count: None,
-            sustained_write_mib_s: None,
+            writeback_lag_ms: None,
+            sustained_write_mb_s: None,
             slab_size_mib: None,
             section_size_mib: None,
             keyframe_interval: default_keyframe_interval(),

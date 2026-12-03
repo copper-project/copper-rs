@@ -114,6 +114,7 @@ async-cl-io = ["std", "dep:rtrb"]
 parallel-rt = ["std"]
 # CPU affinity + real-time scheduler policy/priority for thread pools.
 rt-scheduling = ["std", "dep:core_affinity", "dep:libc"]
+mmap-writeback-stats = ["std", "cu29-unifiedlog/mmap-writeback-stats"]
 mmap-fsync = ["std", "cu29-unifiedlog/mmap-fsync"]
 remote-debug = [
   "cu29-traits/rerun",

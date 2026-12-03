@@ -4,6 +4,12 @@
 
 #[cfg(feature = "async-cl-io")]
 mod structured_log;
+#[cfg(all(
+    feature = "mmap-writeback-stats",
+    feature = "async-cl-io",
+    target_os = "linux"
+))]
+mod writeback;
 #[cfg(feature = "async-cl-io")]
 #[doc(hidden)]
 pub use structured_log::BufferedStructuredLog;
@@ -181,6 +187,12 @@ pub struct CuRuntimeBuilder<
     parts: CuRuntimeParts<CT, CB, P, M, NBCL, TI, BI, MI>,
     #[cfg(feature = "std")]
     log_io: Option<cu29_unifiedlog::io_stats::LogIoMonitor>,
+    #[cfg(all(
+        feature = "mmap-writeback-stats",
+        feature = "async-cl-io",
+        target_os = "linux"
+    ))]
+    local_output_only: bool,
     copperlist_sink: CLS,
     keyframe_sink: KFS,
     output_requirements: OutputRequirements,
@@ -209,6 +221,12 @@ impl<'cfg, CT, CB, P: CopperListTuple, M: CuMonitor, const NBCL: usize, TI, BI, 
             resources: None,
             #[cfg(feature = "std")]
             log_io: None,
+            #[cfg(all(
+                feature = "mmap-writeback-stats",
+                feature = "async-cl-io",
+                target_os = "linux"
+            ))]
+            local_output_only: false,
             #[cfg(feature = "std")]
             thread_pools: None,
             parts,
@@ -227,7 +245,19 @@ impl<'cfg, CT, CB, P: CopperListTuple, M: CuMonitor, const NBCL: usize, TI, BI, 
     }
 
     #[cfg(feature = "std")]
-    pub fn with_log_io(mut self, handle: Option<cu29_unifiedlog::io_stats::LogIoMonitor>) -> Self {
+    pub fn with_local_log_io(
+        mut self,
+        handle: Option<cu29_unifiedlog::io_stats::LogIoMonitor>,
+        _local_output_only: bool,
+    ) -> Self {
+        #[cfg(all(
+            feature = "mmap-writeback-stats",
+            feature = "async-cl-io",
+            target_os = "linux"
+        ))]
+        {
+            self.local_output_only = _local_output_only;
+        }
         self.log_io = handle;
         self
     }
@@ -1111,6 +1141,14 @@ pub struct AsyncCopperListsManager<P: CopperListTuple + Default, const NBCL: usi
     current: Option<CuSlotLease<P>>,
     #[cfg(feature = "remote-debug")]
     last_completed_encoded: Option<Vec<u8>>,
+    #[cfg(all(
+        feature = "mmap-writeback-stats",
+        feature = "async-cl-io",
+        target_os = "linux"
+    ))]
+    admission: Option<writeback::Admission>,
+    policy_drops: u64,
+    keyframe_reserve_drops: u64,
     pending_count: usize,
     next_cl_id: u64,
     pending_producer: Option<Producer<RuntimeOutputItem<P>>>,
@@ -1153,13 +1191,22 @@ impl<P: CopperListTuple + Default, const NBCL: usize> AsyncCopperListsManager<P,
     where
         P: CuListZeroedInit + AsyncCopperListPayload + 'static,
     {
-        Self::with_outputs(sink, keyframe_sink, None)
+        Self::with_outputs(
+            sink,
+            keyframe_sink,
+            None,
+            #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
+            None,
+        )
     }
 
     fn with_outputs(
         sink: Option<Box<CompletedCopperListSink<P>>>,
         keyframe_sink: Option<Box<CompletedKeyFrameSink>>,
         structured_log: Option<BufferedStructuredLog>,
+        #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))] io: Option<
+            cu29_unifiedlog::io_stats::LogIoMonitor,
+        >,
     ) -> CuResult<Self>
     where
         P: CuListZeroedInit + AsyncCopperListPayload + 'static,
@@ -1215,6 +1262,8 @@ impl<P: CopperListTuple + Default, const NBCL: usize> AsyncCopperListsManager<P,
                                 continue;
                             }
                         };
+                        #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
+                        let service = io.as_ref().map(|_| std::time::Instant::now());
                         let culist = &mut item.culist;
                         #[cfg(feature = "remote-debug")]
                         let completed_snapshot =
@@ -1241,6 +1290,12 @@ impl<P: CopperListTuple + Default, const NBCL: usize> AsyncCopperListsManager<P,
                             }))
                             .unwrap_or_else(|_| Err(CuError::from("Runtime output sink panicked")))
                         };
+                        #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
+                        if let (Some(start), Some(io), Ok((encoded, _, _))) =
+                            (service, &io, &sink_result)
+                        {
+                            io.record_output_service(start.elapsed(), *encoded);
+                        }
                         if let Err(error) = &sink_result {
                             output_error.get_or_insert_with(|| error.clone());
                         }
@@ -1304,6 +1359,14 @@ impl<P: CopperListTuple + Default, const NBCL: usize> AsyncCopperListsManager<P,
             current: None,
             #[cfg(feature = "remote-debug")]
             last_completed_encoded: None,
+            #[cfg(all(
+                feature = "mmap-writeback-stats",
+                feature = "async-cl-io",
+                target_os = "linux"
+            ))]
+            admission: None,
+            policy_drops: 0,
+            keyframe_reserve_drops: 0,
             pending_count: 0,
             next_cl_id: 0,
             pending_producer,
@@ -1598,11 +1661,33 @@ impl<P: CopperListTuple + Default, const NBCL: usize> AsyncCopperListsManager<P,
             return Ok(self.drop_copperlist(item));
         }
 
+        #[cfg(all(
+            feature = "mmap-writeback-stats",
+            feature = "async-cl-io",
+            target_os = "linux"
+        ))]
+        if let Some(policy) = self.admission.as_mut()
+            && item.keyframe.is_none()
+            && !item.culist.keyframe().is_some_and(|k| k.is_active())
+        {
+            if NBCL > 2 && self.pending_count >= NBCL - 2 && policy.reserves_keyframe_slot() {
+                self.keyframe_reserve_drops += 1;
+                return Ok(self.drop_copperlist(item));
+            }
+            if policy.shed(item.culist.id) {
+                self.policy_drops += 1;
+                return Ok(self.drop_copperlist(item));
+            }
+        }
         item.culist
             .change_state(CopperListState::QueuedForSerialization);
         match pending_producer.push(item) {
             Ok(()) => {
                 self.pending_count += 1;
+                #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
+                if let Some(policy) = &self.admission {
+                    policy.submitted();
+                }
                 if let Some(worker_thread) = self.worker_thread.as_ref() {
                     worker_thread.unpark();
                 }
@@ -1610,6 +1695,16 @@ impl<P: CopperListTuple + Default, const NBCL: usize> AsyncCopperListsManager<P,
             }
             Err(PushError::Full(item)) => Ok(self.drop_copperlist(item)),
         }
+    }
+
+    /// Subset of total drops deliberately shed before queue exhaustion.
+    pub fn writeback_policy_drops(&self) -> u64 {
+        self.policy_drops
+    }
+
+    /// Ordinary records recycled to keep a preallocated handoff slot for a keyframe.
+    pub fn keyframe_reserve_drops(&self) -> u64 {
+        self.keyframe_reserve_drops
     }
 
     fn drop_copperlist(&mut self, mut item: RuntimeOutputItem<P>) -> OwnedCopperListSubmission<P> {
@@ -2277,6 +2372,12 @@ where
             resources,
             thread_pools,
             log_io,
+            #[cfg(all(
+                feature = "mmap-writeback-stats",
+                feature = "async-cl-io",
+                target_os = "linux"
+            ))]
+            local_output_only,
             parts,
             copperlist_sink,
             keyframe_sink,
@@ -2324,6 +2425,24 @@ where
             CuMonitoringRuntime::new(MonitorExecutionProbe::from_shared(execution_probe.clone()));
         #[cfg(not(feature = "std"))]
         let monitor_runtime = CuMonitoringRuntime::unavailable();
+        #[cfg(all(
+            feature = "mmap-writeback-stats",
+            feature = "async-cl-io",
+            target_os = "linux"
+        ))]
+        let admission = if local_output_only
+            && !P::DISTRIBUTED
+            && output_requirements.completed_copperlists()
+        {
+            config
+                .logging
+                .as_ref()
+                .and_then(|l| l.writeback_lag_ms)
+                .filter(|m| *m > 0)
+                .zip(log_io.clone())
+        } else {
+            None
+        };
         monitor_runtime.log_io = log_io;
         let monitor = (parts.monitor_instanciator)(config, monitor_metadata, monitor_runtime);
         let bridges = (parts.bridges_instanciator)(config, &mut resources)?;
@@ -2346,8 +2465,30 @@ where
             KeyFramesManager::capture_only(keyframe_sink.is_some(), keyframe_interval)?
         };
         #[cfg(feature = "async-cl-io")]
-        let copperlists_manager =
-            CopperListsManager::with_outputs(copperlist_sink, keyframe_sink, structured_log)?;
+        let copperlists_manager = CopperListsManager::with_outputs(
+            copperlist_sink,
+            keyframe_sink,
+            structured_log,
+            #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
+            admission.as_ref().map(|(_, io)| io.clone()),
+        )?;
+        #[cfg(all(
+            feature = "mmap-writeback-stats",
+            feature = "async-cl-io",
+            target_os = "linux"
+        ))]
+        let copperlists_manager = {
+            let mut manager = copperlists_manager;
+            if let Some((lag_ms, io)) = admission {
+                let interval = if output_requirements.keyframes() {
+                    keyframe_interval
+                } else {
+                    0
+                };
+                manager.admission = Some(writeback::Admission::new(io, lag_ms, interval));
+            }
+            manager
+        };
         #[cfg(not(feature = "async-cl-io"))]
         let copperlists_manager =
             CopperListsManager::new_with_keyframes(copperlist_sink, keyframe_sink)?;
@@ -4520,6 +4661,8 @@ mod tests {
             Some(Box::new(RecordingWriter::default())),
             None,
             Some(text.clone()),
+            #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
+            None,
         )
         .unwrap();
         let entry = CuLogEntry::new(77, CuLogLevel::Info);

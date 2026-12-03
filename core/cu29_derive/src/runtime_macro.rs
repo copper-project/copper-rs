@@ -4246,7 +4246,8 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 .map_err(|_| CuError::from("Logger mutex poisoned"))?
                 .monitor_io(&clock, &storage);
         });
-        let log_io_builder = std.then(|| quote!(.with_log_io(log_io)));
+        let local_only = if manual { quote!(manual_telemetry.is_none()) } else if logstream_enabled {quote!(!logstream_output_required)} else {quote!(true)};
+        let log_io_builder = std.then(|| quote!(.with_local_log_io(log_io,#local_only)));
         let buffered_builder = buffered_structured.then(|| quote!(.with_structured_log(structured_worker)));
         let (early_structured_logger_init, late_structured_logger_init) = if buffered_structured {
             let observe_record = if logstream_enabled {
