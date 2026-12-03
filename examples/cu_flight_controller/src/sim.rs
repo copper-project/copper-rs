@@ -3208,6 +3208,8 @@ fn build_world_with_assets(
         );
     #[cfg(not(target_arch = "wasm32"))]
     app.add_systems(Update, windowing::set_copper_window_icon);
+    // Advance physics and Copper together once per rendered update.
+    app.add_systems(bevy::prelude::PreUpdate, match_sim_timestep_to_frame);
     app.add_plugins(PhysicsPlugins::default())
         .insert_resource(Gravity(Vec3::new(0.0, -9.81, 0.0)))
         .insert_resource(Time::<Physics>::default())
@@ -3255,6 +3257,15 @@ fn build_world_with_assets(
     register_scene_reflect_types(&mut app);
 
     app
+}
+
+fn match_sim_timestep_to_frame(
+    frame: Res<Time<bevy::time::Virtual>>,
+    mut fixed: ResMut<Time<bevy::time::Fixed>>,
+) {
+    if !frame.delta().is_zero() {
+        fixed.set_timestep(frame.delta());
+    }
 }
 
 #[cfg(feature = "sim")]
