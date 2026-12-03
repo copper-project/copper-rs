@@ -9,6 +9,8 @@ use cu29_traits::{CuError, CuResult, UnifiedLogType};
 use memmap2::{Mmap, MmapMut};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read};
+#[cfg(target_os = "linux")]
+use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 
 #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
@@ -17,9 +19,17 @@ mod device_stats;
 mod sampler;
 
 const MAX_SPANS: usize = 64;
+// Issue a single positional write for large contiguous encoder output.
+#[cfg(target_os = "linux")]
+const BULK_WRITE_BYTES: usize = 64 * 1024;
+
 enum Mapping {
     Read(Mmap),
-    Write(core::cell::UnsafeCell<MmapMut>),
+    Write {
+        mapping: core::cell::UnsafeCell<MmapMut>,
+        #[cfg(any(target_os = "linux", feature = "mmap-fsync"))]
+        file: File,
+    },
 }
 struct MappedFile {
     #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
@@ -33,8 +43,6 @@ struct MappedFile {
     mapping: Mapping,
     pointer: *mut u8,
     length: usize,
-    #[cfg(feature = "mmap-fsync")]
-    file: File,
 }
 // SAFETY: Sections receive disjoint ranges and exclusive generation leases. Header
 // access uses the same lease. The mapping never exposes borrowed payload slices.
@@ -42,6 +50,12 @@ unsafe impl Send for MappedFile {}
 unsafe impl Sync for MappedFile {}
 impl MappedFile {
     fn new(file: File, writable: bool, _index: usize) -> io::Result<Self> {
+        #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
+        let identity = {
+            use std::os::unix::fs::MetadataExt;
+            let meta = file.metadata()?;
+            (meta.dev(), meta.ino())
+        };
         // SAFETY: Copper owns these backing files; external mutation is unsupported.
         let (mapping, pointer, length) = unsafe {
             if writable {
@@ -52,7 +66,11 @@ impl MappedFile {
                 let pointer = mapping.as_mut_ptr();
                 let length = mapping.len();
                 (
-                    Mapping::Write(core::cell::UnsafeCell::new(mapping)),
+                    Mapping::Write {
+                        mapping: core::cell::UnsafeCell::new(mapping),
+                        #[cfg(any(target_os = "linux", feature = "mmap-fsync"))]
+                        file,
+                    },
                     pointer,
                     length,
                 )
@@ -71,16 +89,10 @@ impl MappedFile {
             #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
             next: Default::default(),
             #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
-            identity: {
-                use std::os::unix::fs::MetadataExt;
-                let meta = file.metadata()?;
-                (meta.dev(), meta.ino())
-            },
+            identity,
             mapping,
             pointer,
             length,
-            #[cfg(feature = "mmap-fsync")]
-            file,
         })
     }
 }
@@ -156,9 +168,20 @@ impl ByteRegion for MmapRegion {
     }
     fn write(&mut self, offset: u64, bytes: &[u8]) -> CuResult<()> {
         self.visit(offset, bytes.len(), |map, local, done, count| {
-            let Mapping::Write(_) = &map.mapping else {
+            let Mapping::Write {
+                #[cfg(target_os = "linux")]
+                file,
+                ..
+            } = &map.mapping
+            else {
                 return Err(CuError::from("Read-only mapped storage"));
             };
+            #[cfg(target_os = "linux")]
+            if count >= BULK_WRITE_BYTES {
+                return file
+                    .write_all_at(&bytes[done..done + count], local as u64)
+                    .map_err(|e| CuError::new_with_cause("Cannot write backing slab", e));
+            }
             // SAFETY: The allocator gives disjoint sections exclusive generation leases.
             // A header update seals its lease before writing; reclamation cannot overlap
             // an encoder holding BUSY. No mutable Rust references to a mapping escape.
@@ -181,21 +204,31 @@ impl ByteRegion for MmapRegion {
         #[cfg(test)]
         let mut flushed = Vec::new();
         self.visit(0, length, |map, local, _, count| {
-            let mapping = match &map.mapping {
-                // SAFETY: Flushing observes the mapping without creating payload slices.
-                Mapping::Write(mapping) => unsafe { &*mapping.get() },
+            let result = match &map.mapping {
+                Mapping::Write {
+                    mapping,
+                    #[cfg(feature = "mmap-fsync")]
+                    file,
+                    ..
+                } => {
+                    // SAFETY: Flushing observes the mapping without creating payload slices.
+                    let mapping = unsafe { &*mapping.get() };
+                    #[cfg(not(feature = "mmap-fsync"))]
+                    {
+                        mapping.flush_async_range(local, count)
+                    }
+                    #[cfg(feature = "mmap-fsync")]
+                    {
+                        mapping
+                            .flush_range(local, count)
+                            .and_then(|()| file.sync_all())
+                    }
+                }
                 Mapping::Read(mapping) => {
                     let _ = mapping.len();
                     return Ok(());
                 }
             };
-            // A blocking flush stalls the writer behind storage; only `mmap-fsync` waits.
-            #[cfg(not(feature = "mmap-fsync"))]
-            let result = mapping.flush_async_range(local, count);
-            #[cfg(feature = "mmap-fsync")]
-            let result = mapping
-                .flush_range(local, count)
-                .and_then(|()| map.file.sync_all());
             #[cfg(test)]
             flushed.push((local, count));
             result.map_err(|e| CuError::new_with_cause("Cannot flush mapped section", e))
@@ -830,6 +863,27 @@ impl Read for UnifiedLoggerIOReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn bulk_write_across_slabs_is_visible_to_mapped_reads_and_small_updates() {
+        let dir = tempfile::tempdir().unwrap();
+        let slab = 2 * BULK_WRITE_BYTES;
+        let mut storage = MmapStorage::create(&dir.path().join("log.copper"), slab).unwrap();
+        storage.grow(2 * slab as u64).unwrap();
+        let payload: Vec<u8> = (0..slab).map(|i| (i % 251) as u8).collect();
+        let offset = BULK_WRITE_BYTES - 32;
+        let mut region = storage.region(offset as u64, slab as u64 + 2).unwrap();
+        region.write(1, &payload).unwrap();
+        region.write(1 + BULK_WRITE_BYTES as u64, &[0xFF]).unwrap();
+        let mut expected = vec![0];
+        expected.extend_from_slice(&payload);
+        expected.push(0);
+        expected[1 + BULK_WRITE_BYTES] = 0xFF;
+        let mut actual = vec![0; expected.len()];
+        region.read(0, &mut actual).unwrap();
+        assert_eq!(actual, expected);
+    }
 
     #[test]
     fn section_flush_is_limited_to_its_own_bytes() {
