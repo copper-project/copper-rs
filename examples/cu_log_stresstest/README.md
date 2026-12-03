@@ -26,7 +26,7 @@ This writes one temporary file in increasing offset order with 1 MiB buffered
 writes. Each quarter ends with a data sync. The output includes bytes, elapsed
 time and four quarter rates. The tool suggests a RON value only if the final
 three quarters span at least 30 seconds and the fastest rate is within 20%
-of the slowest. The suggested decimal MB/s cover those three quarters through sync.
+of the slowest. The suggested rate covers those three quarters through sync and rounds to the nearest whole decimal MB/s.
 Use a larger pass if the later quarters are still slowing or the SSD cache can
 hold the entire pass. These rates describe this filesystem under the measured load.
 

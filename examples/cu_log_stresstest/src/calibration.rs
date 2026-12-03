@@ -56,6 +56,7 @@ pub fn measure(directory: &Path, gib: u64) -> io::Result<()> {
         rate as f64 / 1e9,
         tail.as_secs_f64()
     );
+    let mb_s = (rate as f64 / 1_000_000.0).round() as u64;
     if tail < Duration::from_secs(30)
         || elapsed[1..].iter().max().unwrap().as_secs_f64()
             > elapsed[1..].iter().min().unwrap().as_secs_f64() * 1.20
@@ -63,11 +64,10 @@ pub fn measure(directory: &Path, gib: u64) -> io::Result<()> {
         println!(
             "No sustained rate suggested. The last three quarters must span at least 30 s and their fastest and slowest rates must be within 20%. Repeat at the expected free space and workload."
         );
+    } else if mb_s == 0 {
+        println!("Measured rate rounds to 0 MB/s. Leave sustained_write_mb_s unset.");
     } else {
-        println!(
-            "logging: (sustained_write_mb_s: {:.6})",
-            rate as f64 / 1_000_000.0
-        );
+        println!("logging: (sustained_write_mb_s: {mb_s})");
     }
     Ok(())
 }
