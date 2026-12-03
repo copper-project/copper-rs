@@ -2001,7 +2001,7 @@ impl Default for LoggingConfig {
             enable_keyframe_logging: true,
             copperlist_count: None,
             writeback_lag_ms: None,
-            sustained_write_mb_s: None,
+            sustained_write_mib_s: None,
             slab_size_mib: None,
             section_size_mib: None,
             keyframe_interval: default_keyframe_interval(),
