@@ -15,7 +15,7 @@ struct Args {
     #[arg(default_value = "logs")]
     directory: PathBuf,
     /// Measure a single sequential write of this many GiB and exit
-    #[arg(long, value_parser = clap::value_parser!(u64).range(1..=(u64::MAX >> 30)), conflicts_with_all = ["config", "hz", "f32_payload", "writeback_lag_ms", "mib_per_second", "slab_mib", "max_drops", "seconds"])]
+    #[arg(long, value_parser = clap::value_parser!(u64).range(1..=(u64::MAX >> 30)), conflicts_with_all = ["config", "hz", "f32_payload", "writeback_lag_ms", "sustained_write_mb_s", "mib_per_second", "slab_mib", "max_drops", "seconds"])]
     calibrate_gib: Option<u64>,
     /// Runtime configuration for the compiled stress-test graph
     #[arg(long)]
@@ -29,6 +29,9 @@ struct Args {
     /// Target stop-to-disk lag in milliseconds (0 disables shedding)
     #[arg(long)]
     writeback_lag_ms: Option<u32>,
+    /// Override the sustained volume bandwidth for this run in whole decimal MB/s
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+    sustained_write_mb_s: Option<u32>,
     /// Offered payload in MiB/s (defaults to the configured sustained rate, otherwise 80 MiB/s)
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..=(u64::MAX >> 20)))]
     mib_per_second: Option<u64>,
@@ -63,6 +66,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         CuConfig::deserialize_ron(&original)?
     };
     let logging = config.logging.get_or_insert_with(Default::default);
+    logging.sustained_write_mb_s = args.sustained_write_mb_s.or(logging.sustained_write_mb_s);
     let lag_ms = args
         .writeback_lag_ms
         .or(logging.writeback_lag_ms)

@@ -30,8 +30,8 @@ of the slowest. The suggested rate covers those three quarters through sync and 
 Use a larger pass if the later quarters are still slowing or the SSD cache can
 hold the entire pass. These rates describe this filesystem under the measured load.
 
-Set `logging.sustained_write_mb_s` yourself in the application's RON
-to use the measured reference. Normal logging starts without a benchmark. The
+Set `logging.sustained_write_mb_s` in the application's RON, or pass
+`--sustained-write-mb-s 81` to override it in memory for one run. Normal logging starts without a benchmark. The
 stress test uses the reference as its offered rate when provided. For a different
 load, `--mib-per-second` overrides the offered rate independently. `--config`
 accepts a runtime RON file for the compiled stress-test graph, and `--hz` sets
