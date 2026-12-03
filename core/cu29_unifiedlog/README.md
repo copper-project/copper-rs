@@ -14,7 +14,7 @@ the same log container format in another project.
 ## Measuring sustained write bandwidth
 
 Copper accepts a manually measured reference in
-`logging.sustained_write_mb_s`. On Linux, run this Bash command
+`logging.sustained_write_mib_s`. On Linux, run this Bash command
 with fio and jq. Set `log_dir` to the directory where Copper will write its
 logs. The pass needs 4 GiB of free space and removes its temporary file on exit.
 
@@ -45,7 +45,7 @@ Copy the resulting number into the existing `logging` block in
 `copperconfig.ron`. This example rounds the SD card measurement of 77.14 MiB/s to 77.
 
 ```ron
-logging: (sustained_write_mb_s: 77),
+logging: (sustained_write_mib_s: 77),
 ```
 
 ## Encapsulation and application content
