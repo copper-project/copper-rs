@@ -221,9 +221,6 @@ fn select_device(requested: Option<&str>, cuda_ordinal: usize) -> CuResult<Devic
         return Ok(Device::cuda_if_available(cuda_ordinal).unwrap_or(Device::Cpu));
     };
     match requested {
-        "cpu"
-    });
-    match requested {
         "cpu" => Ok(Device::Cpu),
         "cuda" => {
             #[cfg(feature = "cuda")]
