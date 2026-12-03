@@ -908,10 +908,10 @@ impl MonitorUi {
             };
             disk_rows.push(
                 metric(
-                    "Est. max device write BW",
+                    "Calibrated slab write BW",
                     byte_display::rate(
                         sample
-                            .device_busy_peak_bytes_per_second
+                            .calibrated_write_bytes_per_second
                             .map(|v| v.get() as f64),
                     ),
                 )
@@ -924,10 +924,6 @@ impl MonitorUi {
             disk_rows.push(metric(
                 "Accepted BW",
                 byte_display::rate(Some(input as f64)),
-            ));
-            disk_rows.push(metric(
-                "Est. log drain",
-                byte_display::rate(sample.drain_bytes_per_second.map(|v| v as f64)),
             ));
             disk_rows.push(metric(
                 "Device writes",
