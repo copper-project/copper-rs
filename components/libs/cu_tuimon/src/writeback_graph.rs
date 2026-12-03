@@ -31,12 +31,12 @@ impl WritebackGraph {
             .sum();
         self.sustained = sample
             .sustained_write_bytes_per_second
-            .map(|rate| rate.get() as f64 / 1_000_000.0);
+            .map(|rate| rate.get() as f64 / 1_048_576.0);
         let dropped = self
             .previous_drops
             .replace(total_drops)
             .is_some_and(|last| total_drops > last);
-        self.samples.write((input / 1_000_000.0, dropped));
+        self.samples.write((input / 1_048_576.0, dropped));
     }
 }
 
@@ -52,12 +52,12 @@ impl Widget for &WritebackGraph {
         let mut title = heapless::String::<96>::new();
         title.push_str(" Logger input (5 s) · ").unwrap();
         match self.samples.recent() {
-            Some((rate, _)) => write!(title, "{rate:10.3} MB/s "),
-            None => write!(title, "{:>10} MB/s ", "n/a"),
+            Some((rate, _)) => write!(title, "{rate:10.3} MiB/s "),
+            None => write!(title, "{:>10} MiB/s ", "n/a"),
         }
         .unwrap();
         if let Some(rate) = self.sustained {
-            write!(title, "┄ sustained {rate:.0} MB/s ").unwrap();
+            write!(title, "┄ sustained {rate:.0} MiB/s ").unwrap();
         }
         buf.set_stringn(
             inner.x,
@@ -128,7 +128,7 @@ fn plots_input_with_and_without_a_sustained_reference() {
         sustained_write_bytes_per_second: None,
     };
     sample.by_type[0].bytes_per_second = 39_170;
-    for reference in [None, core::num::NonZeroU64::new(81_000_000)] {
+    for reference in [None, core::num::NonZeroU64::new(81 * 1_048_576)] {
         sample.time += cu29::clock::CuDuration::from_millis(100);
         sample.sustained_write_bytes_per_second = reference;
         graph.update(&sample, 0);
@@ -136,8 +136,8 @@ fn plots_input_with_and_without_a_sustained_reference() {
         let mut buf = Buffer::empty(area);
         (&graph).render(area, &mut buf);
         let title: String = (0..80).map(|x| buf[(x, 0)].symbol()).collect();
-        assert!(title.contains("0.039 MB/s"));
-        assert_eq!(title.contains("sustained 81 MB/s"), reference.is_some());
+        assert!(title.contains("0.037 MiB/s"));
+        assert_eq!(title.contains("sustained 81 MiB/s"), reference.is_some());
         assert_eq!(
             (1..7).any(|y| buf[(30, y)].symbol() == "┄"),
             reference.is_some()

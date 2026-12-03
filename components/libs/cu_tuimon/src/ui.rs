@@ -911,7 +911,7 @@ impl MonitorUi {
                     "Configured sustained BW",
                     sample.sustained_write_bytes_per_second.map_or_else(
                         || "n/a".to_owned(),
-                        |rate| format!("{} MB/s", rate.get() / 1_000_000),
+                        |rate| format!("{} MiB/s", rate.get() / 1_048_576),
                     ),
                 )
                 .style(Style::default().add_modifier(Modifier::BOLD)),
