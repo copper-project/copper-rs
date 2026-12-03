@@ -909,10 +909,9 @@ impl MonitorUi {
             disk_rows.push(
                 metric(
                     "Configured sustained BW",
-                    byte_display::rate(
-                        sample
-                            .sustained_write_bytes_per_second
-                            .map(|v| v.get() as f64),
+                    sample.sustained_write_bytes_per_second.map_or_else(
+                        || "n/a".to_owned(),
+                        |rate| format!("{} MB/s", rate.get() / 1_000_000),
                     ),
                 )
                 .style(Style::default().add_modifier(Modifier::BOLD)),
