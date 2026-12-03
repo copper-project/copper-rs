@@ -71,18 +71,15 @@ impl Widget for &WritebackGraph {
             return;
         }
         let visible = self.samples.len().min(usize::from(columns));
-        let samples = self
-            .samples
-            .oldest_ordered()
-            .skip(self.samples.len() - visible);
-        let peak = samples
-            .clone()
-            .map(|(rate, _)| *rate)
-            .fold(self.sustained.unwrap_or(0.0), f64::max);
-        let scale = (peak * 1.2).max(0.001);
-        let marker = self
-            .sustained
-            .map(|rate| ((rate / scale * f64::from(inner.height)).ceil() as u16).saturating_sub(1));
+        let samples = || {
+            self.samples
+                .oldest_ordered()
+                .skip(self.samples.len() - visible)
+        };
+        let scale = self.sustained.unwrap_or_else(|| {
+            let peak = samples().map(|(rate, _)| *rate).fold(0.0, f64::max);
+            (peak * 1.2).max(0.001)
+        });
         let right = inner.right();
         for row in 0..inner.height {
             let y = inner.y + row;
@@ -92,18 +89,18 @@ impl Widget for &WritebackGraph {
                 let value = if row == 0 { scale } else { 0.0 };
                 let precision = if value >= 100.0 { 0 } else { 3 };
                 write!(label, "{value:.precision$}").unwrap();
-                buf.set_stringn(inner.x, y, &label, 7, Style::default());
+                buf.set_stringn(inner.x, y, label.as_str(), 7, Style::default());
             }
-            if marker == Some(level) {
+            if row == 0 && self.sustained.is_some() {
                 for x in right - columns..right {
                     buf[(x, y)].set_symbol("┄");
                 }
             }
-            for (i, &(rate, dropped)) in samples.clone().enumerate() {
+            for (i, &(rate, dropped)) in samples().enumerate() {
                 let x = right - visible as u16 + i as u16;
                 let fraction =
                     (rate / scale * f64::from(inner.height) - f64::from(level)).clamp(0.0, 1.0);
-                let symbol = if marker == Some(level) {
+                let symbol = if row == 0 && self.sustained.is_some() && fraction == 0.0 {
                     "┄"
                 } else if rate == 0.0 && level == 0 {
                     "·"
