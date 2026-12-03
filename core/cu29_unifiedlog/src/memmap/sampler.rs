@@ -38,17 +38,17 @@ pub(super) fn record<T, const N: usize>(history: &mut Deque<(CuTime, T), N>, val
 }
 
 // One slow sync includes fixed latency. Estimate the rate for subsequent bytes
-// from the median, while following a persistent slowdown after two checkpoints.
-fn update_drain_rate(recent: &mut [u64; 3], measured: u64) -> u64 {
+// from a five-checkpoint median. Adjacent slow syncs can belong to one stall.
+fn update_drain_rate(recent: &mut [u64; 5], measured: u64) -> u64 {
     if recent[0] == 0 {
         recent.fill(measured);
     } else {
         recent.rotate_left(1);
-        recent[2] = measured;
+        recent[4] = measured;
     }
     let mut sorted = *recent;
     sorted.sort_unstable();
-    sorted[1]
+    sorted[2]
 }
 
 pub(super) struct Sampler {
@@ -84,7 +84,7 @@ impl Sampler {
                 let extension = path.extension().and_then(|s| s.to_str()).unwrap_or("");
                 let mut history = Deque::<_, HISTORY>::new();
                 let mut drain_rate = None;
-                let mut recent_rates = [0u64; 3];
+                let mut recent_rates = [0u64; 5];
                 let mut last_sample: Option<(u64, CuTime)> = None;
                 let mut last_poll = Instant::now();
                 loop {
@@ -334,11 +334,14 @@ fn pages(file: &File) -> Option<(u64, u64)> {
 
 #[test]
 fn drain_rate_rejects_one_slow_checkpoint_and_tracks_repeated_slowdowns() {
-    let mut recent = [0; 3];
+    let mut recent = [0; 5];
     assert_eq!(update_drain_rate(&mut recent, 60), 60);
     assert_eq!(update_drain_rate(&mut recent, 3), 60);
+    assert_eq!(update_drain_rate(&mut recent, 4), 60);
     assert_eq!(update_drain_rate(&mut recent, 55), 55);
     assert_eq!(update_drain_rate(&mut recent, 60), 55);
+    assert_eq!(update_drain_rate(&mut recent, 60), 55);
     assert_eq!(update_drain_rate(&mut recent, 5), 55);
-    assert_eq!(update_drain_rate(&mut recent, 4), 5);
+    assert_eq!(update_drain_rate(&mut recent, 5), 55);
+    assert_eq!(update_drain_rate(&mut recent, 5), 5);
 }
