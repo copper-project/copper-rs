@@ -2535,13 +2535,14 @@ fn run_copper_iteration(
 fn apply_multicopter_dynamics(
     mut query: Query<(&Multicopter, &GlobalTransform, Forces), With<Multicopter>>,
     motors: Res<SimMotorCommands>,
-    physics_time: Res<Time<Physics>>,
+    step: Res<Time<bevy::time::Fixed>>,
 ) {
     let Ok((multicopter, transform, mut forces)) = query.single_mut() else {
         return;
     };
 
-    let dt = physics_time.delta_secs();
+    // Avian consumes this impulse in the upcoming FixedPostUpdate step.
+    let dt = step.delta_secs();
     if dt <= 0.0 {
         return;
     }
