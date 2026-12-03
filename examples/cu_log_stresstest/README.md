@@ -74,3 +74,10 @@ keyframe, and recovered plus dropped CopperLists equal to scheduled iterations.
 An accounting failure or exceeded drop limit exits unsuccessfully. Each run writes uniquely named slab files directly in the selected directory and
 removes its files after verification. Allow room for the
 offered rate times duration plus logging overhead and slab allocation.
+
+The source and sink checkpoint their sequence markers every 300 CopperLists by
+default. Use `--keyframe-interval 10` to exercise several recovery points in a
+short run. After the timed run, the verifier restores each recorded keyframe into
+fresh tasks, runs one iteration, and compares its marker with the matching
+CopperList. With keyframe logging enabled, a nonempty run requires at least
+one recoverable keyframe.

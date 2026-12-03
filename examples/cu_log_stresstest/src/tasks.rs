@@ -17,7 +17,22 @@ pub struct BenchSource {
     next_marker: u64,
 }
 
-impl Freezable for BenchSource {}
+impl Freezable for BenchSource {
+    fn freeze<E: bincode::enc::Encoder>(
+        &self,
+        encoder: &mut E,
+    ) -> Result<(), bincode::error::EncodeError> {
+        Encode::encode(&self.next_marker, encoder)
+    }
+
+    fn thaw<D: bincode::de::Decoder>(
+        &mut self,
+        decoder: &mut D,
+    ) -> Result<(), bincode::error::DecodeError> {
+        self.next_marker = Decode::decode(decoder)?;
+        Ok(())
+    }
+}
 
 impl CuSrcTask for BenchSource {
     type Resources<'r> = ();
@@ -72,7 +87,22 @@ pub struct BenchSink {
     last_seen: u64,
 }
 
-impl Freezable for BenchSink {}
+impl Freezable for BenchSink {
+    fn freeze<E: bincode::enc::Encoder>(
+        &self,
+        encoder: &mut E,
+    ) -> Result<(), bincode::error::EncodeError> {
+        Encode::encode(&self.last_seen, encoder)
+    }
+
+    fn thaw<D: bincode::de::Decoder>(
+        &mut self,
+        decoder: &mut D,
+    ) -> Result<(), bincode::error::DecodeError> {
+        self.last_seen = Decode::decode(decoder)?;
+        Ok(())
+    }
+}
 
 impl CuSinkTask for BenchSink {
     type Resources<'r> = ();
@@ -93,4 +123,35 @@ impl CuSinkTask for BenchSink {
         }
         Ok(())
     }
+}
+
+/// Restore the two task frames and replay the source marker observed by the sink.
+pub fn replay_keyframe(
+    frame: &cu29::curuntime::KeyFrame,
+    config: &ComponentConfig,
+) -> CuResult<u64> {
+    use cu29::curuntime::{KeyFramePayloadReader, thaw_keyframe_component};
+    let mut source = BenchSource::new(Some(config), ())?;
+    let mut sink = BenchSink::default();
+    let mut frames = KeyFramePayloadReader::new(frame)?;
+    thaw_keyframe_component(&mut source, frames.next_frame()?)?;
+    thaw_keyframe_component(&mut sink, frames.next_frame()?)?;
+    frames.finish()?;
+
+    let ctx = CuContext::builder(RobotClock::new())
+        .cl_id(frame.culistid)
+        .build();
+    let mut msg = CuMsg::default();
+    source.process(&ctx, &mut msg)?;
+    let marker = msg
+        .payload()
+        .expect("benchmark source emits a payload")
+        .marker;
+    if sink.last_seen != marker.saturating_sub(1) {
+        return Err(CuError::from(
+            "Restored sink state disagrees with the replayed source marker",
+        ));
+    }
+    sink.process(&ctx, &msg)?;
+    Ok(sink.last_seen)
 }

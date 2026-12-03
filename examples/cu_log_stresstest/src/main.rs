@@ -15,7 +15,7 @@ struct Args {
     #[arg(default_value = "logs")]
     directory: PathBuf,
     /// Measure a single sequential write of this many GiB and exit
-    #[arg(long, value_parser = clap::value_parser!(u64).range(1..=(u64::MAX >> 30)), conflicts_with_all = ["config", "hz", "f32_payload", "writeback_lag_ms", "sustained_write_mib_s", "mib_per_second", "slab_mib", "max_drops", "seconds"])]
+    #[arg(long, value_parser = clap::value_parser!(u64).range(1..=(u64::MAX >> 30)), conflicts_with_all = ["config", "hz", "f32_payload", "writeback_lag_ms", "sustained_write_mib_s", "keyframe_interval", "mib_per_second", "slab_mib", "max_drops", "seconds"])]
     calibrate_gib: Option<u64>,
     /// Runtime configuration for the compiled stress-test graph
     #[arg(long)]
@@ -35,6 +35,9 @@ struct Args {
     /// Offered payload in MiB/s (defaults to the configured sustained rate, otherwise 80 MiB/s)
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..=(u64::MAX >> 20)))]
     mib_per_second: Option<u64>,
+    /// Capture task state every N CopperLists
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+    keyframe_interval: Option<u32>,
     /// Override the sparse log slab size in MiB
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
     slab_mib: Option<u64>,
@@ -67,6 +70,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let logging = config.logging.get_or_insert_with(Default::default);
     logging.sustained_write_mib_s = args.sustained_write_mib_s.or(logging.sustained_write_mib_s);
+    logging.keyframe_interval = args.keyframe_interval.or(logging.keyframe_interval);
+    let keyframe_interval = logging.enable_keyframe_logging.then(|| {
+        u64::from(
+            logging
+                .keyframe_interval
+                .unwrap_or(cu29::config::DEFAULT_KEYFRAME_INTERVAL),
+        )
+    });
     let lag_ms = args
         .writeback_lag_ms
         .or(logging.writeback_lag_ms)
@@ -164,6 +175,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.f32_payload {
         source.set_param("f32_elements", bytes / element_bytes);
     }
+    let replay_config = source.get_instance_config().unwrap().clone();
     let app = App::builder()
         .with_clock(clock)
         .with_unified_logger(logger)
@@ -194,6 +206,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut stopped = app.stop()?.into_inner();
     let manager = &stopped.copper_runtime_mut().copperlists_manager;
     let drops = manager.dropped_copperlists_total();
+    let dropped_keyframes = manager.dropped_keyframes_total();
     #[cfg(feature = "async-cl-io")]
     let (policy_drops, reserve_drops) = (
         manager.writeback_policy_drops(),
@@ -242,7 +255,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         rest,
                         bincode::config::standard(),
                     )?;
-                    ids.push(cl.id);
+                    ids.push((
+                        cl.id,
+                        cl.msgs
+                            .get_src_output()
+                            .payload()
+                            .ok_or("missing benchmark payload")?
+                            .marker,
+                    ));
                     rest = &rest[used..];
                 }
             }
@@ -253,15 +273,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         rest,
                         bincode::config::standard(),
                     )?;
-                    keyframes.push(kf.culistid);
+                    keyframes.push((kf.culistid, tasks::replay_keyframe(&kf, &replay_config)?));
                     rest = &rest[used..];
                 }
             }
             _ => {}
         }
     }
-    assert!(ids.windows(2).all(|w| w[0] < w[1]));
-    assert!(keyframes.iter().all(|id| ids.binary_search(id).is_ok()));
+    assert!(ids.windows(2).all(|w| w[0].0 < w[1].0));
+    if let Some(interval) = keyframe_interval {
+        assert!(
+            ticks == 0 || !keyframes.is_empty(),
+            "no recoverable keyframes"
+        );
+        assert_eq!(
+            keyframes.len() as u64 + dropped_keyframes,
+            ticks.div_ceil(interval),
+            "unaccounted keyframes"
+        );
+        assert!(keyframes.iter().all(|(id, _)| id.is_multiple_of(interval)));
+        assert!(keyframes.windows(2).all(|w| w[0].0 < w[1].0));
+    }
+    for &(id, replayed) in &keyframes {
+        let index = ids
+            .binary_search_by_key(&id, |record| record.0)
+            .expect("keyframe requires its CopperList");
+        assert_eq!(
+            ids[index].1, replayed,
+            "replayed marker differs at CopperList {id}"
+        );
+    }
+    println!(
+        "Recovered and replayed {} keyframes, {dropped_keyframes} dropped",
+        keyframes.len()
+    );
     assert_eq!(ids.len() as u64 + drops, ticks);
     println!(
         "{ticks} offered, {} recovered, {drops} dropped, {late} deadline misses",
