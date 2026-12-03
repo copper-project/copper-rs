@@ -228,7 +228,7 @@ check-extra-examples: check-extra-examples-host check-extra-examples-embedded
 # Host checks for large examples. These intentionally stay out of default workspace CI.
 check-extra-examples-host:
 	cargo +stable check -p cu-rp-balancebot --all-targets
-	cargo +stable check -p cu-flight-controller --all-targets --features textlogs
+	cargo +stable check -p cu-flight-controller --all-targets --no-default-features --features sim,forest-world,textlogs
 	cargo +stable check -p cu-human-pose --all-targets
 	cargo +stable check -p cu-feetech-demo --all-targets
 	cargo +stable check -p cu-gnss-ublox-demo --all-targets --features logexport
