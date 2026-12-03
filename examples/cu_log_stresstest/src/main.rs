@@ -96,13 +96,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .tempfile_in(&args.directory)?
         .into_temp_path();
     let clock = RobotClock::new();
-    let sustained_rate = logging
-        .sustained_write_bytes_per_second
-        .and_then(core::num::NonZeroU64::new);
+    let sustained_rate = logging.sustained_write_rate();
     if let Some(rate) = sustained_rate {
         println!(
-            "Configured sustained volume bandwidth: {:.2} MiB/s",
-            rate.get() as f64 / 1048576.0
+            "Configured sustained volume bandwidth: {:.2} MB/s",
+            rate.get() as f64 / 1_000_000.0
         );
     }
     let target = args

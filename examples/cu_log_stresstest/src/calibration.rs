@@ -64,7 +64,10 @@ pub fn measure(directory: &Path, gib: u64) -> io::Result<()> {
             "No sustained rate suggested. The last three quarters must span at least 30 s and their fastest and slowest rates must be within 20%. Repeat at the expected free space and workload."
         );
     } else {
-        println!("logging: (sustained_write_bytes_per_second: {rate})");
+        println!(
+            "logging: (sustained_write_mb_s: {:.6})",
+            rate as f64 / 1_000_000.0
+        );
     }
     Ok(())
 }
