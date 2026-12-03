@@ -35,7 +35,7 @@ impl WritebackGraph {
             .iter()
             .map(|t| t.bytes_per_second as f64)
             .sum();
-        let load = match sample.calibrated_write_bytes_per_second {
+        let load = match sample.sustained_write_bytes_per_second {
             Some(_) if input == 0.0 => Load::Idle,
             Some(reference) => Load::Active(100.0 * input / reference.get() as f64),
             None => Load::Unavailable,
@@ -59,7 +59,7 @@ impl Widget for &WritebackGraph {
         }
         let mut title = heapless::String::<64>::new();
         title
-            .push_str(" Logger input / calibrated BW (5 s) · ")
+            .push_str(" Logger input / sustained BW (5 s) · ")
             .unwrap();
         match self.samples.recent().map(|(load, _)| load) {
             Some(Load::Active(p)) if *p <= 120.0 => write!(title, "{p:10.6}% "),
@@ -128,7 +128,7 @@ fn low_rate_has_no_inferred_capacity_and_uses_independent_reference() {
         by_type: Default::default(),
         page_cache: None,
         device_write_bytes_per_second: Some(1500),
-        calibrated_write_bytes_per_second: None,
+        sustained_write_bytes_per_second: None,
     };
     sample.by_type[0].bytes_per_second = 1500;
     graph.update(&sample, 4);
@@ -137,7 +137,7 @@ fn low_rate_has_no_inferred_capacity_and_uses_independent_reference() {
         Some((Load::Unavailable, false))
     ));
     sample.time += CuDuration::from_millis(100);
-    sample.calibrated_write_bytes_per_second = core::num::NonZeroU64::new(10_000_000_000);
+    sample.sustained_write_bytes_per_second = core::num::NonZeroU64::new(10_000_000_000);
     graph.update(&sample, 5);
     assert!(
         matches!(graph.samples.recent(),Some((Load::Active(p), true)) if (*p-0.000015).abs()<1e-12)

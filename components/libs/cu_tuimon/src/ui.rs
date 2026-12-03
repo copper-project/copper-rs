@@ -908,10 +908,10 @@ impl MonitorUi {
             };
             disk_rows.push(
                 metric(
-                    "Calibrated slab write BW",
+                    "Configured sustained BW",
                     byte_display::rate(
                         sample
-                            .calibrated_write_bytes_per_second
+                            .sustained_write_bytes_per_second
                             .map(|v| v.get() as f64),
                     ),
                 )
