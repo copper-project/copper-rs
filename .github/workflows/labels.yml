@@ -1,7 +1,7 @@
 name: Pull Request Guardrails
 
 on:
-  pull_request_target:
+  pull_request:
     types:
       - opened
       - synchronize
@@ -9,17 +9,14 @@ on:
       - labeled
       - unlabeled
 
-permissions:
-  contents: read
-  pull-requests: read
+permissions: {}
 
 jobs:
   do-not-merge:
     runs-on: ubuntu-latest
     steps:
       - name: Check for a "do-not-merge" label
-        uses: mheap/github-action-required-labels@v5
-        with:
-          mode: exactly
-          count: 0
-          labels: "do-not-merge"
+        if: contains(github.event.pull_request.labels.*.name, 'do-not-merge')
+        run: |
+          echo "::error::Remove the do-not-merge label when this PR is ready."
+          exit 1
