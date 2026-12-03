@@ -4240,8 +4240,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
         let buffered_structured = std && cfg!(feature = "async-cl-io");
         let bind_log_io = std.then(|| quote! {
             let sustained_rate = config.logging.as_ref()
-                .and_then(|logging| logging.sustained_write_bytes_per_second)
-                .and_then(core::num::NonZeroU64::new);
+                .and_then(|logging| logging.sustained_write_rate());
             let log_io = unified_logger.lock()
                 .map_err(|_| CuError::from("Logger mutex poisoned"))?
                 .monitor_io(&clock, sustained_rate);

@@ -1955,11 +1955,11 @@ pub struct LoggingConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub copperlist_count: Option<usize>,
 
-    /// Sustained sequential write rate of the local log volume in bytes per second.
+    /// Sustained sequential write rate of the local log volume in decimal MB/s (1 MB = 1,000,000 bytes).
     /// Measure on the log filesystem using the fio recipe in the `cu29-unifiedlog` README.
-    /// Use the integer `write.bw_bytes` from a sustained sequential write pass.
+    /// Divide fio’s `write.bw_bytes` by 1,000,000. Fractional rates are supported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sustained_write_bytes_per_second: Option<u64>,
+    pub sustained_write_mb_s: Option<f64>,
 
     /// Size of each slab in the log file. (it is the size of the memory mapped file at a time)
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1994,7 +1994,7 @@ impl Default for LoggingConfig {
             enable_task_logging: true,
             enable_keyframe_logging: true,
             copperlist_count: None,
-            sustained_write_bytes_per_second: None,
+            sustained_write_mb_s: None,
             slab_size_mib: None,
             section_size_mib: None,
             keyframe_interval: default_keyframe_interval(),
@@ -4068,11 +4068,20 @@ fn escape_dot_id(value: &str) -> String {
 }
 
 impl LoggingConfig {
+    /// Configured volume bandwidth in whole bytes per second, when representable.
+    pub fn sustained_write_rate(&self) -> Option<core::num::NonZeroU64> {
+        let bytes_per_second = self.sustained_write_mb_s? * 1_000_000.0;
+        if !(1.0..u64::MAX as f64).contains(&bytes_per_second) {
+            return None;
+        }
+        core::num::NonZeroU64::new((bytes_per_second + 0.5) as u64)
+    }
+
     /// Validate the logging configuration to ensure section pre-allocation sizes do not exceed slab sizes.
     pub fn validate(&self) -> CuResult<()> {
-        if self.sustained_write_bytes_per_second == Some(0) {
+        if self.sustained_write_mb_s.is_some() && self.sustained_write_rate().is_none() {
             return Err(CuError::from(
-                "sustained_write_bytes_per_second must be positive",
+                "sustained_write_mb_s must represent a finite rate between 1 and u64::MAX bytes per second",
             ));
         }
         if let Some(copperlist_count) = self.copperlist_count

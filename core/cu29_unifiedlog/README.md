@@ -14,7 +14,7 @@ the same log container format in another project.
 ## Measuring sustained write bandwidth
 
 Copper accepts a manually measured reference in
-`logging.sustained_write_bytes_per_second`. On Linux, run this Bash command
+`logging.sustained_write_mb_s`. On Linux, run this Bash command
 with fio and jq. Set `log_dir` to the directory where Copper will write its
 logs. The pass needs 4 GiB of free space and removes its temporary file on exit.
 
@@ -28,23 +28,23 @@ logs. The pass needs 4 GiB of free space and removes its temporary file on exit.
     --rw=write --bs=1MiB --ioengine=psync --iodepth=1 --numjobs=1 \
     --direct=0 --fallocate=none --fdatasync=1024 --end_fsync=1 \
     --size=4GiB --output-format=json |
-    jq -er '.jobs[0] | select(.error == 0) | .write.bw_bytes'
+    jq -er '.jobs[0] | select(.error == 0) | .write.bw_bytes / 1000000'
 )
 ```
 
 One writer advances through a new file in 1 MiB buffered writes, syncing each
-GiB and again at the end. The printed integer is the whole-pass rate in
-**bytes per second**, including sync time. Repeat with `--size=8GiB` on an
+GiB and again at the end. The printed number is the whole-pass rate in
+**decimal MB/s** (1 MB = 1,000,000 bytes), including sync time. Repeat with `--size=8GiB` on an
 SD card. On a fast SSD, choose sizes representative of your recording length
 and available space. If a larger pass is appreciably slower, the shorter pass
 included a burst the volume could not sustain. Leave the optional field unset
 until repeated, representative passes agree.
 
-Copy the resulting integer into the existing `logging` block in
-`copperconfig.ron`. This example uses a measured rate of `80000000` bytes per second.
+Copy the resulting number into the existing `logging` block in
+`copperconfig.ron`. This example uses the measured SD card rate of 80.887553 MB/s.
 
 ```ron
-logging: (sustained_write_bytes_per_second: 80000000),
+logging: (sustained_write_mb_s: 80.887553),
 ```
 
 ## Encapsulation and application content

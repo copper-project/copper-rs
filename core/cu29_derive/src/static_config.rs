@@ -144,7 +144,7 @@ macro_rules! literals {
         }
     )*};
 }
-literals!(usize, u16, u32, u64);
+literals!(usize, u16, u32, u64, f64);
 
 macro_rules! config_struct {
     ($name:ident { $($field:ident),* $(,)? }) => {
@@ -297,7 +297,7 @@ impl StaticExpr for LoggingConfig {
             enable_task_logging,
             enable_keyframe_logging,
             copperlist_count,
-            sustained_write_bytes_per_second,
+            sustained_write_mb_s,
             slab_size_mib,
             section_size_mib,
             keyframe_interval,
@@ -305,7 +305,7 @@ impl StaticExpr for LoggingConfig {
             codecs: _,
         } = self;
         let copperlist_count = copperlist_count.expr();
-        let sustained_write_bytes_per_second = sustained_write_bytes_per_second.expr();
+        let sustained_write_mb_s = sustained_write_mb_s.expr();
         let slab_size_mib = slab_size_mib.expr();
         let section_size_mib = section_size_mib.expr();
         let keyframe_capacity = keyframe_capacity.expr();
@@ -314,7 +314,7 @@ impl StaticExpr for LoggingConfig {
         // The macro emits codec registrations separately.
         quote!(::cu29::config::LoggingConfig {
             enable_task_logging: #enable_task_logging, enable_keyframe_logging: #enable_keyframe_logging,
-            sustained_write_bytes_per_second: #sustained_write_bytes_per_second,
+            sustained_write_mb_s: #sustained_write_mb_s,
             copperlist_count: #copperlist_count, slab_size_mib: #slab_size_mib, section_size_mib: #section_size_mib,
             keyframe_interval: Some(#interval), keyframe_capacity: #keyframe_capacity, codecs: vec![],
         })

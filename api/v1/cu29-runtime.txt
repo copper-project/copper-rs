@@ -463,8 +463,9 @@ pub cu29_runtime::config::LoggingConfig::keyframe_capacity: core::option::Option
 pub cu29_runtime::config::LoggingConfig::keyframe_interval: core::option::Option<u32>
 pub cu29_runtime::config::LoggingConfig::section_size_mib: core::option::Option<u64>
 pub cu29_runtime::config::LoggingConfig::slab_size_mib: core::option::Option<u64>
-pub cu29_runtime::config::LoggingConfig::sustained_write_bytes_per_second: core::option::Option<u64>
+pub cu29_runtime::config::LoggingConfig::sustained_write_mb_s: core::option::Option<f64>
 impl cu29_runtime::config::LoggingConfig
+pub fn cu29_runtime::config::LoggingConfig::sustained_write_rate(&self) -> core::option::Option<core::num::nonzero::NonZeroU64>
 pub fn cu29_runtime::config::LoggingConfig::validate(&self) -> cu29_traits::CuResult<()>
 impl core::default::Default for cu29_runtime::config::LoggingConfig
 pub fn cu29_runtime::config::LoggingConfig::default() -> Self

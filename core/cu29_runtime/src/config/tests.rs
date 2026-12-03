@@ -543,6 +543,25 @@ fn test_render_topology_multi_input_ports() {
 }
 
 #[test]
+fn sustained_write_rate_uses_decimal_megabytes() {
+    let config =
+        CuConfig::deserialize_ron("(logging: (sustained_write_mb_s: 80.887553),)").unwrap();
+    let logging = config.logging.unwrap();
+    assert_eq!(logging.sustained_write_rate().unwrap().get(), 80_887_553);
+
+    for rate in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::MAX] {
+        assert!(
+            LoggingConfig {
+                sustained_write_mb_s: Some(rate),
+                ..Default::default()
+            }
+            .validate()
+            .is_err()
+        );
+    }
+}
+
+#[test]
 fn test_logging_parameters() {
     // Test with `enable_task_logging: false`
     let txt = r#"( tasks: [], cnx: [], logging: ( slab_size_mib: 1024, section_size_mib: 100, enable_task_logging: false ),) "#;
