@@ -562,6 +562,12 @@ impl MmapUnifiedLoggerBuilder {
             / 512
             * 512;
         let slab_size = slab_size.max(1024);
+        #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
+        let calibrated = if self.append {
+            None
+        } else {
+            device_stats::calibrate(&slab_path(&path, 0)?, slab_size)?
+        };
         let storage = if self.append {
             MmapStorage::open(&path, Some(slab_size))?
         } else {
@@ -572,6 +578,7 @@ impl MmapUnifiedLoggerBuilder {
             let mut storage = storage;
             let sampler = sampler::Sampler::new(
                 path.clone(),
+                calibrated,
                 self.policy != CapacityPolicy::OverwriteOldest,
             )?;
             for map in &storage.maps {

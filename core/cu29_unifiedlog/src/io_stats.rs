@@ -41,9 +41,8 @@ pub struct LogIoSample {
     pub page_cache: Option<PageCacheStats>,
     /// Completed writes across the backing block device per second of robot time.
     pub device_write_bytes_per_second: Option<u64>,
-    /// Peak observed bytes per device-active second during qualified write-only transfers.
-    pub device_busy_peak_bytes_per_second: Option<core::num::NonZeroU64>,
-    pub drain_bytes_per_second: Option<u64>,
+    /// First-slab write rate measured at creation, including the final data sync.
+    pub calibrated_write_bytes_per_second: Option<core::num::NonZeroU64>,
 }
 
 #[derive(Debug, Default)]

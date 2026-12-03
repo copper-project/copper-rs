@@ -919,13 +919,6 @@ impl MonitorUi {
                 "Accepted BW",
                 format!("{}/s", format_bytes_or(input, "0 B")),
             ));
-            disk_rows.push(row(
-                "Estimated drain",
-                sample.drain_bytes_per_second.map_or_else(
-                    || "n/a".into(),
-                    |v| format!("{}/s", format_bytes_or(v, "0 B")),
-                ),
-            ));
         }
         let disk_height = disk_rows.len() + 4;
         let table = |rows, title: String| {

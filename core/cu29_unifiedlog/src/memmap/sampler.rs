@@ -37,7 +37,11 @@ pub(super) struct Sampler {
 }
 
 impl Sampler {
-    pub fn new(path: PathBuf, growing: bool) -> io::Result<Self> {
+    pub fn new(
+        path: PathBuf,
+        calibrated_write_bytes_per_second: Option<core::num::NonZeroU64>,
+        growing: bool,
+    ) -> io::Result<Self> {
         let stats = LogIoMonitor {
             latest: Default::default(),
             counts: Default::default(),
@@ -81,39 +85,22 @@ impl Sampler {
                     let pages = (growing && page > 0)
                         .then(|| scan(&prefix, extension, &active.pending, &mut slabs))
                         .flatten();
-                    let (device_write_bytes_per_second, device_busy_peak_bytes_per_second) =
-                        device.sample(now);
+                    let device_write_bytes_per_second = device.sample(now);
                     let backlog = pages.map(|(d, w)| (d * page as u64, w * page as u64));
                     let total = std::array::from_fn::<_, { LOG_TYPES.len() }, _>(|i| {
                         worker.counts[i][1].load(Relaxed)
                     });
-                    let (start, previous, base) =
-                        *history.front().unwrap_or(&(now, total, backlog));
+                    let (start, previous) = *history.front().unwrap_or(&(now, total));
                     let elapsed_ms = (now - start).as_millis();
-                    let mut input_bytes = 0u64;
                     let by_type = std::array::from_fn(|i| {
                         let delta = total[i].wrapping_sub(previous[i]);
-                        input_bytes = input_bytes.saturating_add(delta);
                         LogTypeStats {
                             records: worker.counts[i][0].load(Relaxed),
                             bytes: total[i],
                             bytes_per_second: bytes_per_second(delta, elapsed_ms).unwrap_or(0),
                         }
                     });
-                    let drain = backlog.zip(base).and_then(|((d, w), (pd, pw))| {
-                        let current = d + w;
-                        let previous = pd + pw;
-                        let drained = if current >= previous {
-                            input_bytes.checked_sub(current - previous)?
-                        } else {
-                            input_bytes.saturating_add(previous - current)
-                        };
-                        bytes_per_second(drained, elapsed_ms)
-                    });
-                    if backlog.is_none() {
-                        history.clear();
-                    }
-                    record(&mut history, (now, total, backlog));
+                    record(&mut history, (now, total));
                     while history.len() > 1 && (now - history.get(1).unwrap().0) >= WINDOW {
                         history.pop_front();
                     }
@@ -122,7 +109,7 @@ impl Sampler {
                     {
                         slot.sample = Some(LogIoSample {
                             device_write_bytes_per_second,
-                            device_busy_peak_bytes_per_second,
+                            calibrated_write_bytes_per_second,
                             time: now,
                             by_type,
                             page_cache: backlog.map(|(dirty_bytes, writeback_bytes)| {
@@ -131,7 +118,6 @@ impl Sampler {
                                     writeback_bytes,
                                 }
                             }),
-                            drain_bytes_per_second: drain,
                         });
                     }
                 }

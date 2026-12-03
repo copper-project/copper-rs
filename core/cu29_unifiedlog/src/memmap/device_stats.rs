@@ -9,41 +9,39 @@ use std::{
     path::Path,
 };
 
-#[derive(Clone, Copy)]
-struct Counts {
-    written: u64,
-    busy_ms: u64,
-    reads: u64,
-    discards: u64,
-}
+/// Measure a fresh slab before storage creation truncates it for normal use.
+pub(super) fn calibrate(path: &Path, size: usize) -> std::io::Result<Option<NonZeroU64>> {
+    use std::io::{Read, Write};
+    use std::time::{Duration, Instant};
 
-impl Counts {
-    fn read(file: &File) -> Option<Self> {
-        let mut buf = [0; 512];
-        let n = file.read_at(&mut buf, 0).ok()?;
-        let fields = std::str::from_utf8(&buf[..n])
-            .ok()?
-            .split_ascii_whitespace();
-        let mut values = [0u64; 17];
-        let mut count = 0;
-        for (slot, field) in values.iter_mut().zip(fields) {
-            *slot = field.parse().ok()?;
-            count += 1;
+    let mut file = File::options()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(path)?;
+    file.set_len(size as u64)?;
+    let mut data = vec![0; size.min(1024 * 1024)];
+    File::open("/dev/urandom")?.read_exact(&mut data)?;
+    let start = Instant::now();
+    let mut written = 0;
+    while written < size {
+        let len = data.len().min(size - written);
+        file.write_all(&data[..len])?;
+        written += len;
+        if start.elapsed() >= Duration::from_secs(2) {
+            break;
         }
-        (count >= 11).then_some(Self {
-            written: values[6].checked_mul(512)?,
-            busy_ms: values[9],
-            reads: values[0],
-            discards: values[11],
-        })
     }
+    file.sync_data()?;
+    Ok(NonZeroU64::new(
+        (written as f64 / start.elapsed().as_secs_f64()) as u64,
+    ))
 }
 
 #[derive(Default)]
 pub(super) struct DeviceStats {
     file: Option<File>,
-    history: Deque<(CuTime, Counts), HISTORY>,
-    peak: Option<NonZeroU64>,
+    history: Deque<(CuTime, u64), HISTORY>,
 }
 
 impl DeviceStats {
@@ -71,70 +69,34 @@ impl DeviceStats {
 
     pub(super) fn reset(&mut self) {
         self.history.clear();
-        self.peak = None;
     }
 
-    pub fn sample(&mut self, now: CuTime) -> (Option<u64>, Option<NonZeroU64>) {
-        let Some(counts) = self.file.as_ref().and_then(Counts::read) else {
-            self.history.clear();
-            return (None, None);
+    pub fn sample(&mut self, now: CuTime) -> Option<u64> {
+        let mut buf = [0; 512];
+        let written = self.file.as_ref().and_then(|file| {
+            let n = file.read_at(&mut buf, 0).ok()?;
+            std::str::from_utf8(&buf[..n])
+                .ok()?
+                .split_ascii_whitespace()
+                .nth(6)?
+                .parse::<u64>()
+                .ok()?
+                .checked_mul(512)
+        });
+        let Some(written) = written else {
+            self.reset();
+            return None;
         };
-        self.observe(now, counts)
-    }
-
-    fn observe(&mut self, now: CuTime, counts: Counts) -> (Option<u64>, Option<NonZeroU64>) {
-        record(&mut self.history, (now, counts));
+        if self.history.back().is_some_and(|(_, old)| written < *old) {
+            self.reset();
+        }
+        record(&mut self.history, (now, written));
         while self.history.len() > 1
             && now - self.history.get(1).unwrap().0 >= CuDuration::from_secs(5)
         {
             self.history.pop_front();
         }
-        let (start, old) = *self.history.front().unwrap();
-        let elapsed = (now - start).as_millis();
-        if elapsed == 0 {
-            return (None, self.peak);
-        }
-        let Some(bytes) = counts.written.checked_sub(old.written) else {
-            self.history.clear();
-            self.peak = None;
-            return (None, None);
-        };
-        let busy = counts.busy_ms.saturating_sub(old.busy_ms);
-        // Require a substantial write-only transfer and multiple timer ticks before
-        // using device-active time as a bandwidth reference. Includes other writers.
-        if bytes >= 1048576
-            && busy >= 50
-            && counts.reads == old.reads
-            && counts.discards == old.discards
-        {
-            let rate = bytes_per_second(bytes, busy).and_then(NonZeroU64::new);
-            self.peak = self.peak.max(rate);
-        }
-        (bytes_per_second(bytes, elapsed), self.peak)
+        let (start, old) = *self.history.front()?;
+        bytes_per_second(written - old, (now - start).as_millis())
     }
-}
-
-#[test]
-fn low_traffic_does_not_establish_device_capacity() {
-    let mut device = DeviceStats::default();
-    let now = CuTime::MIN;
-    let mut c = Counts {
-        written: 0,
-        busy_ms: 0,
-        reads: 0,
-        discards: 0,
-    };
-    device.observe(now, c);
-    c.written = 1536;
-    c.busy_ms = 1;
-    assert_eq!(
-        device.observe(now + CuDuration::from_secs(1), c),
-        (Some(1536), None)
-    );
-    c.written = 1_000_000_000;
-    c.busy_ms = 100;
-    assert_eq!(
-        device.observe(now + CuDuration::from_secs(2), c),
-        (Some(500_000_000), NonZeroU64::new(10_000_000_000))
-    );
 }
