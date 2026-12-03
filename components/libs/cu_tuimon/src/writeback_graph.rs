@@ -10,16 +10,10 @@ use ratatui::{
 };
 use std::fmt::Write;
 
-#[derive(Clone, Copy)]
-enum Load {
-    Unavailable,
-    Idle,
-    Active(f64),
-}
-
 #[derive(Default)]
 pub(crate) struct WritebackGraph {
-    samples: HistoryBuf<(Load, bool), 256>,
+    samples: HistoryBuf<(f64, bool), 256>,
+    sustained: Option<f64>,
     previous_drops: Option<u64>,
     last: Option<CuTime>,
 }
@@ -35,16 +29,14 @@ impl WritebackGraph {
             .iter()
             .map(|t| t.bytes_per_second as f64)
             .sum();
-        let load = match sample.sustained_write_bytes_per_second {
-            Some(_) if input == 0.0 => Load::Idle,
-            Some(reference) => Load::Active(100.0 * input / reference.get() as f64),
-            None => Load::Unavailable,
-        };
+        self.sustained = sample
+            .sustained_write_bytes_per_second
+            .map(|rate| rate.get() as f64 / 1_000_000.0);
         let dropped = self
             .previous_drops
             .replace(total_drops)
             .is_some_and(|last| total_drops > last);
-        self.samples.write((load, dropped));
+        self.samples.write((input / 1_000_000.0, dropped));
     }
 }
 
@@ -57,151 +49,106 @@ impl Widget for &WritebackGraph {
         if inner.width == 0 || area.height == 0 {
             return;
         }
-        let mut title = heapless::String::<64>::new();
-        title
-            .push_str(" Logger input / sustained BW (5 s) · ")
-            .unwrap();
-        match self.samples.recent().map(|(load, _)| load) {
-            Some(Load::Active(p)) if *p <= 120.0 => write!(title, "{p:10.6}% "),
-            Some(Load::Active(_)) => write!(title, "{:>11} ", ">120%"),
-            Some(Load::Idle) => write!(title, "{:>11} ", "idle"),
-            _ => write!(title, "{:>11} ", "n/a"),
+        let mut title = heapless::String::<96>::new();
+        title.push_str(" Logger input (5 s) · ").unwrap();
+        match self.samples.recent() {
+            Some((rate, _)) => write!(title, "{rate:10.3} MB/s "),
+            None => write!(title, "{:>10} MB/s ", "n/a"),
         }
         .unwrap();
+        if let Some(rate) = self.sustained {
+            write!(title, "┄ sustained {rate:.0} MB/s ").unwrap();
+        }
         buf.set_stringn(
             inner.x,
             area.y,
-            title.as_str(),
+            &title,
             usize::from(inner.width),
             Style::default(),
         );
-
-        let columns = area.width.saturating_sub(8);
+        let columns = inner.width.saturating_sub(8);
+        if inner.height == 0 || columns == 0 {
+            return;
+        }
         let visible = self.samples.len().min(usize::from(columns));
-        for (row, label) in ["120% ", "100% ", "     ", " 60% ", "     ", "     "]
-            .iter()
-            .take(usize::from(inner.height))
-            .enumerate()
-        {
-            let y = inner.y + row as u16;
-            buf.set_stringn(
-                inner.x,
-                y,
-                label,
-                usize::from(inner.width),
-                Style::default(),
-            );
-            let level = 5 - row;
-            let start = inner.x.saturating_add(5 + columns - visible as u16);
-            for (i, &(load, dropped)) in self
-                .samples
-                .oldest_ordered()
-                .skip(self.samples.len() - visible)
-                .enumerate()
-            {
-                let symbol = match load {
-                    Load::Active(pct) => {
-                        let height =
-                            ((pct / 20.0 - level as f64).clamp(0.0, 1.0) * 8.0).ceil() as usize;
-                        [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"][height]
-                    }
-                    _ if level == 0 && (dropped || matches!(load, Load::Idle)) => "·",
-                    _ => " ",
+        let samples = self
+            .samples
+            .oldest_ordered()
+            .skip(self.samples.len() - visible);
+        let peak = samples
+            .clone()
+            .map(|(rate, _)| *rate)
+            .fold(self.sustained.unwrap_or(0.0), f64::max);
+        let scale = (peak * 1.2).max(0.001);
+        let marker = self
+            .sustained
+            .map(|rate| ((rate / scale * f64::from(inner.height)).ceil() as u16).saturating_sub(1));
+        let right = inner.right();
+        for row in 0..inner.height {
+            let y = inner.y + row;
+            let level = inner.height - row - 1;
+            if row == 0 || level == 0 {
+                let mut label = heapless::String::<32>::new();
+                let value = if row == 0 { scale } else { 0.0 };
+                let precision = if value >= 100.0 { 0 } else { 3 };
+                write!(label, "{value:.precision$}").unwrap();
+                buf.set_stringn(inner.x, y, &label, 7, Style::default());
+            }
+            if marker == Some(level) {
+                for x in right - columns..right {
+                    buf[(x, y)].set_symbol("┄");
+                }
+            }
+            for (i, &(rate, dropped)) in samples.clone().enumerate() {
+                let x = right - visible as u16 + i as u16;
+                let fraction =
+                    (rate / scale * f64::from(inner.height) - f64::from(level)).clamp(0.0, 1.0);
+                let symbol = if marker == Some(level) {
+                    "┄"
+                } else if rate == 0.0 && level == 0 {
+                    "·"
+                } else {
+                    [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"][(fraction * 8.0).ceil() as usize]
                 };
-                let color = if dropped {
+                buf[(x, y)].set_symbol(symbol).set_fg(if dropped {
                     palette::RED
                 } else {
                     palette::GREEN
-                };
-                buf[(start + i as u16, y)].set_symbol(symbol).set_fg(color);
+                });
             }
         }
     }
 }
 
 #[test]
-fn low_rate_has_no_inferred_capacity_and_uses_independent_reference() {
-    use cu29::clock::CuDuration;
+fn plots_input_with_and_without_a_sustained_reference() {
     let mut graph = WritebackGraph::default();
     let mut sample = LogIoSample {
         time: CuTime::MIN,
         by_type: Default::default(),
         page_cache: None,
-        device_write_bytes_per_second: Some(1500),
+        device_write_bytes_per_second: None,
         sustained_write_bytes_per_second: None,
     };
-    sample.by_type[0].bytes_per_second = 1500;
-    graph.update(&sample, 4);
-    assert!(matches!(
-        graph.samples.recent(),
-        Some((Load::Unavailable, false))
-    ));
-    sample.time += CuDuration::from_millis(100);
-    sample.sustained_write_bytes_per_second = core::num::NonZeroU64::new(10_000_000_000);
-    graph.update(&sample, 5);
-    assert!(
-        matches!(graph.samples.recent(),Some((Load::Active(p), true)) if (*p-0.000015).abs()<1e-12)
-    );
-}
-
-#[test]
-fn clipped_bars_keep_the_fixed_scale_and_actual_load() {
-    use ratatui::{buffer::Buffer, layout::Rect, widgets::Widget};
-
-    let mut graph = WritebackGraph::default();
-    graph.samples.extend([
-        (Load::Active(80.0), true),
-        (Load::Unavailable, true),
-        (Load::Active(200.0), false),
-    ]);
-    let area = Rect::new(0, 0, 64, 8);
-    let mut buffer = Buffer::empty(area);
-    (&graph).render(area, &mut buffer);
-    let text = |y| {
-        (0..area.width)
-            .map(|x| buffer[(x, y)].symbol())
-            .collect::<String>()
-    };
-    assert!(text(0).contains(">120%"));
-    assert!(text(1).contains("120%"));
-    assert!(text(2).contains("100%"));
-    let counter = cu29::monitoring::ScopedAllocCounter::new();
-    for _ in 0..300 {
-        graph.samples.write((Load::Active(12.5), false));
-    }
-    assert_eq!(counter.allocated(), 0);
-    let mut redraw = buffer.clone();
-    let render_counter = cu29::monitoring::ScopedAllocCounter::new();
-    (&graph).render(area, &mut redraw);
-    assert_eq!(render_counter.allocated(), 0);
-    let bar = (0..area.width)
-        .find(|&x| buffer[(x, 1)].symbol() == "█")
-        .unwrap();
-    assert_eq!(buffer[(bar, 1)].fg, palette::GREEN);
-    assert_eq!(buffer[(bar - 1, 6)].symbol(), "·");
-    assert_eq!(buffer[(bar - 2, 6)].fg, palette::RED);
-    assert_eq!(buffer[(bar - 2, 2)].symbol(), " ");
-}
-
-#[test]
-fn load_field_keeps_the_title_width_fixed() {
-    use ratatui::{buffer::Buffer, layout::Rect, widgets::Widget};
-    let area = Rect::new(0, 0, 64, 8);
-    let mut end = None;
-    for load in [
-        Load::Unavailable,
-        Load::Idle,
-        Load::Active(0.01),
-        Load::Active(142.3),
-        Load::Active(200.0),
-    ] {
-        let mut graph = WritebackGraph::default();
-        graph.samples.write((load, false));
-        let mut buffer = Buffer::empty(area);
-        (&graph).render(area, &mut buffer);
-        let border = (1..area.width)
-            .find(|&x| buffer[(x, 0)].symbol() == "─")
-            .unwrap();
-        assert_eq!(*end.get_or_insert(border), border);
+    sample.by_type[0].bytes_per_second = 39_170;
+    for reference in [None, core::num::NonZeroU64::new(81_000_000)] {
+        sample.time += cu29::clock::CuDuration::from_millis(100);
+        sample.sustained_write_bytes_per_second = reference;
+        graph.update(&sample, 0);
+        let area = Rect::new(0, 0, 80, 8);
+        let mut buf = Buffer::empty(area);
+        (&graph).render(area, &mut buf);
+        let title: String = (0..80).map(|x| buf[(x, 0)].symbol()).collect();
+        assert!(title.contains("0.039 MB/s"));
+        assert_eq!(title.contains("sustained 81 MB/s"), reference.is_some());
+        assert_eq!(
+            (1..7).any(|y| buf[(30, y)].symbol() == "┄"),
+            reference.is_some()
+        );
+        assert_ne!(buf[(78, 6)].symbol(), " ");
+        let mut redraw = buf.clone();
+        let counter = cu29::monitoring::ScopedAllocCounter::new();
+        (&graph).render(area, &mut redraw);
+        assert_eq!(counter.allocated(), 0);
     }
 }
