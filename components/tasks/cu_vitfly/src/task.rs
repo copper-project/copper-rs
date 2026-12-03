@@ -217,9 +217,10 @@ impl CuTask for VitFlyTask {
 }
 
 fn select_device(requested: Option<&str>, cuda_ordinal: usize) -> CuResult<Device> {
-    let requested = requested.unwrap_or(if cfg!(feature = "cuda") {
-        "cuda"
-    } else {
+    let Some(requested) = requested else {
+        return Ok(Device::cuda_if_available(cuda_ordinal).unwrap_or(Device::Cpu));
+    };
+    match requested {
         "cpu"
     });
     match requested {

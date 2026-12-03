@@ -175,7 +175,7 @@ multi-build-log-append = [
   "sdcard-logging",
   "cu-micoairh743/multi-build-log-append",
 ]
-default = ["sim", "forest-world"]
+default = ["vitfly-cuda", "forest-world"]
 self-describing-logs = ["cu29?/self-describing-logs"]
 forest-world = []
 urban-world = []

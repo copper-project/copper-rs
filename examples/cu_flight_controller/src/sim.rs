@@ -755,10 +755,8 @@ struct ZedDepthPreview {
     last_prediction_seq: u64,
 }
 
-#[cfg(feature = "vitfly-cuda")]
-const ZED_DEPTH_PREVIEW_TITLE: &str = "depth & prediction (GPU)";
-#[cfg(all(feature = "sim", not(feature = "vitfly-cuda")))]
-const ZED_DEPTH_PREVIEW_TITLE: &str = "depth & prediction (CPU)";
+#[cfg(feature = "sim")]
+const ZED_DEPTH_PREVIEW_TITLE: &str = "depth & prediction";
 #[cfg(not(feature = "sim"))]
 const ZED_DEPTH_PREVIEW_TITLE: &str = "depth";
 
