@@ -1956,6 +1956,8 @@ pub struct LoggingConfig {
     pub copperlist_count: Option<usize>,
 
     /// Sustained sequential write rate of the local log volume in bytes per second.
+    /// Measure on the log filesystem using the fio recipe in the `cu29-unifiedlog` README.
+    /// Use the integer `write.bw_bytes` from a sustained sequential write pass.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sustained_write_bytes_per_second: Option<u64>,
 
