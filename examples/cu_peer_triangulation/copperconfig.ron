@@ -4,7 +4,7 @@
         (
             id: "snapshot",
             type: "cu_peer_range_accumulator::PeerRangeAccumulatorTask<4>",
-            config: {"min_samples": 4, "sample_retention": MaxAgeMs(50)},
+            config: {"min_samples": 4, "sample_retention": {"MaxAgeMs": 50}},
         ),
         (
             id: "triangulate",
