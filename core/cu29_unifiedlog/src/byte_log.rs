@@ -194,7 +194,7 @@ pub trait ByteStorage: Send + Sync {
     fn monitor_io(
         &self,
         _clock: &cu29_clock::RobotClock,
-        _sustained_rate: Option<core::num::NonZeroU64>,
+        _storage: &crate::io_stats::StorageProfile,
     ) -> Option<crate::io_stats::LogIoMonitor> {
         None
     }
@@ -1233,9 +1233,9 @@ impl<B: ByteStorage> UnifiedLogWrite<ByteSection<B::Region>> for ByteLogger<B> {
     fn monitor_io(
         &self,
         clock: &cu29_clock::RobotClock,
-        sustained_rate: Option<core::num::NonZeroU64>,
+        storage: &crate::io_stats::StorageProfile,
     ) -> Option<crate::io_stats::LogIoMonitor> {
-        self.storage.monitor_io(clock, sustained_rate)
+        self.storage.monitor_io(clock, storage)
     }
     fn seal_metadata<C: Encode>(
         &mut self,

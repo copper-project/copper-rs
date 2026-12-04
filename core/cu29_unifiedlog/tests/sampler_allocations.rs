@@ -40,7 +40,7 @@ fn scans_and_section_acquisitions_use_no_heap_after_startup() {
         unreachable!()
     };
     let (clock, mock) = cu29_clock::RobotClock::mock();
-    let monitor = logger.monitor_io(&clock, None).unwrap();
+    let monitor = logger.monitor_io(&clock, &Default::default()).unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     let sample = || loop {
         if let Some(sample) = monitor.latest() {
@@ -50,6 +50,7 @@ fn scans_and_section_acquisitions_use_no_heap_after_startup() {
         std::thread::sleep(Duration::from_millis(10));
     };
     let first = sample();
+    assert_eq!(first.sustained_write_bytes_per_second, None);
     let before = ALLOCATIONS.load(Relaxed);
     for _ in 0..64 {
         let mut section = logger

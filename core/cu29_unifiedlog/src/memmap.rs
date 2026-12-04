@@ -353,13 +353,13 @@ impl ByteStorage for MmapStorage {
     fn monitor_io(
         &self,
         clock: &cu29_clock::RobotClock,
-        sustained_rate: Option<core::num::NonZeroU64>,
+        storage: &crate::io_stats::StorageProfile,
     ) -> Option<crate::io_stats::LogIoMonitor> {
         let sampler = self.sampler.as_ref()?;
         let stats = &sampler.stats;
         let mut slot = stats.latest.lock().ok()?;
         slot.clock = Some(clock.clone());
-        slot.sustained_rate = sustained_rate;
+        slot.storage = *storage;
         slot.generation = slot.generation.wrapping_add(1);
         slot.sample = None;
         Some(stats.clone())

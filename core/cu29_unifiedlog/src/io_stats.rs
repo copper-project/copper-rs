@@ -32,6 +32,15 @@ pub struct PageCacheStats {
     pub writeback_bytes: u64,
 }
 
+/// Known properties of the log's backing storage. By default all properties are unknown.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StorageProfile {
+    /// Configured sustained sequential write rate for the local log volume, in bytes per second.
+    pub sustained_write_bytes_per_second: Option<core::num::NonZeroU64>,
+}
+
+#[non_exhaustive]
 #[derive(Clone, Debug)]
 pub struct LogIoSample {
     /// Execution time on the clock supplied to the logger monitor.
@@ -49,7 +58,7 @@ pub struct LogIoSample {
 pub(crate) struct SampleSlot {
     pub sample: Option<LogIoSample>,
     #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
-    pub sustained_rate: Option<core::num::NonZeroU64>,
+    pub storage: StorageProfile,
     #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
     pub clock: Option<RobotClock>,
     #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]

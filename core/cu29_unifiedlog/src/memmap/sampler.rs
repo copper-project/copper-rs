@@ -105,7 +105,9 @@ impl Sampler {
                     {
                         slot.sample = Some(LogIoSample {
                             device_write_bytes_per_second,
-                            sustained_write_bytes_per_second: slot.sustained_rate,
+                            sustained_write_bytes_per_second: slot
+                                .storage
+                                .sustained_write_bytes_per_second,
                             time: now,
                             by_type,
                             page_cache: backlog.map(|(dirty_bytes, writeback_bytes)| {

@@ -870,7 +870,9 @@ fn sampled_totals_reconcile_after_rollover() {
         .unwrap();
     let (clock, control) = cu29_clock::RobotClock::mock();
     control.set_value(123_000_000_000);
-    let stats = logger.monitor_io(&clock, None).unwrap();
+    let mut storage = io_stats::StorageProfile::default();
+    storage.sustained_write_bytes_per_second = core::num::NonZeroU64::new(8 * 1024 * 1024);
+    let stats = logger.monitor_io(&clock, &storage).unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while stats.latest().is_none() {
         assert!(std::time::Instant::now() < deadline);
@@ -889,6 +891,10 @@ fn sampled_totals_reconcile_after_rollover() {
             let cl = s.by_type[UnifiedLogType::CopperList as usize];
             if cl.records == 2000 {
                 assert_eq!(s.time, clock.now());
+                assert_eq!(
+                    s.sustained_write_bytes_per_second,
+                    storage.sustained_write_bytes_per_second
+                );
                 assert_eq!(cl.bytes_per_second, cl.bytes / 2);
                 assert_eq!(cl.bytes, 251 + (2000 - 251) * 3);
                 assert_eq!(

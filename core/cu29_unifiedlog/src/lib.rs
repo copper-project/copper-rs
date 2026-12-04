@@ -269,11 +269,11 @@ pub struct EndOfLogMarker {
 /// they drop them.
 pub trait UnifiedLogWrite<S: SectionStorage>: Send + Sync {
     #[cfg(feature = "std")]
-    /// Bind I/O sampling to this execution clock and begin a fresh sampling window.
+    /// Begin a fresh I/O sampling window with this execution clock and known storage properties.
     fn monitor_io(
         &self,
         _clock: &cu29_clock::RobotClock,
-        _sustained_rate: Option<core::num::NonZeroU64>,
+        _storage: &io_stats::StorageProfile,
     ) -> Option<io_stats::LogIoMonitor> {
         None
     }
