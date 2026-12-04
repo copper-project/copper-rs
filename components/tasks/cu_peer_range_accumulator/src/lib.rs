@@ -310,4 +310,36 @@ mod tests {
             })
         );
     }
+
+    fn task_from_config(config_body: &str) -> PeerRangeAccumulatorTask<4> {
+        let ron = format!(
+            r#"(
+                tasks: [(id: "acc", type: "Acc", config: {{ {config_body} }})],
+                cnx: [],
+            )"#
+        );
+        let config = CuConfig::deserialize_ron(&ron).expect("failed to parse config");
+        let graph = config.graphs.get_graph(None).unwrap();
+        let component = graph
+            .get_node(0)
+            .unwrap()
+            .get_instance_config()
+            .expect("missing config");
+        PeerRangeAccumulatorTask::<4>::new(Some(component), ()).expect("task creation failed")
+    }
+
+    #[test]
+    fn sample_retention_max_age_from_config() {
+        let task = task_from_config(r#""sample_retention": { "MaxAgeMs": 50 }"#);
+        assert_eq!(
+            task.sample_retention,
+            SampleRetention::MaxAge(CuDuration::from_millis(50))
+        );
+    }
+
+    #[test]
+    fn sample_retention_forever_from_config() {
+        let task = task_from_config(r#""sample_retention": "Forever""#);
+        assert_eq!(task.sample_retention, SampleRetention::Forever);
+    }
 }
