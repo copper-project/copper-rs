@@ -10,7 +10,7 @@ use zenoh::bytes::ZBytes;
 use zenoh::key_expr::KeyExpr;
 use zenoh::{Config, Error as ZenohError};
 
-const BINCODE_DECODE_LIMIT: usize = 16 * 1024 * 1024;
+const DEFAULT_DECODE_LIMIT: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -145,9 +145,11 @@ struct CopperBridgeAttachment {
     has_payload: bool,
 }
 
+/// Typed Zenoh bridge with a bincode receive budget of `DECODE_LIMIT` bytes
+/// per payload or Copper metadata attachment. The default is 16 MiB.
 #[derive(Reflect)]
 #[reflect(from_reflect = false, no_field_bounds, type_path = false)]
-pub struct ZenohBridge<Tx, Rx>
+pub struct ZenohBridge<Tx, Rx, const DECODE_LIMIT: usize = DEFAULT_DECODE_LIMIT>
 where
     Tx: BridgeChannelSet + 'static,
     Rx: BridgeChannelSet + 'static,
@@ -164,7 +166,7 @@ where
     ctx: Option<ZenohContext<Tx::Id, Rx::Id>>,
 }
 
-impl<Tx, Rx> Freezable for ZenohBridge<Tx, Rx>
+impl<Tx, Rx, const DECODE_LIMIT: usize> Freezable for ZenohBridge<Tx, Rx, DECODE_LIMIT>
 where
     Tx: BridgeChannelSet + 'static,
     Rx: BridgeChannelSet + 'static,
@@ -173,7 +175,8 @@ where
 {
 }
 
-impl<Tx, Rx> cu29::reflect::TypePath for ZenohBridge<Tx, Rx>
+impl<Tx, Rx, const DECODE_LIMIT: usize> cu29::reflect::TypePath
+    for ZenohBridge<Tx, Rx, DECODE_LIMIT>
 where
     Tx: BridgeChannelSet + 'static,
     Rx: BridgeChannelSet + 'static,
@@ -201,7 +204,7 @@ where
     }
 }
 
-impl<Tx, Rx> ZenohBridge<Tx, Rx>
+impl<Tx, Rx, const DECODE_LIMIT: usize> ZenohBridge<Tx, Rx, DECODE_LIMIT>
 where
     Tx: BridgeChannelSet + 'static,
     Rx: BridgeChannelSet + 'static,
@@ -278,9 +281,96 @@ where
     ) -> Option<&mut ZenohRxChannel<Rx::Id>> {
         channels.iter_mut().find(|channel| channel.id == id)
     }
+
+    /// Decode contiguous buffers directly and fragmented buffers through Zenoh's borrowed reader.
+    /// Never flatten a bincode sample into a temporary allocation.
+    fn decode_bincode<Decoded: bincode::Decode<()>>(
+        bytes: &ZBytes,
+        decode_error: &'static str,
+        trailing_error: &'static str,
+    ) -> CuResult<Decoded> {
+        let config = bincode::config::standard().with_limit::<DECODE_LIMIT>();
+        let first = bytes.slices().next().unwrap_or_default();
+        let (decoded, remaining) = if first.len() == bytes.len() {
+            let (decoded, consumed) = bincode::decode_from_slice(first, config)
+                .map_err(|e| CuError::new_with_cause(decode_error, e))?;
+            (decoded, first.len() - consumed)
+        } else {
+            let mut reader = bytes.reader();
+            let decoded = bincode::decode_from_std_read(&mut reader, config)
+                .map_err(|e| CuError::new_with_cause(decode_error, e))?;
+            (decoded, reader.remaining())
+        };
+        if remaining != 0 {
+            return Err(CuError::from(trailing_error));
+        }
+        Ok(decoded)
+    }
+
+    /// Decodes the payload according to the specified wire format. Owned payload fields may allocate.
+    fn decode_payload<Payload: CuMsgPayload>(
+        wire_format: WireFormat,
+        bytes: &ZBytes,
+    ) -> CuResult<Payload> {
+        match wire_format {
+            WireFormat::Bincode => Self::decode_bincode(
+                bytes,
+                "ZenohBridge: bincode decode failed",
+                "ZenohBridge: trailing bytes in bincode payload",
+            ),
+            WireFormat::Json => serde_json::from_slice(bytes.to_bytes().as_ref())
+                .map_err(|e| CuError::new_with_cause("ZenohBridge: json decode failed", e)),
+            WireFormat::Cbor => minicbor_serde::from_slice(bytes.to_bytes().as_ref())
+                .map_err(|e| CuError::new_with_cause("ZenohBridge: cbor decode failed", e)),
+        }
+    }
+
+    /// Decodes metadata directly from the sample's buffers, without allocation or flattening.
+    fn decode_attachment(bytes: &ZBytes) -> CuResult<CopperBridgeAttachment> {
+        Self::decode_bincode(
+            bytes,
+            "ZenohBridge: attachment decode failed",
+            "ZenohBridge: trailing bytes in attachment",
+        )
+    }
+
+    /// Fills `msg` from a received sample body and its decoded attachment. `process_time` is left
+    /// alone: the runtime stamps it around `receive`.
+    fn apply_sample<Payload: CuMsgPayload>(
+        msg: &mut CuMsg<Payload>,
+        wire_format: WireFormat,
+        body: &ZBytes,
+        attachment: Option<CopperBridgeAttachment>,
+        now: CuTime,
+    ) -> CuResult<()> {
+        match attachment {
+            Some(attachment) => {
+                if attachment.has_payload {
+                    msg.set_payload(Self::decode_payload(wire_format, body)?);
+                } else {
+                    if !body.is_empty() {
+                        return Err(CuError::from("ZenohBridge: payload-less sample has a body"));
+                    }
+                    msg.clear_payload();
+                }
+                msg.tov = attachment.tov;
+                msg.metadata.set_origin(CuMsgOrigin {
+                    subsystem_code: attachment.subsystem_code,
+                    instance_id: attachment.instance_id,
+                    cl_id: attachment.cl_id,
+                });
+            }
+            None => {
+                msg.set_payload(Self::decode_payload(wire_format, body)?);
+                msg.tov = Tov::Time(now);
+                msg.metadata.clear_origin();
+            }
+        }
+        Ok(())
+    }
 }
 
-impl<Tx, Rx> CuBridge for ZenohBridge<Tx, Rx>
+impl<Tx, Rx, const DECODE_LIMIT: usize> CuBridge for ZenohBridge<Tx, Rx, DECODE_LIMIT>
 where
     Tx: BridgeChannelSet + 'static,
     Rx: BridgeChannelSet + 'static,
@@ -467,8 +557,11 @@ where
         }
         .map_err(|e| CuError::from(format!("ZenohBridge: receive failed: {e}")))?;
         if let Some(sample) = sample {
-            let attachment = sample.attachment().map(decode_attachment).transpose()?;
-            apply_sample(
+            let attachment = sample
+                .attachment()
+                .map(Self::decode_attachment)
+                .transpose()?;
+            Self::apply_sample(
                 msg,
                 rx_channel.wire_format,
                 sample.payload(),
@@ -523,49 +616,6 @@ fn encode_payload<Payload: CuMsgPayload>(
             .map_err(|e| CuError::new_with_cause("ZenohBridge: cbor encode failed", e)),
     }
 }
-/// Decode contiguous buffers directly and fragmented buffers through Zenoh's borrowed reader.
-/// Never flatten a bincode sample into a temporary allocation.
-fn decode_bincode<Decoded: bincode::Decode<()>>(
-    bytes: &ZBytes,
-    decode_error: &'static str,
-    trailing_error: &'static str,
-) -> CuResult<Decoded> {
-    let config = bincode::config::standard().with_limit::<BINCODE_DECODE_LIMIT>();
-    let first = bytes.slices().next().unwrap_or_default();
-    let (decoded, remaining) = if first.len() == bytes.len() {
-        let (decoded, consumed) = bincode::decode_from_slice(first, config)
-            .map_err(|e| CuError::new_with_cause(decode_error, e))?;
-        (decoded, first.len() - consumed)
-    } else {
-        let mut reader = bytes.reader();
-        let decoded = bincode::decode_from_std_read(&mut reader, config)
-            .map_err(|e| CuError::new_with_cause(decode_error, e))?;
-        (decoded, reader.remaining())
-    };
-    if remaining != 0 {
-        return Err(CuError::from(trailing_error));
-    }
-    Ok(decoded)
-}
-
-/// Decodes the payload according to the specified wire format. Owned payload fields may allocate.
-fn decode_payload<Payload: CuMsgPayload>(
-    wire_format: WireFormat,
-    bytes: &ZBytes,
-) -> CuResult<Payload> {
-    match wire_format {
-        WireFormat::Bincode => decode_bincode(
-            bytes,
-            "ZenohBridge: bincode decode failed",
-            "ZenohBridge: trailing bytes in bincode payload",
-        ),
-        WireFormat::Json => serde_json::from_slice(bytes.to_bytes().as_ref())
-            .map_err(|e| CuError::new_with_cause("ZenohBridge: json decode failed", e)),
-        WireFormat::Cbor => minicbor_serde::from_slice(bytes.to_bytes().as_ref())
-            .map_err(|e| CuError::new_with_cause("ZenohBridge: cbor decode failed", e)),
-    }
-}
-
 /// Encodes the attachment for the given context and message.
 fn encode_attachment<Payload: CuMsgPayload>(
     ctx: &CuContext,
@@ -584,50 +634,6 @@ fn encode_attachment<Payload: CuMsgPayload>(
     .map_err(|e| CuError::new_with_cause("ZenohBridge: attachment encode failed", e))
 }
 
-/// Decodes metadata directly from the sample's buffers, without allocation or flattening.
-fn decode_attachment(bytes: &ZBytes) -> CuResult<CopperBridgeAttachment> {
-    decode_bincode(
-        bytes,
-        "ZenohBridge: attachment decode failed",
-        "ZenohBridge: trailing bytes in attachment",
-    )
-}
-
-/// Fills `msg` from a received sample body and its decoded attachment. `process_time` is left
-/// alone: the runtime stamps it around `receive`.
-fn apply_sample<Payload: CuMsgPayload>(
-    msg: &mut CuMsg<Payload>,
-    wire_format: WireFormat,
-    body: &ZBytes,
-    attachment: Option<CopperBridgeAttachment>,
-    now: CuTime,
-) -> CuResult<()> {
-    match attachment {
-        Some(attachment) => {
-            if attachment.has_payload {
-                msg.set_payload(decode_payload(wire_format, body)?);
-            } else {
-                if !body.is_empty() {
-                    return Err(CuError::from("ZenohBridge: payload-less sample has a body"));
-                }
-                msg.clear_payload();
-            }
-            msg.tov = attachment.tov;
-            msg.metadata.set_origin(CuMsgOrigin {
-                subsystem_code: attachment.subsystem_code,
-                instance_id: attachment.instance_id,
-                cl_id: attachment.cl_id,
-            });
-        }
-        None => {
-            msg.set_payload(decode_payload(wire_format, body)?);
-            msg.tov = Tov::Time(now);
-            msg.metadata.clear_origin();
-        }
-    }
-    Ok(())
-}
-
 fn cu_error(msg: &str, error: ZenohError) -> CuError {
     CuError::from(format!("{msg}: {error}"))
 }
@@ -640,16 +646,18 @@ fn cu_error_map(msg: &str) -> impl FnOnce(ZenohError) -> CuError + '_ {
 mod tests {
     use super::*;
 
+    type TestBridge = ZenohBridge<CuNoBridgeChannels, CuNoBridgeChannels>;
+
     // Existing slice fixtures become owned Zenoh buffers outside the measured receive path.
     fn decode_payload<Payload: CuMsgPayload>(
         format: WireFormat,
         bytes: &[u8],
     ) -> CuResult<Payload> {
-        super::decode_payload(format, &ZBytes::from(bytes))
+        TestBridge::decode_payload(format, &ZBytes::from(bytes))
     }
 
     fn decode_attachment(bytes: &[u8]) -> CuResult<CopperBridgeAttachment> {
-        super::decode_attachment(&ZBytes::from(bytes))
+        TestBridge::decode_attachment(&ZBytes::from(bytes))
     }
 
     fn apply_sample<Payload: CuMsgPayload>(
@@ -659,7 +667,7 @@ mod tests {
         attachment: Option<CopperBridgeAttachment>,
         now: CuTime,
     ) -> CuResult<()> {
-        super::apply_sample(msg, format, &ZBytes::from(body), attachment, now)
+        TestBridge::apply_sample(msg, format, &ZBytes::from(body), attachment, now)
     }
 
     fn fragmented(bytes: &[u8], split: usize) -> ZBytes {
@@ -671,14 +679,37 @@ mod tests {
 
     #[test]
     fn test_bincode_decode_limit_on_contiguous_and_fragmented_samples() {
-        // Small integers encode in one byte each, but the decoded vector needs
-        // the full budget for its elements alone, plus the container length.
-        let values = vec![0u64; BINCODE_DECODE_LIMIT / size_of::<u64>()];
+        type SmallBridge = ZenohBridge<CuNoBridgeChannels, CuNoBridgeChannels, 32>;
+        // Four u64 elements plus the length claim 40 bytes of decode budget.
+        let values = vec![0u64; 4];
         let bytes = encode_payload(WireFormat::Bincode, &values).unwrap();
-        assert!(bytes.len() < BINCODE_DECODE_LIMIT);
         let split = fragmented(&bytes, 1);
         for body in [ZBytes::from(bytes), split] {
-            let err = super::decode_payload::<Vec<u64>>(WireFormat::Bincode, &body).unwrap_err();
+            assert_eq!(
+                TestBridge::decode_payload::<Vec<u64>>(WireFormat::Bincode, &body).unwrap(),
+                values
+            );
+            let err =
+                SmallBridge::decode_payload::<Vec<u64>>(WireFormat::Bincode, &body).unwrap_err();
+            assert!(matches!(
+                err.cause().and_then(|cause| cause.downcast_ref()),
+                Some(bincode::error::DecodeError::LimitExceeded)
+            ));
+        }
+    }
+
+    #[test]
+    fn test_custom_decode_limit_applies_to_attachments() {
+        type SmallBridge = ZenohBridge<CuNoBridgeChannels, CuNoBridgeChannels, 8>;
+        let attachment = copper_attachment(true);
+        let bytes = bincode::encode_to_vec(attachment, bincode::config::standard()).unwrap();
+        let split = fragmented(&bytes, 1);
+        for metadata in [ZBytes::from(bytes), split] {
+            assert_eq!(
+                TestBridge::decode_attachment(&metadata).unwrap(),
+                attachment
+            );
+            let err = SmallBridge::decode_attachment(&metadata).unwrap_err();
             assert!(matches!(
                 err.cause().and_then(|cause| cause.downcast_ref()),
                 Some(bincode::error::DecodeError::LimitExceeded)
@@ -707,8 +738,8 @@ mod tests {
             for meta_split in 1..metadata.len() {
                 let metadata = fragmented(&metadata, meta_split);
                 let allocations = cu29::monitoring::ScopedAllocCounter::new();
-                let decoded = super::decode_attachment(&metadata).unwrap();
-                super::apply_sample(
+                let decoded = TestBridge::decode_attachment(&metadata).unwrap();
+                TestBridge::apply_sample(
                     &mut msg,
                     WireFormat::Bincode,
                     &body,
@@ -729,18 +760,18 @@ mod tests {
             bincode::encode_to_vec(copper_attachment(true), bincode::config::standard()).unwrap();
         bytes.push(0);
         for split in 1..bytes.len() {
-            assert!(super::decode_attachment(&fragmented(&bytes, split)).is_err());
+            assert!(TestBridge::decode_attachment(&fragmented(&bytes, split)).is_err());
         }
         bytes.pop();
         bytes.pop();
         for split in 1..bytes.len() {
-            assert!(super::decode_attachment(&fragmented(&bytes, split)).is_err());
+            assert!(TestBridge::decode_attachment(&fragmented(&bytes, split)).is_err());
         }
         let mut body = encode_payload(WireFormat::Bincode, &u64::MAX).unwrap();
         body.push(0);
         for split in 1..body.len() {
             assert!(
-                super::decode_payload::<u64>(WireFormat::Bincode, &fragmented(&body, split))
+                TestBridge::decode_payload::<u64>(WireFormat::Bincode, &fragmented(&body, split))
                     .is_err()
             );
         }

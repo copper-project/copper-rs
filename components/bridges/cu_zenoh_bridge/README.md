@@ -88,10 +88,17 @@ followed by start and end nanoseconds as `u64`. The presence flag is necessary: 
 `()` as zero bytes, just like an absent payload's body. A payload-less attachment must have an
 empty body. Attachments and bincode payloads must be consumed completely.
 
-The receiver applies a 16 MiB bincode decode budget to each bincode payload and
-each Copper attachment. Bincode accounts for decoded container elements, so a
-compact wire payload can exceed the budget. The bridge returns a receive error
-when a decode exceeds this limit.
+`ZenohBridge<Tx, Rx>` gives each bincode payload and each Copper attachment
+a 16 MiB decode budget. Set the optional third type argument to choose a budget
+in bytes for the bridge. For example, an application can give its command bridge
+a 64 KiB budget in the Rust type alias referenced by its Copper configuration.
+
+```rust
+pub type CommandBridge = cu_zenoh_bridge::ZenohBridge<TxChannels, RxChannels, { 64 * 1024 }>;
+```
+
+Bincode accounts for decoded container elements, so a compact wire payload can
+exceed the budget. The bridge returns a receive error when a decode exceeds it.
 
 ### Clock contract
 
