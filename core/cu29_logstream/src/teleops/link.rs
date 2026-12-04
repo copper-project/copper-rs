@@ -113,8 +113,17 @@ impl<P: Dispatch, const MAX_PACKET_BYTES: usize, const DECODE_BYTES: usize>
             return Err(reject(Rejected::Session));
         }
         let tick = lookup(cl).ok_or(reject(Rejected::UnknownFrame))?;
+        let payload = &bytes[len..];
+        let (update, consumed) = bincode::decode_from_slice(
+            payload,
+            bincode::config::standard().with_limit::<DECODE_BYTES>(),
+        )
+        .map_err(|_| reject(Rejected::Framing))?;
+        if consumed != payload.len() {
+            return Err(reject(Rejected::Framing));
+        }
         self.publish
-            .dispatch::<DECODE_BYTES>(cl, tick, sequence, &bytes[len..])
+            .dispatch(cl, tick, sequence, update)
             .map_err(reject)?;
         Ok(cl)
     }
