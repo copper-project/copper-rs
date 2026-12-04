@@ -10,6 +10,8 @@ use zenoh::bytes::ZBytes;
 use zenoh::key_expr::KeyExpr;
 use zenoh::{Config, Error as ZenohError};
 
+const BINCODE_DECODE_LIMIT: usize = 16 * 1024 * 1024;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WireFormat {
@@ -528,14 +530,15 @@ fn decode_bincode<Decoded: bincode::Decode<()>>(
     decode_error: &'static str,
     trailing_error: &'static str,
 ) -> CuResult<Decoded> {
+    let config = bincode::config::standard().with_limit::<BINCODE_DECODE_LIMIT>();
     let first = bytes.slices().next().unwrap_or_default();
     let (decoded, remaining) = if first.len() == bytes.len() {
-        let (decoded, consumed) = bincode::decode_from_slice(first, bincode::config::standard())
+        let (decoded, consumed) = bincode::decode_from_slice(first, config)
             .map_err(|e| CuError::new_with_cause(decode_error, e))?;
         (decoded, first.len() - consumed)
     } else {
         let mut reader = bytes.reader();
-        let decoded = bincode::decode_from_std_read(&mut reader, bincode::config::standard())
+        let decoded = bincode::decode_from_std_read(&mut reader, config)
             .map_err(|e| CuError::new_with_cause(decode_error, e))?;
         (decoded, reader.remaining())
     };
@@ -664,6 +667,23 @@ mod tests {
         writer.append(ZBytes::from(&bytes[..split]));
         writer.append(ZBytes::from(&bytes[split..]));
         writer.finish()
+    }
+
+    #[test]
+    fn test_bincode_decode_limit_on_contiguous_and_fragmented_samples() {
+        // Small integers encode in one byte each, but the decoded vector needs
+        // the full budget for its elements alone, plus the container length.
+        let values = vec![0u64; BINCODE_DECODE_LIMIT / size_of::<u64>()];
+        let bytes = encode_payload(WireFormat::Bincode, &values).unwrap();
+        assert!(bytes.len() < BINCODE_DECODE_LIMIT);
+        let split = fragmented(&bytes, 1);
+        for body in [ZBytes::from(bytes), split] {
+            let err = super::decode_payload::<Vec<u64>>(WireFormat::Bincode, &body).unwrap_err();
+            assert!(matches!(
+                err.cause().and_then(|cause| cause.downcast_ref()),
+                Some(bincode::error::DecodeError::LimitExceeded)
+            ));
+        }
     }
 
     #[test]

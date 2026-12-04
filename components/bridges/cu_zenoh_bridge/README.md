@@ -88,6 +88,11 @@ followed by start and end nanoseconds as `u64`. The presence flag is necessary: 
 `()` as zero bytes, just like an absent payload's body. A payload-less attachment must have an
 empty body. Attachments and bincode payloads must be consumed completely.
 
+The receiver applies a 16 MiB bincode decode budget to each bincode payload and
+each Copper attachment. Bincode accounts for decoded container elements, so a
+compact wire payload can exceed the budget. The bridge returns a receive error
+when a decode exceeds this limit.
+
 ### Clock contract
 
 ToV is measurement validity time, not transport arrival time. The bridge preserves `Tov::None`,
