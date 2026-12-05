@@ -125,7 +125,8 @@ impl Sampler {
                     let total = std::array::from_fn::<_, { LOG_TYPES.len() }, _>(|i| {
                         worker.counts[i][1].load(Relaxed)
                     });
-                    let device_write_bytes_per_second = device.sample(now);
+                    let (device_write_bytes_per_second, device_busy_percent) =
+                        device.sample(now, last_poll);
                     let checkpoint = Instant::now();
                     let pages = (growing && page > 0)
                         .then(|| scan(&prefix, extension, &active.pending, enabled))
@@ -169,6 +170,7 @@ impl Sampler {
                         }
                         slot.sample = Some(LogIoSample {
                             device_write_bytes_per_second,
+                            device_busy_percent,
                             sustained_write_bytes_per_second,
                             time: now,
                             estimated_drain_ms: None,
