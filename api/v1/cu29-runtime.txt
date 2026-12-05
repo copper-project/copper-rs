@@ -462,8 +462,11 @@ pub cu29_runtime::config::LoggingConfig::enable_task_logging: bool
 pub cu29_runtime::config::LoggingConfig::keyframe_capacity: core::option::Option<usize>
 pub cu29_runtime::config::LoggingConfig::keyframe_interval: core::option::Option<u32>
 pub cu29_runtime::config::LoggingConfig::section_size_mib: core::option::Option<u64>
+pub cu29_runtime::config::LoggingConfig::shedding_lag_target_ms: core::option::Option<u32>
 pub cu29_runtime::config::LoggingConfig::slab_size_mib: core::option::Option<u64>
+pub cu29_runtime::config::LoggingConfig::sustained_write_mib_s: core::option::Option<u32>
 impl cu29_runtime::config::LoggingConfig
+pub fn cu29_runtime::config::LoggingConfig::sustained_write_rate(&self) -> core::option::Option<core::num::nonzero::NonZeroU64>
 pub fn cu29_runtime::config::LoggingConfig::validate(&self) -> cu29_traits::CuResult<()>
 impl core::default::Default for cu29_runtime::config::LoggingConfig
 pub fn cu29_runtime::config::LoggingConfig::default() -> Self
@@ -1640,6 +1643,7 @@ pub fn cu29_runtime::monitoring::CuMonitoringMetadata::with_instance_id(self, in
 pub fn cu29_runtime::monitoring::CuMonitoringMetadata::with_monitor_config(self, monitor_config: core::option::Option<cu29_runtime::config::ComponentConfig>) -> Self
 pub fn cu29_runtime::monitoring::CuMonitoringMetadata::with_subsystem_id(self, subsystem_id: core::option::Option<&str>) -> Self
 pub struct cu29_runtime::monitoring::CuMonitoringRuntime
+pub cu29_runtime::monitoring::CuMonitoringRuntime::log_io: core::option::Option<cu29_unifiedlog::io_stats::LogIoMonitor>
 impl cu29_runtime::monitoring::CuMonitoringRuntime
 pub fn cu29_runtime::monitoring::CuMonitoringRuntime::execution_probe(&self) -> &cu29_runtime::monitoring::MonitorExecutionProbe
 pub fn cu29_runtime::monitoring::CuMonitoringRuntime::log_streams(&self) -> core::option::Option<alloc::sync::Arc<[cu29_runtime::monitoring::LogStreamMonitor]>>
@@ -2101,6 +2105,10 @@ pub fn cu29_runtime::pool::CuHandle<T>::was_touched(&self) -> bool
 pub fn cu29_runtime::pool::CuHandle<T>::with_inner<R>(&self, f: impl core::ops::function::FnOnce(&cu29_runtime::pool::CuHandleInner<T>) -> R) -> R
 pub fn cu29_runtime::pool::CuHandle<T>::with_inner_mut<R>(&self, f: impl core::ops::function::FnOnce(&mut cu29_runtime::pool::CuHandleInner<T>) -> R) -> R
 pub fn cu29_runtime::pool::CuHandle<T>::with_touched_inner<R>(&self, f: impl core::ops::function::FnOnce(&cu29_runtime::pool::CuHandleInner<T>) -> R) -> R
+impl<'de, U: cu29_runtime::pool::ElementType + cu_bincode::de::Decode<()> + 'static> cu_bincode::de::BorrowDecode<'de, ()> for cu29_runtime::pool::CuHandle<alloc::vec::Vec<U>>
+pub fn cu29_runtime::pool::CuHandle<alloc::vec::Vec<U>>::borrow_decode<D: cu_bincode::de::BorrowDecoder<'de, Context = ()>>(decoder: &mut D) -> core::result::Result<Self, cu_bincode::error::DecodeError>
+impl<'de, U: cu29_runtime::pool::ElementType + cu_bincode::de::Decode<()> + 'static> cu_bincode::de::BorrowDecode<'de, ()> for cu29_runtime::pool::CuHandle<cu29_runtime::pool::CuSharedMemoryBuffer<U>>
+pub fn cu29_runtime::pool::CuHandle<cu29_runtime::pool::CuSharedMemoryBuffer<U>>::borrow_decode<D: cu_bincode::de::BorrowDecoder<'de, Context = ()>>(decoder: &mut D) -> core::result::Result<Self, cu_bincode::error::DecodeError>
 impl<'de, U> serde_core::de::Deserialize<'de> for cu29_runtime::pool::CuHandle<alloc::vec::Vec<U>> where U: cu29_runtime::pool::ElementType + serde_core::de::Deserialize<'de> + 'static
 pub fn cu29_runtime::pool::CuHandle<alloc::vec::Vec<U>>::deserialize<D: serde_core::de::Deserializer<'de>>(deserializer: D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
 impl<'de, U> serde_core::de::Deserialize<'de> for cu29_runtime::pool::CuHandle<cu29_runtime::pool::CuSharedMemoryBuffer<U>> where U: cu29_runtime::pool::ElementType + serde_core::de::Deserialize<'de> + 'static

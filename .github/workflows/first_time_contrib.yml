@@ -1,8 +1,9 @@
 name: First time contributors
 
 on:
-  pull_request_target:
-    types: [opened]
+  workflow_run:
+    workflows: ["PR Branch Name Check"]
+    types: [requested]
 
 permissions:
   pull-requests: write
@@ -11,32 +12,47 @@ permissions:
 jobs:
   comment:
     name: Comment on PRs
+    if: github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-latest
+    concurrency:
+      group: welcome-${{ github.event.workflow_run.head_repository.id }}-${{ github.event.workflow_run.head_branch }}
     steps:
       - uses: actions/github-script@v9
         with:
           script: |
-            const pr = context.payload.pull_request;
+            const run = context.payload.workflow_run;
             const repo = context.repo;
+            const body = [
+              'Hi! Thanks for opening this pull request.',
+              '',
+              'Because this is your first time contributing to this repository, please read our contributor guide:',
+              'https://github.com/copper-project/copper-rs/blob/master/CONTRIBUTING.md',
+            ].join('\n');
 
-            for await (const { data } of github.paginate.iterator(github.rest.issues.listForRepo, {
-              ...repo,
-              creator: pr.user.login,
-              state: 'all',
-              per_page: 100,
-            })) {
-              if (data.some(item => item.pull_request && item.number < pr.number)) {
-                return;
+            async function welcome(pr) {
+              for await (const { data } of github.paginate.iterator(github.rest.issues.listForRepo, {
+                ...repo, creator: pr.user.login, state: 'all', per_page: 100,
+              })) {
+                if (data.some(item => item.pull_request && item.number < pr.number)) return;
               }
+
+              // A push or reopen requests another branch check for the same PR.
+              const issue = { ...repo, issue_number: pr.number };
+              for await (const { data } of github.paginate.iterator(github.rest.issues.listComments, {
+                ...issue, per_page: 100,
+              })) {
+                if (data.some(c => c.user?.login === 'github-actions[bot]' && c.body === body)) return;
+              }
+              await github.rest.issues.createComment({ ...issue, body });
             }
 
-            await github.rest.issues.createComment({
-              ...repo,
-              issue_number: pr.number,
-              body: [
-                'Hi! Thanks for opening this pull request.',
-                '',
-                'Because this is your first time contributing to this repository, please read our contributor guide:',
-                'https://github.com/copper-project/copper-rs/blob/master/CONTRIBUTING.md',
-              ].join('\n'),
+            // Fork runs can have an empty workflow_run.pull_requests array.
+            if (!run.head_repository) return;
+            const prs = await github.paginate(github.rest.pulls.list, {
+              ...repo, state: 'open', head: run.head_repository.owner.login + ':' + run.head_branch,
             });
+            for (const pr of prs) {
+              if (pr.head.repo?.id === run.head_repository.id && pr.head.sha === run.head_sha) {
+                await welcome(pr);
+              }
+            }

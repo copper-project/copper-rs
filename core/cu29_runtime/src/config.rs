@@ -1955,6 +1955,19 @@ pub struct LoggingConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub copperlist_count: Option<usize>,
 
+    /// Target time in milliseconds to finish writing retained local logs to disk if production stops now.
+    /// The logger sheds ordinary CopperLists when the estimated drain time would exceed this target.
+    /// Zero or absent disables shedding. Currently estimated by the Linux async mmap backend.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shedding_lag_target_ms: Option<u32>,
+
+    /// Sustained sequential write rate of the local log volume in MiB/s (1 MiB = 1,048,576 bytes).
+    /// Used as a monitoring reference and an initial rate for writeback lag estimation.
+    /// Measure on the log filesystem using the fio recipe in the `cu29-unifiedlog` README.
+    /// Divide fio’s `write.bw_bytes` by 1,048,576 and round to the nearest whole MiB/s.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sustained_write_mib_s: Option<u32>,
+
     /// Size of each slab in the log file. (it is the size of the memory mapped file at a time)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub slab_size_mib: Option<u64>,
@@ -1988,6 +2001,8 @@ impl Default for LoggingConfig {
             enable_task_logging: true,
             enable_keyframe_logging: true,
             copperlist_count: None,
+            shedding_lag_target_ms: None,
+            sustained_write_mib_s: None,
             slab_size_mib: None,
             section_size_mib: None,
             keyframe_interval: default_keyframe_interval(),
@@ -4061,8 +4076,18 @@ fn escape_dot_id(value: &str) -> String {
 }
 
 impl LoggingConfig {
+    /// Configured volume bandwidth in bytes per second.
+    pub fn sustained_write_rate(&self) -> Option<core::num::NonZeroU64> {
+        core::num::NonZeroU64::new(u64::from(self.sustained_write_mib_s?) * 1_048_576)
+    }
+
     /// Validate the logging configuration to ensure section pre-allocation sizes do not exceed slab sizes.
     pub fn validate(&self) -> CuResult<()> {
+        if self.sustained_write_mib_s == Some(0) {
+            return Err(CuError::from(
+                "sustained_write_mib_s must be at least 1 MiB/s",
+            ));
+        }
         if let Some(copperlist_count) = self.copperlist_count
             && copperlist_count == 0
         {
