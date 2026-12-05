@@ -32,8 +32,7 @@ scalar-first quaternion, and preserves the LSTM state across frames and Copper
 keyframes.
 
 Task configuration accepts `device` (`"cuda"` or `"cpu"`), `cuda_ordinal`,
-`max_depth_m`, and `invalid_depth`. CPU is the default backend. Enable the `cuda` feature for CUDA inference;
-CUDA builds default to the CUDA task device.
+`max_depth_m`, and `invalid_depth`. With no device configured, CUDA-enabled builds try the selected GPU and fall back to CPU if initialization fails. Explicit `device: "cuda"` requires successful CUDA initialization.
 
 ## Follow the port step by step
 
