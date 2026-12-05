@@ -54,7 +54,8 @@ statistics and ConsoleMon. For a headless build with the same logger, use
 `--no-default-features --features async-cl-io,writeback-stats`. Use `--no-default-features` for inline logging, or
 `--no-default-features --features async-cl-io` for async logging alone.
 On Linux with async I/O and statistics the default drain target is 200 ms.
-Set `--writeback-lag-ms 0` to measure unrestricted logging, or pass another
+Set `logging: (shedding_lag_target_ms: 500)` in RON for a 500 ms target.
+Use `--shedding-lag-target-ms 0` to measure unrestricted logging, or pass another
 target in milliseconds. The shutdown summary compares the prediction at producer
 stop with elapsed time through final sync. Run `cargo run --release -p cu-log-stresstest -- --help` for all parameters.
 

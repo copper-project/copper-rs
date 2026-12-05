@@ -15,7 +15,7 @@ struct Args {
     #[arg(default_value = "logs")]
     directory: PathBuf,
     /// Measure a single sequential write of this many GiB and exit
-    #[arg(long, value_parser = clap::value_parser!(u64).range(1..=(u64::MAX >> 30)), conflicts_with_all = ["config", "hz", "f32_payload", "writeback_lag_ms", "sustained_write_mib_s", "keyframe_interval", "mib_per_second", "slab_mib", "max_drops", "seconds"])]
+    #[arg(long, value_parser = clap::value_parser!(u64).range(1..=(u64::MAX >> 30)), conflicts_with_all = ["config", "hz", "f32_payload", "shedding_lag_target_ms", "sustained_write_mib_s", "keyframe_interval", "mib_per_second", "slab_mib", "max_drops", "seconds"])]
     calibrate_gib: Option<u64>,
     /// Runtime configuration for the compiled stress-test graph
     #[arg(long)]
@@ -26,9 +26,9 @@ struct Args {
     /// Encode the payload as individual f32 values instead of a byte buffer
     #[arg(long)]
     f32_payload: bool,
-    /// Target stop-to-disk lag in milliseconds (0 disables shedding)
+    /// Shed ordinary CopperLists to target this stop-to-disk drain time in milliseconds (0 disables shedding)
     #[arg(long)]
-    writeback_lag_ms: Option<u32>,
+    shedding_lag_target_ms: Option<u32>,
     /// Override the sustained volume bandwidth for this run in whole MiB/s
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
     sustained_write_mib_s: Option<u32>,
@@ -79,8 +79,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
     });
     let lag_ms = args
-        .writeback_lag_ms
-        .or(logging.writeback_lag_ms)
+        .shedding_lag_target_ms
+        .or(logging.shedding_lag_target_ms)
         .unwrap_or(
             if cfg!(all(
                 feature = "async-cl-io",
@@ -149,10 +149,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let logger = std::sync::Arc::new(std::sync::Mutex::new(logger));
     logging.slab_size_mib = Some(slab_mib);
     #[cfg(all(feature = "writeback-stats", target_os = "linux"))]
-    let monitor = logger
-        .lock()
-        .map_err(|_| "logger lock poisoned")?
-        .monitor_io(&clock, sustained_rate);
+    let monitor = {
+        let mut storage = io_stats::StorageProfile::default();
+        storage.sustained_write_bytes_per_second = sustained_rate;
+        logger
+            .lock()
+            .map_err(|_| "logger lock poisoned")?
+            .monitor_io(&clock, &storage)
+    };
     let offered_mib = (bytes * args.hz) as f64 / 1048576.0;
     println!(
         "Offering {offered_mib:.2} MiB/s at {} Hz {}",
@@ -160,7 +164,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         args.seconds
             .map_or_else(|| "until quit".into(), |s| format!("for {s} s"))
     );
-    logging.writeback_lag_ms = Some(lag_ms);
+    logging.shedding_lag_target_ms = Some(lag_ms);
     // Batch multiple records without requiring multi-GiB section reads during verification.
     let section_mib = (record_bytes * 4)
         .min(1 << 30)
