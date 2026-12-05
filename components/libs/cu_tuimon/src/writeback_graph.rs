@@ -66,9 +66,9 @@ impl WritebackGraph {
         let mut title = heapless::String::<96>::new();
         let reference = match series {
             Series::DeviceBusy => {
-                title.push_str(" Device busy (5 s) · ").unwrap();
+                title.push_str(" Logging Storage Device (5 s) · ").unwrap();
                 match self.samples.recent().and_then(|c| c.device_busy) {
-                    Some(percent) => write!(title, "{percent}% "),
+                    Some(percent) => write!(title, "{percent}% busy "),
                     None => write!(title, "n/a "),
                 }
                 .unwrap();
