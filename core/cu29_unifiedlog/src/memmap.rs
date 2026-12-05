@@ -362,7 +362,9 @@ impl ByteStorage for MmapStorage {
         slot.storage = *storage;
         if sampler.supports_checkpoints {
             stats.pressure.rate.store(
-                storage.sustained_write_bytes_per_second.map_or(0, |rate| rate.get()),
+                storage
+                    .sustained_write_bytes_per_second
+                    .map_or(0, |rate| rate.get()),
                 std::sync::atomic::Ordering::Release,
             );
         }

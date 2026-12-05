@@ -8,7 +8,7 @@ pub(super) struct Admission {
 
 impl Admission {
     pub fn new(io: LogIoMonitor, lag_ms: u32, interval: u32) -> Self {
-        io.set_writeback_lag_ms(lag_ms);
+        io.set_shedding_lag_target_ms(lag_ms);
         Self {
             io,
             interval,
@@ -33,7 +33,7 @@ impl Admission {
 
 impl Drop for Admission {
     fn drop(&mut self) {
-        self.io.set_writeback_lag_ms(0);
+        self.io.set_shedding_lag_target_ms(0);
     }
 }
 

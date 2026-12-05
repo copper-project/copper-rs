@@ -95,7 +95,7 @@ pub(crate) struct Pressure {
 impl LogIoMonitor {
     #[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
     /// Configure background durability checkpoints and initialize the local output queue count.
-    pub fn set_writeback_lag_ms(&self, ms: u32) {
+    pub fn set_shedding_lag_target_ms(&self, ms: u32) {
         self.pressure.submitted.store(
             self.counts[UnifiedLogType::CopperList as usize][0].load(Relaxed),
             Relaxed,
@@ -206,7 +206,7 @@ fn drain_estimate_follows_worker_queue_and_confirmed_slab_writes() {
         pressure: Default::default(),
         counts: Default::default(),
     };
-    io.set_writeback_lag_ms(200);
+    io.set_shedding_lag_target_ms(200);
     assert_eq!(io.estimated_drain_ms(), None);
     io.pressure.rate.store(1_000_000, Relaxed);
     io.record_output_service(std::time::Duration::from_millis(10), 150_000);

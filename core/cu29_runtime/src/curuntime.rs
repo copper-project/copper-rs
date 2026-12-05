@@ -2437,7 +2437,7 @@ where
             config
                 .logging
                 .as_ref()
-                .and_then(|l| l.writeback_lag_ms)
+                .and_then(|l| l.shedding_lag_target_ms)
                 .filter(|m| *m > 0)
                 .zip(log_io.clone())
         } else {

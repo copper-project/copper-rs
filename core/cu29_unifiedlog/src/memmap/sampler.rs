@@ -104,7 +104,11 @@ impl Sampler {
                             break;
                         };
                         let Some(clock) = &slot.clock else { continue };
-                        (slot.generation, clock.now(), slot.storage.sustained_write_bytes_per_second)
+                        (
+                            slot.generation,
+                            clock.now(),
+                            slot.storage.sustained_write_bytes_per_second,
+                        )
                     };
                     if last_sample.is_none_or(|(id, last)| id != generation || now < last) {
                         history.clear();

@@ -936,6 +936,6 @@ fn admission_can_use_the_configured_rate_before_the_first_checkpoint() {
     assert!(sample.sustained_write_bytes_per_second.is_none());
     storage.sustained_write_bytes_per_second = core::num::NonZeroU64::new(80 << 20);
     let rebound = logger.monitor_io(&clock, &storage).unwrap();
-    rebound.set_writeback_lag_ms(200);
+    rebound.set_shedding_lag_target_ms(200);
     assert!(rebound.estimated_drain_ms().is_some());
 }
