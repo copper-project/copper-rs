@@ -1,4 +1,4 @@
-use crate::{palette, ui::format_bytes};
+use crate::{byte_display, palette};
 use cu29::monitoring::{LogStreamFeedbackState, LogStreamMonitor, LogStreamStats};
 use ratatui::{
     layout::Alignment,
@@ -56,10 +56,6 @@ fn count(metric: &'static str, value: u64) -> Row<'static> {
         )
     }
 }
-fn bytes_rate(bytes: f64) -> String {
-    format!("{}/s", format_bytes(bytes))
-}
-
 pub(crate) fn rows(
     monitor: &LogStreamMonitor,
     snapshot: LogStreamStats,
@@ -101,12 +97,9 @@ pub(crate) fn rows(
         row("Feedback", feedback_state).style(Style::default().fg(feedback_color)),
         row(
             "Configured budget",
-            format!("{} bit/s", monitor.bitrate_bps),
+            byte_display::rate(Some(monitor.bitrate_bps as f64 / 8.0)),
         ),
-        row(
-            "TX BW (Copper packets)",
-            rates.bytes.map_or_else(|| "n/a".into(), bytes_rate),
-        ),
+        row("TX BW (Copper packets)", byte_display::rate(rates.bytes)),
         row(
             "TX packet rate",
             rates
@@ -114,7 +107,10 @@ pub(crate) fn rows(
                 .map_or_else(|| "n/a".into(), |rate| format!("{rate:.1} pkt/s")),
         ),
         row("Sent packets", snapshot.packets_sent.to_string()),
-        row("Sent bytes", format_bytes(snapshot.bytes_sent as f64)),
+        row(
+            "Sent bytes",
+            byte_display::size(Some(snapshot.bytes_sent as f64)),
+        ),
         count("Queue drops", snapshot.queue_drops),
         count("Expired packets", snapshot.expired_packets),
         count("Transport drops", snapshot.transport_drops),
@@ -149,7 +145,7 @@ pub(crate) fn rows(
             row(
                 "RX BW",
                 if feedback.rates_available {
-                    current(bytes_rate(feedback.bytes_per_second as f64))
+                    current(byte_display::rate(Some(feedback.bytes_per_second as f64)))
                 } else {
                     "n/a".into()
                 },

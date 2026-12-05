@@ -129,6 +129,9 @@ uses allocation-free `SyncError`; runtime adapters return `CuError`.
   in-memory SVG rendering. The SVG markup and layout are presentation output, not
   a stable serialization format.
 
+- With the `teleops` feature, `cu29::teleops::Dispatch` accepts typed operator
+  updates after return packet validation. `ObservedSource<T>` emits
+  `Observed<T>` for tasks that need the operator's displayed CopperList ID.
 - `cu29::logstream::protocol` exposes experimental record-level sender and receiver traits for custom live twin protocols.
 - `cu29::logstream::CuTwinBuilder`: `with_slab_size`, `with_section_size`,
   `with_receiver_limits`, `with_replay_capacity`, and `with_log_capacity` configure

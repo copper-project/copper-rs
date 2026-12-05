@@ -1,6 +1,6 @@
-use bincode::de::Decoder;
+use bincode::de::{BorrowDecoder, Decoder};
 use bincode::error::DecodeError;
-use bincode::{Decode, Encode};
+use bincode::{BorrowDecode, Decode, Encode};
 use core::fmt::Debug;
 use core::ops::Range;
 use cu29::prelude::*;
@@ -244,6 +244,18 @@ where
             format,
             buffer_handle,
         })
+    }
+}
+
+impl<'de, A> BorrowDecode<'de, ()> for CuImage<A>
+where
+    A: ArrayLike<Element = u8> + Send + Sync + 'static,
+    CuHandle<A>: Decode<()>,
+{
+    fn borrow_decode<D: BorrowDecoder<'de, Context = ()>>(
+        decoder: &mut D,
+    ) -> Result<Self, DecodeError> {
+        <Self as Decode<()>>::decode(decoder)
     }
 }
 

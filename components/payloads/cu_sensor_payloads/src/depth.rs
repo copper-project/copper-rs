@@ -1,7 +1,7 @@
-use bincode::de::Decoder;
+use bincode::de::{BorrowDecoder, Decoder};
 use bincode::enc::Encoder;
 use bincode::error::{DecodeError, EncodeError};
-use bincode::{Decode, Encode};
+use bincode::{BorrowDecode, Decode, Encode};
 use core::fmt::Debug;
 use core::marker::PhantomData;
 use cu29::prelude::*;
@@ -310,6 +310,19 @@ where
             buffer_handle: Decode::decode(decoder)?,
             encoding: PhantomData,
         })
+    }
+}
+
+impl<'de, A, E> BorrowDecode<'de, ()> for CuDepthMap<A, E>
+where
+    E: CuDepthEncoding,
+    A: ArrayLike<Element = E::Sample> + Send + Sync + 'static,
+    CuHandle<A>: Decode<()>,
+{
+    fn borrow_decode<D: BorrowDecoder<'de, Context = ()>>(
+        decoder: &mut D,
+    ) -> Result<Self, DecodeError> {
+        <Self as Decode<()>>::decode(decoder)
     }
 }
 

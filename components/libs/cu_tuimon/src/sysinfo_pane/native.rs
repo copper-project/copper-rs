@@ -70,7 +70,15 @@ fn get_info(info: &PfetchInfo, readouts: &Readouts) -> Option<String> {
         PfetchInfo::Kernel => pfetch::kernel(&readouts.kernel_readout),
         PfetchInfo::Uptime => pfetch::uptime(&readouts.general_readout),
         PfetchInfo::Cpu => pfetch::cpu(&readouts.general_readout),
-        PfetchInfo::Memory => pfetch::memory(&readouts.memory_readout),
+        PfetchInfo::Memory => {
+            let used = readouts.memory_readout.used().ok()? as f64 * 1024.0;
+            let total = readouts.memory_readout.total().ok()? as f64 * 1024.0;
+            Some(format!(
+                "{} / {}",
+                crate::byte_display::size(Some(used)),
+                crate::byte_display::size(Some(total))
+            ))
+        }
         PfetchInfo::Shell => pfetch::shell(&readouts.general_readout),
         PfetchInfo::Editor => Some(env::var("EDITOR").unwrap_or_else(|_| "nvim".into())),
         PfetchInfo::Wm => pfetch::wm(&readouts.general_readout),

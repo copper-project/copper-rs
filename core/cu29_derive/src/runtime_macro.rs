@@ -4238,6 +4238,16 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
             )?;
         };
         let buffered_structured = std && cfg!(feature = "async-cl-io");
+        let bind_log_io = std.then(|| quote! {
+            let mut storage = ::cu29::prelude::io_stats::StorageProfile::default();
+            storage.sustained_write_bytes_per_second = config.logging.as_ref()
+                .and_then(|logging| logging.sustained_write_rate());
+            let log_io = unified_logger.lock()
+                .map_err(|_| CuError::from("Logger mutex poisoned"))?
+                .monitor_io(&clock, &storage);
+        });
+        let local_only = if manual { quote!(manual_telemetry.is_none()) } else if logstream_enabled {quote!(!logstream_output_required)} else {quote!(true)};
+        let log_io_builder = std.then(|| quote!(.with_local_log_io(log_io,#local_only)));
         let buffered_builder = buffered_structured.then(|| quote!(.with_structured_log(structured_worker)));
         let (early_structured_logger_init, late_structured_logger_init) = if buffered_structured {
             let observe_record = if logstream_enabled {
@@ -4378,6 +4388,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
 
                 #[cfg(target_os = "none")]
                 ::cu29::prelude::info!("CuApp new: building runtime");
+                #bind_log_io
                 let copper_runtime = CuRuntimeBuilder::<#mission_mod::#tasks_type, #mission_mod::CuBridges, #mission_mod::CuStampedDataSet, #monitor_type, #copperlist_count_tokens, _, _, _, _, _>::new(
                     clock,
                     &config,
@@ -4395,6 +4406,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                     keyframe_sink,
                     output_requirements,
                 )
+                #log_io_builder
                 #buffered_builder
                 .with_subsystem(#application_name::subsystem())
                 .with_instance_id(instance_id)

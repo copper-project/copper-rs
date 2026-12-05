@@ -858,3 +858,84 @@ fn sparse_volume_allocates_only_touched_ranges_while_writer_is_live() {
     }
     drop(logger);
 }
+
+#[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
+#[test]
+fn sampled_totals_reconcile_after_rollover() {
+    let dir = test_dir();
+    let path = dir.path().join("counts.copper");
+    let mut logger = writer(&path, 8192, 8192, false, CapacityPolicy::Grow);
+    logger
+        .seal_metadata(&metadata(), Some(&[7u8; 100]))
+        .unwrap();
+    let (clock, control) = cu29_clock::RobotClock::mock();
+    control.set_value(123_000_000_000);
+    let mut storage = io_stats::StorageProfile::default();
+    storage.sustained_write_bytes_per_second = core::num::NonZeroU64::new(8 * 1024 * 1024);
+    let stats = logger.monitor_io(&clock, &storage).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while stats.latest().is_none() {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let context = logger.construction_context(1, 1).unwrap();
+    let logger = Arc::new(Mutex::new(logger));
+    let mut stream =
+        LogStream::with_context(UnifiedLogType::CopperList, logger.clone(), 2048, context).unwrap();
+    for i in 0..2000u32 {
+        stream.log(&i).unwrap();
+    }
+    control.increment(cu29_clock::CuDuration::from_secs(2));
+    loop {
+        if let Some(s) = stats.latest() {
+            let cl = s.by_type[UnifiedLogType::CopperList as usize];
+            if cl.records == 2000 {
+                assert_eq!(s.time, clock.now());
+                assert_eq!(
+                    s.sustained_write_bytes_per_second,
+                    storage.sustained_write_bytes_per_second
+                );
+                assert_eq!(cl.bytes_per_second, cl.bytes / 2);
+                assert_eq!(cl.bytes, 251 + (2000 - 251) * 3);
+                assert_eq!(
+                    s.by_type[UnifiedLogType::ApplicationMetadata as usize].records,
+                    1
+                );
+                assert_eq!(
+                    s.by_type[UnifiedLogType::ValueDecodeCatalog as usize].records,
+                    1
+                );
+                break;
+            }
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
+#[test]
+fn admission_can_use_the_configured_rate_before_the_first_checkpoint() {
+    let dir = test_dir();
+    let path = dir.path().join("startup.copper");
+    let logger = writer(&path, 8192, 8192, false, CapacityPolicy::Grow);
+    let (clock, _control) = cu29_clock::RobotClock::mock();
+    let mut storage = io_stats::StorageProfile::default();
+    let monitor = logger.monitor_io(&clock, &storage).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let sample = loop {
+        if let Some(sample) = monitor.latest() {
+            break sample;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    if sample.page_cache.is_none() {
+        return;
+    }
+    assert!(sample.sustained_write_bytes_per_second.is_none());
+    storage.sustained_write_bytes_per_second = core::num::NonZeroU64::new(80 << 20);
+    let rebound = logger.monitor_io(&clock, &storage).unwrap();
+    rebound.set_shedding_lag_target_ms(200);
+    assert!(rebound.estimated_drain_ms().is_some());
+}

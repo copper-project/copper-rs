@@ -755,10 +755,8 @@ struct ZedDepthPreview {
     last_prediction_seq: u64,
 }
 
-#[cfg(feature = "vitfly-cuda")]
-const ZED_DEPTH_PREVIEW_TITLE: &str = "depth & prediction (GPU)";
-#[cfg(all(feature = "sim", not(feature = "vitfly-cuda")))]
-const ZED_DEPTH_PREVIEW_TITLE: &str = "depth & prediction (CPU)";
+#[cfg(feature = "sim")]
+const ZED_DEPTH_PREVIEW_TITLE: &str = "depth & prediction";
 #[cfg(not(feature = "sim"))]
 const ZED_DEPTH_PREVIEW_TITLE: &str = "depth";
 
@@ -2537,13 +2535,14 @@ fn run_copper_iteration(
 fn apply_multicopter_dynamics(
     mut query: Query<(&Multicopter, &GlobalTransform, Forces), With<Multicopter>>,
     motors: Res<SimMotorCommands>,
-    physics_time: Res<Time<Physics>>,
+    step: Res<Time<bevy::time::Fixed>>,
 ) {
     let Ok((multicopter, transform, mut forces)) = query.single_mut() else {
         return;
     };
 
-    let dt = physics_time.delta_secs();
+    // Avian consumes this impulse in the upcoming FixedPostUpdate step.
+    let dt = step.delta_secs();
     if dt <= 0.0 {
         return;
     }
@@ -3063,6 +3062,7 @@ fn primary_window(split_monitor: bool) -> Window {
         Window {
             title: title.into(),
             name: Some(app_id.into()),
+            present_mode: bevy::window::PresentMode::AutoNoVsync,
             resolution: (1680, 960).into(),
             ..default()
         }
@@ -3209,6 +3209,8 @@ fn build_world_with_assets(
         );
     #[cfg(not(target_arch = "wasm32"))]
     app.add_systems(Update, windowing::set_copper_window_icon);
+    // Advance physics and Copper together once per rendered update.
+    app.add_systems(bevy::prelude::PreUpdate, match_sim_timestep_to_frame);
     app.add_plugins(PhysicsPlugins::default())
         .insert_resource(Gravity(Vec3::new(0.0, -9.81, 0.0)))
         .insert_resource(Time::<Physics>::default())
@@ -3256,6 +3258,15 @@ fn build_world_with_assets(
     register_scene_reflect_types(&mut app);
 
     app
+}
+
+fn match_sim_timestep_to_frame(
+    frame: Res<Time<bevy::time::Virtual>>,
+    mut fixed: ResMut<Time<bevy::time::Fixed>>,
+) {
+    if !frame.delta().is_zero() {
+        fixed.set_timestep(frame.delta());
+    }
 }
 
 #[cfg(feature = "sim")]

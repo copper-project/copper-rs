@@ -159,6 +159,88 @@ fn duplicated_or_reordered_frames_cannot_renew_control() {
 }
 
 #[test]
+fn observed_source_emits_the_displayed_copperlist_and_original_tov() {
+    use cu29::teleops::{Admissions, ObservedSource, Resources, ReturnTx, Teleops};
+
+    let (publish, inboxes) = Controls::inboxes().unwrap();
+    let session = [9; 16];
+    let mut receiver = Admissions::<_, 256>::new(publish, session);
+    let mut sender = ReturnTx::<_, 256>::new(Packet::default(), session);
+    let (clock, mock) = RobotClock::mock();
+    mock.set_value(71);
+    let mut operator = Controls::operator(&mut sender, Some(clock.clone()));
+    let mut update = controls::Update {
+        stick: Some(operator.sampler.sample(3)),
+        ..Default::default()
+    };
+    operator.submit(12, &mut update).unwrap();
+    receiver
+        .receive(&sender.transport().0, |_| Some(CuTime(60)))
+        .unwrap();
+
+    let key = ResourceKey::new(BundleIndex::new(0), 0);
+    let mut manager = ResourceManager::new(&[1]);
+    manager.add_owned(key.typed(), inboxes.stick).unwrap();
+    let resources = Resources::from_keys(&mut manager, &[key]).unwrap();
+    let mut source = ObservedSource::<u8>::new(None, resources).unwrap();
+    let ctx = CuContext::builder(clock).cl_id(13).build();
+    let mut out = CuMsg::default();
+    source.process(&ctx, &mut out).unwrap();
+    let sample = out.payload().unwrap();
+    assert_eq!((sample.observed_copperlist_id, sample.value), (12, 3));
+    assert_eq!(out.tov, Tov::Time(CuTime(71)));
+    source.process(&ctx, &mut out).unwrap();
+    assert!(out.payload().is_none());
+    assert_eq!(out.tov, Tov::None);
+}
+
+#[test]
+fn custom_dispatch_receives_only_complete_typed_updates() {
+    use cu29::teleops::{Admissions, Dispatch, Rejected, ReturnTx, Teleops};
+
+    struct Receiver<'a>(&'a mut Vec<(u64, CuTime, u64, u8)>);
+    impl Dispatch for Receiver<'_> {
+        type Update = controls::Update;
+
+        fn dispatch(
+            &mut self,
+            observed: u64,
+            robot_tick: CuTime,
+            sequence: u64,
+            update: Self::Update,
+        ) -> Result<(), Rejected> {
+            let sample = update.stick.ok_or(Rejected::Framing)?;
+            self.0.push((observed, robot_tick, sequence, sample.value));
+            Ok(())
+        }
+    }
+
+    let session = [7; 16];
+    let mut sender = ReturnTx::<_, 256>::new(Packet::default(), session);
+    let mut operator = Controls::operator(&mut sender, None);
+    let mut update = controls::Update {
+        stick: Some(operator.sampler.sample(8)),
+        ..Default::default()
+    };
+    operator.submit(42, &mut update).unwrap();
+    let packet = &sender.transport().0;
+    let mut calls = Vec::new();
+    let mut rx = Admissions::<_, 256>::new(Receiver(&mut calls), session);
+    let mut trailing = packet.clone();
+    trailing.push(0);
+    assert_eq!(
+        rx.receive(&trailing, |_| Some(CuTime(99))),
+        Err((Some(42), Rejected::Framing))
+    );
+    assert_eq!(
+        rx.receive(packet, |_| None),
+        Err((Some(42), Rejected::UnknownFrame))
+    );
+    assert_eq!(rx.receive(packet, |_| Some(CuTime(99))), Ok(42));
+    assert_eq!(calls, [(42, CuTime(99), 1, 8)]);
+}
+
+#[test]
 fn shared_reader_services_eight_packets_even_without_outbound_captures() {
     use cu29::logstream::protocol::{CuTelemetryRecord, CuTelemetrySession, CuTelemetryTx, TxMode};
     use cu29::logstream::{CuFeedbackRx, CuStreamRx, CuStreamRxError, StreamIdentity};
