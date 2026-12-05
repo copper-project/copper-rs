@@ -10,7 +10,7 @@ publish = false
 
 [dependencies]
 cu29 = { workspace = true }
-cu29-graph-view = { path = "../../core/cu29_graph_view", version = "~1.4.0-rc.1" }
+cu29-graph-view = { path = "../../core/cu29_graph_view", version = "~1.4.0-rc.2" }
 clap = { workspace = true }
 eframe = { workspace = true }
 resvg = "0.50"
