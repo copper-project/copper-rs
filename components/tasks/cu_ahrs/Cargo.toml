@@ -41,11 +41,11 @@ textlogs = [
 ]
 
 [dependencies]
-cu-rerun = { path = "../../libs/cu_rerun", version = "~1.4.0-rc.1", optional = true }
-cu29 = { path = "../../../core/cu29", version = "~1.4.0-rc.1", default-features = false, features = [
+cu-rerun = { path = "../../libs/cu_rerun", version = "~1.4.0-rc.2", optional = true }
+cu29 = { path = "../../../core/cu29", version = "~1.4.0-rc.2", default-features = false, features = [
   "units",
 ] }
-cu-sensor-payloads = { path = "../../payloads/cu_sensor_payloads", version = "~1.4.0-rc.1", default-features = false }
+cu-sensor-payloads = { path = "../../payloads/cu_sensor_payloads", version = "~1.4.0-rc.2", default-features = false }
 bincode = { workspace = true }
 serde = { workspace = true }
 uf-ahrs = { version = "0.3", default-features = false }
@@ -68,7 +68,7 @@ rp235x-hal = { workspace = true, features = [
   "defmt",
 ], optional = true }
 spin = { workspace = true, optional = true }
-cu-mpu9250 = { path = "../../sources/cu_mpu9250", version = "~1.4.0-rc.1", default-features = false, optional = true }
+cu-mpu9250 = { path = "../../sources/cu_mpu9250", version = "~1.4.0-rc.2", default-features = false, optional = true }
 
 [[example]]
 name = "rp2350_copper"

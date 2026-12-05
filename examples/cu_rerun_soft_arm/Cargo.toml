@@ -20,13 +20,13 @@ viewer = ["app", "dep:rerun", "dep:clap", "cu29/signal-handler", "dep:tokio"]
 debug = ["app", "cu29/rerun"]
 
 [dependencies]
-cu29 = { path = "../../core/cu29", version = "~1.4.0-rc.1", default-features = false, features = [
+cu29 = { path = "../../core/cu29", version = "~1.4.0-rc.2", default-features = false, features = [
   "std",
   "units",
 ] }
 bincode = { workspace = true }
 serde = { workspace = true }
-cu-rerun = { path = "../../components/libs/cu_rerun", version = "~1.4.0-rc.1", optional = true }
+cu-rerun = { path = "../../components/libs/cu_rerun", version = "~1.4.0-rc.2", optional = true }
 nalgebra = { version = "0.35.0", default-features = false, features = [
   "std",
 ], optional = true }

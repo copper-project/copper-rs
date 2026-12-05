@@ -237,7 +237,7 @@ cu-zed = { path = "components/sources/cu_zed" }
 soft_ratatui = { path = "vendor/soft_ratatui" }
 
 [workspace.package]
-version = "1.4.0-rc.1"
+version = "1.4.0-rc.2"
 authors = ["Guillaume Binet <gbin@gootz.net>"]
 edition = "2024"
 rust-version = "1.98"
@@ -251,11 +251,11 @@ repository = "https://github.com/copper-project/copper-rs"
 no_individual_tags = true
 
 [workspace.dependencies]
-cu-transform = { path = "components/libs/cu_transform", version = "~1.4.0-rc.1" }
-cu-zed = { path = "components/sources/cu_zed", version = "~1.4.0-rc.1" }
-cu-vitfly = { path = "components/tasks/cu_vitfly", version = "~1.4.0-rc.1", default-features = false }
-zed-sdk = { path = "components/libs/zed_sdk", version = "~1.4.0-rc.1" }
-zed-sdk-sys = { path = "components/libs/zed_sdk_sys", version = "~1.4.0-rc.1" }
+cu-transform = { path = "components/libs/cu_transform", version = "~1.4.0-rc.2" }
+cu-zed = { path = "components/sources/cu_zed", version = "~1.4.0-rc.2" }
+cu-vitfly = { path = "components/tasks/cu_vitfly", version = "~1.4.0-rc.2", default-features = false }
+zed-sdk = { path = "components/libs/zed_sdk", version = "~1.4.0-rc.2" }
+zed-sdk-sys = { path = "components/libs/zed_sdk_sys", version = "~1.4.0-rc.2" }
 cc = "1.2"
 eframe = { version = "0.37", default-features = false, features = [
   "clipboard",
@@ -269,64 +269,64 @@ eframe = { version = "0.37", default-features = false, features = [
 candle-core = "0.11.1"
 candle-nn = "0.11.1"
 
-cu-serial = { path = "components/libs/cu_serial", version = "~1.4.0-rc.1", default-features = false }
-cu-serial-bridge = { path = "components/bridges/cu_serial_bridge", version = "~1.4.0-rc.1", default-features = false }
+cu-serial = { path = "components/libs/cu_serial", version = "~1.4.0-rc.2", default-features = false }
+cu-serial-bridge = { path = "components/bridges/cu_serial_bridge", version = "~1.4.0-rc.2", default-features = false }
 
 
 # Copper Core
-cu29 = { path = "core/cu29", version = "~1.4.0-rc.1" } # default std
-cu29-build = { path = "core/cu29_build", version = "~1.4.0-rc.1" }
-cu29-reflect-derive = { path = "core/cu29_reflect_derive", version = "~1.4.0-rc.1" }
-cu29-clock = { path = "core/cu29_clock", default-features = false, version = "~1.4.0-rc.1" }
-cu29-derive = { path = "core/cu29_derive", default-features = false, version = "~1.4.0-rc.1" }
-cu29-export = { path = "core/cu29_export", version = "~1.4.0-rc.1" } # std only
-cu29-intern-strs = { path = "core/cu29_intern_strs", version = "~1.4.0-rc.1" } # std only
-cu29-log = { path = "core/cu29_log", default-features = false, version = "~1.4.0-rc.1" }
-cu29-log-derive = { path = "core/cu29_log_derive", default-features = false, version = "~1.4.0-rc.1" }
-cu29-log-runtime = { path = "core/cu29_log_runtime", default-features = false, version = "~1.4.0-rc.1" }
-cu29-logstream = { path = "core/cu29_logstream", default-features = false, version = "~1.4.0-rc.1" }
-cu29-runtime = { path = "core/cu29_runtime", default-features = false, version = "~1.4.0-rc.1" }
-cu29-soa-derive = { path = "core/cu29_soa_derive", default-features = false, version = "~1.4.0-rc.1" }
-cu29-traits = { path = "core/cu29_traits", default-features = false, version = "~1.4.0-rc.1" }
+cu29 = { path = "core/cu29", version = "~1.4.0-rc.2" } # default std
+cu29-build = { path = "core/cu29_build", version = "~1.4.0-rc.2" }
+cu29-reflect-derive = { path = "core/cu29_reflect_derive", version = "~1.4.0-rc.2" }
+cu29-clock = { path = "core/cu29_clock", default-features = false, version = "~1.4.0-rc.2" }
+cu29-derive = { path = "core/cu29_derive", default-features = false, version = "~1.4.0-rc.2" }
+cu29-export = { path = "core/cu29_export", version = "~1.4.0-rc.2" } # std only
+cu29-intern-strs = { path = "core/cu29_intern_strs", version = "~1.4.0-rc.2" } # std only
+cu29-log = { path = "core/cu29_log", default-features = false, version = "~1.4.0-rc.2" }
+cu29-log-derive = { path = "core/cu29_log_derive", default-features = false, version = "~1.4.0-rc.2" }
+cu29-log-runtime = { path = "core/cu29_log_runtime", default-features = false, version = "~1.4.0-rc.2" }
+cu29-logstream = { path = "core/cu29_logstream", default-features = false, version = "~1.4.0-rc.2" }
+cu29-runtime = { path = "core/cu29_runtime", default-features = false, version = "~1.4.0-rc.2" }
+cu29-soa-derive = { path = "core/cu29_soa_derive", default-features = false, version = "~1.4.0-rc.2" }
+cu29-traits = { path = "core/cu29_traits", default-features = false, version = "~1.4.0-rc.2" }
 cu29-unifiedlog = { path = "core/cu29_unifiedlog", default-features = false, features = [
   "compact",
-], version = "~1.4.0-rc.1" }
-cu29-units = { path = "core/cu29_units", version = "~1.4.0-rc.1" }
-cu29-value-types = { path = "core/cu29_value_types", version = "~1.4.0-rc.1" }
-cu29-value = { path = "core/cu29_value", default-features = false, version = "~1.4.0-rc.1" }
-cu-ffv1-codec = { path = "components/codecs/cu_ffv1_codec", version = "~1.4.0-rc.1" }
-cu-fec = { path = "components/libs/cu_fec", version = "~1.4.0-rc.1", default-features = false }
-cu-linux-resources = { path = "components/res/cu_linux_resources", version = "~1.4.0-rc.1" }
-cu-png-codec = { path = "components/codecs/cu_png_codec", version = "~1.4.0-rc.1" }
-cu-rng = { path = "components/res/cu_rng", version = "~1.4.0-rc.1" }
-cu29-logstream-udp = { path = "components/res/cu29_logstream_udp", version = "~1.4.0-rc.1" }
+], version = "~1.4.0-rc.2" }
+cu29-units = { path = "core/cu29_units", version = "~1.4.0-rc.2" }
+cu29-value-types = { path = "core/cu29_value_types", version = "~1.4.0-rc.2" }
+cu29-value = { path = "core/cu29_value", default-features = false, version = "~1.4.0-rc.2" }
+cu-ffv1-codec = { path = "components/codecs/cu_ffv1_codec", version = "~1.4.0-rc.2" }
+cu-fec = { path = "components/libs/cu_fec", version = "~1.4.0-rc.2", default-features = false }
+cu-linux-resources = { path = "components/res/cu_linux_resources", version = "~1.4.0-rc.2" }
+cu-png-codec = { path = "components/codecs/cu_png_codec", version = "~1.4.0-rc.2" }
+cu-rng = { path = "components/res/cu_rng", version = "~1.4.0-rc.2" }
+cu29-logstream-udp = { path = "components/res/cu29_logstream_udp", version = "~1.4.0-rc.2" }
 
 # Copper components
-cu-ads7883-new = { path = "components/sources/cu_ads7883", version = "~1.4.0-rc.1" }
-cu-ahrs = { path = "components/tasks/cu_ahrs", version = "~1.4.0-rc.1" }
-cu-anynet = { path = "components/tasks/cu_anynet", version = "~1.4.0-rc.1" }
-cu-bevymon = { path = "components/monitors/cu_bevymon", version = "~1.4.0-rc.1" }
-cu-consolemon = { path = "components/monitors/cu_consolemon", version = "~1.4.0-rc.1" }
-cu-feetech = { path = "components/bridges/cu_feetech", version = "~1.4.0-rc.1" }
-cu-gnss-ublox = { path = "components/sources/cu_gnss_ublox", version = "~1.4.0-rc.1" }
-cu-gstreamer = { path = "components/sources/cu_gstreamer", version = "~1.4.0-rc.1" }
-cu-logmon = { path = "components/monitors/cu_logmon", version = "~1.4.0-rc.1" }
-cu-micoairh743 = { default-features = false, path = "components/res/cu_micoairh743", version = "~1.4.0-rc.1" }
-cu-msp-lib = { path = "components/libs/cu_msp_lib", version = "~1.4.0-rc.1" }
-cu-rp-encoder = { path = "components/sources/cu_rp_encoder", version = "~1.4.0-rc.1" }
-cu-rp-sn754410-new = { path = "components/sinks/cu_rp_sn754410", version = "~1.4.0-rc.1" }
-cu-rrt-star = { path = "components/tasks/cu_rrt_star", version = "~1.4.0-rc.1" }
-cu-sdlogger = { path = "components/libs/cu_sdlogger", version = "~1.4.0-rc.1" }
-cu-zenoh-bridge = { path = "components/bridges/cu_zenoh_bridge", version = "~1.4.0-rc.1" }
+cu-ads7883-new = { path = "components/sources/cu_ads7883", version = "~1.4.0-rc.2" }
+cu-ahrs = { path = "components/tasks/cu_ahrs", version = "~1.4.0-rc.2" }
+cu-anynet = { path = "components/tasks/cu_anynet", version = "~1.4.0-rc.2" }
+cu-bevymon = { path = "components/monitors/cu_bevymon", version = "~1.4.0-rc.2" }
+cu-consolemon = { path = "components/monitors/cu_consolemon", version = "~1.4.0-rc.2" }
+cu-feetech = { path = "components/bridges/cu_feetech", version = "~1.4.0-rc.2" }
+cu-gnss-ublox = { path = "components/sources/cu_gnss_ublox", version = "~1.4.0-rc.2" }
+cu-gstreamer = { path = "components/sources/cu_gstreamer", version = "~1.4.0-rc.2" }
+cu-logmon = { path = "components/monitors/cu_logmon", version = "~1.4.0-rc.2" }
+cu-micoairh743 = { default-features = false, path = "components/res/cu_micoairh743", version = "~1.4.0-rc.2" }
+cu-msp-lib = { path = "components/libs/cu_msp_lib", version = "~1.4.0-rc.2" }
+cu-rp-encoder = { path = "components/sources/cu_rp_encoder", version = "~1.4.0-rc.2" }
+cu-rp-sn754410-new = { path = "components/sinks/cu_rp_sn754410", version = "~1.4.0-rc.2" }
+cu-rrt-star = { path = "components/tasks/cu_rrt_star", version = "~1.4.0-rc.2" }
+cu-sdlogger = { path = "components/libs/cu_sdlogger", version = "~1.4.0-rc.2" }
+cu-zenoh-bridge = { path = "components/bridges/cu_zenoh_bridge", version = "~1.4.0-rc.2" }
 
 # Payload definitions
-cu-sensor-payloads = { path = "components/payloads/cu_sensor_payloads", version = "~1.4.0-rc.1" }
-cu-gnss-payloads = { path = "components/payloads/cu_gnss_payloads", version = "~1.4.0-rc.1" }
-cu-ros2-payloads = { path = "components/payloads/cu_ros2_payloads", version = "~1.4.0-rc.1" }
-cu-pid = { path = "components/tasks/cu_pid", version = "~1.4.0-rc.1" }
+cu-sensor-payloads = { path = "components/payloads/cu_sensor_payloads", version = "~1.4.0-rc.2" }
+cu-gnss-payloads = { path = "components/payloads/cu_gnss_payloads", version = "~1.4.0-rc.2" }
+cu-ros2-payloads = { path = "components/payloads/cu_ros2_payloads", version = "~1.4.0-rc.2" }
+cu-pid = { path = "components/tasks/cu_pid", version = "~1.4.0-rc.2" }
 
 # Serialization
-bincode = { package = "cu-bincode", path = "core/cu_bincode", version = "~2.3.0-rc.1", default-features = false, features = [
+bincode = { package = "cu-bincode", path = "core/cu_bincode", version = "~2.3.0-rc.2", default-features = false, features = [
   "derive",
   "alloc",
 ] }
@@ -425,7 +425,7 @@ bevy_anti_alias = "0.20.1"
 bevy_ecs = { version = "0.20.1", default-features = false }
 buddy_system_allocator = { version = "0.13", default-features = false }
 bytemuck = "1.23.0"
-cu-asset-cache = { path = "components/libs/cu_asset_cache", version = "~1.4.0-rc.1" }
+cu-asset-cache = { path = "components/libs/cu_asset_cache", version = "~1.4.0-rc.2" }
 cfg_aliases = "0.2.1"
 jiff = "0.2.46"
 circular-buffer = { version = "2.0.0", default-features = false }
