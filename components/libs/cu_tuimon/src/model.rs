@@ -426,6 +426,7 @@ impl PoolStats {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct CopperListStats {
     pub(crate) size_bytes: usize,
     pub(crate) raw_culist_bytes: u64,

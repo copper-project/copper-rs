@@ -1,4 +1,5 @@
 use crate::MonitorModel;
+use crate::byte_display;
 use crate::model::MonitorFooterIdentity;
 use crate::palette;
 #[cfg(feature = "dag")]
@@ -202,6 +203,8 @@ pub struct MonitorUi {
     latency_scroll_state: ScrollViewState,
     bandwidth_scroll_state: ScrollViewState,
     pub(super) clock_scroll_state: ScrollViewState,
+    writeback_graph: crate::writeback_graph::WritebackGraph,
+    log_sample: Option<cu29::prelude::io_stats::LogIoSample>,
     stream_rates: Vec<crate::stream_panel::StreamRates>,
 
     #[cfg(feature = "sysinfo_pane")]
@@ -247,6 +250,8 @@ impl MonitorUi {
             bandwidth_scroll_state: ScrollViewState::default(),
             clock_scroll_state: ScrollViewState::default(),
             stream_rates,
+            writeback_graph: Default::default(),
+            log_sample: None,
 
             #[cfg(feature = "sysinfo_pane")]
             system_info: default_system_info(),
@@ -752,22 +757,23 @@ impl MonitorUi {
                 } else {
                     0.0
                 };
-                let mb_unit = 1024.0 * 1024.0;
 
                 Row::new(vec![
                     Cell::from(Line::from(stat.id.to_string()).alignment(Alignment::Right))
                         .light_blue(),
                     Cell::from(
                         Line::from(format!(
-                            "{:.2} MB / {:.2} MB ({:.1}%)",
-                            used as f64 * stat.buffer_size as f64 / mb_unit,
-                            stat.total_size as f64 * stat.buffer_size as f64 / mb_unit,
+                            "{} / {} ({:5.1}%)",
+                            byte_display::size(Some(used as f64 * stat.buffer_size as f64)),
+                            byte_display::size(Some(
+                                stat.total_size as f64 * stat.buffer_size as f64
+                            )),
                             percent
                         ))
                         .alignment(Alignment::Right),
                     ),
                     Cell::from(
-                        Line::from(format!("{} KB", stat.buffer_size / 1024))
+                        Line::from(byte_display::size(Some(stat.buffer_size as f64)))
                             .alignment(Alignment::Right),
                     ),
                     Cell::from(
@@ -784,11 +790,11 @@ impl MonitorUi {
         let table = Table::new(
             rows,
             &[
-                Constraint::Percentage(30),
-                Constraint::Percentage(20),
-                Constraint::Percentage(15),
-                Constraint::Percentage(15),
-                Constraint::Percentage(20),
+                Constraint::Fill(1),
+                Constraint::Length(36),
+                Constraint::Length(13),
+                Constraint::Length(15),
+                Constraint::Length(12),
             ],
         )
         .header(header)
@@ -803,10 +809,10 @@ impl MonitorUi {
     }
 
     fn draw_copperlist_stats(&mut self, f: &mut Frame, area: Rect) {
-        let stats = self.model.inner.copperlist_stats.lock().unwrap();
+        let stats = self.model.inner.copperlist_stats.lock().unwrap().clone();
         let size_display = format_bytes_or(stats.size_bytes as u64, "unknown");
         let raw_total = stats.raw_culist_bytes.max(stats.size_bytes as u64);
-        let handles_display = format_bytes_or(stats.handle_bytes, "0 B");
+        let handles_display = byte_display::size(Some(stats.handle_bytes as f64));
         let mem_total = raw_total
             .saturating_add(stats.keyframe_bytes)
             .saturating_add(stats.structured_bytes_per_cl);
@@ -820,8 +826,8 @@ impl MonitorUi {
         };
         let rate_display = format!("{:.2} Hz", stats.rate_hz);
         let raw_bw = format_rate_bytes_or_na(mem_total, stats.rate_hz);
-        let keyframe_display = format_bytes_or(stats.keyframe_bytes, "0 B");
-        let structured_display = format_bytes_or(stats.structured_bytes_per_cl, "0 B");
+        let keyframe_display = byte_display::size(Some(stats.keyframe_bytes as f64));
+        let structured_display = byte_display::size(Some(stats.structured_bytes_per_cl as f64));
         let structured_bw = format_rate_bytes_or_na(stats.structured_bytes_per_cl, stats.rate_hz);
         let disk_total_bytes = stats
             .encoded_bytes
@@ -874,7 +880,7 @@ impl MonitorUi {
             row("RAM BW (raw)", raw_bw),
         ];
 
-        let mut disk_rows = vec![
+        let encoding_rows = vec![
             row("Dropped CopperLists", dropped_copperlists_display)
                 .style(dropped_copperlists_style),
             row("Dropped keyframes", dropped_keyframes_display).style(dropped_keyframes_style),
@@ -882,13 +888,68 @@ impl MonitorUi {
             row("CL serialized size", encoded_display),
             row("Space saved", space_saved_display),
             row("Structured log / CL", structured_display),
-            row("Structured BW", structured_bw),
-            spacer.clone(),
-            row("Total disk BW", disk_total_bw),
         ];
-
+        let mut disk_rows = Vec::new();
         if let Some(sample) = self.model.log_io.as_ref().and_then(|io| io.latest()) {
-            disk_rows.truncate(6);
+            self.writeback_graph.update(
+                &sample,
+                stats
+                    .dropped_copperlists_total
+                    .saturating_add(stats.dropped_keyframes_total),
+            );
+            self.log_sample = Some(sample);
+        }
+        if let Some(sample) = &self.log_sample {
+            let metric = |label: &'static str, value: String| {
+                Row::new([
+                    Cell::from(label).style(Style::default().fg(palette::CYAN)),
+                    Cell::from(Line::from(value).alignment(Alignment::Right)),
+                ])
+            };
+            disk_rows.push(
+                metric(
+                    "Configured sustained BW",
+                    sample.sustained_write_bytes_per_second.map_or_else(
+                        || "n/a".to_owned(),
+                        |rate| format!("{} MiB/s", rate.get() / 1_048_576),
+                    ),
+                )
+                .style(Style::default().add_modifier(Modifier::BOLD)),
+            );
+            let input = sample
+                .by_type
+                .iter()
+                .fold(0u64, |sum, r| sum.saturating_add(r.bytes_per_second));
+            disk_rows.push(metric(
+                "Accepted BW",
+                byte_display::rate(Some(input as f64)),
+            ));
+            disk_rows.push(metric(
+                "Device writes",
+                byte_display::rate(sample.device_write_bytes_per_second.map(|v| v as f64)),
+            ));
+            disk_rows.push(metric(
+                "Dirty",
+                byte_display::size(sample.page_cache.map(|p| p.dirty_bytes as f64)),
+            ));
+            disk_rows.push(metric(
+                "Writeback",
+                byte_display::size(sample.page_cache.map(|p| p.writeback_bytes as f64)),
+            ));
+            disk_rows.push(spacer.clone());
+            disk_rows.extend(encoding_rows);
+            disk_rows.push(spacer.clone());
+            disk_rows.push(
+                row(
+                    "Type",
+                    format!("{:>10} {:>11} {:>13}", "Records", "Size", "Rate"),
+                )
+                .style(
+                    Style::default()
+                        .fg(palette::YELLOW)
+                        .add_modifier(Modifier::BOLD),
+                ),
+            );
             for (kind, counts) in cu29::prelude::io_stats::LOG_TYPES
                 .iter()
                 .zip(sample.by_type)
@@ -907,20 +968,26 @@ impl MonitorUi {
                 disk_rows.push(row(
                     label,
                     format!(
-                        "{} / {} / {}/s",
-                        counts.records,
-                        format_bytes_or(counts.bytes, "0 B"),
-                        format_bytes_or(counts.bytes_per_second, "0 B")
+                        "{:>10} {} {}",
+                        if counts.records > 9_999_999_999 {
+                            ">999999999".into()
+                        } else {
+                            counts.records.to_string()
+                        },
+                        byte_display::size(Some(counts.bytes as f64)),
+                        byte_display::rate(Some(counts.bytes_per_second as f64))
                     ),
                 ));
             }
-            let input: u64 = sample.by_type.iter().map(|r| r.bytes_per_second).sum();
-            disk_rows.push(row(
-                "Accepted BW",
-                format!("{}/s", format_bytes_or(input, "0 B")),
-            ));
+        } else {
+            disk_rows.extend(encoding_rows);
+            disk_rows.extend([
+                row("Structured BW", structured_bw),
+                spacer.clone(),
+                row("Total disk BW", disk_total_bw),
+            ]);
         }
-        let disk_height = disk_rows.len() + 4;
+        let disk_height = disk_rows.len() + 4 + usize::from(self.log_sample.is_some());
         let table = |rows, title: String| {
             Table::new(rows, [Constraint::Length(24), Constraint::Min(12)])
                 .header(header.clone())
@@ -932,9 +999,11 @@ impl MonitorUi {
                 )
         };
         let mem_table = table(mem_rows, " Memory BW ".into());
-        let disk_table = table(disk_rows, " Disk / Encoding ".into());
+        let mut disk_table = table(disk_rows, " Disk / Encoding ".into());
+        if self.log_sample.is_some() {
+            disk_table = disk_table.header(header.clone().top_margin(1));
+        }
 
-        drop(stats);
         let mut telemetry = Vec::new();
         if let Some(streams) = &self.model.streams {
             for (monitor, rates) in streams.iter().zip(&mut self.stream_rates) {
@@ -956,14 +1025,15 @@ impl MonitorUi {
             .iter()
             .map(|(_, rows)| rows.len() + 4)
             .sum::<usize>();
+        let graph_height = if self.model.log_io.is_some() { 8 } else { 0 };
         let content_size = Size::new(
             area.width.max(if self.model.log_io.is_some() {
-                150
+                192
             } else {
                 126
             }),
             area.height
-                .max(disk_height as u16)
+                .max(disk_height as u16 + graph_height)
                 .max(telemetry_height.min(u16::MAX as usize) as u16),
         );
         let offset = self.bandwidth_scroll_state.offset();
@@ -985,7 +1055,13 @@ impl MonitorUi {
             content_size.height,
         ));
         scroll.render_widget(mem_table, panels[0]);
-        scroll.render_widget(disk_table, panels[1]);
+        let [graph_area, disk_area] =
+            Layout::vertical([Constraint::Length(graph_height), Constraint::Min(0)])
+                .areas(panels[1]);
+        if graph_height > 0 {
+            scroll.render_widget(&self.writeback_graph, graph_area);
+        }
+        scroll.render_widget(disk_table, disk_area);
         let mut y = 0;
         let last = telemetry.len() - 1;
         for (index, (title, rows)) in telemetry.into_iter().enumerate() {
@@ -1492,24 +1568,9 @@ fn spans_from_runs(line: &StyledLine) -> Vec<Span<'static>> {
     spans
 }
 
-pub(crate) fn format_bytes(bytes: f64) -> String {
-    const UNITS: [&str; 4] = ["B", "KiB", "MiB", "GiB"];
-    let mut value = bytes;
-    let mut unit_idx = 0;
-    while value >= 1024.0 && unit_idx < UNITS.len() - 1 {
-        value /= 1024.0;
-        unit_idx += 1;
-    }
-    if unit_idx == 0 {
-        format!("{:.0} {}", value, UNITS[unit_idx])
-    } else {
-        format!("{:.2} {}", value, UNITS[unit_idx])
-    }
-}
-
 fn format_bytes_or(bytes: u64, fallback: &str) -> String {
     if bytes > 0 {
-        format_bytes(bytes as f64)
+        byte_display::size(Some(bytes as f64))
     } else {
         fallback.to_string()
     }
@@ -1517,7 +1578,7 @@ fn format_bytes_or(bytes: u64, fallback: &str) -> String {
 
 fn format_rate_bytes_or_na(bytes: u64, rate_hz: f64) -> String {
     if bytes > 0 {
-        format!("{}/s", format_bytes((bytes as f64) * rate_hz))
+        byte_display::rate(Some(bytes as f64 * rate_hz))
     } else {
         "n/a".to_string()
     }
