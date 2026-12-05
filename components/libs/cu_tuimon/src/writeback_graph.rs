@@ -120,18 +120,9 @@ impl Widget for &WritebackGraph {
 #[test]
 fn plots_input_with_and_without_a_sustained_reference() {
     let mut graph = WritebackGraph::default();
-    let mut sample = LogIoSample {
-        time: CuTime::MIN,
-        by_type: Default::default(),
-        page_cache: None,
-        device_write_bytes_per_second: None,
-        sustained_write_bytes_per_second: None,
-    };
-    sample.by_type[0].bytes_per_second = 39_170;
-    for reference in [None, core::num::NonZeroU64::new(81 * 1_048_576)] {
-        sample.time += cu29::clock::CuDuration::from_millis(100);
-        sample.sustained_write_bytes_per_second = reference;
-        graph.update(&sample, 0);
+    graph.samples.write((39_170.0 / 1_048_576.0, false));
+    for reference in [None, Some(81.0)] {
+        graph.sustained = reference;
         let area = Rect::new(0, 0, 80, 8);
         let mut buf = Buffer::empty(area);
         (&graph).render(area, &mut buf);
