@@ -179,6 +179,8 @@ pub struct CuRuntimeBuilder<
     #[cfg(feature = "std")]
     thread_pools: Option<Vec<Option<Arc<ThreadPool>>>>,
     parts: CuRuntimeParts<CT, CB, P, M, NBCL, TI, BI, MI>,
+    #[cfg(feature = "std")]
+    log_io: Option<cu29_unifiedlog::io_stats::LogIoMonitor>,
     copperlist_sink: CLS,
     keyframe_sink: KFS,
     output_requirements: OutputRequirements,
@@ -206,6 +208,8 @@ impl<'cfg, CT, CB, P: CopperListTuple, M: CuMonitor, const NBCL: usize, TI, BI, 
             instance_id: 0,
             resources: None,
             #[cfg(feature = "std")]
+            log_io: None,
+            #[cfg(feature = "std")]
             thread_pools: None,
             parts,
             copperlist_sink,
@@ -219,6 +223,12 @@ impl<'cfg, CT, CB, P: CopperListTuple, M: CuMonitor, const NBCL: usize, TI, BI, 
     #[cfg(feature = "async-cl-io")]
     pub fn with_structured_log(mut self, log: BufferedStructuredLog) -> Self {
         self.structured_log = Some(log);
+        self
+    }
+
+    #[cfg(feature = "std")]
+    pub fn with_log_io(mut self, handle: Option<cu29_unifiedlog::io_stats::LogIoMonitor>) -> Self {
+        self.log_io = handle;
         self
     }
 
@@ -2266,6 +2276,7 @@ where
             instance_id,
             resources,
             thread_pools,
+            log_io,
             parts,
             copperlist_sink,
             keyframe_sink,
@@ -2309,10 +2320,11 @@ where
         .with_subsystem_id(subsystem.id())
         .with_instance_id(instance_id);
         #[cfg(feature = "std")]
-        let monitor_runtime =
+        let mut monitor_runtime =
             CuMonitoringRuntime::new(MonitorExecutionProbe::from_shared(execution_probe.clone()));
         #[cfg(not(feature = "std"))]
         let monitor_runtime = CuMonitoringRuntime::unavailable();
+        monitor_runtime.log_io = log_io;
         let monitor = (parts.monitor_instanciator)(config, monitor_metadata, monitor_runtime);
         let bridges = (parts.bridges_instanciator)(config, &mut resources)?;
 

@@ -543,6 +543,26 @@ fn test_render_topology_multi_input_ports() {
 }
 
 #[test]
+fn sustained_write_rate_uses_mebibytes() {
+    let config = CuConfig::deserialize_ron("(logging: (sustained_write_mib_s: 81),)").unwrap();
+    let logging = config.logging.unwrap();
+    assert_eq!(
+        logging.sustained_write_rate().unwrap().get(),
+        81 * 1_048_576
+    );
+
+    assert!(CuConfig::deserialize_ron("(logging: (sustained_write_mib_s: 80.5),)").is_err());
+    assert!(
+        LoggingConfig {
+            sustained_write_mib_s: Some(0),
+            ..Default::default()
+        }
+        .validate()
+        .is_err()
+    );
+}
+
+#[test]
 fn test_logging_parameters() {
     // Test with `enable_task_logging: false`
     let txt = r#"( tasks: [], cnx: [], logging: ( slab_size_mib: 1024, section_size_mib: 100, enable_task_logging: false ),) "#;

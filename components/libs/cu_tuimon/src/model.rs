@@ -26,6 +26,7 @@ const DEFAULT_LOG_CAPACITY: usize = 1_024;
 #[derive(Clone)]
 pub struct MonitorModel {
     pub(crate) inner: Arc<MonitorModelInner>,
+    pub(crate) log_io: Option<cu29::prelude::io_stats::LogIoMonitor>,
     pub(crate) streams: Option<Arc<[cu29::monitoring::LogStreamMonitor]>>,
 }
 
@@ -60,6 +61,7 @@ impl MonitorModel {
 
     /// Attach immutable stream handles once, before cloning the model into a UI thread.
     pub fn with_runtime(mut self, runtime: &cu29::monitoring::CuMonitoringRuntime) -> Self {
+        self.log_io = runtime.log_io.clone();
         self.streams = runtime.log_streams();
         self
     }
@@ -96,6 +98,7 @@ impl MonitorModel {
         copperlist_stats.set_info(copperlist_info);
 
         Self {
+            log_io: None,
             streams: None,
             inner: Arc::new(MonitorModelInner {
                 clock: OnceLock::new(),
