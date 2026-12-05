@@ -1028,7 +1028,7 @@ impl MonitorUi {
             .iter()
             .map(|(_, rows)| rows.len() + 4)
             .sum::<usize>();
-        let graph_height = if self.model.log_io.is_some() { 8 } else { 0 };
+        let graph_height = if self.model.log_io.is_some() { 16 } else { 0 };
         let content_size = Size::new(
             area.width.max(if self.model.log_io.is_some() {
                 192

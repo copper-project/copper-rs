@@ -55,6 +55,8 @@ pub struct LogIoSample {
     pub by_type: [LogTypeStats; LOG_TYPES.len()],
     /// Both counts come from the same completed page-cache scan.
     pub page_cache: Option<PageCacheStats>,
+    /// Percentage of elapsed wall time the backing device spent doing I/O from all sources.
+    pub device_busy_percent: Option<u8>,
     /// Completed writes across the backing block device per second of robot time.
     pub device_write_bytes_per_second: Option<u64>,
     /// Configured sustained sequential write rate for the local log volume.
