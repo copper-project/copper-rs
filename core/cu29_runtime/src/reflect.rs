@@ -26,6 +26,9 @@ pub trait ReflectTypePath: TypePath {}
 #[cfg(feature = "reflect")]
 impl<T: TypePath> ReflectTypePath for T {}
 
+// Cargo cannot condition dependencies on a disabled feature.
+#[cfg(feature = "reflect")]
+use cu29_reflect_derive as _;
 #[cfg(not(feature = "reflect"))]
 pub use cu29_reflect_derive::Reflect;
 

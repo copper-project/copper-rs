@@ -67,6 +67,10 @@ use std::{collections::HashMap as Map, string::String, string::ToString, vec::Ve
 #[cfg(not(feature = "std"))]
 use alloc::{collections::BTreeMap as Map, string::String, string::ToString, vec::Vec};
 
+// libm supplies sqrt only when std is disabled.
+#[cfg(feature = "std")]
+use libm as _;
+
 #[cfg(not(feature = "std"))]
 mod imp {
     pub use alloc::alloc::{GlobalAlloc, Layout};
