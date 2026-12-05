@@ -32,7 +32,7 @@ serde_derive = { workspace = true }
 serde = { workspace = true }
 smallvec = { workspace = true }
 arrayvec = { workspace = true, default-features = false, features = ["serde"] }
-html-escape = { version = "0.3", default-features = false }
+html-escape = { version = "0.3", default-features = false, optional = true }
 petgraph = { workspace = true, default-features = false, features = [
   "serde",
   "serde-1",
@@ -40,7 +40,7 @@ petgraph = { workspace = true, default-features = false, features = [
   "stable_graph",
 ] }
 ron = { version = "0.12", default-features = false }
-heapless = { workspace = true }
+heapless = { workspace = true, optional = true }
 hashbrown = { workspace = true }
 paste = { workspace = true }
 portable-atomic = { version = "1.11", default-features = false, features = [
@@ -87,6 +87,8 @@ cudarc = { version = "0.19", optional = true, default-features = false, features
 ] }
 
 [dev-dependencies]
+heapless = { workspace = true }
+serde_json = "1.0"
 cu29 = { path = "../cu29" }
 cu29-export = { path = "../cu29_export" }
 cu29-log-derive = { workspace = true }
@@ -96,7 +98,7 @@ tempfile = { workspace = true }
 
 [features]
 telemetry = []
-static-config = []
+static-config = ["dep:heapless"]
 # Compatibility alias: remote debugging always includes Rerun representations.
 rerun = ["remote-debug"]
 clock-sync = ["cu29-clock/clock-sync", "dep:rtrb"]
@@ -131,12 +133,12 @@ remote-debug = [
 ]
 std = [
   "dep:clap",
+  "dep:html-escape",
   "dep:rayon",
   "rtrb?/std",
   "dep:tempfile",
   "dep:object-pool",
   "dep:memmap2",
-  "dep:serde_json",
   "ron/std",
   "portable-atomic/std",
   "portable-atomic/require-cas",
