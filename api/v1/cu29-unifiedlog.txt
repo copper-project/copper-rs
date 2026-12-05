@@ -5,7 +5,9 @@ impl cu29_unifiedlog::io_stats::LogIoMonitor
 pub fn cu29_unifiedlog::io_stats::LogIoMonitor::latest(&self) -> core::option::Option<cu29_unifiedlog::io_stats::LogIoSample>
 #[non_exhaustive] pub struct cu29_unifiedlog::io_stats::LogIoSample
 pub cu29_unifiedlog::io_stats::LogIoSample::by_type: [cu29_unifiedlog::io_stats::LogTypeStats; 9]
+pub cu29_unifiedlog::io_stats::LogIoSample::device_busy_percent: core::option::Option<u8>
 pub cu29_unifiedlog::io_stats::LogIoSample::device_write_bytes_per_second: core::option::Option<u64>
+pub cu29_unifiedlog::io_stats::LogIoSample::estimated_drain_ms: core::option::Option<u64>
 pub cu29_unifiedlog::io_stats::LogIoSample::page_cache: core::option::Option<cu29_unifiedlog::io_stats::PageCacheStats>
 pub cu29_unifiedlog::io_stats::LogIoSample::sustained_write_bytes_per_second: core::option::Option<core::num::nonzero::NonZeroU64>
 pub cu29_unifiedlog::io_stats::LogIoSample::time: cu29_clock::CuTime

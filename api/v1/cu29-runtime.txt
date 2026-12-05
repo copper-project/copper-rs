@@ -462,6 +462,7 @@ pub cu29_runtime::config::LoggingConfig::enable_task_logging: bool
 pub cu29_runtime::config::LoggingConfig::keyframe_capacity: core::option::Option<usize>
 pub cu29_runtime::config::LoggingConfig::keyframe_interval: core::option::Option<u32>
 pub cu29_runtime::config::LoggingConfig::section_size_mib: core::option::Option<u64>
+pub cu29_runtime::config::LoggingConfig::shedding_lag_target_ms: core::option::Option<u32>
 pub cu29_runtime::config::LoggingConfig::slab_size_mib: core::option::Option<u64>
 pub cu29_runtime::config::LoggingConfig::sustained_write_mib_s: core::option::Option<u32>
 impl cu29_runtime::config::LoggingConfig

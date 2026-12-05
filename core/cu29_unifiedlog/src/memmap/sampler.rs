@@ -13,34 +13,62 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{
     AtomicBool, AtomicPtr,
-    Ordering::{AcqRel, Acquire, Relaxed},
+    Ordering::{AcqRel, Acquire, Relaxed, Release},
 };
+use std::time::{Duration, Instant};
 
 const PERIOD: CuDuration = CuDuration::from_millis(100);
+// Leave several checkpoints within the requested drain budget while batching slab syncs.
+const MAX_CHECKPOINT_MS: u64 = 500;
 const WINDOW: CuDuration = CuDuration::from_secs(5);
 // One extra point on each side of the five-second window for timer jitter.
 pub(super) const HISTORY: usize = (WINDOW.as_millis() / PERIOD.as_millis()) as usize + 2;
 
-pub(super) fn record<T, const N: usize>(history: &mut Deque<T, N>, value: T) {
+pub(super) fn record<T, const N: usize>(history: &mut Deque<(CuTime, T), N>, value: (CuTime, T)) {
+    if history
+        .back()
+        .is_some_and(|(last, _)| value.0 - *last < PERIOD)
+    {
+        return;
+    }
     if history.is_full() {
         history.pop_front();
     }
     let _ = history.push_back(value);
 }
 
-const SCAN_LIMIT: usize = 4;
+// One slow sync includes fixed latency. Estimate the rate for subsequent bytes
+// from a five-checkpoint median. Adjacent slow syncs can belong to one stall.
+fn update_drain_rate(recent: &mut [u64; 5], measured: u64) -> u64 {
+    if recent[0] == 0 {
+        recent.fill(measured);
+    } else {
+        recent.rotate_left(1);
+        recent[4] = measured;
+    }
+    let mut sorted = *recent;
+    sorted.sort_unstable();
+    sorted[2]
+}
 
 pub(super) struct Sampler {
     pub stats: LogIoMonitor,
     registrations: Arc<Registrations>,
     growing: bool,
+    pub(super) supports_checkpoints: bool,
 }
 
 impl Sampler {
     pub fn new(path: PathBuf, growing: bool) -> io::Result<Self> {
+        let supports_checkpoints = growing
+            && File::open(&path)
+                .ok()
+                .and_then(|file| pages(&file))
+                .is_some();
         let stats = LogIoMonitor {
             latest: Default::default(),
             counts: Default::default(),
+            pressure: Default::default(),
         };
         let worker = stats.clone();
         let registrations = Arc::new(Registrations::default());
@@ -54,38 +82,57 @@ impl Sampler {
                 // SAFETY: sysconf takes a constant and has no pointer arguments.
                 let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
                 let extension = path.extension().and_then(|s| s.to_str()).unwrap_or("");
-                let mut slabs = Slabs::default();
                 let mut history = Deque::<_, HISTORY>::new();
+                let mut drain_rate = None;
+                let mut recent_rates = [0u64; 5];
                 let mut last_sample: Option<(u64, CuTime)> = None;
+                let mut last_poll = Instant::now();
                 loop {
-                    std::thread::sleep(PERIOD.into());
+                    let lag_ms = worker.pressure.lag_ms.load(Relaxed);
+                    let period = if lag_ms == 0 {
+                        PERIOD
+                    } else {
+                        CuDuration::from_millis((lag_ms / 4).clamp(10, MAX_CHECKPOINT_MS))
+                    };
+                    std::thread::sleep(Duration::from(period).saturating_sub(last_poll.elapsed()));
+                    last_poll = Instant::now();
                     if active.stop.load(Acquire) {
                         break;
                     }
-                    let (generation, now) = {
+                    let (generation, now, sustained_write_bytes_per_second) = {
                         let Ok(slot) = worker.latest.lock() else {
                             break;
                         };
                         let Some(clock) = &slot.clock else { continue };
-                        (slot.generation, clock.now())
+                        (
+                            slot.generation,
+                            clock.now(),
+                            slot.storage.sustained_write_bytes_per_second,
+                        )
                     };
-                    if let Some((last_generation, last)) = last_sample {
-                        if generation != last_generation || now < last {
-                            history.clear();
-                            device.reset();
-                        } else if now - last < PERIOD {
-                            continue;
-                        }
+                    if last_sample.is_none_or(|(id, last)| id != generation || now < last) {
+                        history.clear();
+                        device.reset();
+                        drain_rate = sustained_write_bytes_per_second.map(|r| r.get());
+                        recent_rates.fill(drain_rate.unwrap_or(0));
+                    } else if lag_ms == 0
+                        && last_sample.is_some_and(|(_, last)| now - last < period)
+                    {
+                        continue;
                     }
                     last_sample = Some((generation, now));
-                    let pages = (growing && page > 0)
-                        .then(|| scan(&prefix, extension, &active.pending, &mut slabs))
-                        .flatten();
-                    let device_write_bytes_per_second = device.sample(now);
-                    let backlog = pages.map(|(d, w)| (d * page as u64, w * page as u64));
+                    let enabled = lag_ms > 0;
                     let total = std::array::from_fn::<_, { LOG_TYPES.len() }, _>(|i| {
                         worker.counts[i][1].load(Relaxed)
                     });
+                    let (device_write_bytes_per_second, device_busy_percent) =
+                        device.sample(now, last_poll);
+                    let checkpoint = Instant::now();
+                    let pages = (growing && page > 0)
+                        .then(|| scan(&prefix, extension, &active.pending, enabled))
+                        .flatten();
+                    let sync_time = checkpoint.elapsed();
+                    let backlog = pages.map(|(d, w)| (d * page as u64, w * page as u64));
                     let (start, previous) = *history.front().unwrap_or(&(now, total));
                     let elapsed_ms = (now - start).as_millis();
                     let by_type = std::array::from_fn(|i| {
@@ -100,15 +147,33 @@ impl Sampler {
                     while history.len() > 1 && (now - history.get(1).unwrap().0) >= WINDOW {
                         history.pop_front();
                     }
+                    let current = backlog.map(|(dirty, writing)| dirty + writing);
                     if let Ok(mut slot) = worker.latest.lock()
                         && slot.generation == generation
                     {
+                        if enabled && let Some(bytes) = current {
+                            if bytes > 0 && !sync_time.is_zero() {
+                                let measured =
+                                    (bytes as f64 / sync_time.as_secs_f64()).max(1.0) as u64;
+                                drain_rate = Some(update_drain_rate(&mut recent_rates, measured));
+                            }
+                            if let Some(rate) = drain_rate {
+                                worker.pressure.drained.store(total.iter().sum(), Relaxed);
+                                worker.pressure.rate.store(rate, Release);
+                            }
+                        } else {
+                            // A stats-only pass can publish a rate but cannot confirm bytes.
+                            worker
+                                .pressure
+                                .rate
+                                .store(current.and(drain_rate).unwrap_or(0), Release);
+                        }
                         slot.sample = Some(LogIoSample {
                             device_write_bytes_per_second,
-                            sustained_write_bytes_per_second: slot
-                                .storage
-                                .sustained_write_bytes_per_second,
+                            device_busy_percent,
+                            sustained_write_bytes_per_second,
                             time: now,
+                            estimated_drain_ms: None,
                             by_type,
                             page_cache: backlog.map(|(dirty_bytes, writeback_bytes)| {
                                 PageCacheStats {
@@ -124,6 +189,7 @@ impl Sampler {
             stats,
             registrations,
             growing,
+            supports_checkpoints,
         })
     }
 
@@ -184,10 +250,6 @@ impl Slabs {
         *head = map.next.load(Relaxed);
         Some(map)
     }
-
-    fn is_empty(&self) -> bool {
-        self.0.load(Acquire).is_null()
-    }
 }
 
 impl Drop for Slabs {
@@ -206,20 +268,17 @@ pub(super) fn bytes_per_second(bytes: u64, elapsed_ms: u64) -> Option<u64> {
     })
 }
 
-fn scan(prefix: &Path, extension: &str, pending: &Slabs, slabs: &mut Slabs) -> Option<(u64, u64)> {
-    if slabs.is_empty() {
-        *slabs = pending.take();
-    }
-    let mut retry = heapless::Vec::<_, SCAN_LIMIT>::new();
+fn scan(prefix: &Path, extension: &str, pending: &Slabs, flush: bool) -> Option<(u64, u64)> {
+    // Detach one generation. Re-registered regions belong to the next scan.
+    let mut slabs = pending.take();
     let mut total = Some((0, 0));
-    for _ in 0..SCAN_LIMIT {
-        let Some(map) = slabs.pop() else { break };
+    while let Some(map) = slabs.pop() {
         map.tracked.swap(1, AcqRel);
         if Arc::strong_count(&map) == 1 {
             continue;
         }
         let live = Arc::strong_count(&map) > 2;
-        let counts = slab_pages(prefix, extension, &map);
+        let counts = slab_pages(prefix, extension, &map, flush);
         total = total
             .zip(counts)
             .map(|((d, w), (dirty, writeback))| (d + dirty, w + writeback));
@@ -229,16 +288,12 @@ fn scan(prefix: &Path, extension: &str, pending: &Slabs, slabs: &mut Slabs) -> O
         {
             continue;
         }
-        let _ = retry.push(map);
-    }
-    let complete = slabs.is_empty() && pending.is_empty();
-    for map in retry {
         pending.push(map);
     }
-    total.filter(|_| complete)
+    total
 }
 
-fn slab_pages(prefix: &Path, extension: &str, map: &MappedFile) -> Option<(u64, u64)> {
+fn slab_pages(prefix: &Path, extension: &str, map: &MappedFile, flush: bool) -> Option<(u64, u64)> {
     let mut buf = [0u8; libc::PATH_MAX as usize];
     let mut path = &mut buf[..];
     path.write_all(prefix.as_os_str().as_bytes()).ok()?;
@@ -254,7 +309,13 @@ fn slab_pages(prefix: &Path, extension: &str, map: &MappedFile) -> Option<(u64, 
     if (meta.dev(), meta.ino()) != map.identity {
         return None;
     }
-    pages(&file)
+    let counts = pages(&file)?;
+    if flush {
+        // Wait only on the sampler thread. Publication of a completed checkpoint
+        // covers the encoded byte position captured before this scan started.
+        file.sync_data().ok()?;
+    }
+    Some(counts)
 }
 
 fn pages(file: &File) -> Option<(u64, u64)> {
@@ -275,4 +336,18 @@ fn pages(file: &File) -> Option<(u64, u64)> {
         let value = out.assume_init();
         Some((value.nr_dirty, value.nr_writeback))
     }
+}
+
+#[test]
+fn drain_rate_rejects_one_slow_checkpoint_and_tracks_repeated_slowdowns() {
+    let mut recent = [0; 5];
+    assert_eq!(update_drain_rate(&mut recent, 60), 60);
+    assert_eq!(update_drain_rate(&mut recent, 3), 60);
+    assert_eq!(update_drain_rate(&mut recent, 4), 60);
+    assert_eq!(update_drain_rate(&mut recent, 55), 55);
+    assert_eq!(update_drain_rate(&mut recent, 60), 55);
+    assert_eq!(update_drain_rate(&mut recent, 60), 55);
+    assert_eq!(update_drain_rate(&mut recent, 5), 55);
+    assert_eq!(update_drain_rate(&mut recent, 5), 55);
+    assert_eq!(update_drain_rate(&mut recent, 5), 5);
 }

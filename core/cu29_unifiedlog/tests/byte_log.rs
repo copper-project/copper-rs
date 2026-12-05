@@ -912,3 +912,30 @@ fn sampled_totals_reconcile_after_rollover() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
+
+#[cfg(all(feature = "mmap-writeback-stats", target_os = "linux"))]
+#[test]
+fn admission_can_use_the_configured_rate_before_the_first_checkpoint() {
+    let dir = test_dir();
+    let path = dir.path().join("startup.copper");
+    let logger = writer(&path, 8192, 8192, false, CapacityPolicy::Grow);
+    let (clock, _control) = cu29_clock::RobotClock::mock();
+    let mut storage = io_stats::StorageProfile::default();
+    let monitor = logger.monitor_io(&clock, &storage).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let sample = loop {
+        if let Some(sample) = monitor.latest() {
+            break sample;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    if sample.page_cache.is_none() {
+        return;
+    }
+    assert!(sample.sustained_write_bytes_per_second.is_none());
+    storage.sustained_write_bytes_per_second = core::num::NonZeroU64::new(80 << 20);
+    let rebound = logger.monitor_io(&clock, &storage).unwrap();
+    rebound.set_shedding_lag_target_ms(200);
+    assert!(rebound.estimated_drain_ms().is_some());
+}
