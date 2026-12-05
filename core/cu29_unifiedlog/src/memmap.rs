@@ -360,6 +360,14 @@ impl ByteStorage for MmapStorage {
         let mut slot = stats.latest.lock().ok()?;
         slot.clock = Some(clock.clone());
         slot.storage = *storage;
+        if sampler.supports_checkpoints {
+            stats.pressure.rate.store(
+                storage
+                    .sustained_write_bytes_per_second
+                    .map_or(0, |rate| rate.get()),
+                std::sync::atomic::Ordering::Release,
+            );
+        }
         slot.generation = slot.generation.wrapping_add(1);
         slot.sample = None;
         Some(stats.clone())

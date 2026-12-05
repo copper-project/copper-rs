@@ -928,6 +928,9 @@ impl MonitorUi {
                 "Device writes",
                 byte_display::rate(sample.device_write_bytes_per_second.map(|v| v as f64)),
             ));
+            if let Some(ms) = sample.estimated_drain_ms {
+                disk_rows.push(metric("Estimated drain", format!("{ms} ms")));
+            }
             disk_rows.push(metric(
                 "Dirty",
                 byte_display::size(sample.page_cache.map(|p| p.dirty_bytes as f64)),
@@ -1025,7 +1028,7 @@ impl MonitorUi {
             .iter()
             .map(|(_, rows)| rows.len() + 4)
             .sum::<usize>();
-        let graph_height = if self.model.log_io.is_some() { 8 } else { 0 };
+        let graph_height = if self.model.log_io.is_some() { 16 } else { 0 };
         let content_size = Size::new(
             area.width.max(if self.model.log_io.is_some() {
                 192

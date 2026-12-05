@@ -565,12 +565,14 @@ fn sustained_write_rate_uses_mebibytes() {
 #[test]
 fn test_logging_parameters() {
     // Test with `enable_task_logging: false`
-    let txt = r#"( tasks: [], cnx: [], logging: ( slab_size_mib: 1024, section_size_mib: 100, enable_task_logging: false ),) "#;
+    let txt = r#"( tasks: [], cnx: [], logging: ( slab_size_mib: 1024, section_size_mib: 100, shedding_lag_target_ms: 500, sustained_write_mib_s: 81, enable_task_logging: false ),) "#;
 
     let config = CuConfig::deserialize_ron(txt).unwrap();
     assert!(config.logging.is_some());
     let logging_config = config.logging.unwrap();
     assert_eq!(logging_config.slab_size_mib.unwrap(), 1024);
+    assert_eq!(logging_config.sustained_write_mib_s, Some(81));
+    assert_eq!(logging_config.shedding_lag_target_ms, Some(500));
     assert_eq!(logging_config.section_size_mib.unwrap(), 100);
     assert!(!logging_config.enable_task_logging);
 

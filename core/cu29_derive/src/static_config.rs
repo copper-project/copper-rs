@@ -297,6 +297,7 @@ impl StaticExpr for LoggingConfig {
             enable_task_logging,
             enable_keyframe_logging,
             copperlist_count,
+            shedding_lag_target_ms,
             sustained_write_mib_s,
             slab_size_mib,
             section_size_mib,
@@ -305,6 +306,7 @@ impl StaticExpr for LoggingConfig {
             codecs: _,
         } = self;
         let copperlist_count = copperlist_count.expr();
+        let shedding_lag_target_ms = shedding_lag_target_ms.expr();
         let sustained_write_mib_s = sustained_write_mib_s.expr();
         let slab_size_mib = slab_size_mib.expr();
         let section_size_mib = section_size_mib.expr();
@@ -314,8 +316,7 @@ impl StaticExpr for LoggingConfig {
         // The macro emits codec registrations separately.
         quote!(::cu29::config::LoggingConfig {
             enable_task_logging: #enable_task_logging, enable_keyframe_logging: #enable_keyframe_logging,
-            sustained_write_mib_s: #sustained_write_mib_s,
-            copperlist_count: #copperlist_count, slab_size_mib: #slab_size_mib, section_size_mib: #section_size_mib,
+            sustained_write_mib_s: #sustained_write_mib_s, shedding_lag_target_ms: #shedding_lag_target_ms, copperlist_count: #copperlist_count, slab_size_mib: #slab_size_mib, section_size_mib: #section_size_mib,
             keyframe_interval: Some(#interval), keyframe_capacity: #keyframe_capacity, codecs: vec![],
         })
     }
