@@ -7,18 +7,13 @@ use bincode::error::{DecodeError, EncodeError};
 use bincode::{BorrowDecode, Decode, Encode};
 use circular_buffer::FixedCircularBuffer;
 use gstreamer::buffer::{BufferMap, Readable};
-use gstreamer::{
-    Buffer, BufferRef, Bus, Caps, ClockTime, FlowSuccess, MessageView, Pipeline, parse,
-};
+use gstreamer::{Buffer, BufferRef, Bus, Caps, FlowSuccess, MessageView, Pipeline, parse};
 use gstreamer_app::{AppSink, AppSinkCallbacks};
 use serde::{Deserialize, Serialize};
-use std::any::Any;
 use std::fmt::Debug;
 use std::ops::Deref;
 use std::str::FromStr;
-use std::sync::{Arc, Condvar, Mutex};
-use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone, Reflect)]
 #[reflect(opaque, from_reflect = false, no_field_bounds)]
@@ -166,13 +161,6 @@ impl FrameMode {
 /// millisecond value that still fits in `u64::MAX` nanoseconds (~584 years).
 const MAX_RECONNECT_INTERVAL_MS: u64 = u64::MAX / 1_000_000;
 
-/// Longest single condvar wait while a reconnect delay is pending.
-///
-/// The delay itself is measured on the robot clock. The bus worker only sleeps
-/// in short slices between clock reads, so a mocked or simulated clock that
-/// advances is noticed promptly and `stop()` is never held up.
-const RETRY_WAIT_SLICE: Duration = Duration::from_millis(50);
-
 fn reconnect_interval_from_config(config: &ComponentConfig) -> CuResult<Option<CuDuration>> {
     match config.get::<u64>("reconnect_interval_ms")? {
         None => Ok(None),
@@ -185,8 +173,6 @@ fn reconnect_interval_from_config(config: &ComponentConfig) -> CuResult<Option<C
         Some(ms) => Ok(Some(CuDuration::from_millis(ms))),
     }
 }
-
-const BUS_POLL_TIMEOUT: ClockTime = ClockTime::from_mseconds(50);
 
 #[derive(Debug, Clone)]
 enum StreamFailure {
@@ -283,241 +269,10 @@ impl<const N: usize> FrameRing<N> {
     }
 }
 
-struct BusWorker {
-    stop: Arc<(Mutex<bool>, Condvar)>,
-    bus: Bus,
-    handle: Option<JoinHandle<()>>,
-}
-
-impl BusWorker {
-    fn spawn<const N: usize>(
-        pipeline: Pipeline,
-        bus: Bus,
-        frame_ring: Arc<Mutex<FrameRing<N>>>,
-        clock: RobotClock,
-        reconnect_interval: Option<CuDuration>,
-    ) -> CuResult<Self> {
-        let stop = Arc::new((Mutex::new(false), Condvar::new()));
-        let worker_stop = stop.clone();
-        let worker_bus = bus.clone();
-
-        let handle = thread::Builder::new()
-            .name("cu-gstreamer-bus".into())
-            .spawn(move || {
-                run_bus_worker(
-                    pipeline,
-                    worker_bus,
-                    frame_ring,
-                    worker_stop,
-                    clock,
-                    reconnect_interval,
-                );
-            })
-            .map_err(|e| {
-                CuError::new_with_cause("Failed to spawn GStreamer bus worker thread.", e)
-            })?;
-
-        Ok(Self {
-            stop,
-            bus,
-            handle: Some(handle),
-        })
-    }
-
-    fn stop(&mut self) -> CuResult<()> {
-        {
-            let mut stopped = self
-                .stop
-                .0
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            *stopped = true;
-            self.stop.1.notify_all();
-        }
-        self.bus.set_flushing(true);
-        if let Some(handle) = self.handle.take() {
-            join_bus_worker(handle)?;
-        }
-        Ok(())
-    }
-}
-
-impl Drop for BusWorker {
-    fn drop(&mut self) {
-        if let Err(err) = self.stop() {
-            error!(
-                "GStreamer bus worker panicked during drop: {}",
-                err.to_string()
-            );
-        }
-    }
-}
-
-fn panic_message(payload: &(dyn Any + Send)) -> &str {
-    payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("unknown panic payload")
-}
-
-fn join_bus_worker(handle: JoinHandle<()>) -> CuResult<()> {
-    handle.join().map_err(|payload| {
-        CuError::from(format!(
-            "GStreamer bus worker panicked: {}",
-            panic_message(payload.as_ref())
-        ))
-    })
-}
-
-fn is_stopped(stop: &(Mutex<bool>, Condvar)) -> bool {
-    *stop.0.lock().unwrap()
-}
-
-/// Waits `delay` of robot-clock time, returning `false` if `stop` is set first.
-fn wait_retry_delay(stop: &(Mutex<bool>, Condvar), clock: &RobotClock, delay: CuDuration) -> bool {
-    let start = clock.now();
-    let mut stopped = stop.0.lock().unwrap();
-    while !*stopped {
-        let elapsed = clock.now() - start;
-        if elapsed >= delay {
-            return true;
-        }
-        let remaining: Duration = (delay - elapsed).into();
-        let slice = remaining.min(RETRY_WAIT_SLICE);
-        let (guard, _) = stop.1.wait_timeout(stopped, slice).unwrap();
-        stopped = guard;
-    }
-    false
-}
-
 fn message_source_name(msg: &gstreamer::Message) -> String {
     msg.src()
         .map(|src| src.path_string().to_string())
         .unwrap_or_else(|| "unknown".to_string())
-}
-
-fn reconnect_pipeline<const N: usize>(
-    pipeline: &Pipeline,
-    bus: &Bus,
-    frame_ring: &Mutex<FrameRing<N>>,
-    stop: &(Mutex<bool>, Condvar),
-    clock: &RobotClock,
-    interval: CuDuration,
-) {
-    loop {
-        if !wait_retry_delay(stop, clock, interval) {
-            return;
-        }
-
-        if let Err(err) = pipeline.set_state(gstreamer::State::Null) {
-            error!(
-                "GStreamer: failed to reset pipeline to Null before reconnect: {}",
-                err.to_string()
-            );
-            continue;
-        }
-
-        frame_ring.lock().unwrap().clear_buffer();
-        bus.set_flushing(true);
-        bus.set_flushing(false);
-
-        if is_stopped(stop) {
-            return;
-        }
-
-        match pipeline.set_state(gstreamer::State::Playing) {
-            Ok(_) => {
-                debug!("GStreamer: requested Playing after reconnect reset.");
-                return;
-            }
-            Err(err) => {
-                error!(
-                    "GStreamer: failed to restart pipeline during reconnect: {}",
-                    err.to_string()
-                );
-            }
-        }
-    }
-}
-
-fn run_bus_worker<const N: usize>(
-    pipeline: Pipeline,
-    bus: Bus,
-    frame_ring: Arc<Mutex<FrameRing<N>>>,
-    stop: Arc<(Mutex<bool>, Condvar)>,
-    clock: RobotClock,
-    reconnect_interval: Option<CuDuration>,
-) {
-    while !is_stopped(&stop) {
-        let Some(msg) = bus.timed_pop(Some(BUS_POLL_TIMEOUT)) else {
-            continue;
-        };
-
-        if is_stopped(&stop) {
-            break;
-        }
-
-        match msg.view() {
-            MessageView::Warning(warn) => {
-                let source = message_source_name(&msg);
-                let err = warn.error().to_string();
-                if let Some(debug_info) = warn.debug().filter(|d| !d.is_empty()) {
-                    warning!(
-                        "GStreamer warning from {}: {} ({})",
-                        &source,
-                        &err,
-                        debug_info.as_str()
-                    );
-                } else {
-                    warning!("GStreamer warning from {}: {}", &source, &err);
-                }
-            }
-            MessageView::Error(err_msg) => {
-                let source = message_source_name(&msg);
-                let message = err_msg.error().to_string();
-                let debug_info = err_msg
-                    .debug()
-                    .map(|d| d.to_string())
-                    .filter(|d| !d.is_empty());
-
-                if let Some(debug_str) = debug_info.as_deref() {
-                    error!(
-                        "GStreamer error from {}: {} ({})",
-                        &source, &message, debug_str
-                    );
-                } else {
-                    error!("GStreamer error from {}: {}", &source, &message);
-                }
-
-                if let Some(interval) = reconnect_interval {
-                    reconnect_pipeline(&pipeline, &bus, &frame_ring, &stop, &clock, interval);
-                } else {
-                    frame_ring
-                        .lock()
-                        .unwrap()
-                        .latch_failure(StreamFailure::Error {
-                            source,
-                            message,
-                            debug: debug_info,
-                        });
-                }
-            }
-            MessageView::Eos(_) => {
-                if let Some(interval) = reconnect_interval {
-                    warning!(
-                        "GStreamer pipeline reached EOS; scheduling reconnect in {} ms.",
-                        interval.as_millis()
-                    );
-                    reconnect_pipeline(&pipeline, &bus, &frame_ring, &stop, &clock, interval);
-                } else {
-                    warning!("GStreamer pipeline reached EOS.");
-                    frame_ring.lock().unwrap().latch_failure(StreamFailure::Eos);
-                }
-            }
-            _ => {}
-        }
-    }
 }
 
 #[derive(Reflect)]
@@ -533,8 +288,9 @@ pub struct CuGStreamer<const N: usize> {
     _appsink: AppSink,
     #[reflect(ignore)]
     reconnect_interval: Option<CuDuration>,
+    /// Robot-clock time at which a pending reconnect fires.
     #[reflect(ignore)]
-    bus_worker: Option<BusWorker>,
+    reconnect_at: Option<CuTime>,
     dropped_frames: u64,
 }
 
@@ -544,22 +300,128 @@ impl<const N: usize> CuGStreamer<N> {
         self.frame_ring.lock().unwrap().dropped_frames()
     }
 
-    fn stop_bus_worker(&mut self) -> CuResult<()> {
-        if let Some(mut worker) = self.bus_worker.take() {
-            worker.stop()?;
+    /// Handles every message queued on the pipeline bus without blocking.
+    ///
+    /// This runs on the task thread from `process()`, so bus handling and
+    /// reconnects need no extra thread or synchronization.
+    fn drain_bus(&mut self, ctx: &CuContext) {
+        while let Some(msg) = self.bus.pop() {
+            match msg.view() {
+                MessageView::Warning(warn) => {
+                    let source = message_source_name(&msg);
+                    let err = warn.error().to_string();
+                    if let Some(debug_info) = warn.debug().filter(|d| !d.is_empty()) {
+                        warning!(
+                            "GStreamer warning from {}: {} ({})",
+                            &source,
+                            &err,
+                            debug_info.as_str()
+                        );
+                    } else {
+                        warning!("GStreamer warning from {}: {}", &source, &err);
+                    }
+                }
+                MessageView::Error(err_msg) => {
+                    let source = message_source_name(&msg);
+                    let message = err_msg.error().to_string();
+                    let debug_info = err_msg
+                        .debug()
+                        .map(|d| d.to_string())
+                        .filter(|d| !d.is_empty());
+
+                    if let Some(debug_str) = debug_info.as_deref() {
+                        error!(
+                            "GStreamer error from {}: {} ({})",
+                            &source, &message, debug_str
+                        );
+                    } else {
+                        error!("GStreamer error from {}: {}", &source, &message);
+                    }
+
+                    self.on_stream_failure(
+                        ctx,
+                        StreamFailure::Error {
+                            source,
+                            message,
+                            debug: debug_info,
+                        },
+                    );
+                }
+                MessageView::Eos(_) => {
+                    self.on_stream_failure(ctx, StreamFailure::Eos);
+                }
+                _ => {}
+            }
         }
-        Ok(())
+    }
+
+    /// Schedules a reconnect on the robot clock, or latches the failure when
+    /// reconnect is disabled.
+    fn on_stream_failure(&mut self, ctx: &CuContext, failure: StreamFailure) {
+        match self.reconnect_interval {
+            Some(interval) => {
+                if self.reconnect_at.is_none() {
+                    if matches!(failure, StreamFailure::Eos) {
+                        warning!(
+                            "GStreamer pipeline reached EOS; scheduling reconnect in {} ms.",
+                            interval.as_millis()
+                        );
+                    }
+                    self.reconnect_at = Some(ctx.now() + interval);
+                }
+            }
+            None => {
+                if matches!(failure, StreamFailure::Eos) {
+                    warning!("GStreamer pipeline reached EOS.");
+                }
+                self.frame_ring.lock().unwrap().latch_failure(failure);
+            }
+        }
+    }
+
+    /// Resets the pipeline through `Null` and requests `Playing` once the
+    /// scheduled reconnect time has passed on the robot clock. A failed attempt
+    /// is rescheduled one interval later.
+    fn reconnect_if_due(&mut self, ctx: &CuContext) {
+        let (Some(due), Some(interval)) = (self.reconnect_at, self.reconnect_interval) else {
+            return;
+        };
+        let now = ctx.now();
+        if now < due {
+            return;
+        }
+
+        if let Err(err) = self.pipeline.set_state(gstreamer::State::Null) {
+            error!(
+                "GStreamer: failed to reset pipeline to Null before reconnect: {}",
+                err.to_string()
+            );
+            self.reconnect_at = Some(now + interval);
+            return;
+        }
+
+        self.frame_ring.lock().unwrap().clear_buffer();
+        self.bus.set_flushing(true);
+        self.bus.set_flushing(false);
+
+        match self.pipeline.set_state(gstreamer::State::Playing) {
+            Ok(_) => {
+                debug!("GStreamer: requested Playing after reconnect reset.");
+                self.reconnect_at = None;
+            }
+            Err(err) => {
+                error!(
+                    "GStreamer: failed to restart pipeline during reconnect: {}",
+                    err.to_string()
+                );
+                self.reconnect_at = Some(now + interval);
+            }
+        }
     }
 }
 
 impl<const N: usize> Drop for CuGStreamer<N> {
     fn drop(&mut self) {
-        if let Err(err) = self.stop_bus_worker() {
-            error!(
-                "GStreamer bus worker panicked during drop: {}",
-                err.to_string()
-            );
-        }
         // Drop cannot return a teardown error. Record which pipeline failed
         // to reach Null before its fields are released.
         if let Err(err) = self.pipeline.set_state(gstreamer::State::Null) {
@@ -657,7 +519,7 @@ impl<const N: usize> CuSrcTask for CuGStreamer<N> {
             frame_ring,
             _appsink: appsink,
             reconnect_interval,
-            bus_worker: None,
+            reconnect_at: None,
             dropped_frames: 0,
         };
         Ok(s)
@@ -665,56 +527,22 @@ impl<const N: usize> CuSrcTask for CuGStreamer<N> {
 
     fn start(&mut self, ctx: &CuContext) -> CuResult<()> {
         debug!(ctx, "Gstreamer: Starting pipeline.");
-        if let Err(err) = self.stop_bus_worker() {
-            // The worker is already gone. Leave the pipeline stopped so a
-            // panicked bus thread cannot keep a source Playing with nobody
-            // reading the bus.
-            return Err(match self.pipeline.set_state(gstreamer::State::Null) {
-                Ok(_) => err,
-                Err(null_err) => err.add_cause(&format!(
-                    "Failed to stop the gstreamer pipeline after the bus worker panicked: {null_err}"
-                )),
-            });
-        }
         self.frame_ring.lock().unwrap().reset();
         self.dropped_frames = 0;
+        self.reconnect_at = None;
         self.bus.set_flushing(true);
         self.bus.set_flushing(false);
         self.pipeline
             .set_state(gstreamer::State::Playing)
             .map_err(|e| CuError::new_with_cause("Failed to start the gstreamer pipeline.", e))?;
-        match BusWorker::spawn(
-            self.pipeline.clone(),
-            self.bus.clone(),
-            self.frame_ring.clone(),
-            ctx.clock.clone(),
-            self.reconnect_interval,
-        ) {
-            Ok(worker) => {
-                self.bus_worker = Some(worker);
-            }
-            Err(err) => {
-                // Nobody is reading the bus. Roll the pipeline back to Null.
-                // It stays owned here; a failed rollback is returned with the
-                // spawn error and the pipeline that could not be stopped.
-                return Err(match self.pipeline.set_state(gstreamer::State::Null) {
-                    Ok(_) => err,
-                    Err(null_err) => {
-                        let pipeline = self.pipeline.path_string();
-                        let state = self.pipeline.current_state();
-                        let message = format!(
-                            "{err}\nFailed to stop gstreamer pipeline '{pipeline}' (still {state}) after the bus worker failed to spawn."
-                        );
-                        CuError::new_with_cause(&message, null_err)
-                    }
-                });
-            }
-        }
         debug!(ctx, "Gstreamer: Starting pipeline OK.");
         Ok(())
     }
 
     fn process(&mut self, ctx: &CuContext, new_msg: &mut Self::Output<'_>) -> CuResult<()> {
+        self.drain_bus(ctx);
+        self.reconnect_if_due(ctx);
+
         let (buffer, dropped, failure) = {
             let mut frame_ring = self.frame_ring.lock().unwrap();
             let buffer = frame_ring.pop();
@@ -761,29 +589,22 @@ impl<const N: usize> CuSrcTask for CuGStreamer<N> {
     }
 
     fn stop(&mut self, _ctx: &CuContext) -> CuResult<()> {
-        let join_result = self.stop_bus_worker();
-        let null_result = self
-            .pipeline
+        self.reconnect_at = None;
+        self.pipeline
             .set_state(gstreamer::State::Null)
-            .map(|_| ())
-            .map_err(|e| CuError::new_with_cause("Failed to stop the gstreamer pipeline.", e));
-        if null_result.is_ok() {
-            let mut frame_ring = self.frame_ring.lock().unwrap();
-            frame_ring.clear_buffer();
-            self.dropped_frames = frame_ring.dropped_frames();
-        }
-        match (join_result, null_result) {
-            (Ok(()), null_result) => null_result,
-            (Err(join_err), Ok(())) => Err(join_err),
-            (Err(join_err), Err(null_err)) => Err(join_err.add_cause(&null_err.to_string())),
-        }
+            .map_err(|e| CuError::new_with_cause("Failed to stop the gstreamer pipeline.", e))?;
+        let mut frame_ring = self.frame_ring.lock().unwrap();
+        frame_ring.clear_buffer();
+        self.dropped_frames = frame_ring.dropped_frames();
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Instant;
+    use std::thread;
+    use std::time::{Duration, Instant};
 
     fn frame(id: u8) -> CuGstBuffer {
         CuGstBuffer::Replay(vec![id].into())
@@ -970,70 +791,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn retry_delay_follows_robot_clock_and_stays_interruptible() {
-        // The delay elapses on the robot clock, not on wall time.
-        let (clock, mock) = RobotClock::mock();
-        let stop = Arc::new((Mutex::new(false), Condvar::new()));
-        let waiter_stop = Arc::clone(&stop);
-        let waiter_clock = clock.clone();
-        let (done_tx, done_rx) = std::sync::mpsc::channel();
-        let waiter = thread::spawn(move || {
-            let proceed =
-                wait_retry_delay(&waiter_stop, &waiter_clock, CuDuration::from_millis(20));
-            let _ = done_tx.send(proceed);
-        });
-        assert!(
-            done_rx.recv_timeout(Duration::from_millis(200)).is_err(),
-            "retry delay returned before the robot clock advanced"
-        );
-        mock.increment(CuDuration::from_millis(20));
-        match done_rx.recv_timeout(Duration::from_secs(2)) {
-            Ok(proceed) => assert!(proceed, "retry delay must complete once robot time elapses"),
-            Err(err) => panic!("retry delay did not follow the robot clock ({err})"),
-        }
-        waiter.join().expect("retry wait thread panicked");
-
-        // `stop` cancels even the longest configurable delay.
-        let (clock, _mock) = RobotClock::mock();
-        let stop = Arc::new((Mutex::new(false), Condvar::new()));
-        let waiter_stop = Arc::clone(&stop);
-        let (done_tx, done_rx) = std::sync::mpsc::channel();
-        let waiter = thread::spawn(move || {
-            let proceed = wait_retry_delay(
-                &waiter_stop,
-                &clock,
-                CuDuration::from_millis(MAX_RECONNECT_INTERVAL_MS),
-            );
-            let _ = done_tx.send(proceed);
-        });
-        thread::sleep(Duration::from_millis(30));
-        {
-            let mut stopped = stop.0.lock().unwrap();
-            *stopped = true;
-            stop.1.notify_all();
-        }
-        match done_rx.recv_timeout(Duration::from_secs(2)) {
-            Ok(proceed) => assert!(!proceed, "stop must cancel a pending retry wait"),
-            Err(err) => panic!("retry wait did not return after stop ({err})"),
-        }
-        waiter.join().expect("retry wait thread panicked");
-    }
-
-    #[test]
-    fn join_bus_worker_reports_panic_payload() {
-        let handle = thread::Builder::new()
-            .name("cu-gstreamer-bus-panic-test".into())
-            .spawn(|| panic!("bus worker exploded"))
-            .unwrap();
-        let err = join_bus_worker(handle).unwrap_err();
-        let msg = err.to_string();
-        assert!(
-            msg.contains("panicked") && msg.contains("bus worker exploded"),
-            "panic payload should be reported, got: {msg}"
-        );
-    }
-
     fn test_pipeline_config(pipeline: &str, reconnect_interval_ms: Option<u64>) -> ComponentConfig {
         let mut config = ComponentConfig::new();
         config.set("pipeline", pipeline.to_string());
@@ -1180,7 +937,7 @@ mod tests {
         assert_eq!(second.map_readable().unwrap().as_slice().len(), 16);
         src.stop(&ctx).unwrap();
 
-        // Next verify stop() interrupts a pending retry wait, keeps the pipeline stopped,
+        // Next verify stop() cancels a pending reconnect, keeps the pipeline stopped,
         // and allows a subsequent explicit start() to deliver frames again.
         let slow_cfg = test_pipeline_config(
             "fakesrc name=src num-buffers=1 sizetype=fixed sizemax=16 ! appsink name=copper",
@@ -1190,27 +947,64 @@ mod tests {
         src.start(&ctx).unwrap();
 
         let _ = wait_for_frame(&mut src, &ctx, Duration::from_secs(2));
-        thread::sleep(Duration::from_millis(30));
+        wait_for_scheduled_reconnect(&mut src, &ctx, Duration::from_secs(2));
 
-        let stop_started = Instant::now();
         src.stop(&ctx).unwrap();
         assert!(
-            stop_started.elapsed() < Duration::from_millis(250),
-            "stop() should interrupt retry wait instead of sleeping for the full interval"
+            src.reconnect_at.is_none(),
+            "stop() must cancel the pending reconnect"
         );
         assert_eq!(src.pipeline.current_state(), gstreamer::State::Null);
-
-        thread::sleep(Duration::from_millis(500));
-        assert_eq!(
-            src.pipeline.current_state(),
-            gstreamer::State::Null,
-            "stopped pipeline must not be restarted by a cancelled retry"
-        );
         assert!(src.frame_ring.lock().unwrap().pop().is_none());
 
         src.start(&ctx).unwrap();
         let restarted = wait_for_frame(&mut src, &ctx, Duration::from_secs(2));
         assert_eq!(restarted.map_readable().unwrap().as_slice().len(), 16);
+        src.stop(&ctx).unwrap();
+    }
+
+    fn wait_for_scheduled_reconnect<const N: usize>(
+        src: &mut CuGStreamer<N>,
+        ctx: &CuContext,
+        deadline: Duration,
+    ) -> CuTime {
+        let start = Instant::now();
+        let mut msg = CuMsg::<CuGstBuffer>::default();
+        while start.elapsed() < deadline {
+            if let Some(due) = src.reconnect_at {
+                return due;
+            }
+            src.process(ctx, &mut msg)
+                .expect("process should succeed while reconnect is enabled");
+            thread::sleep(Duration::from_millis(5));
+        }
+        panic!("timed out after {deadline:?} waiting for a scheduled reconnect");
+    }
+
+    #[test]
+    fn reconnect_waits_on_robot_clock() {
+        let (ctx, mock) = CuContext::new_mock_clock();
+        let config = test_pipeline_config(
+            "fakesrc name=src num-buffers=1 sizetype=fixed sizemax=16 ! appsink name=copper",
+            Some(50),
+        );
+        let mut src = CuGStreamer::<4>::new(Some(&config), ()).unwrap();
+        src.start(&ctx).unwrap();
+
+        let _ = wait_for_frame(&mut src, &ctx, Duration::from_secs(2));
+        let due = wait_for_scheduled_reconnect(&mut src, &ctx, Duration::from_secs(2));
+
+        // Wall time passes but robot time does not: the reconnect must wait.
+        thread::sleep(Duration::from_millis(150));
+        let mut msg = CuMsg::<CuGstBuffer>::default();
+        src.process(&ctx, &mut msg).unwrap();
+        assert!(msg.payload().is_none());
+        assert_eq!(src.reconnect_at, Some(due));
+
+        mock.increment(CuDuration::from_millis(50));
+        let frame = wait_for_frame(&mut src, &ctx, Duration::from_secs(2));
+        assert_eq!(frame.map_readable().unwrap().as_slice().len(), 16);
+
         src.stop(&ctx).unwrap();
     }
 }
