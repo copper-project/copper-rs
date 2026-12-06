@@ -411,6 +411,78 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#v140-rc2-release-candidate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v1.4.0-rc.2 (release candidate)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="v1.4.0-rc.2 (release candidate)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#more-data-reaches-disk" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        More data reaches disk
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#read-storage-pressure-in-consolemon" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Read storage pressure in ConsoleMon
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tune-logging-on-the-target-volume" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tune logging on the target volume
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#acknowledge-the-frame-the-operator-saw" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Acknowledge the frame the operator saw
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#other-changes-since-rc1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Other changes since RC1
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#v140-rc1-release-candidate" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1451,6 +1523,78 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#v140-rc2-release-candidate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v1.4.0-rc.2 (release candidate)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="v1.4.0-rc.2 (release candidate)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#more-data-reaches-disk" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        More data reaches disk
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#read-storage-pressure-in-consolemon" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Read storage pressure in ConsoleMon
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tune-logging-on-the-target-volume" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tune logging on the target volume
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#acknowledge-the-frame-the-operator-saw" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Acknowledge the frame the operator saw
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#other-changes-since-rc1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Other changes since RC1
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#v140-rc1-release-candidate" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1610,6 +1754,41 @@
 
 <p><a href="#14x">1.4.x</a> · <a href="#13x">1.3.x</a> · <a href="#12x">1.2.x</a> · <a href="#11x-eol">1.1.x (EOL)</a> · <a href="#10x-eol">1.0.x (EOL)</a> · <a href="#0x-eol">0.x (EOL)</a></p>
 <h1 id="14x">1.4.x<a class="headerlink" href="#14x" title="Permanent link">&para;</a></h1>
+<h2 id="v140-rc2-release-candidate">v1.4.0-rc.2 (release candidate)<a class="headerlink" href="#v140-rc2-release-candidate" title="Permanent link">&para;</a></h2>
+<h3 id="more-data-reaches-disk">More data reaches disk<a class="headerlink" href="#more-data-reaches-disk" title="Permanent link">&para;</a></h3>
+<p>RC2 flushes only the range of a closed mmap log section and lets the writer continue while the flush is pending. On Linux, the encoder also writes contiguous fragments of 64 KiB or more directly to the slab file. In the upstream ext4/NVMe stress test at 30 Hz and 4,096 MiB/s offered for eight seconds, the bulk-write change raised recovered throughput <strong>from 2,192 to 3,544 MiB/s (+62%)</strong>, including final sync. The log retained <strong>238 of 240 CopperLists</strong>, up from 144, with zero producer deadline misses in both runs. <a href="https://github.com/copper-project/copper-rs/pull/1755">Section flushing</a> · <a href="https://github.com/copper-project/copper-rs/pull/1762">Bulk-write measurements</a></p>
+<h3 id="read-storage-pressure-in-consolemon">Read storage pressure in ConsoleMon<a class="headerlink" href="#read-storage-pressure-in-consolemon" title="Permanent link">&para;</a></h3>
+<p>On Linux with <code>cu29/mmap-writeback-stats</code>, the <strong>BW</strong> tab aligns two graphs over the same five seconds. <strong>Logging Storage Device</strong> shows how much of that time the backing device spent busy with any I/O. <strong>Logger input</strong> shows the bandwidth Copper accepted. Red columns mark intervals when CopperLists were dropped. The table gives the estimated time to drain outstanding logs and cumulative drop counts. <a href="https://github.com/copper-project/copper-rs/pull/1770">ConsoleMon graphs</a></p>
+<p><img alt="ConsoleMon BW tab with a nearly full device-busy graph and red drop intervals across the logger-input graph" src="https://raw.githubusercontent.com/wiki/copper-project/copper-rs/imgs/1.4-rc2-consolemon-storage-pressure.png" /></p>
+<p><em>Storage under pressure.</em> Copper accepts <strong>63.66 MiB/s</strong> with the device <strong>98% busy</strong>. Estimated drain is <strong>360 ms</strong> and <strong>42 CopperLists</strong> have been dropped. The input rate stays nearly level even during the red intervals.</p>
+<p><img alt="ConsoleMon BW tab with a low device-busy graph and a solid green logger-input graph" src="https://raw.githubusercontent.com/wiki/copper-project/copper-rs/imgs/1.4-rc2-consolemon-healthy.png" /></p>
+<p><em>Healthy recording.</em> Copper accepts <strong>70.09 MiB/s</strong> with the device only <strong>1% busy</strong>. Estimated drain is <strong>2 ms</strong>, with <strong>zero dropped CopperLists or keyframes</strong>.</p>
+<h3 id="tune-logging-on-the-target-volume">Tune logging on the target volume<a class="headerlink" href="#tune-logging-on-the-target-volume" title="Permanent link">&para;</a></h3>
+<p>From <code>examples/cu_log_stresstest</code>, measure sustained writes on the filesystem that will hold the logs, then offer a representative payload rate and tick frequency. For example, with room for an 8 GiB calibration file:</p>
+<pre><code class="language-sh">cargo run -r -- /mnt/test-volume --calibrate-gib 8
+cargo run -r -- /mnt/test-volume --hz 30 --mib-per-second 80 --seconds 30
+</code></pre>
+<p>The calibration suggests a value for <code>logging.sustained_write_mib_s</code> once throughput settles. Set it in RON to show a reference line in ConsoleMon and seed the drain estimate. The stress test reports deadline misses, drops and recovered throughput through final sync, then decodes the log to verify CopperLists and keyframes. <a href="https://github.com/copper-project/copper-rs/blob/1bf24688427/examples/cu_log_stresstest/README.md">Stress-test guide</a></p>
+<p>For growing Linux mmap logs with <code>cu29/async-cl-io</code> and <code>cu29/mmap-writeback-stats</code>, set <code>logging: (shedding_lag_target_ms: 200)</code> to shed ordinary local CopperLists as predicted drain time approaches 200 ms. This reserves capacity for keyframes. Omit the setting or use zero to disable this policy. Individual syncs can exceed the target. <a href="https://github.com/copper-project/copper-rs/pull/1758">Drain-time tuning and measurements</a></p>
+<h3 id="acknowledge-the-frame-the-operator-saw">Acknowledge the frame the operator saw<a class="headerlink" href="#acknowledge-the-frame-the-operator-saw" title="Permanent link">&para;</a></h3>
+<p>Suppose the operator presses STOP while viewing CopperList 12 and the robot receives it on CopperList 13. To acknowledge frame 12, keep the RC1 button inbox and change the source and connection payload in <code>copperconfig.ron</code>:</p>
+<pre><code class="language-ron">// In tasks
+(id: &quot;button&quot;, type: &quot;cu29::teleops::ObservedSource&lt;crate::Command&gt;&quot;,
+ config: {&quot;max_lag_cl&quot;: 32}, resources: {&quot;inbox&quot;: &quot;ops.button&quot;}),
+
+// In cnx
+(src: &quot;button&quot;, dst: &quot;watchdog&quot;, msg: &quot;cu29::teleops::Observed&lt;crate::Command&gt;&quot;),
+</code></pre>
+<p>In the watchdog task, read the command and its frame ID together. Here <code>button</code> is the incoming message and <code>acknowledge_stop</code> is your application's acknowledgement handler.</p>
+<pre><code class="language-rust">if let Some(press) = button.payload() {
+    if matches!(press.value, Command::Stop) {
+        self.acknowledge_stop(press.observed_copperlist_id); // 12
+    }
+}
+</code></pre>
+<p>If you implement a custom <code>Dispatch</code>, declare <code>type Update = controls::Update;</code> and remove the manual byte decoding. Copper now passes the decoded update to <code>dispatch</code>. <a href="https://github.com/copper-project/copper-rs/pull/1766">Teleoperation API and migration</a></p>
+<h3 id="other-changes-since-rc1">Other changes since RC1<a class="headerlink" href="#other-changes-since-rc1" title="Permanent link">&para;</a></h3>
+<p>Zenoh receive paths now bound bincode decoding. The native Bevy flight simulator requests uncapped rendering and advances Copper and physics once per frame. <a href="https://github.com/copper-project/copper-rs/pull/1767">Zenoh decoding</a> · <a href="https://github.com/copper-project/copper-rs/pull/1760">Flight simulator</a> · <a href="https://github.com/copper-project/copper-rs/compare/98a8ea7e682...1bf24688427">Full RC1–RC2 diff</a></p>
 <h2 id="v140-rc1-release-candidate">v1.4.0-rc.1 (release candidate)<a class="headerlink" href="#v140-rc1-release-candidate" title="Permanent link">&para;</a></h2>
 <p>Copper 1.4 lets you declare typed operator inputs, give your own payloads a Rerun view, and switch missions from Rust. On embedded targets you can compile the configuration into firmware and choose how much memory telemetry uses.</p>
 <p>On bare metal, static configuration cut flash use by <strong>83.6%</strong> on our two-task STM32 benchmark. On the MicoAir H743 bench, the flight controller ran at <strong>2.78 kHz without SD recording</strong> and sustained <strong>over 1 kHz while recording to SD</strong>.</p>
