@@ -778,6 +778,27 @@ fn growing_writer_trims_to_retained_extents_and_can_append_again() {
 }
 
 #[test]
+fn growing_writer_trims_when_a_stream_drops_the_last_logger_reference() {
+    // Regression for #1754: the stream's mapped section must be released before
+    // its logger reference, or Windows refuses to resize the still-mapped slab.
+    let dir = test_dir();
+    let path = dir.path().join("stream_trim.copper");
+    let logger = Arc::new(Mutex::new(writer(
+        &path,
+        8192,
+        16384,
+        false,
+        CapacityPolicy::Grow,
+    )));
+    let mut stream = LogStream::new(UnifiedLogType::CopperList, logger.clone(), 1536).unwrap();
+    stream.log(&21u32).unwrap();
+    drop(logger);
+    drop(stream);
+    assert_eq!(std::fs::metadata(&path).unwrap().len(), 2048);
+    assert_eq!(values(&path)[0].1, 21);
+}
+
+#[test]
 fn empty_growing_log_keeps_its_header_and_fixed_capacity_keeps_all_slabs() {
     let dir = test_dir();
     let path = dir.path().join("empty.copper");
