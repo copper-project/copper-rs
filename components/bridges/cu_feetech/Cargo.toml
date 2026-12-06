@@ -26,7 +26,7 @@ path = "src/bin/calibrate.rs"
 [dependencies]
 cu29 = { workspace = true }
 serde = { workspace = true }
-serde_json = { workspace = true }
+serde_json = { workspace = true, features = ["std"] }
 cu-linux-resources = { workspace = true }
 heapless = { workspace = true }
 
