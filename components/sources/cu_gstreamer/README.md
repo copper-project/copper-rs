@@ -38,7 +38,7 @@ While started, `CuGStreamer` runs a background worker that consumes messages fro
 
 - **Warnings** are logged without interrupting frame delivery.
 - **Errors and EOS (default, reconnect disabled)**: queued frames already in the ring are delivered first; once the ring drains, `process()` returns a latched error containing the EOS status or the GStreamer error source and cause.
-- **Opt-in reconnect (`"reconnect_interval_ms"`)**: set to a positive integer in milliseconds, at most 18446744073709 (~584 years, `u64::MAX` nanoseconds), to automatically retry after bus errors or EOS. Larger values are rejected. The worker waits the configured interval, resets the pipeline through `Null`, clears stale buffered frames and bus messages, and requests `Playing` again. Calling `stop()` interrupts any pending retry wait and joins the worker before tearing down the pipeline. A panicked bus worker is reported by `start()`, `stop()`, and drop.
+- **Opt-in reconnect (`"reconnect_interval_ms"`)**: set to a positive integer in milliseconds, at most 18446744073709 (~584 years, `u64::MAX` nanoseconds), to automatically retry after bus errors or EOS. Larger values are rejected. The worker waits the configured interval on the task's robot clock (the `RobotClock` passed in `start()`, so a mocked or simulated clock drives it too), resets the pipeline through `Null`, clears stale buffered frames and bus messages, and requests `Playing` again. Calling `stop()` interrupts any pending retry wait and joins the worker before tearing down the pipeline. A panicked bus worker is reported by `start()`, `stop()`, and drop.
 
 When you connect this driver to the rest of the system you need to use the `cu_gstreamer::CuGstBuffer` message type.
 

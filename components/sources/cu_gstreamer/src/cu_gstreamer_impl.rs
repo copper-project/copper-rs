@@ -18,7 +18,7 @@ use std::ops::Deref;
 use std::str::FromStr;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[derive(Debug, Clone, Reflect)]
 #[reflect(opaque, from_reflect = false, no_field_bounds)]
@@ -160,17 +160,20 @@ impl FrameMode {
     }
 }
 
-/// Largest `reconnect_interval_ms` that one monotonic wait can represent.
+/// Largest `reconnect_interval_ms` that a [`CuDuration`] can represent.
 ///
-/// `Duration::from_millis(u64::MAX)` is longer than `u64::MAX` nanoseconds.
-/// `Instant::now() + duration` panics when that sum is not representable, and
-/// Apple condvars treat a longer relative timeout as an immediate wakeup, so
-/// the retry loop would spin and the bus worker would die. This is the largest
+/// `CuDuration` counts nanoseconds in a `u64`, so this is the largest
 /// millisecond value that still fits in `u64::MAX` nanoseconds (~584 years).
 const MAX_RECONNECT_INTERVAL_MS: u64 = u64::MAX / 1_000_000;
-const MAX_RETRY_WAIT: Duration = Duration::from_millis(MAX_RECONNECT_INTERVAL_MS);
 
-fn reconnect_interval_from_config(config: &ComponentConfig) -> CuResult<Option<Duration>> {
+/// Longest single condvar wait while a reconnect delay is pending.
+///
+/// The delay itself is measured on the robot clock. The bus worker only sleeps
+/// in short slices between clock reads, so a mocked or simulated clock that
+/// advances is noticed promptly and `stop()` is never held up.
+const RETRY_WAIT_SLICE: Duration = Duration::from_millis(50);
+
+fn reconnect_interval_from_config(config: &ComponentConfig) -> CuResult<Option<CuDuration>> {
     match config.get::<u64>("reconnect_interval_ms")? {
         None => Ok(None),
         Some(0) => Err(CuError::from(
@@ -179,7 +182,7 @@ fn reconnect_interval_from_config(config: &ComponentConfig) -> CuResult<Option<D
         Some(ms) if ms > MAX_RECONNECT_INTERVAL_MS => Err(CuError::from(format!(
             "Invalid reconnect_interval_ms '{ms}': expected a positive integer no greater than {MAX_RECONNECT_INTERVAL_MS} milliseconds."
         ))),
-        Some(ms) => Ok(Some(Duration::from_millis(ms))),
+        Some(ms) => Ok(Some(CuDuration::from_millis(ms))),
     }
 }
 
@@ -291,7 +294,8 @@ impl BusWorker {
         pipeline: Pipeline,
         bus: Bus,
         frame_ring: Arc<Mutex<FrameRing<N>>>,
-        reconnect_interval: Option<Duration>,
+        clock: RobotClock,
+        reconnect_interval: Option<CuDuration>,
     ) -> CuResult<Self> {
         let stop = Arc::new((Mutex::new(false), Condvar::new()));
         let worker_stop = stop.clone();
@@ -305,6 +309,7 @@ impl BusWorker {
                     worker_bus,
                     frame_ring,
                     worker_stop,
+                    clock,
                     reconnect_interval,
                 );
             })
@@ -369,28 +374,19 @@ fn is_stopped(stop: &(Mutex<bool>, Condvar)) -> bool {
     *stop.0.lock().unwrap()
 }
 
-fn wait_retry_delay(stop: &(Mutex<bool>, Condvar), delay: Duration) -> bool {
-    let start = Instant::now();
+/// Waits `delay` of robot-clock time, returning `false` if `stop` is set first.
+fn wait_retry_delay(stop: &(Mutex<bool>, Condvar), clock: &RobotClock, delay: CuDuration) -> bool {
+    let start = clock.now();
     let mut stopped = stop.0.lock().unwrap();
     while !*stopped {
-        let elapsed = Instant::now().saturating_duration_since(start);
+        let elapsed = clock.now() - start;
         if elapsed >= delay {
             return true;
         }
-        // Cap each wait. `Instant::now() + remaining` panics when `remaining`
-        // is not representable, and a longer Apple condvar timeout wakes
-        // immediately and would spin this loop.
-        let remaining = delay - elapsed;
-        let slice = if remaining > MAX_RETRY_WAIT {
-            MAX_RETRY_WAIT
-        } else {
-            remaining
-        };
-        let (guard, wait_result) = stop.1.wait_timeout(stopped, slice).unwrap();
+        let remaining: Duration = (delay - elapsed).into();
+        let slice = remaining.min(RETRY_WAIT_SLICE);
+        let (guard, _) = stop.1.wait_timeout(stopped, slice).unwrap();
         stopped = guard;
-        if wait_result.timed_out() && Instant::now().saturating_duration_since(start) >= delay {
-            return !*stopped;
-        }
     }
     false
 }
@@ -406,10 +402,11 @@ fn reconnect_pipeline<const N: usize>(
     bus: &Bus,
     frame_ring: &Mutex<FrameRing<N>>,
     stop: &(Mutex<bool>, Condvar),
-    interval: Duration,
+    clock: &RobotClock,
+    interval: CuDuration,
 ) {
     loop {
-        if !wait_retry_delay(stop, interval) {
+        if !wait_retry_delay(stop, clock, interval) {
             return;
         }
 
@@ -449,7 +446,8 @@ fn run_bus_worker<const N: usize>(
     bus: Bus,
     frame_ring: Arc<Mutex<FrameRing<N>>>,
     stop: Arc<(Mutex<bool>, Condvar)>,
-    reconnect_interval: Option<Duration>,
+    clock: RobotClock,
+    reconnect_interval: Option<CuDuration>,
 ) {
     while !is_stopped(&stop) {
         let Some(msg) = bus.timed_pop(Some(BUS_POLL_TIMEOUT)) else {
@@ -493,7 +491,7 @@ fn run_bus_worker<const N: usize>(
                 }
 
                 if let Some(interval) = reconnect_interval {
-                    reconnect_pipeline(&pipeline, &bus, &frame_ring, &stop, interval);
+                    reconnect_pipeline(&pipeline, &bus, &frame_ring, &stop, &clock, interval);
                 } else {
                     frame_ring
                         .lock()
@@ -509,9 +507,9 @@ fn run_bus_worker<const N: usize>(
                 if let Some(interval) = reconnect_interval {
                     warning!(
                         "GStreamer pipeline reached EOS; scheduling reconnect in {} ms.",
-                        interval.as_millis() as u64
+                        interval.as_millis()
                     );
-                    reconnect_pipeline(&pipeline, &bus, &frame_ring, &stop, interval);
+                    reconnect_pipeline(&pipeline, &bus, &frame_ring, &stop, &clock, interval);
                 } else {
                     warning!("GStreamer pipeline reached EOS.");
                     frame_ring.lock().unwrap().latch_failure(StreamFailure::Eos);
@@ -534,7 +532,7 @@ pub struct CuGStreamer<const N: usize> {
     #[reflect(ignore)]
     _appsink: AppSink,
     #[reflect(ignore)]
-    reconnect_interval: Option<Duration>,
+    reconnect_interval: Option<CuDuration>,
     #[reflect(ignore)]
     bus_worker: Option<BusWorker>,
     dropped_frames: u64,
@@ -689,6 +687,7 @@ impl<const N: usize> CuSrcTask for CuGStreamer<N> {
             self.pipeline.clone(),
             self.bus.clone(),
             self.frame_ring.clone(),
+            ctx.clock.clone(),
             self.reconnect_interval,
         ) {
             Ok(worker) => {
@@ -784,6 +783,7 @@ impl<const N: usize> CuSrcTask for CuGStreamer<N> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
 
     fn frame(id: u8) -> CuGstBuffer {
         CuGstBuffer::Replay(vec![id].into())
@@ -936,7 +936,7 @@ mod tests {
         valid_cfg.set("reconnect_interval_ms", 250u64);
         assert_eq!(
             reconnect_interval_from_config(&valid_cfg).unwrap(),
-            Some(Duration::from_millis(250))
+            Some(CuDuration::from_millis(250))
         );
 
         let mut zero_cfg = ComponentConfig::new();
@@ -955,7 +955,7 @@ mod tests {
         max_cfg.set("reconnect_interval_ms", MAX_RECONNECT_INTERVAL_MS);
         assert_eq!(
             reconnect_interval_from_config(&max_cfg).unwrap(),
-            Some(Duration::from_millis(MAX_RECONNECT_INTERVAL_MS))
+            Some(CuDuration::from_millis(MAX_RECONNECT_INTERVAL_MS))
         );
 
         for ms in [MAX_RECONNECT_INTERVAL_MS.saturating_add(1), u64::MAX] {
@@ -971,46 +971,53 @@ mod tests {
     }
 
     #[test]
-    fn retry_delay_completes_and_oversized_delay_stays_interruptible() {
-        let stop = (Mutex::new(false), Condvar::new());
-        let started = Instant::now();
-        assert!(wait_retry_delay(&stop, Duration::from_millis(20)));
-        let elapsed = started.elapsed();
+    fn retry_delay_follows_robot_clock_and_stays_interruptible() {
+        // The delay elapses on the robot clock, not on wall time.
+        let (clock, mock) = RobotClock::mock();
+        let stop = Arc::new((Mutex::new(false), Condvar::new()));
+        let waiter_stop = Arc::clone(&stop);
+        let waiter_clock = clock.clone();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let waiter = thread::spawn(move || {
+            let proceed =
+                wait_retry_delay(&waiter_stop, &waiter_clock, CuDuration::from_millis(20));
+            let _ = done_tx.send(proceed);
+        });
         assert!(
-            elapsed >= Duration::from_millis(15),
-            "short retry delay returned early after {elapsed:?}"
+            done_rx.recv_timeout(Duration::from_millis(200)).is_err(),
+            "retry delay returned before the robot clock advanced"
         );
-        assert!(
-            elapsed < Duration::from_secs(2),
-            "short retry delay took too long: {elapsed:?}"
-        );
-
-        for delay in [
-            Duration::from_millis(u64::MAX),
-            Duration::from_secs(u64::MAX),
-        ] {
-            let stop = Arc::new((Mutex::new(false), Condvar::new()));
-            let waiter_stop = Arc::clone(&stop);
-            let (done_tx, done_rx) = std::sync::mpsc::channel();
-            let waiter = thread::spawn(move || {
-                let proceed = wait_retry_delay(&waiter_stop, delay);
-                let _ = done_tx.send(proceed);
-            });
-            // Let the waiter block in the capped wait before cancelling it.
-            // Setting the flag under the same mutex still cannot lose the wakeup
-            // if the waiter has not entered yet.
-            thread::sleep(Duration::from_millis(30));
-            {
-                let mut stopped = stop.0.lock().unwrap();
-                *stopped = true;
-                stop.1.notify_all();
-            }
-            match done_rx.recv_timeout(Duration::from_secs(2)) {
-                Ok(proceed) => assert!(!proceed, "stop must cancel an oversized retry wait"),
-                Err(err) => panic!("oversized retry wait did not return ({err}) for {delay:?}"),
-            }
-            waiter.join().expect("retry wait thread panicked");
+        mock.increment(CuDuration::from_millis(20));
+        match done_rx.recv_timeout(Duration::from_secs(2)) {
+            Ok(proceed) => assert!(proceed, "retry delay must complete once robot time elapses"),
+            Err(err) => panic!("retry delay did not follow the robot clock ({err})"),
         }
+        waiter.join().expect("retry wait thread panicked");
+
+        // `stop` cancels even the longest configurable delay.
+        let (clock, _mock) = RobotClock::mock();
+        let stop = Arc::new((Mutex::new(false), Condvar::new()));
+        let waiter_stop = Arc::clone(&stop);
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let waiter = thread::spawn(move || {
+            let proceed = wait_retry_delay(
+                &waiter_stop,
+                &clock,
+                CuDuration::from_millis(MAX_RECONNECT_INTERVAL_MS),
+            );
+            let _ = done_tx.send(proceed);
+        });
+        thread::sleep(Duration::from_millis(30));
+        {
+            let mut stopped = stop.0.lock().unwrap();
+            *stopped = true;
+            stop.1.notify_all();
+        }
+        match done_rx.recv_timeout(Duration::from_secs(2)) {
+            Ok(proceed) => assert!(!proceed, "stop must cancel a pending retry wait"),
+            Err(err) => panic!("retry wait did not return after stop ({err})"),
+        }
+        waiter.join().expect("retry wait thread panicked");
     }
 
     #[test]
