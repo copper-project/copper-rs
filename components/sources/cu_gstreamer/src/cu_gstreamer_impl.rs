@@ -400,9 +400,9 @@ impl<const N: usize> CuGStreamer<N> {
             return;
         }
 
+        // The Null transition above already dropped any stale EOS/Error still
+        // queued on the bus (auto-flush-bus, set in `new()`).
         self.frame_ring.lock().unwrap().clear_buffer();
-        self.bus.set_flushing(true);
-        self.bus.set_flushing(false);
 
         match self.pipeline.set_state(gstreamer::State::Playing) {
             Ok(_) => {
@@ -477,6 +477,12 @@ impl<const N: usize> CuSrcTask for CuGStreamer<N> {
         let pipeline = pipeline
             .dynamic_cast::<Pipeline>()
             .map_err(|_| CuError::from("Failed to cast pipeline to gstreamer::Pipeline."))?;
+        // A pipeline flushes its bus on READY->NULL and stops flushing on
+        // NULL->READY when auto-flush-bus is set (the GStreamer default). stop()
+        // and reconnect both go through Null, so this is what drops stale
+        // EOS/Error messages from a previous run. Set it explicitly so the
+        // reset does not depend on the default.
+        pipeline.set_auto_flush_bus(true);
         let bus = pipeline
             .bus()
             .ok_or_else(|| CuError::from("Failed to obtain GStreamer pipeline bus."))?;
@@ -530,8 +536,6 @@ impl<const N: usize> CuSrcTask for CuGStreamer<N> {
         self.frame_ring.lock().unwrap().reset();
         self.dropped_frames = 0;
         self.reconnect_at = None;
-        self.bus.set_flushing(true);
-        self.bus.set_flushing(false);
         self.pipeline
             .set_state(gstreamer::State::Playing)
             .map_err(|e| CuError::new_with_cause("Failed to start the gstreamer pipeline.", e))?;
@@ -960,6 +964,43 @@ mod tests {
         src.start(&ctx).unwrap();
         let restarted = wait_for_frame(&mut src, &ctx, Duration::from_secs(2));
         assert_eq!(restarted.map_readable().unwrap().as_slice().len(), 16);
+        src.stop(&ctx).unwrap();
+    }
+
+    #[test]
+    fn null_transition_flushes_stale_bus_messages() {
+        let config = test_pipeline_config(
+            "fakesrc name=src is-live=true sizetype=fixed sizemax=16 datarate=160 ! appsink name=copper",
+            None,
+        );
+        let mut src = CuGStreamer::<4>::new(Some(&config), ()).unwrap();
+        assert!(src.pipeline.is_auto_flush_bus());
+        let ctx = CuContext::new_with_clock();
+        src.start(&ctx).unwrap();
+        let _ = wait_for_frame(&mut src, &ctx, Duration::from_secs(2));
+
+        // Queue an EOS that process() has not drained, then go through Null.
+        src.bus.post(gstreamer::message::Eos::new()).unwrap();
+        src.stop(&ctx).unwrap();
+        assert!(
+            src.bus.pop().is_none(),
+            "the Null transition must drop messages still queued on the bus"
+        );
+
+        // Leaving Null stops flushing: the stale EOS is not reported and new
+        // messages are delivered again.
+        src.start(&ctx).unwrap();
+        let _ = wait_for_frame(&mut src, &ctx, Duration::from_secs(2));
+        src.bus
+            .post(gstreamer::message::Application::new(
+                gstreamer::Structure::new_empty("cu-probe"),
+            ))
+            .unwrap();
+        assert!(
+            std::iter::from_fn(|| src.bus.pop())
+                .any(|m| matches!(m.view(), MessageView::Application(_))),
+            "bus must deliver messages again after leaving Null"
+        );
         src.stop(&ctx).unwrap();
     }
 
