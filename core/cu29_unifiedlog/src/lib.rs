@@ -370,8 +370,11 @@ pub fn stream_write_context<E: Encode, S: SectionStorage>(
 /// A wrapper around the unifiedlogger that implements the Write trait.
 pub struct LogStream<S: SectionStorage, L: UnifiedLogWrite<S>> {
     entry_type: UnifiedLogType,
-    parent_logger: Arc<Mutex<L>>,
+    // Fields drop in declaration order: the section must release its storage
+    // view before the stream lets go of the logger, which may close (and trim)
+    // the log if this was the last reference. Windows cannot resize a mapped file.
     current_section: SectionHandle<S>,
+    parent_logger: Arc<Mutex<L>>,
     minimum_allocation_amount: usize,
     last_log_bytes: usize,
     context: SectionContext,
@@ -429,8 +432,8 @@ impl<S: SectionStorage, L: UnifiedLogWrite<S>> LogStream<S, L> {
 
         Ok(Self {
             entry_type,
-            parent_logger,
             current_section: section,
+            parent_logger,
             minimum_allocation_amount,
             last_log_bytes: 0,
             context,
