@@ -462,8 +462,11 @@ pub cu29_runtime::config::LoggingConfig::enable_task_logging: bool
 pub cu29_runtime::config::LoggingConfig::keyframe_capacity: core::option::Option<usize>
 pub cu29_runtime::config::LoggingConfig::keyframe_interval: core::option::Option<u32>
 pub cu29_runtime::config::LoggingConfig::section_size_mib: core::option::Option<u64>
+pub cu29_runtime::config::LoggingConfig::shedding_lag_target_ms: core::option::Option<u32>
 pub cu29_runtime::config::LoggingConfig::slab_size_mib: core::option::Option<u64>
+pub cu29_runtime::config::LoggingConfig::sustained_write_mib_s: core::option::Option<u32>
 impl cu29_runtime::config::LoggingConfig
+pub fn cu29_runtime::config::LoggingConfig::sustained_write_rate(&self) -> core::option::Option<core::num::nonzero::NonZeroU64>
 pub fn cu29_runtime::config::LoggingConfig::validate(&self) -> cu29_traits::CuResult<()>
 impl core::default::Default for cu29_runtime::config::LoggingConfig
 pub fn cu29_runtime::config::LoggingConfig::default() -> Self
@@ -1640,6 +1643,7 @@ pub fn cu29_runtime::monitoring::CuMonitoringMetadata::with_instance_id(self, in
 pub fn cu29_runtime::monitoring::CuMonitoringMetadata::with_monitor_config(self, monitor_config: core::option::Option<cu29_runtime::config::ComponentConfig>) -> Self
 pub fn cu29_runtime::monitoring::CuMonitoringMetadata::with_subsystem_id(self, subsystem_id: core::option::Option<&str>) -> Self
 pub struct cu29_runtime::monitoring::CuMonitoringRuntime
+pub cu29_runtime::monitoring::CuMonitoringRuntime::log_io: core::option::Option<cu29_unifiedlog::io_stats::LogIoMonitor>
 impl cu29_runtime::monitoring::CuMonitoringRuntime
 pub fn cu29_runtime::monitoring::CuMonitoringRuntime::execution_probe(&self) -> &cu29_runtime::monitoring::MonitorExecutionProbe
 pub fn cu29_runtime::monitoring::CuMonitoringRuntime::log_streams(&self) -> core::option::Option<alloc::sync::Arc<[cu29_runtime::monitoring::LogStreamMonitor]>>

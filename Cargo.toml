@@ -113,6 +113,7 @@ members = [
   "examples/cu_caterpillar",
   "examples/cu_clock_sync",
   "examples/cu_self_describing_logs",
+  "examples/cu_log_stresstest",
   "examples/cu_logstream_demo",
   "examples/cu_udp_telemetry",
   "examples/cu_teleops_deadman",
@@ -339,7 +340,7 @@ serde = { version = "1.0", default-features = false, features = [
 serde_bytes = { version = "0.11", default-features = false, features = [
   "alloc",
 ] }
-serde_json = { version = "1.0", default-features = false }
+serde_json = "1.0"
 erased-serde = { version = "0.4", default-features = false, features = [
   "alloc",
 ] }

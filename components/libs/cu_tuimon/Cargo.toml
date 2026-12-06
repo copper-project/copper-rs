@@ -33,9 +33,11 @@ sysinfo_pane = [
 ]
 
 [dependencies]
+heapless = { workspace = true }
 compact_str = { workspace = true }
 jiff = { workspace = true }
 cu29 = { path = "../../../core/cu29", version = "~1.5.0-dev", default-features = false, features = [
+  "units",
   "std",
 ] }
 cu29-log = { workspace = true, optional = true }

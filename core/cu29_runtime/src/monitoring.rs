@@ -67,6 +67,10 @@ use std::{collections::HashMap as Map, string::String, string::ToString, vec::Ve
 #[cfg(not(feature = "std"))]
 use alloc::{collections::BTreeMap as Map, string::String, string::ToString, vec::Vec};
 
+// libm supplies sqrt only when std is disabled.
+#[cfg(feature = "std")]
+use libm as _;
+
 #[cfg(not(feature = "std"))]
 mod imp {
     pub use alloc::alloc::{GlobalAlloc, Layout};
@@ -740,6 +744,8 @@ impl CuMonitoringMetadata {
 /// This context may expose live runtime state (for example execution progress probes).
 #[derive(Debug, Clone, Default)]
 pub struct CuMonitoringRuntime {
+    #[cfg(feature = "std")]
+    pub log_io: Option<cu29_unifiedlog::io_stats::LogIoMonitor>,
     execution_probe: MonitorExecutionProbe,
     #[cfg(feature = "logstream-monitoring")]
     log_streams: Option<Arc<[LogStreamMonitor]>>,
@@ -751,6 +757,7 @@ impl CuMonitoringRuntime {
         ensure_runtime_panic_hook_installed();
         Self {
             execution_probe,
+            log_io: None,
             #[cfg(feature = "logstream-monitoring")]
             log_streams: None,
         }
