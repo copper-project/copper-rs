@@ -7,7 +7,7 @@ use bincode::error::{DecodeError, EncodeError};
 use bincode::{BorrowDecode, Decode, Encode};
 use circular_buffer::FixedCircularBuffer;
 use gstreamer::buffer::{BufferMap, Readable};
-use gstreamer::{Buffer, BufferRef, Caps, FlowSuccess, Pipeline, parse};
+use gstreamer::{Buffer, BufferRef, Bus, Caps, FlowSuccess, MessageView, Pipeline, parse};
 use gstreamer_app::{AppSink, AppSinkCallbacks};
 use serde::{Deserialize, Serialize};
 use std::fmt::Debug;
@@ -155,10 +155,59 @@ impl FrameMode {
     }
 }
 
+/// Largest `reconnect_interval_ms` that a [`CuDuration`] can represent.
+///
+/// `CuDuration` counts nanoseconds in a `u64`, so this is the largest
+/// millisecond value that still fits in `u64::MAX` nanoseconds (~584 years).
+const MAX_RECONNECT_INTERVAL_MS: u64 = u64::MAX / 1_000_000;
+
+fn reconnect_interval_from_config(config: &ComponentConfig) -> CuResult<Option<CuDuration>> {
+    match config.get::<u64>("reconnect_interval_ms")? {
+        None => Ok(None),
+        Some(0) => Err(CuError::from(
+            "Invalid reconnect_interval_ms '0': expected a positive integer in milliseconds.",
+        )),
+        Some(ms) if ms > MAX_RECONNECT_INTERVAL_MS => Err(CuError::from(format!(
+            "Invalid reconnect_interval_ms '{ms}': expected a positive integer no greater than {MAX_RECONNECT_INTERVAL_MS} milliseconds."
+        ))),
+        Some(ms) => Ok(Some(CuDuration::from_millis(ms))),
+    }
+}
+
+#[derive(Debug, Clone)]
+enum StreamFailure {
+    Eos,
+    Error {
+        source: String,
+        message: String,
+        debug: Option<String>,
+    },
+}
+
+impl StreamFailure {
+    fn to_cu_error(&self) -> CuError {
+        match self {
+            Self::Eos => CuError::from("GStreamer pipeline reached end-of-stream (EOS)."),
+            Self::Error {
+                source,
+                message,
+                debug,
+            } => {
+                let err = CuError::from(format!("GStreamer pipeline error from '{source}'"));
+                match debug.as_deref().filter(|d| !d.is_empty()) {
+                    Some(debug_info) => err.add_cause(&format!("{message} ({debug_info})")),
+                    None => err.add_cause(message),
+                }
+            }
+        }
+    }
+}
+
 struct FrameRing<const N: usize> {
     buffer: FixedCircularBuffer<CuGstBuffer, N>,
     mode: FrameMode,
     dropped_frames: u64,
+    terminal_failure: Option<StreamFailure>,
 }
 
 impl<const N: usize> FrameRing<N> {
@@ -167,6 +216,7 @@ impl<const N: usize> FrameRing<N> {
             buffer: FixedCircularBuffer::new(),
             mode,
             dropped_frames: 0,
+            terminal_failure: None,
         }
     }
 
@@ -195,14 +245,34 @@ impl<const N: usize> FrameRing<N> {
         self.dropped_frames
     }
 
+    fn terminal_failure(&self) -> Option<&StreamFailure> {
+        self.terminal_failure.as_ref()
+    }
+
+    fn latch_failure(&mut self, failure: StreamFailure) {
+        match (&self.terminal_failure, &failure) {
+            (None, _) | (Some(StreamFailure::Eos), StreamFailure::Error { .. }) => {
+                self.terminal_failure = Some(failure);
+            }
+            _ => {}
+        }
+    }
+
     fn reset(&mut self) {
         self.buffer.clear();
         self.dropped_frames = 0;
+        self.terminal_failure = None;
     }
 
     fn clear_buffer(&mut self) {
         self.buffer.clear();
     }
+}
+
+fn message_source_name(msg: &gstreamer::Message) -> String {
+    msg.src()
+        .map(|src| src.path_string().to_string())
+        .unwrap_or_else(|| "unknown".to_string())
 }
 
 #[derive(Reflect)]
@@ -211,9 +281,16 @@ pub struct CuGStreamer<const N: usize> {
     #[reflect(ignore)]
     pipeline: Pipeline,
     #[reflect(ignore)]
+    bus: Bus,
+    #[reflect(ignore)]
     frame_ring: Arc<Mutex<FrameRing<N>>>,
     #[reflect(ignore)]
     _appsink: AppSink,
+    #[reflect(ignore)]
+    reconnect_interval: Option<CuDuration>,
+    /// Robot-clock time at which a pending reconnect fires.
+    #[reflect(ignore)]
+    reconnect_at: Option<CuTime>,
     dropped_frames: u64,
 }
 
@@ -221,6 +298,140 @@ impl<const N: usize> CuGStreamer<N> {
     /// Returns the number of frames dropped by the frame ring since the last `start()`.
     pub fn dropped_frames(&self) -> u64 {
         self.frame_ring.lock().unwrap().dropped_frames()
+    }
+
+    /// Handles every message queued on the pipeline bus without blocking.
+    ///
+    /// This runs on the task thread from `process()`, so bus handling and
+    /// reconnects need no extra thread or synchronization.
+    fn drain_bus(&mut self, ctx: &CuContext) {
+        while let Some(msg) = self.bus.pop() {
+            match msg.view() {
+                MessageView::Warning(warn) => {
+                    let source = message_source_name(&msg);
+                    let err = warn.error().to_string();
+                    if let Some(debug_info) = warn.debug().filter(|d| !d.is_empty()) {
+                        warning!(
+                            "GStreamer warning from {}: {} ({})",
+                            &source,
+                            &err,
+                            debug_info.as_str()
+                        );
+                    } else {
+                        warning!("GStreamer warning from {}: {}", &source, &err);
+                    }
+                }
+                MessageView::Error(err_msg) => {
+                    let source = message_source_name(&msg);
+                    let message = err_msg.error().to_string();
+                    let debug_info = err_msg
+                        .debug()
+                        .map(|d| d.to_string())
+                        .filter(|d| !d.is_empty());
+
+                    if let Some(debug_str) = debug_info.as_deref() {
+                        error!(
+                            "GStreamer error from {}: {} ({})",
+                            &source, &message, debug_str
+                        );
+                    } else {
+                        error!("GStreamer error from {}: {}", &source, &message);
+                    }
+
+                    self.on_stream_failure(
+                        ctx,
+                        StreamFailure::Error {
+                            source,
+                            message,
+                            debug: debug_info,
+                        },
+                    );
+                }
+                MessageView::Eos(_) => {
+                    self.on_stream_failure(ctx, StreamFailure::Eos);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Schedules a reconnect on the robot clock, or latches the failure when
+    /// reconnect is disabled.
+    fn on_stream_failure(&mut self, ctx: &CuContext, failure: StreamFailure) {
+        match self.reconnect_interval {
+            Some(interval) => {
+                if self.reconnect_at.is_none() {
+                    if matches!(failure, StreamFailure::Eos) {
+                        warning!(
+                            "GStreamer pipeline reached EOS; scheduling reconnect in {} ms.",
+                            interval.as_millis()
+                        );
+                    }
+                    self.reconnect_at = Some(ctx.now() + interval);
+                }
+            }
+            None => {
+                if matches!(failure, StreamFailure::Eos) {
+                    warning!("GStreamer pipeline reached EOS.");
+                }
+                self.frame_ring.lock().unwrap().latch_failure(failure);
+            }
+        }
+    }
+
+    /// Resets the pipeline through `Null` and requests `Playing` once the
+    /// scheduled reconnect time has passed on the robot clock. A failed attempt
+    /// is rescheduled one interval later.
+    fn reconnect_if_due(&mut self, ctx: &CuContext) {
+        let (Some(due), Some(interval)) = (self.reconnect_at, self.reconnect_interval) else {
+            return;
+        };
+        let now = ctx.now();
+        if now < due {
+            return;
+        }
+
+        if let Err(err) = self.pipeline.set_state(gstreamer::State::Null) {
+            error!(
+                "GStreamer: failed to reset pipeline to Null before reconnect: {}",
+                err.to_string()
+            );
+            self.reconnect_at = Some(now + interval);
+            return;
+        }
+
+        self.frame_ring.lock().unwrap().clear_buffer();
+        self.bus.set_flushing(true);
+        self.bus.set_flushing(false);
+
+        match self.pipeline.set_state(gstreamer::State::Playing) {
+            Ok(_) => {
+                debug!("GStreamer: requested Playing after reconnect reset.");
+                self.reconnect_at = None;
+            }
+            Err(err) => {
+                error!(
+                    "GStreamer: failed to restart pipeline during reconnect: {}",
+                    err.to_string()
+                );
+                self.reconnect_at = Some(now + interval);
+            }
+        }
+    }
+}
+
+impl<const N: usize> Drop for CuGStreamer<N> {
+    fn drop(&mut self) {
+        // Drop cannot return a teardown error. Record which pipeline failed
+        // to reach Null before its fields are released.
+        if let Err(err) = self.pipeline.set_state(gstreamer::State::Null) {
+            error!(
+                "GStreamer pipeline '{}' failed to tear down to Null during drop (still {}): {}",
+                self.pipeline.path_string().to_string(),
+                self.pipeline.current_state().to_string(),
+                err.to_string()
+            );
+        }
     }
 }
 
@@ -243,6 +454,7 @@ impl<const N: usize> CuSrcTask for CuGStreamer<N> {
 
         let config = config.ok_or_else(|| CuError::from("No config provided."))?;
         let frame_mode = FrameMode::from_config(config)?;
+        let reconnect_interval = reconnect_interval_from_config(config)?;
 
         let pipeline = if let Some(pipeline_str) = config.get::<String>("pipeline")? {
             // Pipeline properties can contain credentials.
@@ -265,6 +477,9 @@ impl<const N: usize> CuSrcTask for CuGStreamer<N> {
         let pipeline = pipeline
             .dynamic_cast::<Pipeline>()
             .map_err(|_| CuError::from("Failed to cast pipeline to gstreamer::Pipeline."))?;
+        let bus = pipeline
+            .bus()
+            .ok_or_else(|| CuError::from("Failed to obtain GStreamer pipeline bus."))?;
 
         let appsink = pipeline.by_name("copper").ok_or::<CuError>("Failed to get find the \"appsink\" element in the pipeline string, be sure you have an appsink name=copper to feed this task.".into())?;
         let appsink = appsink
@@ -300,8 +515,11 @@ impl<const N: usize> CuSrcTask for CuGStreamer<N> {
 
         let s = CuGStreamer {
             pipeline,
+            bus,
             frame_ring,
             _appsink: appsink,
+            reconnect_interval,
+            reconnect_at: None,
             dropped_frames: 0,
         };
         Ok(s)
@@ -311,6 +529,9 @@ impl<const N: usize> CuSrcTask for CuGStreamer<N> {
         debug!(ctx, "Gstreamer: Starting pipeline.");
         self.frame_ring.lock().unwrap().reset();
         self.dropped_frames = 0;
+        self.reconnect_at = None;
+        self.bus.set_flushing(true);
+        self.bus.set_flushing(false);
         self.pipeline
             .set_state(gstreamer::State::Playing)
             .map_err(|e| CuError::new_with_cause("Failed to start the gstreamer pipeline.", e))?;
@@ -319,11 +540,19 @@ impl<const N: usize> CuSrcTask for CuGStreamer<N> {
     }
 
     fn process(&mut self, ctx: &CuContext, new_msg: &mut Self::Output<'_>) -> CuResult<()> {
-        let (buffer, dropped) = {
+        self.drain_bus(ctx);
+        self.reconnect_if_due(ctx);
+
+        let (buffer, dropped, failure) = {
             let mut frame_ring = self.frame_ring.lock().unwrap();
             let buffer = frame_ring.pop();
             let dropped = frame_ring.dropped_frames();
-            (buffer, dropped)
+            let failure = if buffer.is_none() {
+                frame_ring.terminal_failure().cloned()
+            } else {
+                None
+            };
+            (buffer, dropped, failure)
         };
         let prev_dropped = self.dropped_frames;
         self.dropped_frames = dropped;
@@ -333,8 +562,10 @@ impl<const N: usize> CuSrcTask for CuGStreamer<N> {
             new_msg.tov = ctx.now().into();
             new_msg.set_payload(buffer);
         } else {
-            debug!(ctx, "Gstreamer: Empty circular buffer, sending no payload.");
             new_msg.clear_payload();
+            if failure.is_none() {
+                debug!(ctx, "Gstreamer: Empty circular buffer, sending no payload.");
+            }
         }
 
         if dropped > 0 {
@@ -350,10 +581,15 @@ impl<const N: usize> CuSrcTask for CuGStreamer<N> {
                 );
             }
         }
+
+        if let Some(failure) = failure {
+            return Err(failure.to_cu_error());
+        }
         Ok(())
     }
 
     fn stop(&mut self, _ctx: &CuContext) -> CuResult<()> {
+        self.reconnect_at = None;
         self.pipeline
             .set_state(gstreamer::State::Null)
             .map_err(|e| CuError::new_with_cause("Failed to stop the gstreamer pipeline.", e))?;
@@ -367,6 +603,8 @@ impl<const N: usize> CuSrcTask for CuGStreamer<N> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::thread;
+    use std::time::{Duration, Instant};
 
     fn frame(id: u8) -> CuGstBuffer {
         CuGstBuffer::Replay(vec![id].into())
@@ -508,5 +746,265 @@ mod tests {
             msg.contains("drop_all") && msg.contains("fifo") && msg.contains("newest"),
             "unexpected error message: {msg}"
         );
+    }
+
+    #[test]
+    fn reconnect_interval_from_config_parsing() {
+        let empty = ComponentConfig::new();
+        assert_eq!(reconnect_interval_from_config(&empty).unwrap(), None);
+
+        let mut valid_cfg = ComponentConfig::new();
+        valid_cfg.set("reconnect_interval_ms", 250u64);
+        assert_eq!(
+            reconnect_interval_from_config(&valid_cfg).unwrap(),
+            Some(CuDuration::from_millis(250))
+        );
+
+        let mut zero_cfg = ComponentConfig::new();
+        zero_cfg.set("reconnect_interval_ms", 0u64);
+        let err = reconnect_interval_from_config(&zero_cfg).unwrap_err();
+        assert!(
+            err.to_string().contains("reconnect_interval_ms"),
+            "unexpected error message: {err}"
+        );
+
+        let mut negative_cfg = ComponentConfig::new();
+        negative_cfg.set("reconnect_interval_ms", -5i64);
+        assert!(reconnect_interval_from_config(&negative_cfg).is_err());
+
+        let mut max_cfg = ComponentConfig::new();
+        max_cfg.set("reconnect_interval_ms", MAX_RECONNECT_INTERVAL_MS);
+        assert_eq!(
+            reconnect_interval_from_config(&max_cfg).unwrap(),
+            Some(CuDuration::from_millis(MAX_RECONNECT_INTERVAL_MS))
+        );
+
+        for ms in [MAX_RECONNECT_INTERVAL_MS.saturating_add(1), u64::MAX] {
+            let mut huge_cfg = ComponentConfig::new();
+            huge_cfg.set("reconnect_interval_ms", ms);
+            let err = reconnect_interval_from_config(&huge_cfg).unwrap_err();
+            let msg = err.to_string();
+            assert!(
+                msg.contains("reconnect_interval_ms") && msg.contains(&ms.to_string()),
+                "unexpected error message: {msg}"
+            );
+        }
+    }
+
+    fn test_pipeline_config(pipeline: &str, reconnect_interval_ms: Option<u64>) -> ComponentConfig {
+        let mut config = ComponentConfig::new();
+        config.set("pipeline", pipeline.to_string());
+        config.set("caps", "ANY".to_string());
+        if let Some(ms) = reconnect_interval_ms {
+            config.set("reconnect_interval_ms", ms);
+        }
+        config
+    }
+
+    fn wait_for_frame<const N: usize>(
+        src: &mut CuGStreamer<N>,
+        ctx: &CuContext,
+        deadline: Duration,
+    ) -> CuGstBuffer {
+        let start = Instant::now();
+        let mut msg = CuMsg::<CuGstBuffer>::default();
+        while start.elapsed() < deadline {
+            src.process(ctx, &mut msg)
+                .expect("process should succeed while waiting for a frame");
+            if let Some(payload) = msg.payload().cloned() {
+                return payload;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        panic!("timed out after {deadline:?} waiting for frame");
+    }
+
+    fn wait_for_error<const N: usize>(
+        src: &mut CuGStreamer<N>,
+        ctx: &CuContext,
+        deadline: Duration,
+    ) -> CuError {
+        let start = Instant::now();
+        let mut msg = CuMsg::<CuGstBuffer>::default();
+        while start.elapsed() < deadline {
+            match src.process(ctx, &mut msg) {
+                Ok(()) => thread::sleep(Duration::from_millis(5)),
+                Err(err) => {
+                    assert!(
+                        msg.payload().is_none(),
+                        "error tick should not carry a payload"
+                    );
+                    return err;
+                }
+            }
+        }
+        panic!("timed out after {deadline:?} waiting for terminal error");
+    }
+
+    #[test]
+    fn eos_is_reported_after_last_frame_is_consumed() {
+        let config = test_pipeline_config(
+            "fakesrc name=src num-buffers=1 sizetype=fixed sizemax=16 ! appsink name=copper",
+            None,
+        );
+        let mut src = CuGStreamer::<4>::new(Some(&config), ()).unwrap();
+        let ctx = CuContext::new_with_clock();
+        src.start(&ctx).unwrap();
+
+        let frame = wait_for_frame(&mut src, &ctx, Duration::from_secs(2));
+        assert_eq!(frame.map_readable().unwrap().as_slice().len(), 16);
+
+        let err = wait_for_error(&mut src, &ctx, Duration::from_secs(2));
+        assert!(
+            err.to_string().contains("EOS"),
+            "expected EOS diagnostic, got: {err}"
+        );
+
+        let mut msg = CuMsg::<CuGstBuffer>::default();
+        assert!(
+            src.process(&ctx, &mut msg).is_err(),
+            "EOS failure should remain latched across subsequent ticks"
+        );
+        assert!(msg.payload().is_none());
+
+        src.stop(&ctx).unwrap();
+    }
+
+    #[test]
+    fn bus_warning_preserves_delivery_and_error_reports_source_and_cause() {
+        let config = test_pipeline_config(
+            "fakesrc name=cam_src is-live=true sizetype=fixed sizemax=16 datarate=160 ! appsink name=copper",
+            None,
+        );
+        let mut src = CuGStreamer::<4>::new(Some(&config), ()).unwrap();
+        let ctx = CuContext::new_with_clock();
+        src.start(&ctx).unwrap();
+
+        let _ = wait_for_frame(&mut src, &ctx, Duration::from_secs(2));
+
+        let cam_src = src
+            .pipeline
+            .by_name("cam_src")
+            .expect("synthetic source element should exist");
+        let warning_msg = gstreamer::message::Warning::builder(
+            gstreamer::ResourceError::Read,
+            "transient packet loss",
+        )
+        .src(&cam_src)
+        .debug("jitter spike")
+        .build();
+        src.bus.post(warning_msg).unwrap();
+
+        let _ = wait_for_frame(&mut src, &ctx, Duration::from_secs(2));
+
+        let error_msg = gstreamer::message::Error::builder(
+            gstreamer::ResourceError::OpenRead,
+            "RTSP connection refused",
+        )
+        .src(&cam_src)
+        .debug("host unreachable")
+        .build();
+        src.bus.post(error_msg).unwrap();
+
+        let err = wait_for_error(&mut src, &ctx, Duration::from_secs(2));
+        let diagnostic = err.to_string();
+        assert!(
+            diagnostic.contains("cam_src")
+                && diagnostic.contains("RTSP connection refused")
+                && diagnostic.contains("host unreachable"),
+            "expected source and cause in diagnostic, got: {diagnostic}"
+        );
+
+        src.stop(&ctx).unwrap();
+    }
+
+    #[test]
+    fn reconnect_delivers_new_frame_after_eos_and_stop_cancels_retry() {
+        let ctx = CuContext::new_with_clock();
+
+        // First verify automatic reconnect delivers a second run after EOS.
+        let fast_cfg = test_pipeline_config(
+            "fakesrc name=src num-buffers=1 sizetype=fixed sizemax=16 ! appsink name=copper",
+            Some(50),
+        );
+        let mut src = CuGStreamer::<4>::new(Some(&fast_cfg), ()).unwrap();
+        src.start(&ctx).unwrap();
+
+        let first = wait_for_frame(&mut src, &ctx, Duration::from_secs(2));
+        assert_eq!(first.map_readable().unwrap().as_slice().len(), 16);
+
+        let second = wait_for_frame(&mut src, &ctx, Duration::from_secs(2));
+        assert_eq!(second.map_readable().unwrap().as_slice().len(), 16);
+        src.stop(&ctx).unwrap();
+
+        // Next verify stop() cancels a pending reconnect, keeps the pipeline stopped,
+        // and allows a subsequent explicit start() to deliver frames again.
+        let slow_cfg = test_pipeline_config(
+            "fakesrc name=src num-buffers=1 sizetype=fixed sizemax=16 ! appsink name=copper",
+            Some(400),
+        );
+        let mut src = CuGStreamer::<4>::new(Some(&slow_cfg), ()).unwrap();
+        src.start(&ctx).unwrap();
+
+        let _ = wait_for_frame(&mut src, &ctx, Duration::from_secs(2));
+        wait_for_scheduled_reconnect(&mut src, &ctx, Duration::from_secs(2));
+
+        src.stop(&ctx).unwrap();
+        assert!(
+            src.reconnect_at.is_none(),
+            "stop() must cancel the pending reconnect"
+        );
+        assert_eq!(src.pipeline.current_state(), gstreamer::State::Null);
+        assert!(src.frame_ring.lock().unwrap().pop().is_none());
+
+        src.start(&ctx).unwrap();
+        let restarted = wait_for_frame(&mut src, &ctx, Duration::from_secs(2));
+        assert_eq!(restarted.map_readable().unwrap().as_slice().len(), 16);
+        src.stop(&ctx).unwrap();
+    }
+
+    fn wait_for_scheduled_reconnect<const N: usize>(
+        src: &mut CuGStreamer<N>,
+        ctx: &CuContext,
+        deadline: Duration,
+    ) -> CuTime {
+        let start = Instant::now();
+        let mut msg = CuMsg::<CuGstBuffer>::default();
+        while start.elapsed() < deadline {
+            if let Some(due) = src.reconnect_at {
+                return due;
+            }
+            src.process(ctx, &mut msg)
+                .expect("process should succeed while reconnect is enabled");
+            thread::sleep(Duration::from_millis(5));
+        }
+        panic!("timed out after {deadline:?} waiting for a scheduled reconnect");
+    }
+
+    #[test]
+    fn reconnect_waits_on_robot_clock() {
+        let (ctx, mock) = CuContext::new_mock_clock();
+        let config = test_pipeline_config(
+            "fakesrc name=src num-buffers=1 sizetype=fixed sizemax=16 ! appsink name=copper",
+            Some(50),
+        );
+        let mut src = CuGStreamer::<4>::new(Some(&config), ()).unwrap();
+        src.start(&ctx).unwrap();
+
+        let _ = wait_for_frame(&mut src, &ctx, Duration::from_secs(2));
+        let due = wait_for_scheduled_reconnect(&mut src, &ctx, Duration::from_secs(2));
+
+        // Wall time passes but robot time does not: the reconnect must wait.
+        thread::sleep(Duration::from_millis(150));
+        let mut msg = CuMsg::<CuGstBuffer>::default();
+        src.process(&ctx, &mut msg).unwrap();
+        assert!(msg.payload().is_none());
+        assert_eq!(src.reconnect_at, Some(due));
+
+        mock.increment(CuDuration::from_millis(50));
+        let frame = wait_for_frame(&mut src, &ctx, Duration::from_secs(2));
+        assert_eq!(frame.map_readable().unwrap().as_slice().len(), 16);
+
+        src.stop(&ctx).unwrap();
     }
 }
