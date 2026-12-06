@@ -20,14 +20,14 @@ mod sampler;
 
 const MAX_SPANS: usize = 64;
 // Issue a single positional write for large contiguous encoder output.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 const BULK_WRITE_BYTES: usize = 64 * 1024;
 
 enum Mapping {
     Read(Mmap),
     Write {
         mapping: core::cell::UnsafeCell<MmapMut>,
-        #[cfg(any(target_os = "linux", feature = "mmap-fsync"))]
+        #[cfg(any(target_os = "linux", windows, feature = "mmap-fsync"))]
         file: File,
     },
 }
@@ -68,7 +68,7 @@ impl MappedFile {
                 (
                     Mapping::Write {
                         mapping: core::cell::UnsafeCell::new(mapping),
-                        #[cfg(any(target_os = "linux", feature = "mmap-fsync"))]
+                        #[cfg(any(target_os = "linux", windows, feature = "mmap-fsync"))]
                         file,
                     },
                     pointer,
@@ -169,18 +169,20 @@ impl ByteRegion for MmapRegion {
     fn write(&mut self, offset: u64, bytes: &[u8]) -> CuResult<()> {
         self.visit(offset, bytes.len(), |map, local, done, count| {
             let Mapping::Write {
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", windows))]
                 file,
                 ..
             } = &map.mapping
             else {
                 return Err(CuError::from("Read-only mapped storage"));
             };
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             if count >= BULK_WRITE_BYTES {
-                return file
-                    .write_all_at(&bytes[done..done + count], local as u64)
-                    .map_err(|e| CuError::new_with_cause("Cannot write backing slab", e));
+                #[cfg(target_os = "linux")]
+                let result = file.write_all_at(&bytes[done..done + count], local as u64);
+                #[cfg(windows)]
+                let result = write_all_at(file, &bytes[done..done + count], local as u64);
+                return result.map_err(|e| CuError::new_with_cause("Cannot write backing slab", e));
             }
             // SAFETY: The allocator gives disjoint sections exclusive generation leases.
             // A header update seals its lease before writing; reclamation cannot overlap
@@ -347,6 +349,24 @@ impl MmapStorage {
         std::fs::hard_link(target, path)?;
         Ok(storage)
     }
+}
+// Positional writes reach the same cache-manager pages that back the mapped view.
+#[cfg(windows)]
+fn write_all_at(file: &File, mut bytes: &[u8], mut offset: u64) -> io::Result<()> {
+    use std::os::windows::fs::FileExt;
+    // `seek_write` may write fewer bytes than requested.
+    while !bytes.is_empty() {
+        match file.seek_write(bytes, offset) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(written) => {
+                bytes = &bytes[written..];
+                offset += written as u64;
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
 }
 #[cfg(windows)]
 fn mark_sparse(file: &File) -> io::Result<()> {
@@ -864,17 +884,22 @@ impl Read for UnifiedLoggerIOReader {
 mod tests {
     use super::*;
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     #[test]
     fn bulk_write_across_slabs_is_visible_to_mapped_reads_and_small_updates() {
         let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("log.copper");
         let slab = 2 * BULK_WRITE_BYTES;
-        let mut storage = MmapStorage::create(&dir.path().join("log.copper"), slab).unwrap();
+        let mut storage = MmapStorage::create(&path, slab).unwrap();
         storage.grow(2 * slab as u64).unwrap();
         let payload: Vec<u8> = (0..slab).map(|i| (i % 251) as u8).collect();
         let offset = BULK_WRITE_BYTES - 32;
         let mut region = storage.region(offset as u64, slab as u64 + 2).unwrap();
         region.write(1, &payload).unwrap();
+        // The first chunk took the positional path; it must be visible through the view.
+        let mut bulk = vec![0; BULK_WRITE_BYTES + 31];
+        region.read(1, &mut bulk).unwrap();
+        assert_eq!(bulk, payload[..bulk.len()]);
         region.write(1 + BULK_WRITE_BYTES as u64, &[0xFF]).unwrap();
         let mut expected = vec![0];
         expected.extend_from_slice(&payload);
@@ -882,6 +907,18 @@ mod tests {
         expected[1 + BULK_WRITE_BYTES] = 0xFF;
         let mut actual = vec![0; expected.len()];
         region.read(0, &mut actual).unwrap();
+        assert_eq!(actual, expected);
+        region.flush().unwrap();
+        drop(region);
+        drop(storage);
+        // Reopen through the read-only path used by `UnifiedLoggerRead`.
+        let storage = MmapStorage::open(&path, None).unwrap();
+        let mut actual = vec![0; expected.len()];
+        storage
+            .region(offset as u64, slab as u64 + 2)
+            .unwrap()
+            .read(0, &mut actual)
+            .unwrap();
         assert_eq!(actual, expected);
     }
 
