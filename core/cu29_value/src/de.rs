@@ -431,6 +431,9 @@ where
                 (variant, Some(value))
             }
             Value::String(variant) => (Value::String(variant), None),
+            Value::Seq(_) | Value::Unit => {
+                return Err(de::Error::custom(crate::ENUM_SYNTAX_HINT));
+            }
             other => {
                 return Err(de::Error::invalid_type(
                     other.unexpected(),
