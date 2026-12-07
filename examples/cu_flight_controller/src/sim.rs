@@ -234,7 +234,7 @@ mod mcu_copper {
             _autonomy_link: &mut SimAutonomyLink,
         ) -> CuResult<()> {
             let clock = clock.clone();
-            let dshot = &mut motor_commands.dshot;
+            let SimMotorCommands { dshot, imu_ready } = motor_commands;
             let mut sim_callback = move |step: default::SimStep| -> SimOverride {
                 match step {
                     default::SimStep::Bmi088(CuTaskCallbackState::Process(_, output)) => {
@@ -261,6 +261,10 @@ mod mcu_copper {
                             map_bevy_body_to_fc_magnetometer(body_mag),
                         ));
                         SimOverride::ExecutedBySim
+                    }
+                    default::SimStep::Mapper(CuTaskCallbackState::Process(inputs, _)) => {
+                        *imu_ready = inputs.1.payload().is_some();
+                        SimOverride::ExecuteByRuntime
                     }
                     default::SimStep::RcRxRcRx { msg, .. } => {
                         let mut payload = RcChannelsPayload::default();
@@ -563,6 +567,7 @@ struct SceneAssetPaths {
 
 #[derive(Resource, Default, Clone)]
 struct SimMotorCommands {
+    imu_ready: bool,
     dshot: [u16; 4],
 }
 
@@ -584,17 +589,16 @@ struct SimRcInput {
 
 #[derive(Resource)]
 struct SimRunOptions {
-    autostart_s: Option<f32>,
+    autostart_pending: bool,
     exit_after_s: Option<f32>,
 }
 
 impl Default for SimRunOptions {
     fn default() -> Self {
-        const AUTOSTART_S: f32 = 4.0;
         const EXIT_AFTER_S: f32 = 45.0;
 
         Self {
-            autostart_s: cfg!(feature = "autonomous-demo").then_some(AUTOSTART_S),
+            autostart_pending: cfg!(feature = "autonomous-demo"),
             exit_after_s: cfg!(all(
                 feature = "autonomous-demo",
                 not(target_arch = "wasm32")
@@ -2252,14 +2256,12 @@ fn update_rc_input_keyboard(
     keyboard: Res<ButtonInput<KeyCode>>,
     rc_source: Res<RcInputSource>,
     _layout: Res<WorldLayout>,
-    run_options: Res<SimRunOptions>,
-    time: Res<Time>,
+    mut run_options: ResMut<SimRunOptions>,
+    motors: Res<SimMotorCommands>,
     #[cfg(feature = "bevymon")] focus: Option<Res<CuBevyMonFocus>>,
 ) {
-    if let Some(after) = run_options.autostart_s
-        && !rc_input.armed
-        && time.elapsed_secs() >= after
-    {
+    if run_options.autostart_pending && motors.imu_ready {
+        run_options.autostart_pending = false;
         rc_input.armed = true;
         rc_input.mode = messages::FlightMode::Angle;
         rc_input.auto = true;
@@ -2298,14 +2300,14 @@ fn update_rc_input_keyboard(
         rc_input.auto = !rc_input.auto;
         info!("sim rc: auto={}", rc_input.auto);
     }
-    if keyboard.just_pressed(KeyCode::Space) && !rc_input.armed {
+    if keyboard.just_pressed(KeyCode::Space) && !rc_input.armed && motors.imu_ready {
         rc_input.armed = true;
         rc_input.mode = messages::FlightMode::Angle;
         rc_input.auto = false;
         info!("sim rc: keyboard armed in Angle mode");
     }
 
-    if keyboard.just_pressed(KeyCode::KeyT) {
+    if keyboard.just_pressed(KeyCode::KeyT) && (rc_input.armed || motors.imu_ready) {
         rc_input.armed = !rc_input.armed;
         info!(
             "sim rc: armed={} mode={:?} auto={}",
@@ -2765,6 +2767,7 @@ fn connected_help_values(
 }
 
 fn update_help_overlay(
+    motors: Res<SimMotorCommands>,
     camera_view: Res<CameraView>,
     rc_source: Res<RcInputSource>,
     reset_interlock: Res<SimResetInterlock>,
@@ -2775,6 +2778,10 @@ fn update_help_overlay(
         return;
     };
 
+    if !motors.imu_ready {
+        text.0 = "Waiting for stationary IMU".into();
+        return;
+    }
     let view_label = match *camera_view {
         CameraView::FirstPerson => "FPV (V -> 3RD)",
         CameraView::ThirdPerson => "3RD (V -> FPV)",
@@ -3619,9 +3626,41 @@ mod tests {
             ..SimRcInput::default()
         };
 
+        // Holding the switch through the drop and settling must keep every ESC disarmed.
+        for sample in 0..=55 {
+            let mut vehicle = SimVehicleState::default();
+            if sample < 4 {
+                vehicle.body_accel_fc = [0.0; 3];
+            }
+            let input = if sample == 0 {
+                SimRcInput::default()
+            } else {
+                rc.clone()
+            };
+            run_copper_iteration(
+                &mut copper,
+                sample * 10_000_000,
+                vehicle,
+                input,
+                &mut motors,
+                &mut osd_overlay,
+            )
+            .unwrap();
+            assert_eq!(motors.dshot, [0; 4]);
+        }
+        assert!(motors.imu_ready);
         run_copper_iteration(
             &mut copper,
-            0,
+            560_000_000,
+            SimVehicleState::default(),
+            SimRcInput::default(),
+            &mut motors,
+            &mut osd_overlay,
+        )
+        .unwrap();
+        run_copper_iteration(
+            &mut copper,
+            570_000_000,
             SimVehicleState::default(),
             rc,
             &mut motors,

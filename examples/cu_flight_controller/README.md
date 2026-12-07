@@ -48,7 +48,7 @@ RC Input -> RC Mapper -------------------------------> mode supervisor -> attitu
 | Task | Description |
 |------|-------------|
 | `bmi088` | BMI088 IMU driver (accelerometer + gyroscope) |
-| `imu_cal` | Gyroscope bias calibration on arm |
+| `imu_cal` | Stationary gyroscope bias calibration before first arm |
 | `ahrs` | Attitude and Heading Reference System |
 | `mapper` | RC channel mapping and arm/mode logic |
 | `navigation` | Latches GNSS, AHRS, and true heading into a freshness-checked navigation state |
@@ -76,7 +76,7 @@ RC Input -> RC Mapper -------------------------------> mode supervisor -> attitu
 
 - **Airmode**: Maintains control authority at zero throttle for aerobatic maneuvers
 - **Expo curves**: Configurable stick expo for smoother control
-- **Gyro calibration**: Automatic bias calibration on arm
+- **Gyro calibration**: Hold still for 500 ms before first arm. Cycle an early arm request back to disarmed. The accepted bias is retained across disarm and rearm until restart.
 - **Zero-copy logging**: Binary logs to SD card via unified logger
 
 ## Building
@@ -297,7 +297,7 @@ just web-dist
 ```
 
 The browser bundle enables the compile-time `autonomous-demo` profile: it arms in Angle mode and
-engages AUTO after four simulated seconds, then keeps running. The native `just demo` profile uses
+engages AUTO once the IMU passes its stationary calibration, then keeps running. The native `just demo` profile uses
 the same autonomous start and exits cleanly after 45 simulated seconds to finalize its logs.
 
 The split BevyMon path reuses the same `cu_bevymon::spawn_split_layout(...)` shell as
