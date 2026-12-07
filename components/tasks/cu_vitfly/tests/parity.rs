@@ -51,8 +51,6 @@ fn run_parity(device: &Device, tolerance: f32) -> Result<()> {
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen_test::wasm_bindgen_test]
 fn browser_cpu_parity() {
-    VitFly::register_weights(include_bytes!("../weights/vitfly-vitlstm-f32.safetensors").to_vec())
-        .unwrap();
     run_parity(&Device::Cpu, 2e-5).unwrap();
 }
 

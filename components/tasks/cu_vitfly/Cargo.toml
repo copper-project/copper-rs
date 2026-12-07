@@ -27,7 +27,6 @@ cu-zed = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 cu29 = { workspace = true, features = ["reflect", "std", "units"] }
-cu-asset-cache = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 cu29 = { path = "../../../core/cu29", version = "~1.5.0-dev", default-features = false, features = [
@@ -43,8 +42,8 @@ anyhow = { workspace = true, features = ["std"] }
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"
 
-[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-tempfile = { workspace = true }
+[build-dependencies]
+cu-asset-cache = { workspace = true }
 
 [[example]]
 name = "synthetic_depth"
