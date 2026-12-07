@@ -199,18 +199,18 @@ fn run_probe(args: &ProbeArgs) -> CuResult<()> {
         DEFAULT_SERIAL_TIMEOUT_MS,
     );
 
-    let log_path = prepare_log_path()?;
-    let app = Ryuw122ProbeApp::builder()
-        .with_config(config)
-        .with_log_path(&log_path, LOG_SLAB_SIZE)?
-        .build()?;
-
     let running = Arc::new(AtomicBool::new(true));
     let running_for_signal = Arc::clone(&running);
     ctrlc::set_handler(move || {
         running_for_signal.store(false, Ordering::Relaxed);
     })
     .map_err(|err| CuError::new_with_cause("failed to install Ctrl-C handler", err))?;
+
+    let log_path = prepare_log_path()?;
+    let app = Ryuw122ProbeApp::builder()
+        .with_config(config)
+        .with_log_path(&log_path, LOG_SLAB_SIZE)?
+        .build()?;
 
     println!(
         "probing fixed anchor {} from robot modem {}",

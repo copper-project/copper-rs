@@ -1,0 +1,4 @@
+(
+    tasks: [(id: "source", type: "InterruptedSource")],
+    cnx: [(src: "source", dst: "__nc__", msg: "u32")],
+)

@@ -4833,6 +4833,10 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 self.clock_reference = Some((Box::new(reference), config)); self
             }
         });
+        // An app that installs its own Ctrl-C handler keeps it: only the run loop needs ours.
+        let builder_shutdown_setup = (std && signal_handler).then(|| quote! {
+            let _shutdown_scope = cu29::ShutdownScope::enter().ok();
+        });
         let builder_clock_setup = if clock_sync_enabled {
             let no_parent_clock = if std { quote! { RobotClock::new() } } else {
                 quote! { return Err(CuError::from("Clock missing from builder and reference provider")) }
@@ -5298,6 +5302,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 }
 
                 fn build_impl(self) -> CuResult<#application_name> {
+                    #builder_shutdown_setup
 
                     let (config, config_source) = #builder_prepare_config_call;
                     let log_context = #application_name::prepare_log_metadata::<S, L>(

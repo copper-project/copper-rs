@@ -508,19 +508,65 @@ mod tests {
 static SHUTDOWN_REQUESTED: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
 
-/// Shared by generated run loops across mission builds.
-#[doc(hidden)]
+/// Number of callers that currently poll [`shutdown_requested`].
 #[cfg(all(feature = "std", feature = "signal-handler"))]
-pub fn install_shutdown_handler() -> cu29_traits::CuResult<()> {
+static SHUTDOWN_OBSERVERS: core::sync::atomic::AtomicUsize =
+    core::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(all(feature = "std", feature = "signal-handler"))]
+fn install_shutdown_flag_handler() -> cu29_traits::CuResult<()> {
     static INSTALLED: std::sync::OnceLock<cu29_traits::CuResult<()>> = std::sync::OnceLock::new();
     INSTALLED
         .get_or_init(|| {
             ctrlc::set_handler(|| {
-                SHUTDOWN_REQUESTED.store(true, core::sync::atomic::Ordering::Release)
+                SHUTDOWN_REQUESTED.store(true, core::sync::atomic::Ordering::Release);
+                // No run loop has started and no build is in progress, so nobody
+                // reads the flag (e.g. a hand-written iteration loop): keep the
+                // interrupt fatal, as it is without a handler.
+                if SHUTDOWN_OBSERVERS.load(core::sync::atomic::Ordering::Acquire) == 0 {
+                    std::process::exit(130);
+                }
             })
             .map_err(|error| cu29_traits::CuError::from(error.to_string()))
         })
         .clone()
+}
+
+/// Shared by generated run loops across mission builds. From the first call on,
+/// an interrupt is only reported through [`shutdown_requested`].
+#[doc(hidden)]
+#[cfg(all(feature = "std", feature = "signal-handler"))]
+pub fn install_shutdown_handler() -> cu29_traits::CuResult<()> {
+    static OBSERVED: std::sync::Once = std::sync::Once::new();
+    OBSERVED.call_once(|| {
+        SHUTDOWN_OBSERVERS.fetch_add(1, core::sync::atomic::Ordering::AcqRel);
+    });
+    install_shutdown_flag_handler()
+}
+
+/// Defers an interrupt to [`shutdown_requested`] while alive.
+///
+/// Held by the generated builder while tasks are built, so an interrupt during
+/// the build is handled by the run loop that follows instead of killing the app.
+#[doc(hidden)]
+#[cfg(all(feature = "std", feature = "signal-handler"))]
+pub struct ShutdownScope(());
+
+#[cfg(all(feature = "std", feature = "signal-handler"))]
+impl ShutdownScope {
+    pub fn enter() -> cu29_traits::CuResult<Self> {
+        SHUTDOWN_OBSERVERS.fetch_add(1, core::sync::atomic::Ordering::AcqRel);
+        let scope = Self(());
+        install_shutdown_flag_handler()?;
+        Ok(scope)
+    }
+}
+
+#[cfg(all(feature = "std", feature = "signal-handler"))]
+impl Drop for ShutdownScope {
+    fn drop(&mut self) {
+        SHUTDOWN_OBSERVERS.fetch_sub(1, core::sync::atomic::Ordering::AcqRel);
+    }
 }
 
 #[doc(hidden)]
