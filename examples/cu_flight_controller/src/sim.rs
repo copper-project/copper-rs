@@ -1,7 +1,6 @@
 // Simulation engine: drives the raw (app-deprecated) lifecycle API on purpose.
 // It needs mid-flight runtime access that the lifecycle typestate
 // deliberately does not expose.
-#[cfg(feature = "sim")]
 extern crate alloc;
 
 #[cfg(all(feature = "forest-world", feature = "urban-world"))]
@@ -10,19 +9,16 @@ compile_error!("`forest-world` and `urban-world` are mutually exclusive");
 #[cfg(not(any(feature = "forest-world", feature = "urban-world")))]
 compile_error!("select exactly one simulator world feature: `forest-world` or `urban-world`");
 
-#[cfg(feature = "sim")]
+#[cfg(all(feature = "sim", not(target_arch = "wasm32")))]
 mod autonomy_bridge;
 mod compute_tasks;
-#[cfg(feature = "sim")]
 mod messages;
-#[cfg(feature = "sim")]
+#[cfg(not(target_arch = "wasm32"))]
 #[path = "sim/rc_joystick.rs"]
 mod rc_joystick;
-#[cfg(feature = "sim")]
 mod sim_support;
 #[cfg(any(feature = "sim", feature = "bevymon"))]
 mod sim_zed;
-#[cfg(feature = "sim")]
 mod tasks;
 #[cfg(not(target_arch = "wasm32"))]
 mod windowing;
@@ -659,6 +655,7 @@ impl SimResetInterlock {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn apply_joystick_frame(&mut self, rc_input: &mut SimRcInput) {
         if !self.waiting_for_joystick_safe {
             return;
@@ -2459,6 +2456,7 @@ fn sync_vehicle_state(
 
 #[derive(SystemParam)]
 struct SimRunInputs<'w> {
+    scene: Res<'w, SceneLoadState>,
     rc_input: Res<'w, SimRcInput>,
     options: Res<'w, SimRunOptions>,
 }
@@ -2472,6 +2470,9 @@ fn run_copper(
     mut osd_overlay: ResMut<SimOsdOverlay>,
     mut exit_writer: MessageWriter<AppExit>,
 ) {
+    if !run.scene.ready {
+        return;
+    }
     let elapsed_ns = physics_time.elapsed().as_nanos() as u64;
     if let Some(after) = run.options.exit_after_s
         && physics_time.elapsed().as_secs_f32() >= after
@@ -2770,7 +2771,7 @@ fn update_help_overlay(
     motors: Res<SimMotorCommands>,
     camera_view: Res<CameraView>,
     rc_source: Res<RcInputSource>,
-    reset_interlock: Res<SimResetInterlock>,
+    #[cfg(not(target_arch = "wasm32"))] reset_interlock: Res<SimResetInterlock>,
     _joystick_state: Res<SimJoystickState>,
     mut help_text_query: Query<&mut Text, With<SimHelpValuesText>>,
 ) {
@@ -3216,6 +3217,11 @@ fn build_world_with_assets(
         );
     #[cfg(not(target_arch = "wasm32"))]
     app.add_systems(Update, windowing::set_copper_window_icon);
+    // On the web, keep a slow render frame from creating a gap in the simulated IMU.
+    #[cfg(target_arch = "wasm32")]
+    app.world_mut()
+        .resource_mut::<Time<bevy::time::Virtual>>()
+        .set_max_delta(std::time::Duration::from_secs_f64(1.0 / 60.0));
     // Advance physics and Copper together once per rendered update.
     app.add_systems(bevy::prelude::PreUpdate, match_sim_timestep_to_frame);
     app.add_plugins(PhysicsPlugins::default())
@@ -3325,6 +3331,9 @@ pub fn run_bevymon() {
 
 #[cfg(feature = "sim")]
 fn main() {
+    #[cfg(feature = "bevymon")]
+    run_bevymon();
+    #[cfg(not(feature = "bevymon"))]
     run_sim();
 }
 
