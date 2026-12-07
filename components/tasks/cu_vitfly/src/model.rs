@@ -4,7 +4,9 @@ use candle_nn::{
     Conv2d, Conv2dConfig, LSTM, LSTMConfig, LayerNorm, Linear, RNN, VarBuilder, conv2d, layer_norm,
     linear,
 };
+#[cfg(not(target_arch = "wasm32"))]
 use cu_asset_cache::ensure_asset;
+#[cfg(not(target_arch = "wasm32"))]
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -18,19 +20,25 @@ pub const ATTITUDE_SHAPE: [usize; 2] = [1, 4];
 pub const OUTPUT_SHAPE: [usize; 2] = [1, 3];
 pub const RECURRENT_SHAPE: [usize; 2] = [3, 128];
 
+#[cfg(not(target_arch = "wasm32"))]
 const MODEL_NAME: &str = "vitfly-vitlstm-f32.safetensors";
+#[cfg(not(target_arch = "wasm32"))]
 const MODEL_URL: &str = "https://cdn.copper-robotics.com/models/vitfly-vitlstm-f32.safetensors";
+#[cfg(not(target_arch = "wasm32"))]
 const MODEL_SIZE_BYTES: u64 = 14_264_732;
 
+#[cfg(not(target_arch = "wasm32"))]
 fn model_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("weights")
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn prepare_model_weights() -> Result<PathBuf> {
     let weights_root = model_root();
     prepare_model_weights_in(&weights_root)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn prepare_model_weights_in(weights_root: &Path) -> Result<PathBuf> {
     fs::create_dir_all(weights_root).map_err(candle_core::Error::msg)?;
     // Hold an OS lock across validation, download, and publication: separate
@@ -389,11 +397,15 @@ pub struct VitFly {
     output: Linear,
 }
 
+#[cfg(target_arch = "wasm32")]
+static WEB_WEIGHTS: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+
 impl VitFly {
     /// Loads the model from the locally cached F32 Safetensors checkpoint.
     ///
     /// The first call downloads the checkpoint from Copper's CDN into the
     /// crate's `weights` directory. Later calls reuse that local file.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn load(device: &Device) -> Result<Self> {
         let weights_path = prepare_model_weights()?;
         // SAFETY: the stable local model path is created before mapping and is
@@ -401,6 +413,32 @@ impl VitFly {
         let vb =
             unsafe { VarBuilder::from_mmaped_safetensors(&[weights_path], DType::F32, device)? };
         Self::load_from_var_builder(vb)
+    }
+
+    /// Loads F32 Safetensors checkpoint bytes supplied by the application.
+    pub fn from_safetensors(bytes: &[u8], device: &Device) -> Result<Self> {
+        Self::load_from_var_builder(VarBuilder::from_slice_safetensors(
+            bytes,
+            DType::F32,
+            device,
+        )?)
+    }
+
+    /// Registers the checkpoint before constructing Copper tasks in a browser.
+    #[cfg(target_arch = "wasm32")]
+    pub fn register_weights(bytes: Vec<u8>) -> Result<()> {
+        WEB_WEIGHTS
+            .set(bytes)
+            .map_err(|_| candle_core::Error::Msg("ViTFly weights already registered".into()))
+    }
+
+    /// Loads the checkpoint previously supplied by the browser application.
+    #[cfg(target_arch = "wasm32")]
+    pub fn load(device: &Device) -> Result<Self> {
+        let bytes = WEB_WEIGHTS.get().ok_or_else(|| {
+            candle_core::Error::Msg("register ViTFly weights before creating the task".into())
+        })?;
+        Self::from_safetensors(bytes, device)
     }
 
     fn load_from_var_builder(vb: VarBuilder<'_>) -> Result<Self> {
@@ -567,7 +605,7 @@ fn validate_shape(name: &str, actual: &Shape, expected: &[usize]) -> Result<()> 
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
     use std::sync::mpsc;

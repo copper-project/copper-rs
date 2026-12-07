@@ -2,8 +2,26 @@
 
 Standalone Rust inference for the pretrained ViTFly ViT+LSTM depth policy,
 implemented with Candle. ROS and the original Python repository are not runtime
-dependencies. On first use, the F32 Safetensors weights are downloaded from
-Copper's CDN and cached under `weights/`; later runs reuse the local file.
+dependencies. Native builds download the F32 Safetensors weights from Copper's
+CDN on first use and reuse the local file under `weights/`.
+
+## Browser initialization
+
+Ship `vitfly-vitlstm-f32.safetensors` alongside the WASM application. Fetch the
+file once and pass its bytes to `VitFly::register_weights` before constructing
+the Copper runtime. Each `VitFlyTask` loads the registered checkpoint during
+initialization and maintains its own recurrent state. Standalone callers can
+load directly with `VitFly::from_safetensors(&bytes, &Device::Cpu)`.
+
+To run the same two-frame PyTorch parity check in headless Chrome, first run
+`cargo test -p cu-vitfly --test parity` on the host to populate the checkpoint
+cache. With ChromeDriver on PATH and a `wasm-bindgen-test-runner` matching the
+workspace's resolved `wasm-bindgen` version, run:
+
+```sh
+CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
+  cargo test -p cu-vitfly --target wasm32-unknown-unknown --test parity
+```
 
 ## Tensor contract
 
