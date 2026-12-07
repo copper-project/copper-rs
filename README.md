@@ -59,7 +59,7 @@ browser. The simulator runs beside a live view of the Copper task graph and late
     </td>
     <td width="33%" valign="top">
       <a href="https://cdn.copper-robotics.com/demo/balancebot/index.html">
-        <img src="https://raw.githubusercontent.com/copper-project/copper-rs/master/doc/static/demo-balancebot-browser.png" alt="BalanceBot browser demo" width="100%" />
+        <img src="doc/static/demo-balancebot-browser.png" alt="BalanceBot browser demo" width="100%" />
       </a>
       <br />
       <strong><a href="https://cdn.copper-robotics.com/demo/balancebot/index.html">BalanceBot</a></strong>
@@ -70,7 +70,7 @@ browser. The simulator runs beside a live view of the Copper task graph and late
     </td>
     <td width="33%" valign="top">
       <a href="https://cdn.copper-robotics.com/demo/fc-urban/index.html">
-        <img src="https://raw.githubusercontent.com/copper-project/copper-rs/master/doc/static/demo-flight-controller-browser.png" alt="Flight controller browser demo" width="100%" />
+        <img src="doc/static/demo-flight-controller-browser.png" alt="Flight controller browser demo" width="100%" />
       </a>
       <br />
       <strong><a href="https://cdn.copper-robotics.com/demo/fc-urban/index.html">Fly the city in FPV</a></strong>
