@@ -508,8 +508,15 @@ mod tests {
 static SHUTDOWN_REQUESTED: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
 
-/// Shared by generated run loops across mission builds.
-#[doc(hidden)]
+/// Installs Copper's process-wide Ctrl-C handler for generated run loops.
+///
+/// Call this before opening the unified log or constructing tasks to handle an
+/// interrupt during startup. Construction can finish, then `run_until_shutdown`
+/// observes the pending request before processing its first iteration.
+///
+/// Repeated calls return the original installation result. The handler and any
+/// pending shutdown request persist for the rest of the process. Applications
+/// that manage their own signal handler should skip this call.
 #[cfg(all(feature = "std", feature = "signal-handler"))]
 pub fn install_shutdown_handler() -> cu29_traits::CuResult<()> {
     static INSTALLED: std::sync::OnceLock<cu29_traits::CuResult<()>> = std::sync::OnceLock::new();
