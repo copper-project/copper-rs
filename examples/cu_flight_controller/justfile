@@ -163,6 +163,11 @@ web-forest: (prepare-web-assets "forest")
 web-dist world="forest": (prepare-web-assets world)
   trunk build {{ if world == "urban" { "index.html" } else { "forest.html" } }} --release --public-url ./ --dist dist/{{world}}
 
+# Build and publish both browser demos to the Copper CDN from this checkout.
+deploy: (web-dist "urban") (web-dist "forest")
+  "{{ROOT}}/support/deploy_bunny_storage.sh" dist/urban demo/fc-urban
+  "{{ROOT}}/support/deploy_bunny_storage.sh" dist/forest demo/fc-forest
+
 # Inspect an embedded catalog; pass --export-format ron or json for a complete dump.
 catalog log="logs/flight_controller_sim.copper" *args:
   just logtool-catalog "{{log}}" catalog {{args}}
