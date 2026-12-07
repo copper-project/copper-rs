@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <strong>▶ <a href="https://cdn.copper-robotics.com/demo/balancebot/index.html">Try Copper in your browser</a></strong>
+  <strong>▶ <a href="https://cdn.copper-robotics.com/demo/fc-forest/index.html">Watch a drone fly itself through the forest</a></strong>
   &nbsp;·&nbsp;
   <strong>⚒︎ <a href="#build-your-first-copper-app">Build your first app</a></strong>
 </p>
@@ -46,7 +46,18 @@ browser. The simulator runs beside a live view of the Copper task graph and late
 
 <table>
   <tr>
-    <td width="50%" valign="top">
+    <td width="34%" valign="top">
+      <a href="https://cdn.copper-robotics.com/demo/fc-forest/index.html">
+        <img src="doc/static/demo-forest-browser.jpg" alt="Drone flying through the forest with the ViTFly depth view and Copper monitor alongside" width="100%" />
+      </a>
+      <br />
+      <strong><a href="https://cdn.copper-robotics.com/demo/fc-forest/index.html">Autonomous forest flight</a></strong>
+      <br />
+      Open the demo and watch the drone take off on its own. ViTFly uses the depth camera to steer through the trees.
+      <br />
+      <a href="examples/cu_flight_controller">Source code</a>
+    </td>
+    <td width="33%" valign="top">
       <a href="https://cdn.copper-robotics.com/demo/balancebot/index.html">
         <img src="https://raw.githubusercontent.com/copper-project/copper-rs/master/doc/static/demo-balancebot-browser.png" alt="BalanceBot browser demo" width="100%" />
       </a>
@@ -55,18 +66,18 @@ browser. The simulator runs beside a live view of the Copper task graph and late
       <br />
       A self-balancing robot simulation using the application that runs on Raspberry Pi hardware.
       <br />
-      <a href="https://github.com/copper-project/extra-examples/tree/master/examples/cu_rp_balancebot">Source code</a>
+      <a href="examples/cu_rp_balancebot">Source code</a>
     </td>
-    <td width="50%" valign="top">
-      <a href="https://cdn.copper-robotics.com/demo/flight-controller/index.html">
+    <td width="33%" valign="top">
+      <a href="https://cdn.copper-robotics.com/demo/fc-urban/index.html">
         <img src="https://raw.githubusercontent.com/copper-project/copper-rs/master/doc/static/demo-flight-controller-browser.png" alt="Flight controller browser demo" width="100%" />
       </a>
       <br />
-      <strong><a href="https://cdn.copper-robotics.com/demo/flight-controller/index.html">Flight Controller</a></strong>
+      <strong><a href="https://cdn.copper-robotics.com/demo/fc-urban/index.html">Fly the city in FPV</a></strong>
       <br />
-      A quadcopter simulation using the control stack deployed on STM32H7 flight hardware.
+      Take the controls and pilot the quadcopter yourself. Use the keyboard to explore the city through its onboard camera.
       <br />
-      <a href="https://github.com/copper-project/extra-examples/tree/master/examples/cu_flight_controller">Source code</a>
+      <a href="examples/cu_flight_controller">Source code</a>
     </td>
   </tr>
 </table>
