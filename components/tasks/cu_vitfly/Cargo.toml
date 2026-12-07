@@ -39,9 +39,6 @@ getrandom = { version = "0.3", features = ["wasm_js"] }
 [dev-dependencies]
 anyhow = { workspace = true, features = ["std"] }
 
-[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
-wasm-bindgen-test = "0.3"
-
 [build-dependencies]
 cu-asset-cache = { workspace = true }
 

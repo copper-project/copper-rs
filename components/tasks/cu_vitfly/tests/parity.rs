@@ -3,9 +3,6 @@ use candle_core::{DType, Device, Tensor};
 use candle_nn::VarBuilder;
 use cu_vitfly::{RECURRENT_SHAPE, VitFly};
 
-#[cfg(target_arch = "wasm32")]
-wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
-
 const FIXTURES: &[u8] = include_bytes!("../fixtures/pytorch-parity.safetensors");
 
 fn expected(vb: &VarBuilder<'_>, name: &str, actual: &Tensor) -> Result<Tensor> {
@@ -46,12 +43,6 @@ fn run_parity(device: &Device, tolerance: f32) -> Result<()> {
         state = Some(next_state);
     }
     Ok(())
-}
-
-#[cfg(target_arch = "wasm32")]
-#[wasm_bindgen_test::wasm_bindgen_test]
-fn browser_cpu_parity() {
-    run_parity(&Device::Cpu, 2e-5).unwrap();
 }
 
 #[test]

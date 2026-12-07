@@ -7,16 +7,6 @@ checkpoint. Cargo uses the local checkpoint under `weights/` when present or
 downloads it from Copper's CDN into the build directory. The resulting binary
 loads the policy directly from its own bytes.
 
-## Browser parity test
-
-With ChromeDriver on PATH and a `wasm-bindgen-test-runner` matching the
-workspace's resolved `wasm-bindgen` version, run:
-
-```sh
-CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
-  cargo test -p cu-vitfly --target wasm32-unknown-unknown --test parity
-```
-
 ## Tensor contract
 
 The low-level API intentionally keeps the trained model's tensor contract:
