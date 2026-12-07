@@ -3235,7 +3235,8 @@ fn build_world_with_assets(
             Update,
             (
                 spawn_loading_overlay,
-                spawn_help_overlay,
+                spawn_help_overlay
+                    .run_if(|| !cfg!(all(target_arch = "wasm32", feature = "autonomous-demo"))),
                 spawn_osd_overlay,
                 spawn_zed_overlay,
                 sync_loading_overlay,
