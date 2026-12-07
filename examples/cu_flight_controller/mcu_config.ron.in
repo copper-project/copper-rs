@@ -236,7 +236,6 @@
     ],
     cnx: [
         (src: "bmi088", dst: "imu_cal", msg: "cu_sensor_payloads::ImuPayload"),
-        (src: "mapper", dst: "imu_cal", msg: "crate::messages::ControlInputs"),
         (src: "imu_cal", dst: "ahrs", msg: "cu_sensor_payloads::ImuPayload"),
         (src: "ist8310", dst: "ahrs", msg: "cu_sensor_payloads::MagnetometerPayload"),
         (src: "ahrs", dst: "mag_heading", msg: "cu_ahrs::AhrsPose"),
@@ -244,6 +243,7 @@
         (src: "attitude", dst: "rate", msg: "crate::messages::BodyRateSetpoint"),
         (src: "imu_cal", dst: "rate", msg: "cu_sensor_payloads::ImuPayload"),
         (src: "rc/rc_rx", dst: "mapper", msg: "cu_crsf::messages::RcChannelsPayload"),
+        (src: "imu_cal", dst: "mapper", msg: "cu_sensor_payloads::ImuPayload"),
         (src: "mixer0", dst: "bdshot/esc0_tx", msg: "cu_bdshot::EscCommand"),
         (src: "mixer1", dst: "bdshot/esc1_tx", msg: "cu_bdshot::EscCommand"),
         (src: "mixer2", dst: "bdshot/esc2_tx", msg: "cu_bdshot::EscCommand"),
