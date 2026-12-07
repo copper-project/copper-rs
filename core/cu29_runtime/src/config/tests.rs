@@ -443,6 +443,34 @@ fn test_compile_time_constant_rejects_duplicate_qualified_id() {
 }
 
 #[test]
+fn test_compile_time_constant_signed_storage_range() {
+    let read = |storage: &str, value: &str| {
+        read_configuration_str(
+            format!(
+                r#"(constants: [(id: "K", storage: {storage}, value: {value})], tasks: [], cnx: [])"#
+            ),
+            None,
+        )
+    };
+    for (storage, value) in [
+        ("i8", "127"),
+        ("i16", "0"),
+        ("i32", "3"),
+        ("i64", "9223372036854775807"),
+        ("isize", "[1, -2, 3]"),
+    ] {
+        read(storage, value).unwrap_or_else(|error| panic!("{storage} = {value}: {error}"));
+    }
+    for (storage, value) in [("i8", "128"), ("i64", "9223372036854775808"), ("u8", "-1")] {
+        let error = read(storage, value).expect_err("out-of-range constant must fail");
+        assert!(
+            error.to_string().contains("cannot be represented as"),
+            "unexpected error: {error}"
+        );
+    }
+}
+
+#[test]
 fn test_compile_time_constant_rejects_incompatible_unit() {
     let error = read_configuration_str(
         r#"(
