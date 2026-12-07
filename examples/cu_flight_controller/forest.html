@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Copper · Autonomous ViTFly forest flight</title>
+    <link data-trunk rel="rust" data-bin="quad-sim" data-cargo-no-default-features
+          data-cargo-features="bevymon,sim,forest-world,autonomous-demo" />
+    <link data-trunk rel="copy-dir" href=".web-assets/forest/assets" />
+    <style>
+      html, body, #bevy { display: block; width: 100%; height: 100%; margin: 0; overflow: hidden; background: #05070a; }
+    </style>
+  </head>
+  <body><canvas id="bevy" aria-label="Autonomous forest flight and live Copper monitor"></canvas></body>
+</html>

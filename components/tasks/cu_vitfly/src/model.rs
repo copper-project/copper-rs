@@ -4,12 +4,6 @@ use candle_nn::{
     Conv2d, Conv2dConfig, LSTM, LSTMConfig, LayerNorm, Linear, RNN, VarBuilder, conv2d, layer_norm,
     linear,
 };
-use cu_asset_cache::ensure_asset;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
-
 pub const INPUT_HEIGHT: usize = 60;
 pub const INPUT_WIDTH: usize = 90;
 pub const DEPTH_SHAPE: [usize; 4] = [1, 1, INPUT_HEIGHT, INPUT_WIDTH];
@@ -17,38 +11,6 @@ pub const DESIRED_VELOCITY_SHAPE: [usize; 2] = [1, 1];
 pub const ATTITUDE_SHAPE: [usize; 2] = [1, 4];
 pub const OUTPUT_SHAPE: [usize; 2] = [1, 3];
 pub const RECURRENT_SHAPE: [usize; 2] = [3, 128];
-
-const MODEL_NAME: &str = "vitfly-vitlstm-f32.safetensors";
-const MODEL_URL: &str = "https://cdn.copper-robotics.com/models/vitfly-vitlstm-f32.safetensors";
-const MODEL_SIZE_BYTES: u64 = 14_264_732;
-
-fn model_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("weights")
-}
-
-fn prepare_model_weights() -> Result<PathBuf> {
-    let weights_root = model_root();
-    prepare_model_weights_in(&weights_root)
-}
-
-fn prepare_model_weights_in(weights_root: &Path) -> Result<PathBuf> {
-    fs::create_dir_all(weights_root).map_err(candle_core::Error::msg)?;
-    // Hold an OS lock across validation, download, and publication: separate
-    // processes can load the same checkpoint concurrently (including nextest).
-    // Keep the lock file in place so all callers lock the same inode.
-    let setup_lock = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(weights_root.join(".model-setup.lock"))
-        .map_err(candle_core::Error::msg)?;
-    setup_lock.lock().map_err(candle_core::Error::msg)?;
-    let model_path = weights_root.join(MODEL_NAME);
-    ensure_asset(MODEL_URL, &model_path, Some(MODEL_SIZE_BYTES))
-        .map_err(candle_core::Error::msg)?;
-    Ok(model_path)
-}
 
 #[derive(Debug, Clone)]
 struct PatchMerge {
@@ -390,17 +352,14 @@ pub struct VitFly {
 }
 
 impl VitFly {
-    /// Loads the model from the locally cached F32 Safetensors checkpoint.
-    ///
-    /// The first call downloads the checkpoint from Copper's CDN into the
-    /// crate's `weights` directory. Later calls reuse that local file.
+    /// Loads the pretrained F32 Safetensors checkpoint embedded at build time.
     pub fn load(device: &Device) -> Result<Self> {
-        let weights_path = prepare_model_weights()?;
-        // SAFETY: the stable local model path is created before mapping and is
-        // never modified while the returned model can retain the mapping.
-        let vb =
-            unsafe { VarBuilder::from_mmaped_safetensors(&[weights_path], DType::F32, device)? };
-        Self::load_from_var_builder(vb)
+        let weights = include_bytes!(concat!(env!("OUT_DIR"), "/vitfly-vitlstm-f32.safetensors"));
+        Self::load_from_var_builder(VarBuilder::from_slice_safetensors(
+            weights,
+            DType::F32,
+            device,
+        )?)
     }
 
     fn load_from_var_builder(vb: VarBuilder<'_>) -> Result<Self> {
@@ -565,48 +524,4 @@ fn validate_shape(name: &str, actual: &Shape, expected: &[usize]) -> Result<()> 
         )
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::mpsc;
-    use std::time::Duration;
-
-    #[test]
-    fn test_model_setup_waits_for_publication() {
-        let root = tempfile::tempdir_in(model_root().parent().unwrap()).unwrap();
-        let lock = fs::File::create(root.path().join(".model-setup.lock")).unwrap();
-        lock.lock().unwrap();
-        let weights_root = root.path().to_path_buf();
-        let (started_tx, started_rx) = mpsc::channel();
-        let (done_tx, done_rx) = mpsc::channel();
-        let worker = std::thread::spawn(move || {
-            started_tx.send(()).unwrap();
-            done_tx
-                .send(prepare_model_weights_in(&weights_root))
-                .unwrap();
-        });
-        started_rx.recv().unwrap();
-        assert!(matches!(
-            done_rx.recv_timeout(Duration::from_millis(100)),
-            Err(mpsc::RecvTimeoutError::Timeout)
-        ));
-
-        // Simulate another process finishing publication while holding the lock.
-        let model_path = root.path().join(MODEL_NAME);
-        fs::File::create(&model_path)
-            .unwrap()
-            .set_len(MODEL_SIZE_BYTES)
-            .unwrap();
-        drop(lock);
-        assert_eq!(
-            done_rx
-                .recv_timeout(Duration::from_secs(5))
-                .unwrap()
-                .unwrap(),
-            model_path
-        );
-        worker.join().unwrap();
-    }
 }

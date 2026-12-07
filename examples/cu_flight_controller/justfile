@@ -127,54 +127,46 @@ forest-assets:
   cd "{{invocation_directory()}}"
   blender --background --python tools/build_forest.py
 
-# Download the local scene assets needed by the browser BevyMon app.
-prepare-assets:
+[private]
+[positional-arguments]
+prepare-web-assets world:
   #!/usr/bin/env bash
   set -euo pipefail
-  cd "{{invocation_directory()}}"
-  mkdir -p assets
-  if [[ ! -f "assets/quadcopter.glb" ]]; then
-    echo "Downloading quadcopter.glb..."
-    curl --fail --location --silent --show-error --output "assets/quadcopter.glb" "https://cdn.copper-robotics.com/quadcopter.glb"
-  fi
-  if [[ ! -f "assets/forest.glb" ]]; then
-    echo "Downloading forest.glb..."
-    curl --fail --location --silent --show-error --output "assets/forest.glb" "https://cdn.copper-robotics.com/forest.glb"
-  fi
-  if [[ ! -f "assets/skybox.ktx2" ]]; then
-    echo "Downloading skybox.ktx2..."
-    curl --fail --location --silent --show-error --output "assets/skybox.ktx2" "https://cdn.copper-robotics.com/skybox.ktx2"
-  fi
-  if [[ ! -f "assets/specular_map.ktx2" ]]; then
-    echo "Downloading specular_map.ktx2..."
-    curl --fail --location --silent --show-error --output "assets/specular_map.ktx2" "https://cdn.copper-robotics.com/specular_map.ktx2"
-  fi
+  cd "{{justfile_directory()}}"
+  case "$1" in
+    urban) scene=city-fixed.glb ;;
+    forest) scene=forest.glb ;;
+    *) echo "Choose urban or forest" >&2; exit 2 ;;
+  esac
+  bundle=".web-assets/$1/assets"
+  mkdir -p assets "$bundle/osd"
+  cp assets/osd/vtx_font.png "$bundle/osd/"
+  for name in "$scene" quadcopter.glb skybox.ktx2 specular_map.ktx2; do
+    if [[ ! -s "assets/$name" ]]; then
+      tmp=$(mktemp "assets/$name.XXXXXX")
+      trap 'rm -f "$tmp"' EXIT
+      curl --fail --location --silent --show-error -o "$tmp" "https://cdn.copper-robotics.com/$name"
+      mv "$tmp" "assets/$name"
+    fi
+    install -m 644 "assets/$name" "$bundle/$name"
+  done
 
-# Serve the BevyMon flight controller sim in the browser.
-web:
-  #!/usr/bin/env bash
-  set -euo pipefail
-  if ! command -v trunk >/dev/null 2>&1; then
-    echo "Missing trunk. Install with: cargo install --locked trunk" >&2
-    exit 1
-  fi
-  cd "{{invocation_directory()}}"
-  just prepare-assets
-  trunk serve --open
+# Fly the urban simulator with keyboard controls.
+web-urban: (prepare-web-assets "urban")
+  trunk serve index.html --release --open --port 8081 --dist dist/urban
 
-# Build a static browser bundle into dist/flight-controller with hashed asset filenames.
-web-dist:
-  #!/usr/bin/env bash
-  set -euo pipefail
-  if ! command -v trunk >/dev/null 2>&1; then
-    echo "Missing trunk. Install with: cargo install --locked trunk" >&2
-    exit 1
-  fi
-  cd "{{invocation_directory()}}"
-  just prepare-assets
-  rm -rf dist/flight-controller
-  trunk build --release --public-url ./ --dist dist/flight-controller
-  echo "Static web bundle written to ${PWD}/dist/flight-controller"
+# Watch ViTFly fly the forest course automatically.
+web-forest: (prepare-web-assets "forest")
+  trunk serve forest.html --release --open --port 8082 --dist dist/forest
+
+# Build the selected demo for static hosting.
+web-dist world="forest": (prepare-web-assets world)
+  trunk build {{ if world == "urban" { "index.html" } else { "forest.html" } }} --release --public-url ./ --dist dist/{{world}}
+
+# Build and publish both browser demos to the Copper CDN from this checkout.
+deploy: (web-dist "urban") (web-dist "forest")
+  "{{ROOT}}/support/deploy_bunny_storage.sh" dist/urban demo/fc-urban
+  "{{ROOT}}/support/deploy_bunny_storage.sh" dist/forest demo/fc-forest
 
 # Inspect an embedded catalog; pass --export-format ron or json for a complete dump.
 catalog log="logs/flight_controller_sim.copper" *args:

@@ -22,14 +22,25 @@ mkl = ["candle-core/mkl", "candle-nn/mkl"]
 [dependencies]
 candle-core = { workspace = true }
 candle-nn = { workspace = true }
-cu-asset-cache = { workspace = true }
 cu-ahrs = { workspace = true }
 cu-zed = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 cu29 = { workspace = true, features = ["reflect", "std", "units"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+cu29 = { path = "../../../core/cu29", version = "~1.5.0-dev", default-features = false, features = [
+  "reflect",
+  "std",
+  "units",
+] }
+getrandom = { version = "0.3", features = ["wasm_js"] }
 
 [dev-dependencies]
 anyhow = { workspace = true, features = ["std"] }
-tempfile = { workspace = true }
+
+[build-dependencies]
+cu-asset-cache = { workspace = true }
 
 [[example]]
 name = "synthetic_depth"

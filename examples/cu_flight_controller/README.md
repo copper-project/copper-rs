@@ -289,14 +289,23 @@ just demo
 # Run the split BevyMon simulator
 just bevy
 
-# Run the split BevyMon simulator in the browser
-just web
+# Fly the urban scene manually in a WebGPU browser
+just web-urban
 
-# Build a deployable browser bundle into dist/flight-controller with hashed asset filenames
-just web-dist
+# Watch the forest ViTFly demo auto-arm and fly
+just web-forest
+
+# Build a deployable browser bundle in dist/forest or dist/urban
+just web-dist forest
+just web-dist urban
 ```
 
-The browser bundle enables the compile-time `autonomous-demo` profile: it arms in Angle mode and
+Maintainers can run `just deploy` locally to build both bundles and publish them to
+`demo/fc-urban/` and `demo/fc-forest/` on `cdn.copper-robotics.com`. Export
+`BUNNY_STORAGE_PASSWORD` and `BUNNY_API_KEY` first. To preview the upload, run
+`BUNNY_DRY_RUN=1 just deploy`.
+
+The forest browser bundle enables the compile-time `autonomous-demo` profile: it arms in Angle mode and
 engages AUTO once the IMU passes its stationary calibration, then keeps running. The native `just demo` profile uses
 the same autonomous start and exits cleanly after 45 simulated seconds to finalize its logs.
 
