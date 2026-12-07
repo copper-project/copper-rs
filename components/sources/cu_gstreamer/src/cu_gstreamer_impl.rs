@@ -143,6 +143,8 @@ pub struct CuGStreamer<const N: usize> {
     circular_buffer: Arc<Mutex<FixedCircularBuffer<Frame, N>>>,
     #[reflect(ignore)]
     _appsink: AppSink,
+    #[reflect(ignore)]
+    idle: bool,
 }
 
 impl<const N: usize> Freezable for CuGStreamer<N> {}
@@ -221,6 +223,7 @@ impl<const N: usize> CuSrcTask for CuGStreamer<N> {
             pipeline,
             circular_buffer,
             _appsink: appsink,
+            idle: false,
         };
         Ok(s)
     }
@@ -228,6 +231,7 @@ impl<const N: usize> CuSrcTask for CuGStreamer<N> {
     fn start(&mut self, ctx: &CuContext) -> CuResult<()> {
         debug!(ctx, "Gstreamer: Starting pipeline.");
         self.circular_buffer.lock().unwrap().clear();
+        self.idle = false;
         self.pipeline
             .set_state(gstreamer::State::Playing)
             .map_err(|e| CuError::new_with_cause("Failed to start the gstreamer pipeline.", e))?;
@@ -241,8 +245,12 @@ impl<const N: usize> CuSrcTask for CuGStreamer<N> {
             // TODO: do precise timing metadata from gstreamer
             new_msg.tov = ctx.now().into();
             new_msg.set_payload(frame.buffer);
+            self.idle = false;
         } else {
-            debug!(ctx, "Gstreamer: Empty circular buffer, sending no payload.");
+            if !self.idle {
+                debug!(ctx, "Gstreamer: Empty circular buffer, sending no payload.");
+                self.idle = true;
+            }
             new_msg.clear_payload();
         }
         Ok(())
