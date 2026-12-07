@@ -78,6 +78,7 @@ impl<'de> Deserializer<'de> for StaticValue {
         match self {
             Self::String(v) => visitor.visit_enum(v.into_deserializer()),
             Self::Map([(key, value)]) => visitor.visit_enum(Variant(*key, *value)),
+            Self::Seq(_) | Self::Unit => Err(de::Error::custom(crate::ENUM_SYNTAX_HINT)),
             _ => Err(de::Error::custom(
                 "expected enum name or one-entry variant map",
             )),
@@ -150,5 +151,24 @@ mod tests {
             baked.deserialize_into::<(&str, Option<u16>)>().unwrap(),
             (expected.0.as_str(), expected.1)
         );
+    }
+
+    #[test]
+    fn enum_from_nameless_value_explains_syntax() {
+        #[derive(serde::Deserialize, Debug)]
+        #[allow(dead_code)]
+        enum Foo {
+            Bar,
+            Baz(u8),
+        }
+
+        // What RON `Baz(1)` and a bare `Bar` become once the variant name is lost.
+        for value in [S::Seq(&[S::U8(1)]), S::Unit] {
+            let err = value.deserialize_into::<Foo>().unwrap_err().to_string();
+            assert!(
+                err.contains(r#"{"Variant": value}"#),
+                "missing syntax hint: {err}"
+            );
+        }
     }
 }
