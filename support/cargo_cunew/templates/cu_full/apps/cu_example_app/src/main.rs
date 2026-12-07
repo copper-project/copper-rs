@@ -24,6 +24,7 @@ fn main() {
     let logger_path = Args::parse().log.unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("logs")
         .join(format!("{APP_NAME}.copper")));
+    cu29::install_shutdown_handler().expect("Failed to install shutdown handler.");
     if let Some(parent) = logger_path.parent() {
         if !parent.exists() {
             std::fs::create_dir_all(parent).expect("Failed to create logs directory");
