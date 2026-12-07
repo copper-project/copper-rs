@@ -384,3 +384,71 @@ fn structured_rollover_returns_while_the_output_allocator_is_locked() {
     }
     assert_eq!(saved, [9001, 9002, 9003]);
 }
+
+#[cfg(all(feature = "signal-handler", any(unix, windows)))]
+#[test]
+fn interrupt_during_build_closes_log() {
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    const CHILD_LOG: &str = "CU29_TEST_STARTUP_INTERRUPT_LOG";
+    if let Some(path) = std::env::var_os(CHILD_LOG) {
+        cu29::install_shutdown_handler().unwrap();
+        FAILURE.store(5, Ordering::Relaxed); // Fail if the run loop processes an iteration.
+        let app = App::builder()
+            .with_log_path(std::path::Path::new(&path), Some(65536))
+            .unwrap()
+            .with_resources(|_| {
+                #[cfg(unix)]
+                assert!(
+                    Command::new("kill")
+                        .args(["-INT", &std::process::id().to_string()])
+                        .status()
+                        .unwrap()
+                        .success()
+                );
+                #[cfg(windows)]
+                {
+                    #[link(name = "Kernel32")]
+                    unsafe extern "system" {
+                        fn GenerateConsoleCtrlEvent(event: u32, group: u32) -> i32;
+                    }
+                    // SAFETY: CTRL_BREAK_EVENT targets only the child's private console.
+                    assert_ne!(unsafe { GenerateConsoleCtrlEvent(1, 0) }, 0);
+                }
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while !cu29::shutdown_requested() {
+                    assert!(Instant::now() < deadline, "interrupt was not delivered");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Ok(cu29::resource::ResourceManager::new(&[]))
+            })
+            .build()
+            .unwrap();
+        drop(app.run_until_shutdown().unwrap());
+        return;
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("startup.copper");
+    let mut child = Command::new(std::env::current_exe().unwrap());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        child.creation_flags(0x10); // CREATE_NEW_CONSOLE
+    }
+    assert!(
+        child
+            .args(["--exact", "interrupt_during_build_closes_log"])
+            .env(CHILD_LOG, &path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        UnifiedLoggerRead::new(&path)
+            .unwrap()
+            .raw_main_header()
+            .clean_close
+    );
+}
