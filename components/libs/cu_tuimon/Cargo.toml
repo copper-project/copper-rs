@@ -36,7 +36,7 @@ sysinfo_pane = [
 heapless = { workspace = true }
 compact_str = { workspace = true }
 jiff = { workspace = true }
-cu29 = { path = "../../../core/cu29", version = "~1.4.0-rc.2", default-features = false, features = [
+cu29 = { path = "../../../core/cu29", version = "~1.4.0", default-features = false, features = [
   "units",
   "std",
 ] }

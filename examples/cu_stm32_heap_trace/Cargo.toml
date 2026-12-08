@@ -1,6 +1,6 @@
 [package]
 name = "cu-stm32-heap-trace"
-version = "1.4.0-rc.2"
+version = "1.4.0"
 edition = "2024"
 publish = false
 

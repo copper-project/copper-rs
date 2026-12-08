@@ -26,7 +26,7 @@ impl cu_rerun::rerun::AsComponents for ArmState {
 rerun = ["dep:cu-rerun", "cu29/reflect"]
 
 [dependencies]
-cu-rerun = { version = "~1.4.0-rc.2", optional = true }
+cu-rerun = { version = "~1.4.0", optional = true }
 ```
 
 `Spatial3DView` is Rerun's own view type. The adapter accepts any Rerun `View`;
