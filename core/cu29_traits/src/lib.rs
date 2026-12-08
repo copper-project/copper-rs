@@ -21,6 +21,7 @@
 
 #![cfg_attr(not(feature = "std"), no_std)]
 extern crate alloc;
+use alloc::borrow::Cow;
 
 #[cfg(feature = "rerun")]
 pub mod debug_representation;
@@ -84,7 +85,7 @@ impl core::error::Error for StringError {}
 /// allowing for proper error chaining while maintaining Clone and
 /// Serialize/Deserialize support through custom implementations.
 pub struct CuError {
-    message: String,
+    message: Cow<'static, str>,
     cause: Option<Box<DynError>>,
 }
 
@@ -139,7 +140,7 @@ impl<'de> Deserialize<'de> for CuError {
 
         let helper = CuErrorHelper::deserialize(deserializer)?;
         Ok(CuError {
-            message: helper.message,
+            message: helper.message.into(),
             cause: helper
                 .cause
                 .map(|s| Box::new(StringError(s)) as Box<DynError>),
@@ -176,7 +177,7 @@ impl Error for CuError {
 impl From<&str> for CuError {
     fn from(s: &str) -> CuError {
         CuError {
-            message: s.to_string(),
+            message: s.to_string().into(),
             cause: None,
         }
     }
@@ -185,13 +186,21 @@ impl From<&str> for CuError {
 impl From<String> for CuError {
     fn from(s: String) -> CuError {
         CuError {
-            message: s,
+            message: s.into(),
             cause: None,
         }
     }
 }
 
 impl CuError {
+    /// Creates an error whose message needs no heap allocation.
+    pub const fn from_static(message: &'static str) -> Self {
+        Self {
+            message: Cow::Borrowed(message),
+            cause: None,
+        }
+    }
+
     /// Creates a new CuError from an interned string index.
     /// Used by the cu_error! macro.
     ///
@@ -199,7 +208,7 @@ impl CuError {
     /// Actual string resolution happens at logging time via the unified logger.
     pub fn new(message_index: usize) -> CuError {
         CuError {
-            message: format!("[interned:{}]", message_index),
+            message: format!("[interned:{}]", message_index).into(),
             cause: None,
         }
     }
@@ -219,7 +228,7 @@ impl CuError {
         E: std::error::Error + Send + Sync + 'static,
     {
         CuError {
-            message: message.to_string(),
+            message: message.to_string().into(),
             cause: Some(Box::new(cause)),
         }
     }
@@ -231,7 +240,7 @@ impl CuError {
         E: core::error::Error + Send + Sync + 'static,
     {
         CuError {
-            message: message.to_string(),
+            message: message.to_string().into(),
             cause: Some(Box::new(cause)),
         }
     }

@@ -176,32 +176,18 @@ fn reconnect_interval_from_config(config: &ComponentConfig) -> CuResult<Option<C
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 enum StreamFailure {
     Eos,
-    Error {
-        source: String,
-        message: String,
-        debug: Option<String>,
-    },
+    Error,
 }
 
 impl StreamFailure {
-    fn to_cu_error(&self) -> CuError {
-        match self {
-            Self::Eos => CuError::from("GStreamer pipeline reached end-of-stream (EOS)."),
-            Self::Error {
-                source,
-                message,
-                debug,
-            } => {
-                let err = CuError::from(format!("GStreamer pipeline error from '{source}'"));
-                match debug.as_deref().filter(|d| !d.is_empty()) {
-                    Some(debug_info) => err.add_cause(&format!("{message} ({debug_info})")),
-                    None => err.add_cause(message),
-                }
-            }
-        }
+    fn to_cu_error(self) -> CuError {
+        CuError::from_static(match self {
+            Self::Eos => "GStreamer pipeline reached end-of-stream (EOS).",
+            Self::Error => "GStreamer pipeline error (see log for source and cause).",
+        })
     }
 }
 
@@ -253,7 +239,7 @@ impl<const N: usize> FrameRing<N> {
 
     fn latch_failure(&mut self, failure: StreamFailure) {
         match (&self.terminal_failure, &failure) {
-            (None, _) | (Some(StreamFailure::Eos), StreamFailure::Error { .. }) => {
+            (None, _) | (Some(StreamFailure::Eos), StreamFailure::Error) => {
                 self.terminal_failure = Some(failure);
             }
             _ => {}
@@ -365,46 +351,7 @@ impl<const N: usize> CuGStreamer<N> {
         for _ in 0..MAX_BUS_MESSAGES_PER_TICK {
             let Some(msg) = self.bus.pop() else { break };
             match msg.view() {
-                MessageView::Warning(warn) => {
-                    let source = message_source_name(&msg);
-                    let err = warn.error().to_string();
-                    if let Some(debug_info) = warn.debug().filter(|d| !d.is_empty()) {
-                        warning!(
-                            "GStreamer warning from {}: {} ({})",
-                            &source,
-                            &err,
-                            debug_info.as_str()
-                        );
-                    } else {
-                        warning!("GStreamer warning from {}: {}", &source, &err);
-                    }
-                }
-                MessageView::Error(err_msg) => {
-                    let source = message_source_name(&msg);
-                    let message = err_msg.error().to_string();
-                    let debug_info = err_msg
-                        .debug()
-                        .map(|d| d.to_string())
-                        .filter(|d| !d.is_empty());
-
-                    if let Some(debug_str) = debug_info.as_deref() {
-                        error!(
-                            "GStreamer error from {}: {} ({})",
-                            &source, &message, debug_str
-                        );
-                    } else {
-                        error!("GStreamer error from {}: {}", &source, &message);
-                    }
-
-                    self.on_stream_failure(
-                        ctx,
-                        StreamFailure::Error {
-                            source,
-                            message,
-                            debug: debug_info,
-                        },
-                    );
-                }
+                MessageView::Error(_) => self.on_stream_failure(ctx, StreamFailure::Error),
                 MessageView::Eos(_) => {
                     self.on_stream_failure(ctx, StreamFailure::Eos);
                 }
@@ -419,19 +366,10 @@ impl<const N: usize> CuGStreamer<N> {
         match self.reconnect_interval {
             Some(interval) => {
                 if self.reconnect == ReconnectState::Idle {
-                    if matches!(failure, StreamFailure::Eos) {
-                        warning!(
-                            "GStreamer pipeline reached EOS; scheduling reconnect in {} ms.",
-                            interval.as_millis()
-                        );
-                    }
                     self.reconnect = ReconnectState::Waiting(ctx.now() + interval);
                 }
             }
             None => {
-                if matches!(failure, StreamFailure::Eos) {
-                    warning!("GStreamer pipeline reached EOS.");
-                }
                 self.frame_ring.lock().unwrap().latch_failure(failure);
             }
         }
@@ -444,9 +382,10 @@ impl<const N: usize> CuGStreamer<N> {
         };
         match self.reconnect {
             ReconnectState::Waiting(due) if ctx.now() >= due => {
-                worker.request.try_send(()).map_err(|e| {
-                    CuError::new_with_cause("Failed to request GStreamer reconnect.", e)
-                })?;
+                worker
+                    .request
+                    .try_send(())
+                    .map_err(|_| CuError::from_static("Failed to request GStreamer reconnect."))?;
                 self.reconnect = ReconnectState::Restarting;
             }
             ReconnectState::Restarting => match worker.reply.get_mut().unwrap().try_recv() {
@@ -454,7 +393,7 @@ impl<const N: usize> CuGStreamer<N> {
                 Ok(false) => self.reconnect = ReconnectState::Waiting(ctx.now() + interval),
                 Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Disconnected) => {
-                    return Err("GStreamer reconnect worker stopped.".into());
+                    return Err(CuError::from_static("GStreamer reconnect worker stopped."));
                 }
             },
             _ => {}
@@ -537,6 +476,48 @@ impl<const N: usize> CuSrcTask for CuGStreamer<N> {
         let bus = pipeline
             .bus()
             .ok_or_else(|| CuError::from("Failed to obtain GStreamer pipeline bus."))?;
+
+        // Build detailed diagnostics on the GStreamer posting thread.
+        bus.set_sync_handler(|_, msg| {
+            match msg.view() {
+                MessageView::Warning(warn) => {
+                    let source = message_source_name(msg);
+                    let err = warn.error().to_string();
+                    if let Some(debug_info) = warn.debug().filter(|d| !d.is_empty()) {
+                        warning!(
+                            "GStreamer warning from {}: {} ({})",
+                            &source,
+                            &err,
+                            debug_info.as_str()
+                        );
+                    } else {
+                        warning!("GStreamer warning from {}: {}", &source, &err);
+                    }
+                }
+                MessageView::Error(err_msg) => {
+                    let source = message_source_name(msg);
+                    let message = err_msg.error().to_string();
+                    let debug_info = err_msg
+                        .debug()
+                        .map(|d| d.to_string())
+                        .filter(|d| !d.is_empty());
+
+                    if let Some(debug_str) = debug_info.as_deref() {
+                        error!(
+                            "GStreamer error from {}: {} ({})",
+                            &source, &message, debug_str
+                        );
+                    } else {
+                        error!("GStreamer error from {}: {}", &source, &message);
+                    }
+                }
+                MessageView::Eos(_) => {
+                    warning!("GStreamer pipeline reached EOS.");
+                }
+                _ => {}
+            }
+            gstreamer::BusSyncReply::Pass
+        });
 
         let appsink = pipeline.by_name("copper").ok_or::<CuError>("Failed to get find the \"appsink\" element in the pipeline string, be sure you have an appsink name=copper to feed this task.".into())?;
         let appsink = appsink
@@ -628,7 +609,7 @@ impl<const N: usize> CuSrcTask for CuGStreamer<N> {
             let buffer = frame_ring.pop();
             let dropped = frame_ring.dropped_frames();
             let failure = if buffer.is_none() {
-                frame_ring.terminal_failure().cloned()
+                frame_ring.terminal_failure().copied()
             } else {
                 None
             };
@@ -944,9 +925,11 @@ mod tests {
         );
 
         let mut msg = CuMsg::<CuGstBuffer>::default();
-        assert!(
-            src.process(&ctx, &mut msg).is_err(),
-            "EOS failure should remain latched across subsequent ticks"
+        let repeated = src.process(&ctx, &mut msg).unwrap_err();
+        assert_eq!(
+            err.message().as_ptr(),
+            repeated.message().as_ptr(),
+            "latched EOS should reuse static diagnostic storage"
         );
         assert!(msg.payload().is_none());
 
@@ -954,7 +937,7 @@ mod tests {
     }
 
     #[test]
-    fn bus_warning_preserves_delivery_and_error_reports_source_and_cause() {
+    fn bus_warning_preserves_delivery_and_error_latches_failure() {
         let config = test_pipeline_config(
             "fakesrc name=cam_src is-live=true sizetype=fixed sizemax=16 datarate=160 ! appsink name=copper",
             None,
@@ -990,12 +973,9 @@ mod tests {
         src.bus.post(error_msg).unwrap();
 
         let err = wait_for_error(&mut src, &ctx, Duration::from_secs(2));
-        let diagnostic = err.to_string();
-        assert!(
-            diagnostic.contains("cam_src")
-                && diagnostic.contains("RTSP connection refused")
-                && diagnostic.contains("host unreachable"),
-            "expected source and cause in diagnostic, got: {diagnostic}"
+        assert_eq!(
+            err.message(),
+            "GStreamer pipeline error (see log for source and cause)."
         );
 
         src.stop(&ctx).unwrap();

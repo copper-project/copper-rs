@@ -37,7 +37,7 @@ Dropped frames can be inspected via `CuGStreamer::dropped_frames()` (and through
 Each frame-delivery tick handles up to eight GStreamer bus messages before checking for a frame.
 
 - **Warnings** are logged without interrupting frame delivery.
-- **Errors and EOS (default, reconnect disabled)**: queued frames already in the ring are delivered first; once the ring drains, `process()` returns a latched error containing the EOS status or the GStreamer error source and cause.
+- **Errors and EOS (default, reconnect disabled)**: queued frames already in the ring are delivered first; once the ring drains, `process()` returns a latched error identifying EOS or pipeline failure. The Copper log records the GStreamer error source and cause on the posting thread.
 - **Opt-in reconnect (`"reconnect_interval_ms"`)**: set to a positive integer in milliseconds, at most 18446744073709 (~584 years, `u64::MAX` nanoseconds), to automatically retry after startup failures, bus errors, or EOS. Larger values are rejected. The robot clock sets the retry deadline. When it expires, a worker resets the pipeline through `Null`, clears stale frames and requests `Playing`. Ticks return an empty payload during the restart. A failed attempt schedules another retry. Calling `stop()` cancels a scheduled retry and waits for any restart in progress before teardown.
 
 When you connect this driver to the rest of the system you need to use the `cu_gstreamer::CuGstBuffer` message type.
