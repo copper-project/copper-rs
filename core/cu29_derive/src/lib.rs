@@ -40,6 +40,9 @@ mod bundle_resources;
 mod constants;
 #[cfg(not(feature = "disable-critical-update-checks"))]
 mod critical_updates;
+// The opt-out skips the checker, but Cargo still includes its dependencies.
+#[cfg(feature = "disable-critical-update-checks")]
+use {dirs as _, ureq as _};
 mod resources;
 mod safety;
 mod static_config;
