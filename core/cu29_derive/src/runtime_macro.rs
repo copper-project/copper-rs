@@ -3169,6 +3169,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                         .rate_target_hz
                         .map(|rate| cu29::curuntime::LoopRateLimiter::from_rate_target_hz(rate, clock))
                         .transpose()?;
+                    let mut output_delay = cu29::curuntime::OutputDispatchDelay::default();
                     let mut in_flight = 0usize;
                     let mut stop_launching = false;
                     let mut next_launch_clid = start_clid;
@@ -3286,6 +3287,11 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                 && in_flight_slots[execution_slot].is_none()
                             {
                                 let clid = next_clid;
+                                output_delay.warn_on_launch(
+                                    clid,
+                                    arena_index,
+                                    dispatch_limiter.as_ref(),
+                                );
                                 let mut culist = free_copperlists[arena_index]
                                     .take()
                                     .expect("free CopperList slot disappeared");
@@ -3322,10 +3328,20 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                             && free_copperlists[arena_index].is_none()
                             && cl_manager.has_pending_slots()
                         {
+                            output_delay.slot_wait_started(clock);
                             let token = cl_manager.wait_reclaim_slot()?;
                             let index = token.index();
                             free_copperlists[index] = Some(token);
+                            if index == arena_index {
+                                output_delay.slot_returned(clock);
+                            }
                             continue;
+                        }
+                        if in_flight >= max_in_flight
+                            || in_flight_slots[(next_launch_clid % max_in_flight as u64) as usize]
+                                .is_some()
+                        {
+                            output_delay.discard();
                         }
                         let timeout = if stop_launching {
                             None
@@ -3337,6 +3353,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                         };
                         lanes.wait_for_progress(observed_progress, timeout);
                     }
+                    output_delay.warn_suppressed();
 
                         fatal_error.map_or(Ok(()), Err)
                     })();
