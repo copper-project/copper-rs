@@ -17,7 +17,8 @@ pub(super) fn check(project: &Path) {
     if let Ok(Some(notice)) = cached_notice(&cache, project, !offline, fetch) {
         let _ = writeln!(
             io::stderr().lock(),
-            "Copper {VERSION} critical update: {notice}"
+            "Copper {VERSION} critical update: {notice}\n\
+             To disable these checks, enable the `disable-critical-update-checks` feature on your `cu29` dependency."
         );
     }
 }

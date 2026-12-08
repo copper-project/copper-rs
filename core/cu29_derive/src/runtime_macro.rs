@@ -117,6 +117,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
         keyframe_capture: #fixed_module::FixedKeyFrameCapture<#keyframe_capacity>
     });
     let caller_root = utils::caller_crate_root();
+    #[cfg(not(feature = "disable-critical-update-checks"))]
     critical_updates::check(&caller_root);
     let (git_commit, git_dirty) = detect_git_info(&caller_root);
     let git_commit_tokens = if let Some(commit) = git_commit {

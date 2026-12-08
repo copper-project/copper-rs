@@ -16,4 +16,6 @@ upgrade to. Serve HTTP 404 to clear a notice.
 The host caches each lookup attempt for 24 hours, including misses and network
 failures. A failed refresh preserves the last known notice. The macro prints a
 notice to stderr once per project per day. Set `CARGO_NET_OFFLINE=true` to use
-only cached notices.
+only cached notices. To skip both network checks and cached notices, add
+`"disable-critical-update-checks"` to the `features` list on your `cu29`
+dependency in `Cargo.toml`.
