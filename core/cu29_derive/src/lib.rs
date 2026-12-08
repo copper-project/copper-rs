@@ -38,6 +38,7 @@ use proc_macro2::{Ident, Span};
 
 mod bundle_resources;
 mod constants;
+mod critical_updates;
 mod resources;
 mod safety;
 mod static_config;
