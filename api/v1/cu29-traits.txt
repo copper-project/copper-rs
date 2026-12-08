@@ -73,6 +73,7 @@ pub struct cu29_traits::CuError
 impl cu29_traits::CuError
 pub fn cu29_traits::CuError::add_cause(self, context: &str) -> cu29_traits::CuError
 pub fn cu29_traits::CuError::cause(&self) -> core::option::Option<&(dyn core::error::Error + core::marker::Send + core::marker::Sync + 'static)>
+pub const fn cu29_traits::CuError::from_static(message: &'static str) -> Self
 pub fn cu29_traits::CuError::message(&self) -> &str
 pub fn cu29_traits::CuError::new(message_index: usize) -> cu29_traits::CuError
 pub fn cu29_traits::CuError::new_with_cause<E>(message: &str, cause: E) -> cu29_traits::CuError where E: core::error::Error + core::marker::Send + core::marker::Sync + 'static
