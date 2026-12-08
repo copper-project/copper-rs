@@ -4547,11 +4547,11 @@ fn format_edge_tooltip(stats: &EdgeLogStats) -> String {
     [
         format!("Message: {}", stats.msg),
         format!(
-            "Message size (avg): {}",
+            "In-memory size (avg): {}",
             format_bytes_opt(stats.avg_raw_bytes)
         ),
         format!(
-            "Rate: {}",
+            "In-memory rate: {}",
             format_rate_bytes_per_sec(stats.throughput_bytes_per_sec)
         ),
         format!(
@@ -4760,8 +4760,8 @@ mod tests {
             throughput_bytes_per_sec: None,
         };
         let tooltip = format_edge_tooltip(&stats);
-        assert!(tooltip.contains("Message size (avg): n/a"));
-        assert!(tooltip.contains("Rate: n/a"));
+        assert!(tooltip.contains("In-memory size (avg): n/a"));
+        assert!(tooltip.contains("In-memory rate: n/a"));
         assert!(tooltip.contains("None: n/a"));
     }
 
