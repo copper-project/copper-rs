@@ -1,0 +1,12 @@
+// One output (src) feeding two tasks: log-stats must count its logged bytes once.
+(
+    tasks: [
+        (id: "src", type: "tasks::Source"),
+        (id: "left", type: "tasks::Sink"),
+        (id: "right", type: "tasks::Sink"),
+    ],
+    cnx: [
+        (src: "src", dst: "left", msg: "payloads::Blob"),
+        (src: "src", dst: "right", msg: "payloads::Blob"),
+    ],
+)

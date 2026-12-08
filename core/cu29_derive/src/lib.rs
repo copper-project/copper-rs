@@ -673,52 +673,48 @@ fn gen_culist_support(
         })
         .collect();
 
-    let payload_raw_bytes_accumulators: Vec<proc_macro2::TokenStream> = output_packs
-        .iter()
-        .enumerate()
-        .scan(0usize, |flat_idx, (slot_idx, pack)| {
+    // One accumulator per output port, reading `field` (`resident_bytes` or
+    // `encoded_bytes`) from the IO cache, or measuring the payload when the
+    // cache is empty (e.g. a CopperList decoded from a log).
+    let payload_size_accumulators = |field: Ident| -> Vec<proc_macro2::TokenStream> {
+        let mut accumulators = Vec::new();
+        let mut flat_idx = 0usize;
+        for (slot_idx, pack) in output_packs.iter().enumerate() {
             let slot_index = syn::Index::from(slot_idx);
-            if pack.is_multi() {
-                let iter = (0..pack.msg_types.len()).map(|port_idx| {
-                    let port_index = syn::Index::from(port_idx);
-                    let cache_index = syn::Index::from(*flat_idx);
-                    *flat_idx += 1;
-                    quote! {
-                        if let Some(payload) = self.0.#slot_index.#port_index.payload() {
-                            let cached = self.1.get(#cache_index);
-                            bytes.push(if cached.present {
-                                Some(cached.resident_bytes)
-                            } else {
-                                cu29::monitoring::payload_io_stats(payload)
-                                    .ok()
-                                    .map(|io| io.resident_bytes as u64)
-                            });
-                        } else {
-                            bytes.push(None);
-                        }
-                    }
-                });
-                Some(quote! { #(#iter)* })
+            let ports: Vec<proc_macro2::TokenStream> = if pack.is_multi() {
+                (0..pack.msg_types.len())
+                    .map(|port_idx| {
+                        let port_index = syn::Index::from(port_idx);
+                        quote! { .#port_index }
+                    })
+                    .collect()
             } else {
-                let cache_index = syn::Index::from(*flat_idx);
-                *flat_idx += 1;
-                Some(quote! {
-                    if let Some(payload) = self.0.#slot_index.payload() {
+                vec![quote! {}]
+            };
+            for port in ports {
+                let cache_index = syn::Index::from(flat_idx);
+                flat_idx += 1;
+                accumulators.push(quote! {
+                    if let Some(payload) = self.0.#slot_index #port.payload() {
                         let cached = self.1.get(#cache_index);
                         bytes.push(if cached.present {
-                            Some(cached.resident_bytes)
+                            Some(cached.#field)
                         } else {
                             cu29::monitoring::payload_io_stats(payload)
                                 .ok()
-                                .map(|io| io.resident_bytes as u64)
+                                .map(|io| io.#field as u64)
                         });
                     } else {
                         bytes.push(None);
                     }
-                })
+                });
             }
-        })
-        .collect();
+        }
+        accumulators
+    };
+    let payload_raw_bytes_accumulators = payload_size_accumulators(format_ident!("resident_bytes"));
+    let payload_encoded_bytes_accumulators =
+        payload_size_accumulators(format_ident!("encoded_bytes"));
 
     let compute_payload_bytes_fn = quote! {
         pub fn compute_payload_bytes(culist: &CuList) -> cu29::prelude::CuResult<(u64, u64)> {
@@ -734,6 +730,12 @@ fn gen_culist_support(
             fn payload_raw_bytes(&self) -> Vec<Option<u64>> {
                 let mut bytes: Vec<Option<u64>> = Vec::with_capacity(#cumsg_count);
                 #(#payload_raw_bytes_accumulators)*
+                bytes
+            }
+
+            fn payload_encoded_bytes(&self) -> Vec<Option<u64>> {
+                let mut bytes: Vec<Option<u64>> = Vec::with_capacity(#cumsg_count);
+                #(#payload_encoded_bytes_accumulators)*
                 bytes
             }
         }
