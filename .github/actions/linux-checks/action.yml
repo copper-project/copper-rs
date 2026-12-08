@@ -62,15 +62,15 @@ runs:
     - name: Lint default features
       if: inputs.task == 'clippy' && inputs.cuda != 'true'
       shell: bash
-      run: cargo +${{ inputs.toolchain }} clippy --features cu29/disable-critical-update-checks $WORKSPACE_FLAG --all-targets $WORKSPACE_EXCLUDES -- --deny warnings
+      run: cargo +${{ inputs.toolchain }} clippy --features 'cu29?/disable-critical-update-checks' $WORKSPACE_FLAG --all-targets $WORKSPACE_EXCLUDES -- --deny warnings
     - name: Lint enabled features
       if: inputs.task == 'clippy'
       shell: bash
-      run: cargo +${{ inputs.toolchain }} clippy --features cu29/disable-critical-update-checks $WORKSPACE_FLAG --all-targets $FEATURES_FLAG $WORKSPACE_EXCLUDES -- --deny warnings
+      run: cargo +${{ inputs.toolchain }} clippy --features 'cu29?/disable-critical-update-checks' $WORKSPACE_FLAG --all-targets $FEATURES_FLAG $WORKSPACE_EXCLUDES -- --deny warnings
     - name: Test default features
       if: inputs.task == 'test'
       shell: bash
-      run: cargo +${{ inputs.toolchain }} nextest run --features cu29/disable-critical-update-checks --all-targets $WORKSPACE_FLAG $WORKSPACE_EXCLUDES -- --skip test_compile_fail
+      run: cargo +${{ inputs.toolchain }} nextest run --features 'cu29?/disable-critical-update-checks' --all-targets $WORKSPACE_FLAG $WORKSPACE_EXCLUDES -- --skip test_compile_fail
     # Compile the real demo with async queues even when no workspace member enables them.
     - name: Check Bevy demo with async CopperList I/O
       if: inputs.task == 'clippy' && inputs.cuda != 'true'
@@ -111,14 +111,14 @@ runs:
       run: |
         if [[ '${{ inputs.cuda }}' == 'true' ]] && ! ldconfig -p 2>/dev/null | grep 'libcuda\.so\.1' >/dev/null; then
           echo "libcuda.so.1 not found; compiling all-feature tests without executing them."
-          cargo +${{ inputs.toolchain }} test --features cu29/disable-critical-update-checks --no-run --all-targets $WORKSPACE_FLAG $FEATURES_FLAG $WORKSPACE_EXCLUDES
+          cargo +${{ inputs.toolchain }} test --features 'cu29?/disable-critical-update-checks' --no-run --all-targets $WORKSPACE_FLAG $FEATURES_FLAG $WORKSPACE_EXCLUDES
           exit 0
         fi
-        cargo +${{ inputs.toolchain }} nextest run --features cu29/disable-critical-update-checks --all-targets $WORKSPACE_FLAG $FEATURES_FLAG $WORKSPACE_EXCLUDES -- --skip test_compile_fail
+        cargo +${{ inputs.toolchain }} nextest run --features 'cu29?/disable-critical-update-checks' --all-targets $WORKSPACE_FLAG $FEATURES_FLAG $WORKSPACE_EXCLUDES -- --skip test_compile_fail
     - name: Run doctests
       if: inputs.task == 'doctests'
       shell: bash
-      run: cargo +${{ inputs.toolchain }} test --features cu29/disable-critical-update-checks --doc $WORKSPACE_FLAG $WORKSPACE_EXCLUDES --quiet
+      run: cargo +${{ inputs.toolchain }} test --features 'cu29?/disable-critical-update-checks' --doc $WORKSPACE_FLAG $WORKSPACE_EXCLUDES --quiet
     - name: Install cargo-generate
       if: inputs.task == 'templates'
       uses: taiki-e/install-action@v2.90.3
