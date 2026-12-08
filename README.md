@@ -5,8 +5,8 @@
 </h1>
 
 <p align="center">
-  A Rust runtime for building, running, recording, and deterministically replaying
-  static robot task graphs, from Linux to bare metal.
+  A Rust runtime for autonomous robots, from Linux to bare metal.
+  Build and run static task graphs, record each run, and replay it deterministically.
 </p>
 
 <p align="center">
