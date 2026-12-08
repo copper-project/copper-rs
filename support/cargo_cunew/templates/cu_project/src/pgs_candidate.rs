@@ -18,6 +18,7 @@ struct PgsCandidateApplication {}
 
 fn main() -> CuResult<()> {
     let args = Args::parse();
+    cu29::install_shutdown_handler()?;
     if let Some(parent) = args.log.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|error| CuError::new_with_cause("Could not create PGS log directory", error))?;

@@ -173,3 +173,4 @@ pub macro cu29::defmt_info!
 pub macro cu29::defmt_warn!
 pub macro cu29::safety_check!
 pub macro cu29::safety_check_eq!
+pub fn cu29::install_shutdown_handler() -> cu29_traits::CuResult<()>

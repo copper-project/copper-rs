@@ -3279,6 +3279,22 @@ impl CuConfig {
                 (ConstantStorage::Isize, ConstantNumber::Signed(value)) => {
                     isize::try_from(value).is_ok()
                 }
+                // RON parses non-negative integer literals as unsigned numbers.
+                (ConstantStorage::I8, ConstantNumber::Unsigned(value)) => {
+                    i8::try_from(value).is_ok()
+                }
+                (ConstantStorage::I16, ConstantNumber::Unsigned(value)) => {
+                    i16::try_from(value).is_ok()
+                }
+                (ConstantStorage::I32, ConstantNumber::Unsigned(value)) => {
+                    i32::try_from(value).is_ok()
+                }
+                (ConstantStorage::I64, ConstantNumber::Unsigned(value)) => {
+                    i64::try_from(value).is_ok()
+                }
+                (ConstantStorage::Isize, ConstantNumber::Unsigned(value)) => {
+                    isize::try_from(value).is_ok()
+                }
                 (ConstantStorage::U8, ConstantNumber::Unsigned(value)) => {
                     u8::try_from(value).is_ok()
                 }

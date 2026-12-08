@@ -285,6 +285,36 @@ fn test_component_config_get_value_error_includes_key() {
 }
 
 #[test]
+fn test_component_config_get_value_enum_syntax_hint() {
+    #[derive(Debug, Deserialize)]
+    #[allow(dead_code)]
+    enum Retention {
+        MaxAgeMs(u32),
+        Forever,
+    }
+
+    // RON enum syntax loses the variant name in component config; the error should say how to fix it.
+    for form in ["MaxAgeMs(50)", "Forever"] {
+        let txt = format!(
+            r#"( tasks: [(id: "task", type: "pkg::Task", config: {{ "retention": {form} }})], cnx: [] )"#
+        );
+        let config = CuConfig::deserialize_ron(&txt).unwrap();
+        let graph = config.graphs.get_graph(None).unwrap();
+        let node = graph.get_node(0).unwrap();
+        let component = node.get_instance_config().expect("missing config");
+        let err = component
+            .get_value::<Retention>("retention")
+            .expect_err("expected enum syntax error")
+            .to_string();
+        assert!(err.contains("retention"), "missing key in: {err}");
+        assert!(
+            err.contains(r#"{"Variant": value}"#),
+            "missing syntax hint for {form}: {err}"
+        );
+    }
+}
+
+#[test]
 fn test_deserialization_error() {
     // Task needs to be an array, but provided tuple wrongfully
     let txt = r#"( tasks: (), cnx: [], monitors: [(type: "ExampleMonitor", )] ) "#;
@@ -440,6 +470,34 @@ fn test_compile_time_constant_rejects_duplicate_qualified_id() {
             .to_string()
             .contains("Duplicate constant 'diagnostics::COUNT'")
     );
+}
+
+#[test]
+fn test_compile_time_constant_signed_storage_range() {
+    let read = |storage: &str, value: &str| {
+        read_configuration_str(
+            format!(
+                r#"(constants: [(id: "K", storage: {storage}, value: {value})], tasks: [], cnx: [])"#
+            ),
+            None,
+        )
+    };
+    for (storage, value) in [
+        ("i8", "127"),
+        ("i16", "0"),
+        ("i32", "3"),
+        ("i64", "9223372036854775807"),
+        ("isize", "[1, -2, 3]"),
+    ] {
+        read(storage, value).unwrap_or_else(|error| panic!("{storage} = {value}: {error}"));
+    }
+    for (storage, value) in [("i8", "128"), ("i64", "9223372036854775808"), ("u8", "-1")] {
+        let error = read(storage, value).expect_err("out-of-range constant must fail");
+        assert!(
+            error.to_string().contains("cannot be represented as"),
+            "unexpected error: {error}"
+        );
+    }
 }
 
 #[test]

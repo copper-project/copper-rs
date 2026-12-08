@@ -2,8 +2,10 @@
 
 Standalone Rust inference for the pretrained ViTFly ViT+LSTM depth policy,
 implemented with Candle. ROS and the original Python repository are not runtime
-dependencies. On first use, the F32 Safetensors weights are downloaded from
-Copper's CDN and cached under `weights/`; later runs reuse the local file.
+dependencies. Native and browser builds embed the same 14.3 MB F32 Safetensors
+checkpoint. Cargo uses the local checkpoint under `weights/` when present or
+downloads it from Copper's CDN into the build directory. The resulting binary
+loads the policy directly from its own bytes.
 
 ## Tensor contract
 
@@ -84,7 +86,7 @@ the same optional feature and `--cuda` argument.
 
 ## Reproducing the embedded artifacts
 
-The runtime downloads the released checkpoint automatically. Re-exporting is
+The build downloads the released checkpoint automatically. Re-exporting is
 only needed when the upstream checkpoint changes:
 
 ```text

@@ -292,6 +292,9 @@ pub struct CuGStreamer<const N: usize> {
     #[reflect(ignore)]
     reconnect_at: Option<CuTime>,
     dropped_frames: u64,
+    /// True once the empty ring has been logged, until the next frame arrives.
+    #[reflect(ignore)]
+    idle: bool,
 }
 
 impl<const N: usize> CuGStreamer<N> {
@@ -527,6 +530,7 @@ impl<const N: usize> CuSrcTask for CuGStreamer<N> {
             reconnect_interval,
             reconnect_at: None,
             dropped_frames: 0,
+            idle: false,
         };
         Ok(s)
     }
@@ -536,6 +540,7 @@ impl<const N: usize> CuSrcTask for CuGStreamer<N> {
         self.frame_ring.lock().unwrap().reset();
         self.dropped_frames = 0;
         self.reconnect_at = None;
+        self.idle = false;
         self.pipeline
             .set_state(gstreamer::State::Playing)
             .map_err(|e| CuError::new_with_cause("Failed to start the gstreamer pipeline.", e))?;
@@ -565,10 +570,13 @@ impl<const N: usize> CuSrcTask for CuGStreamer<N> {
             // TODO: do precise timing metadata from gstreamer
             new_msg.tov = ctx.now().into();
             new_msg.set_payload(buffer);
+            self.idle = false;
         } else {
             new_msg.clear_payload();
-            if failure.is_none() {
+            // Log the transition only: an unthrottled loop polls far faster than frames arrive.
+            if !self.idle && failure.is_none() {
                 debug!(ctx, "Gstreamer: Empty circular buffer, sending no payload.");
+                self.idle = true;
             }
         }
 

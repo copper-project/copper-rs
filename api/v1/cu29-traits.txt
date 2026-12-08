@@ -149,6 +149,7 @@ pub fn cu29_traits::CuMsgMetadataTrait::origin(&self) -> core::option::Option<&c
 pub fn cu29_traits::CuMsgMetadataTrait::process_time(&self) -> cu29_clock::PartialCuTimeRange
 pub fn cu29_traits::CuMsgMetadataTrait::status_txt(&self) -> &cu29_traits::CuCompactString
 pub trait cu29_traits::CuPayloadRawBytes
+pub fn cu29_traits::CuPayloadRawBytes::payload_encoded_bytes(&self) -> alloc::vec::Vec<core::option::Option<u64>>
 pub fn cu29_traits::CuPayloadRawBytes::payload_raw_bytes(&self) -> alloc::vec::Vec<core::option::Option<u64>>
 pub trait cu29_traits::DebugScalarType: 'static
 pub fn cu29_traits::DebugScalarType::debug_scalar_registration() -> cu29_traits::DebugScalarRegistration

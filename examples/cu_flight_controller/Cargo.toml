@@ -65,8 +65,8 @@ libm = { version = "0.2", default-features = false }
 # --> host dependencies <--
 
 ## End-to-end compute dependencies
+cu-vitfly = { workspace = true, optional = true }
 cu-zed = { workspace = true, optional = true }
-cu-zenoh-bridge = { path = "../../components/bridges/cu_zenoh_bridge", version = "~1.5.0-dev", optional = true }
 cu-ratelimit = { path = "../../components/tasks/cu_ratelimit", version = "~1.5.0-dev", optional = true }
 
 ## Log reader depencies
@@ -107,11 +107,11 @@ cortex-m = { workspace = true, features = [
 ], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+cu-zenoh-bridge = { path = "../../components/bridges/cu_zenoh_bridge", version = "~1.5.0-dev", optional = true }
 # Use CUDA 13.4 bindings with newer CUDA 13 toolkits. Candle enables dynamic-linking.
 cudarc = { version = "0.19.10", default-features = false, features = [
   "cuda-13040",
 ], optional = true }
-cu-vitfly = { workspace = true, optional = true }
 cu-consolemon = { workspace = true, optional = true }
 cu-bevymon = { workspace = true, optional = true }
 cu-memmon = { path = "../../components/monitors/cu_memmon", version = "~1.5.0-dev", default-features = false, features = [
@@ -153,6 +153,9 @@ cu-bevymon = { path = "../../components/monitors/cu_bevymon", version = "~1.5.0-
   "hop",
 ], optional = true }
 bevy = { workspace = true, default-features = false, features = [
+  "webgpu",
+  "bevy_winit",
+  "bevy_log",
   "default_font",
   "bevy_render",
   "bevy_window",

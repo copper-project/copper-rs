@@ -20,6 +20,7 @@ struct {{project-name | upper_camel_case}}Application {}
 
 fn main() {
     let logger_path = Args::parse().log;
+    cu29::install_shutdown_handler().expect("Failed to install shutdown handler.");
     if let Some(parent) = logger_path.parent() {
         if !parent.exists() {
             std::fs::create_dir_all(parent).expect("Failed to create logs directory");

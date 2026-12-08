@@ -57,6 +57,13 @@ mod ser;
 mod static_value;
 pub use static_value::StaticValue;
 
+/// Error hint for an enum that arrives without its variant name.
+///
+/// Config values pass through `ron::Value`, which has no named-variant form: RON `Variant(x)`
+/// becomes a sequence and a bare `Variant` becomes unit, so the name is gone by the time an enum
+/// is deserialized. Only the externally tagged forms survive.
+const ENUM_SYNTAX_HINT: &str = r#"enum variants must be written as "Variant" or {"Variant": value} in Copper config; RON syntax like Variant(x) or a bare Variant loses the variant name"#;
+
 pub use de::*;
 #[cfg(feature = "python")]
 pub use python::{py_to_value, value_to_py};
@@ -408,6 +415,25 @@ mod tests {
                 .collect(),
         );
         assert_eq!(Foo::deserialize(value).unwrap(), Foo::Baz(1));
+    }
+
+    #[test]
+    fn deserialize_enum_from_nameless_value_explains_syntax() {
+        #[derive(Deserialize, Debug)]
+        #[allow(dead_code)]
+        enum Foo {
+            Bar,
+            Baz(u8),
+        }
+
+        // What RON `Baz(1)` and a bare `Bar` become once the variant name is lost.
+        for value in [Value::Seq(vec![Value::U8(1)]), Value::Unit] {
+            let err = Foo::deserialize(value).unwrap_err().to_string();
+            assert!(
+                err.contains(r#"{"Variant": value}"#),
+                "missing syntax hint: {err}"
+            );
+        }
     }
 
     #[test]

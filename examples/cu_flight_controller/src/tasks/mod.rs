@@ -321,8 +321,29 @@ impl Freezable for AutonomyContext {}
 impl Freezable for AutonomyVelocityCommand {}
 impl Freezable for AutonomyControl {}
 
+#[derive(Clone, Copy, Reflect, Encode, Decode)]
+#[bincode(crate = "cu29::bincode")]
+enum ArmSwitch {
+    AwaitLow,
+    Disarmed,
+    Armed,
+}
+
+impl ArmSwitch {
+    fn update(&mut self, requested: bool, imu_ready: bool) -> bool {
+        *self = match (*self, requested, imu_ready) {
+            (_, false, _) => Self::Disarmed,
+            (Self::Armed, true, _) | (Self::Disarmed, true, true) => Self::Armed,
+            _ => Self::AwaitLow,
+        };
+        matches!(self, Self::Armed)
+    }
+}
+
 #[derive(Reflect)]
 pub struct RcMapper {
+    arm_switch: ArmSwitch,
+    last_calibrated_imu: Option<CuTime>,
     rc_min: u16,
     rc_mid: u16,
     rc_max: u16,
@@ -338,10 +359,26 @@ pub struct RcMapper {
     auto_max: u16,
 }
 
-impl Freezable for RcMapper {}
+impl Freezable for RcMapper {
+    fn freeze<E: cu29::bincode::enc::Encoder>(
+        &self,
+        encoder: &mut E,
+    ) -> Result<(), cu29::bincode::error::EncodeError> {
+        Encode::encode(&self.arm_switch, encoder)?;
+        Encode::encode(&self.last_calibrated_imu, encoder)
+    }
+    fn thaw<D: cu29::bincode::de::Decoder>(
+        &mut self,
+        decoder: &mut D,
+    ) -> Result<(), cu29::bincode::error::DecodeError> {
+        self.arm_switch = Decode::decode(decoder)?;
+        self.last_calibrated_imu = Decode::decode(decoder)?;
+        Ok(())
+    }
+}
 
 impl CuTask for RcMapper {
-    type Input<'m> = CuMsg<RcChannelsPayload>;
+    type Input<'m> = input_msg!('m, RcChannelsPayload, ImuPayload);
     type Output<'m> = CuMsg<ControlInputs>;
     type Resources<'r> = ();
 
@@ -400,6 +437,8 @@ impl CuTask for RcMapper {
         );
 
         Ok(Self {
+            arm_switch: ArmSwitch::AwaitLow,
+            last_calibrated_imu: None,
             rc_min: cfg_u16(config, "rc_min", 172)?,
             rc_mid: cfg_u16(config, "rc_mid", 992)?,
             rc_max: cfg_u16(config, "rc_max", 1811)?,
@@ -418,12 +457,16 @@ impl CuTask for RcMapper {
 
     fn process<'i, 'o>(
         &mut self,
-        _ctx: &CuContext,
+        ctx: &CuContext,
         inputs: &Self::Input<'i>,
         output: &mut Self::Output<'o>,
     ) -> CuResult<()> {
-        let tov_time = expect_tov_time(inputs.tov)?;
-        let Some(rc) = inputs.payload() else {
+        let (rc_msg, imu) = *inputs;
+        if imu.payload().is_some() {
+            self.last_calibrated_imu = Some(expect_tov_time(imu.tov)?);
+        }
+        let tov_time = expect_tov_time(rc_msg.tov)?;
+        let Some(rc) = rc_msg.payload() else {
             output.tov = Tov::Time(tov_time);
             status_if_not_firmware!(output.metadata, "rc none");
             output.clear_payload();
@@ -441,7 +484,17 @@ impl CuTask for RcMapper {
         let yaw = normalize_axis(channels.get(3).copied().unwrap_or(self.rc_mid), self);
 
         let arm_value = channels.get(self.arm_channel).copied().unwrap_or(0);
-        let armed = arm_value >= self.arm_min && arm_value <= self.arm_max;
+        let requested = arm_value >= self.arm_min && arm_value <= self.arm_max;
+        let imu_ready = self.last_calibrated_imu.is_some_and(|t| {
+            ctx.now()
+                .as_nanos()
+                .checked_sub(t.as_nanos())
+                .is_some_and(|age| age <= IMU_MAX_GAP_NS)
+        });
+        if requested && matches!(self.arm_switch, ArmSwitch::Disarmed) && !imu_ready {
+            warning!("arm rejected: wait for stationary IMU calibration and cycle arm switch");
+        }
+        let armed = self.arm_switch.update(requested, imu_ready);
 
         let mode = match self.mode_channel.and_then(|idx| channels.get(idx).copied()) {
             Some(value) => {
@@ -534,14 +587,25 @@ impl CuTask for RcMapper {
     }
 }
 
+const IMU_MAX_GAP_NS: u64 = 30_000_000;
+
+#[derive(Default, Reflect, Encode, Decode)]
+#[bincode(crate = "cu29::bincode")]
+struct StillWindow {
+    start_ns: u64,
+    last_ns: u64,
+    samples: u32,
+    initial_gyro: [f32; 3],
+    initial_accel: [f32; 3],
+    sum: [f32; 3],
+}
+
 #[derive(Reflect)]
 pub struct ImuCalibrator {
-    bias: [f32; 3],
-    sum: [f32; 3],
-    samples: u32,
+    bias: Option<[f32; 3]>,
+    window: StillWindow,
+    duration_ns: u64,
     required_samples: u32,
-    last_armed: bool,
-    calibrating: bool,
 }
 
 impl Freezable for ImuCalibrator {
@@ -549,129 +613,106 @@ impl Freezable for ImuCalibrator {
         &self,
         encoder: &mut E,
     ) -> Result<(), cu29::bincode::error::EncodeError> {
-        cu29::bincode::Encode::encode(&self.bias, encoder)?;
-        cu29::bincode::Encode::encode(&self.sum, encoder)?;
-        cu29::bincode::Encode::encode(&self.samples, encoder)?;
-        cu29::bincode::Encode::encode(&self.required_samples, encoder)?;
-        cu29::bincode::Encode::encode(&self.last_armed, encoder)?;
-        cu29::bincode::Encode::encode(&self.calibrating, encoder)?;
-        Ok(())
+        Encode::encode(&self.bias, encoder)?;
+        Encode::encode(&self.window, encoder)
     }
 
     fn thaw<D: cu29::bincode::de::Decoder>(
         &mut self,
         decoder: &mut D,
     ) -> Result<(), cu29::bincode::error::DecodeError> {
-        self.bias = cu29::bincode::Decode::decode(decoder)?;
-        self.sum = cu29::bincode::Decode::decode(decoder)?;
-        self.samples = cu29::bincode::Decode::decode(decoder)?;
-        self.required_samples = cu29::bincode::Decode::decode(decoder)?;
-        self.last_armed = cu29::bincode::Decode::decode(decoder)?;
-        self.calibrating = cu29::bincode::Decode::decode(decoder)?;
+        self.bias = Decode::decode(decoder)?;
+        self.window = Decode::decode(decoder)?;
         Ok(())
     }
 }
 
+impl ImuCalibrator {
+    fn observe(&mut self, now: u64, accel: [f32; 3], gyro: [f32; 3]) -> Option<[f32; 3]> {
+        if self.bias.is_some() {
+            return self.bias;
+        }
+        // Acceleration in m/s² and angular speed in rad/s. Free fall and
+        // steady rotation can both have very low sample-to-sample variation.
+        let accel_sq = accel.iter().map(|v| v * v).sum::<f32>();
+        let gyro_sq = gyro.iter().map(|v| v * v).sum::<f32>();
+        if !(8.8 * 8.8..=10.8 * 10.8).contains(&accel_sq) || !(0.0..=0.1 * 0.1).contains(&gyro_sq) {
+            self.window = StillWindow::default();
+            return None;
+        }
+        let w = &mut self.window;
+        if w.samples == 0
+            || now <= w.last_ns
+            || now - w.last_ns > IMU_MAX_GAP_NS
+            || (0..3).any(|i| {
+                (gyro[i] - w.initial_gyro[i]).abs() > 0.025
+                    || (accel[i] - w.initial_accel[i]).abs() > 0.5
+            })
+        {
+            *w = StillWindow {
+                start_ns: now,
+                initial_gyro: gyro,
+                initial_accel: accel,
+                ..Default::default()
+            };
+        }
+        w.last_ns = now;
+        w.samples += 1;
+        for (sum, v) in w.sum.iter_mut().zip(gyro) {
+            *sum += v;
+        }
+        if now - w.start_ns >= self.duration_ns && w.samples >= self.required_samples {
+            self.bias = Some(w.sum.map(|v| v / w.samples as f32));
+            info!("imu gyro calibration ready");
+        }
+        self.bias
+    }
+}
+
 impl CuTask for ImuCalibrator {
-    type Input<'m> = input_msg!('m, ImuPayload, ControlInputs);
+    type Input<'m> = CuMsg<ImuPayload>;
     type Output<'m> = CuMsg<ImuPayload>;
     type Resources<'r> = ();
 
-    fn new(config: Option<&ComponentConfig>, _resources: Self::Resources<'_>) -> CuResult<Self>
-    where
-        Self: Sized,
-    {
-        let cal_ms = cfg_u32(config, "cal_ms", 3000)?;
-        let sample_period_ms = cfg_u32(config, "sample_period_ms", 10)?;
-        let default_samples = (cal_ms / sample_period_ms.max(1)).max(1);
-        let required_samples = cfg_u32(config, "cal_samples", default_samples)?;
-
+    fn new(config: Option<&ComponentConfig>, _resources: ()) -> CuResult<Self> {
+        let duration_ms = cfg_u32(config, "cal_ms", 3000)?;
+        let period_ms = cfg_u32(config, "sample_period_ms", 10)?.max(1);
         Ok(Self {
-            bias: [0.0; 3],
-            sum: [0.0; 3],
-            samples: 0,
-            required_samples,
-            last_armed: false,
-            calibrating: false,
+            bias: None,
+            window: StillWindow::default(),
+            duration_ns: u64::from(duration_ms) * 1_000_000,
+            required_samples: cfg_u32(config, "cal_samples", duration_ms / period_ms)?.max(2),
         })
     }
 
-    fn process<'i, 'o>(
+    fn process(
         &mut self,
         _ctx: &CuContext,
-        input: &Self::Input<'i>,
-        output: &mut Self::Output<'o>,
+        imu_msg: &Self::Input<'_>,
+        output: &mut Self::Output<'_>,
     ) -> CuResult<()> {
-        let (imu_msg, ctrl_msg) = *input;
-        let imu_tov = expect_tov_time(imu_msg.tov)?;
-        let _ = expect_tov_time(ctrl_msg.tov)?;
+        output.tov = imu_msg.tov;
+        output.clear_payload();
         let Some(imu) = imu_msg.payload() else {
-            output.tov = Tov::Time(imu_tov);
-            status_if_not_firmware!(output.metadata, "imu none");
-            output.clear_payload();
             return Ok(());
         };
-        let armed = ctrl_msg.payload().map(|c| c.armed).unwrap_or(false);
-
-        if !armed {
-            self.calibrating = false;
-            self.sum = [0.0; 3];
-            self.samples = 0;
-            self.last_armed = false;
-            output.tov = Tov::Time(imu_tov);
-            status_if_not_firmware!(output.metadata, "disarm");
-            output.set_payload(*imu);
+        let now = expect_tov_time(imu_msg.tov)?.as_nanos();
+        let Some(bias) = self.observe(
+            now,
+            [imu.accel_x.value, imu.accel_y.value, imu.accel_z.value],
+            [imu.gyro_x.value, imu.gyro_y.value, imu.gyro_z.value],
+        ) else {
+            status_if_not_firmware!(output.metadata, "waiting for still IMU");
             return Ok(());
-        }
-
-        if armed && !self.last_armed {
-            self.calibrating = true;
-            self.sum = [0.0; 3];
-            self.samples = 0;
-        }
-        self.last_armed = armed;
-
-        if self.calibrating {
-            self.sum[0] += imu.gyro_x.value;
-            self.sum[1] += imu.gyro_y.value;
-            self.sum[2] += imu.gyro_z.value;
-            self.samples = self.samples.saturating_add(1);
-
-            if self.samples >= self.required_samples {
-                let inv = 1.0 / (self.samples as f32);
-                self.bias = [self.sum[0] * inv, self.sum[1] * inv, self.sum[2] * inv];
-                self.calibrating = false;
-                let bias_deg = [
-                    self.bias[0].to_degrees(),
-                    self.bias[1].to_degrees(),
-                    self.bias[2].to_degrees(),
-                ];
-                info!(
-                    "imu gyro bias x={} deg.s⁻¹ y={} deg.s⁻¹ z={} deg.s⁻¹",
-                    bias_deg[0], bias_deg[1], bias_deg[2]
-                );
-            }
-
-            output.tov = Tov::Time(imu_tov);
-            output.clear_payload();
-            #[cfg(not(feature = "firmware"))]
-            {
-                let progress =
-                    ((self.samples.saturating_mul(100)) / self.required_samples.max(1)).min(100);
-                status_if_not_firmware!(output.metadata, format!("cal {}%", progress));
-            }
-            return Ok(());
-        }
-
+        };
         let accel_mps2 = [imu.accel_x.value, imu.accel_y.value, imu.accel_z.value];
         let gyro_rad = [
-            imu.gyro_x.value - self.bias[0],
-            imu.gyro_y.value - self.bias[1],
-            imu.gyro_z.value - self.bias[2],
+            imu.gyro_x.value - bias[0],
+            imu.gyro_y.value - bias[1],
+            imu.gyro_z.value - bias[2],
         ];
         let temp_c = imu.temperature.get::<degree_celsius>();
 
-        output.tov = Tov::Time(imu_tov);
         status_if_not_firmware!(output.metadata, "ok");
         output.set_payload(ImuPayload::from_raw(accel_mps2, gyro_rad, temp_c));
         Ok(())
@@ -1517,6 +1558,62 @@ fn cfg_usize(config: Option<&ComponentConfig>, key: &str, default: usize) -> CuR
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn motion_and_sample_gaps_restart_prearm_calibration() {
+        let stationary = [0.0, 0.0, 9.81];
+        let gyro = [0.01, 0.0, 0.0];
+        let mut cal = ImuCalibrator {
+            duration_ns: 50_000_000,
+            required_samples: 5,
+            bias: None,
+            window: StillWindow::default(),
+        };
+        let mut now = 0;
+        for (accel, rate) in [
+            ([0.0; 3], gyro),
+            (stationary, [0.2; 3]),
+            ([1.0, 0.0, 9.81], gyro),
+            (stationary, [0.06, 0.0, 0.0]),
+            (stationary, [f32::NAN; 3]),
+        ] {
+            for _ in 0..4 {
+                now += 10_000_000;
+                assert!(cal.observe(now, stationary, gyro).is_none());
+            }
+            now += 10_000_000;
+            assert!(cal.observe(now, accel, rate).is_none());
+        }
+        for _ in 0..4 {
+            now += 10_000_000;
+            assert!(cal.observe(now, stationary, gyro).is_none());
+        }
+        now += 100_000_000;
+        for _ in 0..5 {
+            assert!(cal.observe(now, stationary, gyro).is_none());
+            now += 10_000_000;
+        }
+        let bias = cal.observe(now, stationary, gyro).unwrap();
+        assert!((bias[0] - gyro[0]).abs() < 1e-6);
+        assert_eq!(
+            cal.observe(now + 10_000_000, [0.0; 3], [2.0; 3]),
+            Some(bias)
+        );
+    }
+
+    #[test]
+    fn rejected_arm_requires_release_and_subsequent_rearm_uses_accepted_calibration() {
+        let mut arm = ArmSwitch::AwaitLow;
+        assert!(!arm.update(true, true));
+        assert!(!arm.update(false, false));
+        assert!(!arm.update(true, false));
+        assert!(!arm.update(true, true));
+        assert!(!arm.update(false, true));
+        assert!(arm.update(true, true));
+        assert!(arm.update(true, false));
+        assert!(!arm.update(false, true));
+        assert!(arm.update(true, true));
+    }
 
     fn assert_heading_close(actual: f32, expected: f32) {
         let err = (actual - expected + 540.0).rem_euclid(360.0) - 180.0;
