@@ -90,7 +90,7 @@ def _print_json(packages: List[Dict[str, Any]]) -> None:
 
 
 def _run_action(
-    packages: List[Dict[str, Any]], action: str, toolchain: Optional[str]
+    packages: List[Dict[str, Any]], action: str, toolchain: Optional[str], features: List[str]
 ) -> None:
     for pkg in packages:
         compile_targets = pkg["compile_targets"] or [None]
@@ -98,8 +98,9 @@ def _run_action(
             cmd = _cargo_command(toolchain) + [action, "-p", pkg["name"]]
             if pkg["no_default_features"]:
                 cmd.append("--no-default-features")
-            if pkg["features"]:
-                cmd.extend(["--features", " ".join(pkg["features"])])
+            build_features = pkg["features"] + features
+            if build_features:
+                cmd.extend(["--features", ",".join(build_features)])
             if compile_target:
                 cmd.extend(["--target", compile_target])
             if pkg["config"]:
@@ -176,6 +177,8 @@ def main() -> None:
         help="Cargo subcommand to run (default: clippy).",
     )
 
+    run_parser.add_argument("--features", action="append", default=[])
+
     args = parser.parse_args()
     toolchain = _resolve_toolchain(args.command, args.toolchain)
     packages = _load_embedded_packages(toolchain)
@@ -187,7 +190,7 @@ def main() -> None:
     elif args.command == "excludes":
         _print_excludes(packages)
     elif args.command == "run":
-        _run_action(packages, args.action, toolchain)
+        _run_action(packages, args.action, toolchain, args.features)
     else:
         parser.error(f"unsupported command: {args.command}")
 
