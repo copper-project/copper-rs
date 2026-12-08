@@ -507,11 +507,18 @@ pub trait ErasedCuStampedDataSet {
     fn cumsgs(&self) -> Vec<&dyn ErasedCuStampedData>;
 }
 
-/// Provides per-output raw payload sizes aligned with `ErasedCuStampedDataSet::cumsgs` order.
+/// Provides per-output payload sizes aligned with `ErasedCuStampedDataSet::cumsgs` order.
 pub trait CuPayloadRawBytes {
-    /// Returns raw payload sizes (stack + heap) for each output message.
+    /// Returns in-memory payload sizes for each output message: the payload's
+    /// fixed size plus the bytes its pool handles hold. Data behind other
+    /// pointers is not counted.
     /// `None` indicates the payload was not produced for that output.
     fn payload_raw_bytes(&self) -> Vec<Option<u64>>;
+
+    /// Returns the bincode-encoded payload size, the bytes the payload adds to
+    /// the log, for each output message. `None` indicates the payload was not
+    /// produced for that output.
+    fn payload_encoded_bytes(&self) -> Vec<Option<u64>>;
 }
 
 /// Trait to trace back from the CopperList the origin of each message slot.
