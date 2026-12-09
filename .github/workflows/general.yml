@@ -242,9 +242,9 @@ jobs:
           EXCLUDES=$(python3 support/ci/workspace_excludes.py excludes --toolchain ${{ env.MSRV }})
           echo "WORKSPACE_EXCLUDES=$EXCLUDES" >> $GITHUB_ENV
       - name: Check workspace on MSRV
-        run: cargo +${{ env.MSRV }} check --workspace --all-targets $WORKSPACE_EXCLUDES
+        run: cargo +${{ env.MSRV }} check --features 'cu29?/disable-critical-update-checks' --workspace --all-targets $WORKSPACE_EXCLUDES
       - name: Check no_std default members on MSRV
-        run: cargo +${{ env.MSRV }} check --no-default-features
+        run: cargo +${{ env.MSRV }} check --features cu29/disable-critical-update-checks --no-default-features
 
   msrv-host:
     name: MSRV Check
@@ -270,9 +270,9 @@ jobs:
           EXCLUDES=$(python3 support/ci/workspace_excludes.py excludes --toolchain ${{ env.MSRV }})
           echo "WORKSPACE_EXCLUDES=$EXCLUDES" >> $GITHUB_ENV
       - name: Check workspace on MSRV
-        run: cargo +${{ env.MSRV }} check --workspace --all-targets $WORKSPACE_EXCLUDES
+        run: cargo +${{ env.MSRV }} check --features 'cu29?/disable-critical-update-checks' --workspace --all-targets $WORKSPACE_EXCLUDES
       - name: Check no_std default members on MSRV
-        run: cargo +${{ env.MSRV }} check --no-default-features
+        run: cargo +${{ env.MSRV }} check --features cu29/disable-critical-update-checks --no-default-features
 
   Unit-Tests-Other:
     name: Unit Tests

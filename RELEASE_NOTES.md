@@ -1,5 +1,11 @@
 # Release notes
 
+## 1.2.9
+
+Copper builds display cached, version-specific critical update notices. Enable the `disable-critical-update-checks` feature on `cu29` to opt out.
+
+Updated packages: cu-gstreamer, cu29, cu29-derive, cu29-runtime, cu29-unifiedlog.
+
 ## 1.2.8
 
 ### 32-bit clock optimization

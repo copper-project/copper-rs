@@ -35,9 +35,9 @@ jobs:
           install_nextest: "true"
           sccache_write: "true"
       - name: Check compilation of core with no-std
-        run: cargo +${{ inputs.toolchain }} build --no-default-features
+        run: cargo +${{ inputs.toolchain }} build --features cu29/disable-critical-update-checks --no-default-features
       - name: Unit tests of core with no-std
-        run: cargo +${{ inputs.toolchain }} nextest run --no-default-features
+        run: cargo +${{ inputs.toolchain }} nextest run --features cu29/disable-critical-update-checks --no-default-features
   embedded-crates:
     name: Embedded crates
     runs-on: ${{ inputs.linux_runner_label }}
@@ -78,13 +78,13 @@ jobs:
 
       - name: Clippy firmware (RP2350)
         working-directory: examples/cu_rp2350_skeleton
-        run: cargo +${{ inputs.toolchain }} clippy --target thumbv8m.main-none-eabihf --bin cu-blinky --features firmware
+        run: cargo +${{ inputs.toolchain }} clippy --target thumbv8m.main-none-eabihf --bin cu-blinky --features cu29/disable-critical-update-checks,firmware
       - name: Clippy host bins (RP2350)
         working-directory: examples/cu_rp2350_skeleton
-        run: cargo +${{ inputs.toolchain }} clippy --no-default-features --features host --bins --target ${HOST_TARGET}
+        run: cargo +${{ inputs.toolchain }} clippy --no-default-features --features cu29/disable-critical-update-checks,host --bins --target ${HOST_TARGET}
       - name: Cross compile an rp2350 example with Arm
         working-directory: examples/cu_rp2350_skeleton
-        run: cargo +${{ inputs.toolchain }} build-arm
+        run: cargo +${{ inputs.toolchain }} build-arm --features cu29/disable-critical-update-checks
       - name: Build logreader (RP2350 host)
         working-directory: examples/cu_rp2350_skeleton
-        run: cargo +${{ inputs.toolchain }} build --no-default-features --features host --bin blinky-logreader --target ${HOST_TARGET}
+        run: cargo +${{ inputs.toolchain }} build --no-default-features --features cu29/disable-critical-update-checks,host --bin blinky-logreader --target ${HOST_TARGET}
