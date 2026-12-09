@@ -2,9 +2,13 @@
 
 ## 1.3.4
 
-Copper builds display cached, version-specific critical update notices. Enable the `disable-critical-update-checks` feature on `cu29` to opt out. The Zenoh bridge limits bincode decoding to 16 MiB per message or attachment. Set the third const generic on `ZenohBridge` to select a different budget.
+The Zenoh bridge now limits bincode decoding to 16 MiB per incoming message and per Copper attachment. Applications with larger messages can set a different budget in bytes with the third type argument to `ZenohBridge<Tx, Rx, LIMIT>`. Existing two-argument bridge aliases use the default. The 1.3 wire format is unchanged.
 
-Updated packages: cargo-cunew, cu-gstreamer, cu-zenoh-bridge, cu29, cu29-derive, cu29-runtime, cu29-unifiedlog.
+Structured log batches now drain on the CopperList worker to avoid blocking at rollover. The runtime also rejects out-of-range integer configuration values. GStreamer startup diagnostics omit pipeline credentials, Linux disables readahead on writable log slabs, and generated templates build without the warnings addressed in #1640.
+
+Copper builds check for critical notices for the installed derive crate version and cache each lookup for 24 hours. Set `CARGO_NET_OFFLINE=true` to read cached notices only, or enable `disable-critical-update-checks` on `cu29` to skip the check. [#1786](https://github.com/copper-project/copper-rs/pull/1786)
+
+Set `cu29 = "~1.3.4"` and run `cargo update`. Packages advancing to 1.3.4 include `cargo-cunew`, `cu-gstreamer`, `cu-zenoh-bridge`, `cu29`, `cu29-derive`, `cu29-runtime`, `cu29-unifiedlog`.
 
 ## 1.3.3
 
