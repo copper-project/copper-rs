@@ -2,7 +2,7 @@
 name = "cu29"
 description = "Copper Runtime prelude crate. Copper is a Rust engine for robotics."
 documentation = "https://docs.rs/cu29"
-version = "1.3.3"
+version = "1.3.4"
 authors.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -51,6 +51,7 @@ rayon = { workspace = true, optional = true }
 ctrlc = { workspace = true, optional = true }
 
 [features]
+disable-critical-update-checks = ["cu29-derive/disable-critical-update-checks"]
 clock-sync = [
   "cu29-clock/clock-sync",
   "cu29-runtime/clock-sync",

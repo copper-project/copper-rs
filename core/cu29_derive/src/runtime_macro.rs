@@ -103,6 +103,8 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
     let keyframe_logging_enabled = local_keyframe_logging_enabled || logstream_enabled;
     let copperlist_count_tokens = proc_macro2::Literal::usize_unsuffixed(copperlist_count);
     let caller_root = utils::caller_crate_root();
+    #[cfg(not(feature = "disable-critical-update-checks"))]
+    critical_updates::check(&caller_root);
     let (git_commit, git_dirty) = detect_git_info(&caller_root);
     let git_commit_tokens = if let Some(commit) = git_commit {
         quote! { Some(#commit.to_string()) }

@@ -2,7 +2,7 @@
 name = "cu-gstreamer"
 description = "This is a Copper GStreamer sink."
 
-version.workspace = true
+version = "1.3.4"
 authors.workspace = true
 edition.workspace = true
 rust-version.workspace = true

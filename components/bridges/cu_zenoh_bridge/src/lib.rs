@@ -134,7 +134,7 @@ struct CopperBridgeAttachment {
 
 #[derive(Reflect)]
 #[reflect(from_reflect = false, no_field_bounds, type_path = false)]
-pub struct ZenohBridge<Tx, Rx>
+pub struct ZenohBridge<Tx, Rx, const DECODE_LIMIT: usize = { 16 * 1024 * 1024 }>
 where
     Tx: BridgeChannelSet + 'static,
     Rx: BridgeChannelSet + 'static,
@@ -151,7 +151,7 @@ where
     ctx: Option<ZenohContext<Tx::Id, Rx::Id>>,
 }
 
-impl<Tx, Rx> Freezable for ZenohBridge<Tx, Rx>
+impl<Tx, Rx, const DECODE_LIMIT: usize> Freezable for ZenohBridge<Tx, Rx, DECODE_LIMIT>
 where
     Tx: BridgeChannelSet + 'static,
     Rx: BridgeChannelSet + 'static,
@@ -160,7 +160,8 @@ where
 {
 }
 
-impl<Tx, Rx> cu29::reflect::TypePath for ZenohBridge<Tx, Rx>
+impl<Tx, Rx, const DECODE_LIMIT: usize> cu29::reflect::TypePath
+    for ZenohBridge<Tx, Rx, DECODE_LIMIT>
 where
     Tx: BridgeChannelSet + 'static,
     Rx: BridgeChannelSet + 'static,
@@ -188,7 +189,7 @@ where
     }
 }
 
-impl<Tx, Rx> ZenohBridge<Tx, Rx>
+impl<Tx, Rx, const DECODE_LIMIT: usize> ZenohBridge<Tx, Rx, DECODE_LIMIT>
 where
     Tx: BridgeChannelSet + 'static,
     Rx: BridgeChannelSet + 'static,
@@ -272,10 +273,11 @@ where
     ) -> CuResult<CuMsg<Payload>> {
         match wire_format {
             WireFormat::Bincode => {
-                let (decoded, _): (CuMsg<Payload>, usize) =
-                    bincode::decode_from_slice(bytes, bincode::config::standard()).map_err(
-                        |e| CuError::new_with_cause("ZenohBridge: bincode decode failed", e),
-                    )?;
+                let (decoded, _): (CuMsg<Payload>, usize) = bincode::decode_from_slice(
+                    bytes,
+                    bincode::config::standard().with_limit::<DECODE_LIMIT>(),
+                )
+                .map_err(|e| CuError::new_with_cause("ZenohBridge: bincode decode failed", e))?;
                 Ok(decoded)
             }
             WireFormat::Json => serde_json::from_slice(bytes)
@@ -316,9 +318,11 @@ where
             return Ok(None);
         };
         let attachment_bytes = attachment.to_bytes();
-        let (decoded, _): (CopperBridgeAttachment, usize) =
-            bincode::decode_from_slice(attachment_bytes.as_ref(), bincode::config::standard())
-                .map_err(|e| CuError::new_with_cause("ZenohBridge: attachment decode failed", e))?;
+        let (decoded, _): (CopperBridgeAttachment, usize) = bincode::decode_from_slice(
+            attachment_bytes.as_ref(),
+            bincode::config::standard().with_limit::<DECODE_LIMIT>(),
+        )
+        .map_err(|e| CuError::new_with_cause("ZenohBridge: attachment decode failed", e))?;
         Ok(Some(CuMsgOrigin {
             subsystem_code: decoded.subsystem_code,
             instance_id: decoded.instance_id,
@@ -327,7 +331,7 @@ where
     }
 }
 
-impl<Tx, Rx> CuBridge for ZenohBridge<Tx, Rx>
+impl<Tx, Rx, const DECODE_LIMIT: usize> CuBridge for ZenohBridge<Tx, Rx, DECODE_LIMIT>
 where
     Tx: BridgeChannelSet + 'static,
     Rx: BridgeChannelSet + 'static,
@@ -567,6 +571,22 @@ fn cu_error_map(msg: &str) -> impl FnOnce(ZenohError) -> CuError + '_ {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bincode_receive_respects_the_configured_budget() {
+        type Bridge = ZenohBridge<CuNoBridgeChannels, CuNoBridgeChannels>;
+        type SmallBridge = ZenohBridge<CuNoBridgeChannels, CuNoBridgeChannels, 8>;
+        let mut msg = CuMsg::<u64>::default();
+        msg.set_payload(42);
+        let bytes = Bridge::encode_message(WireFormat::Bincode, &msg).unwrap();
+        assert_eq!(
+            Bridge::decode_message::<u64>(WireFormat::Bincode, &bytes)
+                .unwrap()
+                .payload(),
+            Some(&42)
+        );
+        assert!(SmallBridge::decode_message::<u64>(WireFormat::Bincode, &bytes).is_err());
+    }
 
     fn config_with(pairs: &[(&str, &str)]) -> ComponentConfig {
         let mut cfg = ComponentConfig::default();

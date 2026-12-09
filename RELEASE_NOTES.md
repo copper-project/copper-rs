@@ -1,5 +1,11 @@
 # Release notes
 
+## 1.3.4
+
+Copper builds display cached, version-specific critical update notices. Enable the `disable-critical-update-checks` feature on `cu29` to opt out. The Zenoh bridge limits bincode decoding to 16 MiB per message or attachment. Set the third const generic on `ZenohBridge` to select a different budget.
+
+Updated packages: cargo-cunew, cu-gstreamer, cu-zenoh-bridge, cu29, cu29-derive, cu29-runtime, cu29-unifiedlog.
+
 ## 1.3.3
 
 ### Fixes

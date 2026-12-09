@@ -36,6 +36,10 @@ use cu29_traits::{CuError, CuResult};
 use proc_macro2::{Ident, Span};
 
 mod bundle_resources;
+#[cfg(not(feature = "disable-critical-update-checks"))]
+mod critical_updates;
+#[cfg(feature = "disable-critical-update-checks")]
+use {dirs as _, tempfile as _, ureq as _};
 mod constants;
 mod resources;
 mod safety;
