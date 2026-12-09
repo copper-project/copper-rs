@@ -36,9 +36,17 @@ pub struct cu29_export::logstats::LogStats
 pub cu29_export::logstats::LogStats::config_signature: alloc::string::String
 pub cu29_export::logstats::LogStats::edges: alloc::vec::Vec<cu29_export::logstats::EdgeLogStats>
 pub cu29_export::logstats::LogStats::mission: core::option::Option<alloc::string::String>
+pub cu29_export::logstats::LogStats::outputs: alloc::vec::Vec<cu29_export::logstats::OutputLogStats>
 pub cu29_export::logstats::LogStats::perf: cu29_export::logstats::PerfStats
 pub cu29_export::logstats::LogStats::schedule: core::option::Option<cu29_export::logstats::ScheduleLogStats>
 pub cu29_export::logstats::LogStats::schema_version: u32
+pub struct cu29_export::logstats::OutputLogStats
+pub cu29_export::logstats::OutputLogStats::avg_encoded_bytes: core::option::Option<f64>
+pub cu29_export::logstats::OutputLogStats::msg: alloc::string::String
+pub cu29_export::logstats::OutputLogStats::none_samples: u64
+pub cu29_export::logstats::OutputLogStats::origin: alloc::string::String
+pub cu29_export::logstats::OutputLogStats::samples: u64
+pub cu29_export::logstats::OutputLogStats::total_encoded_bytes: u64
 pub struct cu29_export::logstats::PerfStats
 pub cu29_export::logstats::PerfStats::end_to_end: cu29_export::logstats::DurationStats
 pub cu29_export::logstats::PerfStats::jitter: cu29_export::logstats::DurationStats

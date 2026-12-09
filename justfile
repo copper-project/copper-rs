@@ -225,24 +225,26 @@ test:
 # Check the large examples from the former extra-examples repo.
 check-extra-examples: check-extra-examples-host check-extra-examples-embedded
 
+example_build_features := ""
+
 # Host checks for large examples. These intentionally stay out of default workspace CI.
 check-extra-examples-host:
-	cargo +stable check -p cu-rp-balancebot --all-targets
-	cargo +stable check -p cu-flight-controller --all-targets --no-default-features --features sim,forest-world,textlogs
-	cargo +stable check -p cu-human-pose --all-targets
-	cargo +stable check -p cu-feetech-demo --all-targets
-	cargo +stable check -p cu-gnss-ublox-demo --all-targets --features logexport
+	cargo +stable check {{example_build_features}} -p cu-rp-balancebot --all-targets
+	cargo +stable check {{example_build_features}} -p cu-flight-controller --all-targets --no-default-features --features sim,forest-world,textlogs
+	cargo +stable check {{example_build_features}} -p cu-human-pose --all-targets
+	cargo +stable check {{example_build_features}} -p cu-feetech-demo --all-targets
+	cargo +stable check {{example_build_features}} -p cu-gnss-ublox-demo --all-targets --features logexport
 
 # Embedded checks for large examples. These mirror the old satellite CI.
 check-extra-examples-embedded:
-	cargo +stable check -p cu-elrs-bdshot-demo --target thumbv8m.main-none-eabihf
-	cargo +stable check -p cu-flight-controller --target thumbv7em-none-eabihf --no-default-features --features firmware,textlogs --bin quad
+	cargo +stable check {{example_build_features}} -p cu-elrs-bdshot-demo --target thumbv8m.main-none-eabihf
+	cargo +stable check {{example_build_features}} -p cu-flight-controller --target thumbv7em-none-eabihf --no-default-features --features firmware,textlogs --bin quad
 
 # Check the benchmarks from the former benchmarks repo.
 check-benchmarks:
-	cargo +stable check -p cu-dorabench --all-targets
-	cargo +stable check -p cu-async-cl-io-bench --all-targets
-	cargo +stable check -p cu-zenoh-bridge-bench --all-targets
+	cargo +stable check {{example_build_features}} -p cu-dorabench --all-targets
+	cargo +stable check {{example_build_features}} -p cu-async-cl-io-bench --all-targets
+	cargo +stable check {{example_build_features}} -p cu-zenoh-bridge-bench --all-targets
 	cargo +stable check --manifest-path benchmarks/dora_caterpillar/Cargo.toml --all-targets
 	cargo +stable check --manifest-path benchmarks/horus_caterpillar/Cargo.toml --all-targets
 

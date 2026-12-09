@@ -5,8 +5,8 @@
 </h1>
 
 <p align="center">
-  A Rust runtime for building, running, recording, and deterministically replaying
-  static robot task graphs, from Linux to bare metal.
+  A Rust runtime for autonomous robots, from Linux to bare metal.
+  Build and run static task graphs, record each run, and replay it deterministically.
 </p>
 
 <p align="center">
@@ -17,10 +17,6 @@
   <a href="https://cdn.copper-robotics.com/catalog/index.html"><img src="https://raw.githubusercontent.com/copper-project/copper-rs/master/doc/static/catalog-badge.svg" alt="Browse the Copper component catalog" /></a>
   <a href="https://github.com/copper-project/copper-rs/wiki/Copper-Release-Notes"><img src="https://raw.githubusercontent.com/copper-project/copper-rs/master/doc/static/releases-badge.svg" alt="Copper release notes" /></a>
   <a href="https://discord.gg/VkCG7Sb9Kw"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&amp;logoColor=white" alt="Join Copper Discord" /></a>
-</p>
-
-<p align="center">
-  <a href="https://hackergit.org/r/copper-project/copper-rs"><img src="https://hackergit.org/badge/copper-project/copper-rs.svg?style=card" alt="Hacker News" width="250" height="55"></a>
 </p>
 
 <p align="center">

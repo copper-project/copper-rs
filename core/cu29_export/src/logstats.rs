@@ -24,6 +24,10 @@ pub struct LogStats {
     pub config_signature: String,
     pub mission: Option<String>,
     pub edges: Vec<EdgeLogStats>,
+    /// Bytes each output slot puts in the log. An output read by several
+    /// tasks is one slot, so it is counted once here.
+    #[serde(default)]
+    pub outputs: Vec<OutputLogStats>,
     pub perf: PerfStats,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schedule: Option<ScheduleLogStats>,
@@ -85,10 +89,28 @@ pub struct EdgeLogStats {
     pub samples: u64,
     pub none_samples: u64,
     pub valid_time_samples: u64,
+    /// In-memory payload size (fixed size plus pool-handle bytes), not bytes in
+    /// the log: see [`LogStats::outputs`]. Every edge of a fanned-out output
+    /// gets the full size.
     pub total_raw_bytes: u64,
+    /// In-memory payload size per message; see `total_raw_bytes`.
     pub avg_raw_bytes: Option<f64>,
     pub rate_hz: Option<f64>,
+    /// In-memory payload bytes per second; see `total_raw_bytes`.
     pub throughput_bytes_per_sec: Option<f64>,
+}
+
+/// Log volume of one CopperList output slot.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OutputLogStats {
+    /// Task or bridge channel that produces the slot.
+    pub origin: String,
+    pub msg: String,
+    pub samples: u64,
+    pub none_samples: u64,
+    /// Encoded (bincode) payload bytes, as written to the log.
+    pub total_encoded_bytes: u64,
+    pub avg_encoded_bytes: Option<f64>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -190,7 +212,41 @@ struct EdgeKey {
 
 #[derive(Clone, Debug)]
 struct OutputSlot {
+    origin: String,
+    msg: String,
     edges: Vec<EdgeKey>,
+}
+
+#[derive(Debug, Default, Clone)]
+struct OutputAccumulator {
+    samples: u64,
+    none_samples: u64,
+    total_encoded_bytes: u64,
+}
+
+impl OutputAccumulator {
+    fn record_sample(&mut self, encoded_bytes: Option<u64>) {
+        self.samples = self.samples.saturating_add(1);
+        match encoded_bytes {
+            Some(bytes) => {
+                self.total_encoded_bytes = self.total_encoded_bytes.saturating_add(bytes)
+            }
+            None => self.none_samples = self.none_samples.saturating_add(1),
+        }
+    }
+
+    fn finalize(self, slot: &OutputSlot) -> OutputLogStats {
+        let payload_samples = self.samples.saturating_sub(self.none_samples);
+        OutputLogStats {
+            origin: slot.origin.clone(),
+            msg: slot.msg.clone(),
+            samples: self.samples,
+            none_samples: self.none_samples,
+            total_encoded_bytes: self.total_encoded_bytes,
+            avg_encoded_bytes: (payload_samples > 0)
+                .then(|| self.total_encoded_bytes as f64 / payload_samples as f64),
+        }
+    }
 }
 
 #[derive(Debug, Default, Clone)]
@@ -315,6 +371,7 @@ where
         ))
     })?;
     let mut edge_accumulators = build_edge_accumulators(graph);
+    let mut output_accumulators = vec![OutputAccumulator::default(); output_slots.len()];
     let mut perf = PerfAccumulator::new();
     let resource_bindings = build_resource_bindings::<P>(config, graph);
     let mut stage_accumulators = BTreeMap::<String, TimingAccumulator>::new();
@@ -330,9 +387,10 @@ where
 
     for culist in copperlists_reader::<P>(&mut reader) {
         let payload_sizes = culist.msgs.payload_raw_bytes();
+        let encoded_sizes = culist.msgs.payload_encoded_bytes();
         let cumsgs = culist.msgs.cumsgs();
 
-        let payload_len = payload_sizes.len();
+        let payload_len = payload_sizes.len().min(encoded_sizes.len());
         let msg_len = cumsgs.len();
         let slot_len = output_slots.len();
         if !warned_lengths && (payload_len != msg_len || payload_len != slot_len) {
@@ -346,6 +404,7 @@ where
         let count = payload_len.min(msg_len).min(slot_len);
 
         for idx in 0..count {
+            output_accumulators[idx].record_sample(encoded_sizes[idx]);
             let slot = &output_slots[idx];
             if slot.edges.is_empty() {
                 continue;
@@ -396,6 +455,11 @@ where
         .into_iter()
         .map(|(key, acc)| acc.finalize(key))
         .collect();
+    let outputs = output_accumulators
+        .into_iter()
+        .zip(&output_slots)
+        .map(|(acc, slot)| acc.finalize(slot))
+        .collect();
 
     let duration_p50 = trace_duration_accumulator
         .stats()
@@ -443,6 +507,7 @@ where
         config_signature: signature,
         mission: mission.map(|value| value.to_string()),
         edges,
+        outputs,
         perf: perf.finalize(),
         schedule: Some(ScheduleLogStats {
             stages,
@@ -655,6 +720,8 @@ fn build_output_slots<P: CopperListTuple>(
     Ok(specs
         .iter()
         .map(|spec| OutputSlot {
+            origin: spec.task_id.to_string(),
+            msg: spec.msg_type.to_string(),
             edges: graph
                 .edges()
                 .filter(|edge| edge.msg == spec.msg_type && edge_matches_origin(edge, spec.task_id))
@@ -734,6 +801,8 @@ fn build_output_slots_from_plan(config: &CuConfig, graph: &CuGraph) -> CuResult<
                     .filter(|edge| edge.msg == msg && edge_matches_origin(edge, &origin))
                     .map(edge_key_from_connection)
                     .collect(),
+                origin: origin.clone(),
+                msg,
             })
         })
         .collect())
@@ -1041,5 +1110,79 @@ mod tests {
         assert_eq!(selected.len(), 2);
         assert_eq!(selected[0].origin, "source");
         assert_eq!(selected[1].origin, "sink");
+    }
+
+    mod fanout {
+        pub mod payloads {
+            use bincode::{Decode, Encode};
+            use cu29::prelude::*;
+
+            /// Its frame sits behind a pointer: 24 bytes in memory, the whole
+            /// buffer in the log.
+            #[derive(Default, Debug, Clone, Encode, Decode, Serialize, Deserialize, Reflect)]
+            pub struct Blob(pub Vec<u8>);
+        }
+
+        cu29::prelude::gen_cumsgs!("test/logstats_fanout.ron");
+
+        pub type Msgs = CuMsgs;
+    }
+
+    #[test]
+    fn logstats_report_encoded_bytes_once_per_output() {
+        use bincode::config::standard;
+        use cu29::copperlist::CopperList;
+        use fanout::payloads::Blob;
+
+        const LISTS: u64 = 3;
+        const FRAME: usize = 1_000;
+
+        let mut log = Vec::new();
+        for id in 0..LISTS {
+            let mut culist = CopperList::<fanout::Msgs>::new(id, Default::default());
+            culist.msgs.0.0.set_payload(Blob(vec![7u8; FRAME]));
+            log.extend(bincode::encode_to_vec(&culist, standard()).unwrap());
+        }
+        let encoded_payload = bincode::encode_to_vec(Blob(vec![7u8; FRAME]), standard())
+            .unwrap()
+            .len() as u64;
+        assert!(encoded_payload > FRAME as u64);
+
+        let config = CuConfig::deserialize_ron(include_str!("../test/logstats_fanout.ron"))
+            .expect("valid fan-out config");
+        let stats = compute_logstats::<fanout::Msgs>(log.as_slice(), &config, None).unwrap();
+        let json = serde_json::to_value(&stats).unwrap();
+
+        // Per-edge figures stay in-memory sizes, one sample per edge.
+        let edges = json["edges"].as_array().unwrap();
+        assert_eq!(edges.len(), 2);
+        for edge in edges {
+            assert_eq!(edge["samples"], LISTS);
+            assert_eq!(
+                edge["total_raw_bytes"],
+                LISTS * core::mem::size_of::<Blob>() as u64
+            );
+        }
+
+        // What reaches the log is reported once per output slot, not per edge.
+        let outputs = json["outputs"]
+            .as_array()
+            .expect("log-stats must report encoded bytes per output slot");
+        // Sinks keep a payload-less `()` slot each; only `src` carries bytes.
+        assert_eq!(outputs.len(), 3);
+        let total: u64 = outputs
+            .iter()
+            .map(|output| output["total_encoded_bytes"].as_u64().unwrap())
+            .sum();
+        assert_eq!(total, LISTS * encoded_payload);
+        let output = outputs
+            .iter()
+            .find(|output| output["origin"] == "src")
+            .unwrap();
+        assert_eq!(output["msg"], "payloads::Blob");
+        assert_eq!(output["samples"], LISTS);
+        assert_eq!(output["none_samples"], 0);
+        assert_eq!(output["total_encoded_bytes"], LISTS * encoded_payload);
+        assert_eq!(output["avg_encoded_bytes"], encoded_payload as f64);
     }
 }

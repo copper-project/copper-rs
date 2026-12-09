@@ -73,6 +73,7 @@ pub struct cu29_traits::CuError
 impl cu29_traits::CuError
 pub fn cu29_traits::CuError::add_cause(self, context: &str) -> cu29_traits::CuError
 pub fn cu29_traits::CuError::cause(&self) -> core::option::Option<&(dyn core::error::Error + core::marker::Send + core::marker::Sync + 'static)>
+pub const fn cu29_traits::CuError::from_static(message: &'static str) -> Self
 pub fn cu29_traits::CuError::message(&self) -> &str
 pub fn cu29_traits::CuError::new(message_index: usize) -> cu29_traits::CuError
 pub fn cu29_traits::CuError::new_with_cause<E>(message: &str, cause: E) -> cu29_traits::CuError where E: core::error::Error + core::marker::Send + core::marker::Sync + 'static
@@ -149,6 +150,7 @@ pub fn cu29_traits::CuMsgMetadataTrait::origin(&self) -> core::option::Option<&c
 pub fn cu29_traits::CuMsgMetadataTrait::process_time(&self) -> cu29_clock::PartialCuTimeRange
 pub fn cu29_traits::CuMsgMetadataTrait::status_txt(&self) -> &cu29_traits::CuCompactString
 pub trait cu29_traits::CuPayloadRawBytes
+pub fn cu29_traits::CuPayloadRawBytes::payload_encoded_bytes(&self) -> alloc::vec::Vec<core::option::Option<u64>>
 pub fn cu29_traits::CuPayloadRawBytes::payload_raw_bytes(&self) -> alloc::vec::Vec<core::option::Option<u64>>
 pub trait cu29_traits::DebugScalarType: 'static
 pub fn cu29_traits::DebugScalarType::debug_scalar_registration() -> cu29_traits::DebugScalarRegistration
