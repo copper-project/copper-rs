@@ -411,6 +411,45 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#v140-2026-12-09" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v1.4.0 - 2026-12-09
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="v1.4.0 - 2026-12-09">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#changes-since-140-rc2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changes since 1.4.0-rc.2
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#upgrading" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upgrading
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#v140-rc2-release-candidate" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1523,6 +1562,45 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#v140-2026-12-09" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v1.4.0 - 2026-12-09
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="v1.4.0 - 2026-12-09">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#changes-since-140-rc2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changes since 1.4.0-rc.2
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#upgrading" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upgrading
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#v140-rc2-release-candidate" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1752,8 +1830,21 @@
   
 
 
-<p><a href="#14x">1.4.x</a> · <a href="#13x">1.3.x</a> · <a href="#12x">1.2.x</a> · <a href="#11x-eol">1.1.x (EOL)</a> · <a href="#10x-eol">1.0.x (EOL)</a> · <a href="#0x-eol">0.x (EOL)</a></p>
+<p><a href="#14x">1.4.x</a> · <a href="#13x">1.3.x</a> · <a href="#12x">1.2.x (EOL)</a> · <a href="#11x-eol">1.1.x (EOL)</a> · <a href="#10x-eol">1.0.x (EOL)</a> · <a href="#0x-eol">0.x (EOL)</a></p>
 <h1 id="14x">1.4.x<a class="headerlink" href="#14x" title="Permanent link">&para;</a></h1>
+<h2 id="v140-2026-12-09">v1.4.0 - 2026-12-09<a class="headerlink" href="#v140-2026-12-09" title="Permanent link">&para;</a></h2>
+<p><a href="https://github.com/copper-project/copper-rs/tree/v1.4.0">Tagged source</a></p>
+<p>Copper 1.4 adds typed teleoperation over the telemetry return link. Operator inputs can be latched values, latest values, or batches of events. Commands carry the observed CopperList ID so recorded inputs can be traced to the robot frame the operator saw. <a href="https://github.com/copper-project/copper-rs/tree/v1.4.0/examples/cu_teleops_deadman">Teleoperation example</a></p>
+<h3 id="changes-since-140-rc2">Changes since 1.4.0-rc.2<a class="headerlink" href="#changes-since-140-rc2" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Logging.</strong> Windows releases the stream’s mapped section before trimming the final slab and uses positional writes for bulk chunks. The export tool’s <code>log-stats</code> reports encoded bytes once per output, including outputs consumed by several tasks. Per-edge sizes continue to describe memory use.</li>
+<li><strong>Startup and configuration.</strong> Generated applications handle Ctrl-C during startup. Signed integer constants accept non-negative values, and configuration errors explain how to express enum variants in RON.</li>
+<li><strong>Flight controller and GStreamer.</strong> The flight controller requires stationary gyro calibration before first arm. Keep it still during calibration. GStreamer reports pipeline failures and end-of-stream and supports optional reconnect with <code>reconnect_interval_ms</code>. An empty frame ring logs once per idle period.</li>
+<li><strong>Critical notices.</strong> Copper builds check for notices for the installed derive crate version. Lookups are cached for 24 hours. Set <code>CARGO_NET_OFFLINE=true</code> to use cached notices only, or enable <code>disable-critical-update-checks</code> on <code>cu29</code> to skip the check.</li>
+</ul>
+<h3 id="upgrading">Upgrading<a class="headerlink" href="#upgrading" title="Permanent link">&para;</a></h3>
+<p>Set <code>cu29 = "~1.4.0"</code> and run <code>cargo update</code> to resolve stable 1.4 packages. This requirement accepts future 1.4 patch releases. The independently versioned <code>cu-bincode</code> and <code>cu-bincode-derive</code> packages advance from 2.3.0-rc.2 to 2.3.0. Direct consumers can use <code>~2.3.0</code>.</p>
+<p>With the release of 1.4.0, Copper maintains 1.4.x and 1.3.x. Maintenance for 1.2.x ends.</p>
 <h2 id="v140-rc2-release-candidate">v1.4.0-rc.2 (release candidate)<a class="headerlink" href="#v140-rc2-release-candidate" title="Permanent link">&para;</a></h2>
 <h3 id="more-data-reaches-disk">More data reaches disk<a class="headerlink" href="#more-data-reaches-disk" title="Permanent link">&para;</a></h3>
 <p>RC2 flushes only the range of a closed mmap log section and lets the writer continue while the flush is pending. On Linux, the encoder also writes contiguous fragments of 64 KiB or more directly to the slab file. In the upstream ext4/NVMe stress test at 30 Hz and 4,096 MiB/s offered for eight seconds, the bulk-write change raised recovered throughput <strong>from 2,192 to 3,544 MiB/s (+62%)</strong>, including final sync. The log retained <strong>238 of 240 CopperLists</strong>, up from 144, with zero producer deadline misses in both runs. <a href="https://github.com/copper-project/copper-rs/pull/1755">Section flushing</a> · <a href="https://github.com/copper-project/copper-rs/pull/1762">Bulk-write measurements</a></p>
@@ -1935,6 +2026,9 @@ let svg = cu29_graph_view::render_config_svg(&amp;config, Some(&quot;recording&q
 <p>The workspace requires <strong>Rust 1.98 or newer</strong>. To opt in from a crates.io project, set direct Copper dependencies, including build dependencies, to <code>~1.4.0-rc.1</code> and run <code>cargo update</code>. Projects that directly use <code>cu-bincode</code> or <code>cu-bincode-derive</code> should select <code>~2.3.0-rc.1</code>. These ranges accept later candidates for the same release and the final stable version.</p>
 <p><strong>1.3.x and 1.2.x remain the maintained stable lines during the RC.</strong> When 1.4.0 ships, maintenance moves to 1.4.x and 1.3.x, and 1.2.x reaches end of maintenance.</p>
 <h1 id="13x">1.3.x<a class="headerlink" href="#13x" title="Permanent link">&para;</a></h1>
+<h2 id="v135-2026-12-09">v1.3.5 - 2026-12-09<a class="headerlink" href="#v135-2026-12-09" title="Permanent link">&para;</a></h2>
+<p>Copper builds check for critical notices for the installed <code>cu29-derive</code> version. Checks are cached for 24 hours. Set <code>CARGO_NET_OFFLINE=true</code> to use cached notices or enable <code>disable-critical-update-checks</code> on <code>cu29</code> to skip the check. The packages updated for this change are <code>cu29</code> and <code>cu29-derive</code> 1.3.5.</p>
+<p><code>cu-zenoh-bridge</code> 1.3.1 limits bincode decoding to 16 MiB per incoming message and per attachment. Set the third type argument of <code>ZenohBridge&lt;Tx, Rx, LIMIT&gt;</code> to choose a different budget in bytes. <a href="https://github.com/copper-project/copper-rs/tree/v1.3.5">Tagged source</a></p>
 <h2 id="v134-2026-11-29">v1.3.4 - 2026-11-29<a class="headerlink" href="#v134-2026-11-29" title="Permanent link">&para;</a></h2>
 <h3 id="recording-on-linux">Recording on Linux<a class="headerlink" href="#recording-on-linux" title="Permanent link">&para;</a></h3>
 <p>Small, frequent log updates can cause Linux to write much more data than the application records. In an experimental mmap-writer test that recorded a 105 MB payload trace on an ext4 SD card, device writes fell from <strong>454.2 MB to 107.9 MB (76% fewer bytes written)</strong>.</p>
@@ -1992,7 +2086,7 @@ let svg = cu29_graph_view::render_config_svg(&amp;config, Some(&quot;recording&q
 </ul>
 <h3 id="packages">Packages<a class="headerlink" href="#packages" title="Permanent link">&para;</a></h3>
 <p>The following packages advance to <strong>1.3.1</strong>: <code>cu29</code>, <code>cu29-runtime</code>, <code>cu29-derive</code>, <code>cu29-unifiedlog</code>, <code>cu-sensor-payloads</code>, <code>cu29-logstream-udp</code>, and <code>cu-rrt-star</code>. <code>cargo-cunew</code> 1.3.1 was already published. Other package versions remain unchanged. <code>cu29</code> signals this maintenance release without republishing every crate.</p>
-<h3 id="upgrading">Upgrading<a class="headerlink" href="#upgrading" title="Permanent link">&para;</a></h3>
+<h3 id="upgrading_1">Upgrading<a class="headerlink" href="#upgrading_1" title="Permanent link">&para;</a></h3>
 <p>Use <code>cu29 = "~1.3.1"</code>, then run <code>cargo update</code>. Update directly selected affected components to <code>~1.3.1</code> as needed. The generated runtime requires <code>cu29-runtime</code> and <code>cu29-derive</code> 1.3.1 or newer within the 1.3 line. Update applications, recording peers, and replay/export tools together when they share payload types. The 1.3 log encodings remain unchanged.</p>
 <h2 id="v130-2026-10-15">v1.3.0 - 2026-10-15<a class="headerlink" href="#v130-2026-10-15" title="Permanent link">&para;</a></h2>
 <p>Copper 1.3 adds self-describing logs that can be decoded without the producing source or build, bounded recording storage, and explicit scheduling with automatic tuning that preserves determinism. It also adds first-class clock synchronization, with PTP integration and extensible clock references.</p>
@@ -2034,13 +2128,15 @@ let svg = cu29_graph_view::render_config_svg(&amp;config, Some(&quot;recording&q
 <li>Background tasks skip empty inputs and emit each completed result once. Set <code>background_process_empty: true</code> when empty-input dispatch is intentional. This correction also shipped in 1.2.2 and 1.1.4. (<a href="https://github.com/copper-project/copper-rs/pull/1437">#1437</a>)</li>
 <li>ROS 2 publishers advertise their best-effort QoS correctly; error formatting avoids an unnecessary allocation; <code>fsck</code> derives run timing from all recorded message slots. The 1.2 patch fixes for CopperList initialization, large TUI graphs, append validation, and project scaffolding are included. (<a href="https://github.com/copper-project/copper-rs/pull/1399">#1399</a>, <a href="https://github.com/copper-project/copper-rs/pull/1471">#1471</a>, <a href="https://github.com/copper-project/copper-rs/pull/1467">#1467</a>)</li>
 </ul>
-<h3 id="upgrading_1">Upgrading<a class="headerlink" href="#upgrading_1" title="Permanent link">&para;</a></h3>
+<h3 id="upgrading_2">Upgrading<a class="headerlink" href="#upgrading_2" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong><code>parallel-rt</code> alone now leaves execution serial.</strong> Select <code>runtime.planner: (kind: Pipeline, config: {"max_in_flight": 4})</code> and reserve at least four slots with <code>logging.copperlist_count</code> to use that pipeline. Older planner configuration must move to the new plan selection.</li>
 <li><strong>Raw time uses an explicit clock handle.</strong> Replace <code>Instant</code> / <code>CuInstant::now()</code> with <code>CuInstant</code> readings from <code>clock.raw_now()</code>. Call <code>clock.busy_wait_for(...)</code> or <code>clock.busy_wait_until(...)</code> instead of the removed free functions, using the same clock or its clones for deadlines. Ordinary <code>ctx.now()</code> remains local unless you configure synchronization.</li>
 <li><strong>Use Copper's codec consistently.</strong> Import derives from <code>cu29::bincode</code> and add <code>#[bincode(crate = "cu29::bincode")]</code> to derived payloads. Keep applications, streaming peers, and replay/export tools on matching code and encoding features. Full task replay still needs the application, and structured text extraction still needs its <code>cu29_log_index</code>.</li>
 </ul>
-<h1 id="12x">1.2.x<a class="headerlink" href="#12x" title="Permanent link">&para;</a></h1>
+<h1 id="12x-eol">1.2.x (EOL)<a class="headerlink" href="#12x-eol" title="Permanent link">&para;</a></h1>
+<h2 id="v1210-2026-12-09">v1.2.10 - 2026-12-09<a class="headerlink" href="#v1210-2026-12-09" title="Permanent link">&para;</a></h2>
+<p>Copper builds check for critical notices for the installed <code>cu29-derive</code> version. Checks are cached for 24 hours. Set <code>CARGO_NET_OFFLINE=true</code> to use cached notices or enable <code>disable-critical-update-checks</code> on <code>cu29</code> to skip the check. The packages updated for this change are <code>cu29</code> and <code>cu29-derive</code> 1.2.10. This is the final 1.2 maintenance release. <a href="https://github.com/copper-project/copper-rs/tree/v1.2.10">Tagged source</a></p>
 <h2 id="v129-2026-11-29">v1.2.9 - 2026-11-29<a class="headerlink" href="#v129-2026-11-29" title="Permanent link">&para;</a></h2>
 <h3 id="recording-on-linux_1">Recording on Linux<a class="headerlink" href="#recording-on-linux_1" title="Permanent link">&para;</a></h3>
 <p>Small, frequent log updates can cause Linux to write much more data than the application records. In an experimental mmap-writer test that recorded a 105 MB payload trace on an ext4 SD card, device writes fell from <strong>454.2 MB to 107.9 MB (76% fewer bytes written)</strong>.</p>
@@ -2099,7 +2195,7 @@ let svg = cu29_graph_view::render_config_svg(&amp;config, Some(&quot;recording&q
 </ul>
 <h3 id="packages_1">Packages<a class="headerlink" href="#packages_1" title="Permanent link">&para;</a></h3>
 <p>The following packages advance to <strong>1.2.5</strong>: <code>cu29</code>, <code>cu29-runtime</code>, <code>cu29-derive</code>, <code>cu29-traits</code>, <code>cu29-log-runtime</code>, <code>cu29-logstream</code>, <code>cu29-export</code>, <code>cu-tuimon</code>, <code>cu-transform</code>, <code>cu-sensor-payloads</code>, <code>cu-bevymon</code>, <code>cu-ros2-bridge</code>, and <code>cu-rrt-star</code>. Other package versions remain unchanged, including <code>cargo-cunew</code> 1.2.4. <code>cu29</code> signals this maintenance release without republishing every crate.</p>
-<h3 id="upgrading_2">Upgrading<a class="headerlink" href="#upgrading_2" title="Permanent link">&para;</a></h3>
+<h3 id="upgrading_3">Upgrading<a class="headerlink" href="#upgrading_3" title="Permanent link">&para;</a></h3>
 <p>Use <code>cu29 = "~1.2.5"</code>, then run <code>cargo update</code>. Update directly selected affected components to <code>~1.2.5</code> as needed. The generated runtime requires <code>cu29-runtime</code> and <code>cu29-derive</code> 1.2.5 or newer within the 1.2 line. Existing log encodings and the Kornia 0.1 conversion API are preserved; use the producing application's matching decoder for replay.</p>
 <h2 id="v124-2026-10-04">v1.2.4 - 2026-10-04<a class="headerlink" href="#v124-2026-10-04" title="Permanent link">&para;</a></h2>
 <p>This patch releases <code>cargo-cunew</code> 1.2.4 for Copper 1.2.</p>
@@ -2109,7 +2205,7 @@ let svg = cu29_graph_view::render_config_svg(&amp;config, Some(&quot;recording&q
 <li>Installing the scaffold tool builds 78 packages on Linux, down from 269 in the previous published tool's current dependency graph. Bundled templates use Liquid directly, and registry queries use synchronous HTTPS with Rustls. Git repository initialization uses the installed <code>git</code> command or can be skipped with <code>--no-vcs</code>.</li>
 <li>CI builds and runs both generated templates against crates.io on release-branch changes, after GitHub releases, and daily. A separate check enforces a 100-package installer budget and rejects the removed heavy dependencies.</li>
 </ul>
-<h3 id="upgrading_3">Upgrading<a class="headerlink" href="#upgrading_3" title="Permanent link">&para;</a></h3>
+<h3 id="upgrading_4">Upgrading<a class="headerlink" href="#upgrading_4" title="Permanent link">&para;</a></h3>
 <p>Run <code>cargo install cargo-cunew --version '~1.2.4' --force</code>. Generate your project with <code>cargo cunew hello_copper</code>, enter the generated <code>hello_copper</code> directory, and run <code>cargo run</code>.</p>
 <p>For an existing generated project that fails to resolve <code>cu29-build</code>, change its build dependency to <code>cu29-build = "~1.2.1"</code>. Keep <code>cu29 = "~1.2.3"</code>; the runtime and other Copper crates retain their existing compatible versions.</p>
 <h2 id="v122-and-v114-2026-10-02">v1.2.2 and v1.1.4 - 2026-10-02<a class="headerlink" href="#v122-and-v114-2026-10-02" title="Permanent link">&para;</a></h2>
@@ -2131,7 +2227,7 @@ let svg = cu29_graph_view::render_config_svg(&amp;config, Some(&quot;recording&q
 <li><strong>The TUI handles graphs with more than 24 connection aliases.</strong> Alias assignment and connection rendering support larger graphs without overflowing the fixed alias alphabet. (<a href="https://github.com/copper-project/copper-rs/pull/1393">#1393</a>)</li>
 <li><strong>Appending rejects recordings that were not cleanly closed.</strong> The unified logger validates the existing recording before accepting an append, protecting prior log data. (<a href="https://github.com/copper-project/copper-rs/pull/1386">#1386</a>)</li>
 </ul>
-<h3 id="upgrading_4">Upgrading<a class="headerlink" href="#upgrading_4" title="Permanent link">&para;</a></h3>
+<h3 id="upgrading_5">Upgrading<a class="headerlink" href="#upgrading_5" title="Permanent link">&para;</a></h3>
 <p>Use <code>cu29 = "~1.2.1"</code> and the same requirement for other directly selected Copper crates. Update existing lockfiles with <code>cargo update</code> and confirm the resolved Copper crates remain on 1.2. A bare <code>"1.2"</code> requirement permits later 1.x releases; the tilde keeps the application on 1.2 patches.</p>
 <h2 id="v120-2026-09-10">v1.2.0 - 2026-09-10<a class="headerlink" href="#v120-2026-09-10" title="Permanent link">&para;</a></h2>
 <p>Copper 1.2 brings the robot's execution log to your ground station while it runs. Watch live telemetry, inspect the robot's own diagnostics, and keep a recording you can replay afterward—even over a link that drops packets. A live Copper twin can also run selected tasks on the ground, reconstructing results from the inputs you transmit.</p>
@@ -2158,10 +2254,15 @@ let svg = cu29_graph_view::render_config_svg(&amp;config, Some(&quot;recording&q
 <li><strong>Record less repeated metadata.</strong> CopperLists compress timestamps and repeated metadata; <code>fsck</code> reports byte entropy to help assess recorded data. The unified logger can also append to a cleanly closed recording. (<a href="https://github.com/copper-project/copper-rs/pull/1303">#1303</a>, <a href="https://github.com/copper-project/copper-rs/pull/1304">#1304</a>, <a href="https://github.com/copper-project/copper-rs/pull/1375">#1375</a>)</li>
 <li><strong>Measure complete execution chains.</strong> The <a href="https://github.com/copper-project/copper-rs/tree/93e215085697f714e07a15b05a0cebb22887679e/examples/cu_autoware">Autoware reference-system benchmark</a> compares a synthetic callback workload with the LaME executor, reporting chain latency, deadline misses, CPU use, and memory. Run the included comparison on your own machine.</li>
 </ul>
-<h3 id="upgrading_5">Upgrading<a class="headerlink" href="#upgrading_5" title="Permanent link">&para;</a></h3>
+<h3 id="upgrading_6">Upgrading<a class="headerlink" href="#upgrading_6" title="Permanent link">&para;</a></h3>
 <p>Use receivers and logreaders built for the producing application version: CopperList encoding changes make that pairing important. For application startup, prefer <code>run_until_shutdown()</code> or typed <code>start()</code> / <code>stop()</code> transitions; the older manual lifecycle methods are deprecated. The <a href="https://github.com/copper-project/copper-rs/tree/93e215085697f714e07a15b05a0cebb22887679e/examples/cu_caterpillar">Caterpillar example</a> shows the current pattern.</p>
 <p>The v1.1.1 fixes are included, together with fixes for transform matrix layout, multi-output planning, and PNG stream reads. Thanks to everyone who contributed code, examples, testing, and fixes to this release.</p>
 <h1 id="11x-eol">1.1.x (EOL)<a class="headerlink" href="#11x-eol" title="Permanent link">&para;</a></h1>
+<h2 id="v115-2026-12-08">v1.1.5 - 2026-12-08<a class="headerlink" href="#v115-2026-12-08" title="Permanent link">&para;</a></h2>
+<p><a href="https://github.com/copper-project/copper-rs/tree/v1.1.5">Tagged source</a></p>
+<p>This patch updates <code>cu29</code>, <code>cu29-derive</code>, and <code>cu29-runtime</code> to 1.1.5 and <code>cu29-traits</code>, <code>cu29-log-runtime</code>, and <code>cu-tuimon</code> to 1.1.4.</p>
+<p>This final 1.1 maintenance release routes live logs to the active monitor pane, avoids an intermediate allocation when formatting <code>CuError</code>, and fixes a nightly compiler crash when constructing a replay callback.</p>
+<p>Copper builds check for critical notices for the installed derive crate version and cache each lookup for 24 hours. Set <code>CARGO_NET_OFFLINE=true</code> to read cached notices only, or enable <code>disable-critical-update-checks</code> on <code>cu29</code> to skip the check. <a href="https://github.com/copper-project/copper-rs/pull/1786">#1786</a></p>
 <p>Please upgrade to a supported release.</p>
 <h2 id="v114-2026-10-02">v1.1.4 - 2026-10-02<a class="headerlink" href="#v114-2026-10-02" title="Permanent link">&para;</a></h2>
 <p>See the <a href="#v122-and-v114---2026-10-02">shared background-task fix and compatibility warning for v1.2.2 and v1.1.4</a>.</p>
@@ -2172,7 +2273,7 @@ let svg = cu29_graph_view::render_config_svg(&amp;config, Some(&quot;recording&q
 <li><strong>CopperLists start with valid message storage.</strong> The backport initializes pool and asynchronous message storage in place, fixes invalid memory access when clearing tuple/vector payloads, and preserves payload reuse and the 1.1 recording format. (<a href="https://github.com/copper-project/copper-rs/pull/1396">#1396</a>)</li>
 <li><strong>The TUI handles graphs with more than 24 connection aliases.</strong> The backport expands alias assignment and connection rendering for larger graphs. (<a href="https://github.com/copper-project/copper-rs/pull/1393">#1393</a>)</li>
 </ul>
-<h3 id="upgrading_6">Upgrading<a class="headerlink" href="#upgrading_6" title="Permanent link">&para;</a></h3>
+<h3 id="upgrading_7">Upgrading<a class="headerlink" href="#upgrading_7" title="Permanent link">&para;</a></h3>
 <p>Use <code>cu29 = "~1.1.3"</code> and the same requirement for other directly selected Copper crates. Update existing lockfiles with <code>cargo update</code> and confirm the resolved Copper crates remain on 1.1. A bare <code>"1.1"</code> requirement permits 1.2 and later 1.x releases; the tilde keeps the application on 1.1 patches. These constraints apply to the republished crates; previously published versions retain their original dependency requirements.</p>
 <h2 id="v111-2026-08-31">v1.1.1 - 2026-08-31<a class="headerlink" href="#v111-2026-08-31" title="Permanent link">&para;</a></h2>
 <h3 id="high-level">High Level<a class="headerlink" href="#high-level" title="Permanent link">&para;</a></h3>
