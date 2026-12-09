@@ -1226,6 +1226,13 @@ pub struct CopperListIoStats {
     /// had not returned the preallocated spare capture buffer. This is cumulative
     /// for the runtime instance.
     pub dropped_keyframes_total: u64,
+    /// How long the parallel runtime held back the launch of this CopperList
+    /// waiting for the asynchronous output worker to return its arena slot.
+    ///
+    /// Zero when the slot was free, when the runtime is not parallel, and for
+    /// time the launch would have waited anyway (rate limiter or execution
+    /// capacity). Monitors can count non-zero values as output stalls.
+    pub output_slot_wait: CuDuration,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

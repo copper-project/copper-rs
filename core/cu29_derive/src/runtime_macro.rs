@@ -3171,7 +3171,8 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                         .rate_target_hz
                         .map(|rate| cu29::curuntime::LoopRateLimiter::from_rate_target_hz(rate, clock))
                         .transpose()?;
-                    let mut output_delay = cu29::curuntime::OutputDispatchDelay::default();
+                    let mut output_slot_wait = cu29::curuntime::OutputSlotWait::default();
+                    let mut output_slot_waits = vec![cu29::clock::CuDuration::MIN; max_in_flight];
                     let mut in_flight = 0usize;
                     let mut stop_launching = false;
                     let mut next_launch_clid = start_clid;
@@ -3247,6 +3248,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                     culistid: clid,
                                     dropped_copperlists_total: cl_manager.dropped_copperlists_total(),
                                     dropped_keyframes_total,
+                                    output_slot_wait: output_slot_waits[slot],
                                 });
                             }
                             parallel_rt.release_commit(clid + 1);
@@ -3289,11 +3291,8 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                 && in_flight_slots[execution_slot].is_none()
                             {
                                 let clid = next_clid;
-                                output_delay.warn_on_launch(
-                                    clid,
-                                    arena_index,
-                                    dispatch_limiter.as_ref(),
-                                );
+                                output_slot_waits[execution_slot] =
+                                    output_slot_wait.take_for_launch(dispatch_limiter.as_ref());
                                 let mut culist = free_copperlists[arena_index]
                                     .take()
                                     .expect("free CopperList slot disappeared");
@@ -3330,12 +3329,12 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                             && free_copperlists[arena_index].is_none()
                             && cl_manager.has_pending_slots()
                         {
-                            output_delay.slot_wait_started(clock);
+                            output_slot_wait.slot_wait_started(clock);
                             let token = cl_manager.wait_reclaim_slot()?;
                             let index = token.index();
                             free_copperlists[index] = Some(token);
                             if index == arena_index {
-                                output_delay.slot_returned(clock);
+                                output_slot_wait.slot_returned(clock);
                             }
                             continue;
                         }
@@ -3343,7 +3342,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                             || in_flight_slots[(next_launch_clid % max_in_flight as u64) as usize]
                                 .is_some()
                         {
-                            output_delay.discard();
+                            output_slot_wait.discard();
                         }
                         let timeout = if stop_launching {
                             None
@@ -3355,7 +3354,6 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                         };
                         lanes.wait_for_progress(observed_progress, timeout);
                     }
-                    output_delay.warn_suppressed();
 
                         fatal_error.map_or(Ok(()), Err)
                     })();
@@ -3607,6 +3605,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                     culistid: clid,
                     dropped_copperlists_total: cl_manager.dropped_copperlists_total(),
                     dropped_keyframes_total: cl_manager.dropped_keyframes_total(),
+                    output_slot_wait: cu29::clock::CuDuration::MIN,
                 });
                 Ok(())
             }
@@ -3690,6 +3689,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                     culistid: clid,
                     dropped_copperlists_total: cl_manager.dropped_copperlists_total(),
                     dropped_keyframes_total: #dropped_keyframes_total,
+                    output_slot_wait: cu29::clock::CuDuration::MIN,
                 });
                 Ok(())
             }
