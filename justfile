@@ -94,7 +94,7 @@ weekly-audit:
 [confirm("Publish all unpublished workspace crates to crates.io?")]
 publish:
 	# Cargo verifies default-feature archives in isolation, including std/no_std dependencies.
-	CARGO_BUILD_WARNINGS=warn cargo ws publish --publish-as-is --publish-interval 25
+	CARGO_BUILD_WARNINGS=warn cargo ws publish --publish-as-is --publish-interval 35
 
 # Compile fixtures: error codes/messages and successful downstream applications.
 compile-tests toolchain="stable":
