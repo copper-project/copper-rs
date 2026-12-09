@@ -98,12 +98,12 @@ impl core::ops::Deref for LeaseTable {
     }
 }
 
-struct Claims {
-    leases: Arc<LeaseTable>,
+struct Claims<'a> {
+    leases: &'a LeaseTable,
     held: [Option<(usize, usize)>; LEASES],
 }
-impl Claims {
-    fn new(leases: Arc<LeaseTable>) -> Self {
+impl<'a> Claims<'a> {
+    fn new(leases: &'a LeaseTable) -> Self {
         Self {
             leases,
             held: [None; LEASES],
@@ -146,7 +146,7 @@ impl Claims {
         }
     }
 }
-impl Drop for Claims {
+impl Drop for Claims<'_> {
     fn drop(&mut self) {
         for &(slot, old) in self.held.iter().flatten() {
             self.leases[slot].store(old, Ordering::Release);
@@ -179,6 +179,11 @@ pub trait ByteStorage: Send + Sync {
     }
     fn grow(&mut self, end: u64) -> CuResult<()>;
     fn region(&self, offset: u64, len: u64) -> CuResult<Self::Region>;
+    /// Release backing space after a growing writer has closed and is being dropped.
+    /// Fixed-size devices keep their full capacity.
+    fn finish_growing(&mut self, header: &MainHeader, _end: u64) -> CuResult<()> {
+        publish_main(self, header)
+    }
 }
 
 fn encode_error(_: CuError) -> EncodeError {
@@ -243,6 +248,15 @@ pub fn encoded_size<E: Encode>(value: &E) -> CuResult<u64> {
         .encode(&mut encoder)
         .map_err(|e| CuError::from("Cannot size metadata").add_cause(&e.to_string()))?;
     Ok(encoder.into_writer().bytes_written as u64)
+}
+
+pub(crate) fn publish_main<B: ByteStorage + ?Sized>(
+    storage: &B,
+    header: &MainHeader,
+) -> CuResult<()> {
+    let mut main = storage.region(0, HEADER)?;
+    write_header(&mut main, header)?;
+    main.flush()
 }
 
 fn write_header<R: ByteRegion, E: Encode>(region: &mut R, value: &E) -> CuResult<()> {
@@ -547,7 +561,10 @@ impl<B: ByteStorage> ByteLogger<B> {
         if !header.clean_close {
             return Err(CuError::from("Cannot append: log was not cleanly closed"));
         }
-        if !capacity.is_multiple_of(HEADER) || capacity <= header.sections_begin {
+        if !capacity.is_multiple_of(HEADER)
+            || capacity < header.sections_begin
+            || (capacity == header.sections_begin && policy != CapacityPolicy::Grow)
+        {
             return Err(CuError::from("Invalid append capacity"));
         }
         let mut logger = Self::from_parts(storage, header, policy, capacity, true);
@@ -630,7 +647,7 @@ impl<B: ByteStorage> ByteLogger<B> {
         Ok((header.allocated, header.next_section))
     }
     fn data_header(&self, offset: u64) -> CuResult<SectionHeader> {
-        let mut claims = Claims::new(self.leases.clone());
+        let mut claims = Claims::new(&self.leases);
         if let Some(slot) = self
             .leases
             .iter()
@@ -661,11 +678,7 @@ impl<B: ByteStorage> ByteLogger<B> {
         Ok(h)
     }
     fn publish(&mut self) -> CuResult<()> {
-        let result = (|| {
-            let mut region = self.storage.region(0, HEADER)?;
-            write_header(&mut region, &self.header)?;
-            region.flush()
-        })();
+        let result = publish_main(&self.storage, &self.header);
         if result.is_err() {
             self.faulted = true;
         }
@@ -768,6 +781,10 @@ impl<B: ByteStorage> ByteLogger<B> {
         )
     }
     pub fn close(&mut self) -> CuResult<()> {
+        self.finish(false)
+    }
+
+    fn finish(&mut self, dropping: bool) -> CuResult<()> {
         if self.append_pending {
             return Ok(());
         }
@@ -775,6 +792,7 @@ impl<B: ByteStorage> ByteLogger<B> {
             return Err(CuError::from("Cannot cleanly close a faulted logger"));
         }
         self.faulted = true;
+        let mut retained_end = self.header.sections_begin;
         let mut cursor = self.header.head_section;
         let mut remaining = (self.header.sections_end - self.header.sections_begin) / HEADER;
         while cursor != 0 {
@@ -783,10 +801,16 @@ impl<B: ByteStorage> ByteLogger<B> {
             }
             remaining -= 1;
             self.close_idle(cursor)?;
-            cursor = self.data_header(cursor)?.next_section;
+            let section = self.data_header(cursor)?;
+            retained_end = retained_end.max(cursor + section.allocated);
+            cursor = section.next_section;
         }
         self.header.clean_close = true;
-        self.publish()?;
+        if dropping && self.policy == CapacityPolicy::Grow {
+            self.storage.finish_growing(&self.header, retained_end)?;
+        } else {
+            self.publish()?;
+        }
         self.faulted = false;
         Ok(())
     }
@@ -978,7 +1002,8 @@ impl<B: ByteStorage> UnifiedLogWrite<ByteSection<B::Region>> for ByteLogger<B> {
             return Err(CuError::from("Log is full"));
         }
         // Claim every affected encoder before any write. A failed preflight restores all leases.
-        let mut claims = Claims::new(self.leases.clone());
+        let leases = self.leases.clone();
+        let mut claims = Claims::new(&leases);
         let mut cursor = self.header.head_section;
         if last_overlap != 0 {
             loop {
@@ -1141,7 +1166,7 @@ impl<B: ByteStorage> UnifiedLogWrite<ByteSection<B::Region>> for ByteLogger<B> {
 }
 impl<B: ByteStorage> Drop for ByteLogger<B> {
     fn drop(&mut self) {
-        let _ = self.close();
+        let _ = self.finish(true);
     }
 }
 

@@ -1,5 +1,7 @@
 //! Mapped-file adapter for the byte-addressed section chain.
-use crate::byte_log::{ByteLogger, ByteRegion, ByteSection, ByteStorage, read_header, read_main};
+use crate::byte_log::{
+    ByteLogger, ByteRegion, ByteSection, ByteStorage, publish_main, read_header, read_main,
+};
 use crate::{
     ApplicationMetadata, CapacityPolicy, MainHeader, SECTION_HEADER_COMPACT_SIZE, SectionHeader,
     UnifiedLogRead,
@@ -169,6 +171,10 @@ pub struct MmapStorage {
     slab_size: usize,
     maps: Vec<Arc<MappedFile>>,
     writable: bool,
+    // An unmapped append tail must be reopened without truncation, including on retry.
+    restore_tail: bool,
+    // Keep slab zero shared-locked while a reader can still use the old bounds.
+    _reader_guard: Option<File>,
 }
 fn slab_path(path: &Path, index: usize) -> io::Result<PathBuf> {
     let stem = path
@@ -182,13 +188,17 @@ fn slab_path(path: &Path, index: usize) -> io::Result<PathBuf> {
     Ok(path.with_file_name(format!("{stem}_{index}.{extension}")))
 }
 impl MmapStorage {
-    fn open(path: &Path, writable: bool) -> io::Result<Self> {
-        let first = File::open(slab_path(path, 0)?)?;
-        let slab_size = first.metadata()?.len() as usize;
-        if slab_size < 512 || !slab_size.is_multiple_of(512) {
-            return Err(io::Error::other("Invalid backing slab size"));
-        }
-        let mut maps = Vec::new();
+    fn open(path: &Path, append_slab_size: Option<usize>) -> io::Result<Self> {
+        let writable = append_slab_size.is_some();
+        let reader_guard = if writable {
+            None
+        } else {
+            let first = File::open(slab_path(path, 0)?)?;
+            first.lock_shared()?;
+            Some(first)
+        };
+        let mut stride = append_slab_size;
+        let mut maps: Vec<Arc<MappedFile>> = Vec::new();
         for index in 0.. {
             let file = match OpenOptions::new()
                 .read(true)
@@ -196,19 +206,30 @@ impl MmapStorage {
                 .open(slab_path(path, index)?)
             {
                 Ok(file) => file,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => break,
+                Err(e) if index > 0 && e.kind() == io::ErrorKind::NotFound => break,
                 Err(e) => return Err(e),
             };
-            if file.metadata()?.len() != slab_size as u64 {
+            let length = usize::try_from(file.metadata()?.len())
+                .map_err(|_| io::Error::other("Slab exceeds address space"))?;
+            let slab_size = *stride.get_or_insert(length);
+            if length == 0
+                || !length.is_multiple_of(512)
+                || length > slab_size
+                || maps
+                    .last()
+                    .is_some_and(|previous| previous.length != slab_size)
+            {
                 return Err(io::Error::other("Inconsistent backing slab sizes"));
             }
             maps.push(Arc::new(MappedFile::new(file, writable)?));
         }
         Ok(Self {
             path: path.to_path_buf(),
-            slab_size,
+            slab_size: stride.expect("slab zero was opened"),
             maps,
             writable,
+            restore_tail: false,
+            _reader_guard: reader_guard,
         })
     }
     fn create(path: &Path, slab_size: usize) -> io::Result<Self> {
@@ -222,6 +243,8 @@ impl MmapStorage {
             slab_size,
             maps: Vec::new(),
             writable: true,
+            restore_tail: false,
+            _reader_guard: None,
         };
         storage.grow(slab_size as u64).map_err(io::Error::other)?;
         // Remove old suffixes only for this explicitly replaced log.
@@ -245,10 +268,44 @@ impl MmapStorage {
         Ok(storage)
     }
 }
+#[cfg(windows)]
+fn mark_sparse(file: &File) -> io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::Foundation::{ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED};
+    use windows_sys::Win32::System::{IO::DeviceIoControl, Ioctl::FSCTL_SET_SPARSE};
+
+    let mut returned = 0;
+    // SAFETY: The file and byte count outlive the synchronous call. This control
+    // code sets the sparse flag when called without an input buffer.
+    if unsafe {
+        DeviceIoControl(
+            file.as_raw_handle(),
+            FSCTL_SET_SPARSE,
+            null(),
+            0,
+            null_mut(),
+            0,
+            &mut returned,
+            null_mut(),
+        )
+    } != 0
+    {
+        return Ok(());
+    }
+    let error = io::Error::last_os_error();
+    match error.raw_os_error().map(|code| code as u32) {
+        Some(ERROR_INVALID_FUNCTION | ERROR_NOT_SUPPORTED) => Ok(()),
+        _ => Err(error),
+    }
+}
+
 impl ByteStorage for MmapStorage {
     type Region = MmapRegion;
     fn len(&self) -> u64 {
-        self.maps.len() as u64 * self.slab_size as u64
+        self.maps.last().map_or(0, |last| {
+            (self.maps.len() - 1) as u64 * self.slab_size as u64 + last.length as u64
+        })
     }
     fn grow(&mut self, end: u64) -> CuResult<()> {
         if end <= self.len() {
@@ -257,6 +314,15 @@ impl ByteStorage for MmapStorage {
         if !self.writable {
             return Err(CuError::from("Read-only storage cannot grow"));
         }
+        if self
+            .maps
+            .last()
+            .is_some_and(|map| map.length < self.slab_size)
+        {
+            // Windows requires the short view to be unmapped before extending the file.
+            self.maps.pop();
+            self.restore_tail = true;
+        }
         let count = end.div_ceil(self.slab_size as u64);
         while (self.maps.len() as u64) < count {
             let path = slab_path(&self.path, self.maps.len())
@@ -264,16 +330,71 @@ impl ByteStorage for MmapStorage {
             let file = OpenOptions::new()
                 .read(true)
                 .write(true)
-                .create(true)
-                .truncate(true)
+                .create(!self.restore_tail)
+                .truncate(!self.restore_tail)
                 .open(path)
                 .map_err(|e| CuError::new_with_cause("Cannot create backing slab", e))?;
+            #[cfg(windows)]
+            mark_sparse(&file)
+                .map_err(|e| CuError::new_with_cause("Cannot mark backing slab sparse", e))?;
             file.set_len(self.slab_size as u64)
                 .map_err(|e| CuError::new_with_cause("Cannot allocate backing slab", e))?;
             self.maps
                 .push(Arc::new(MappedFile::new(file, true).map_err(|e| {
                     CuError::new_with_cause("Cannot map backing slab", e)
                 })?));
+            self.restore_tail = false;
+        }
+        Ok(())
+    }
+    fn finish_growing(&mut self, header: &MainHeader, end: u64) -> CuResult<()> {
+        if end >= self.len() {
+            return publish_main(self, header);
+        }
+        let guard = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(
+                slab_path(&self.path, 0)
+                    .map_err(|e| CuError::new_with_cause("Invalid slab path", e))?,
+            )
+            .map_err(|e| CuError::new_with_cause("Cannot open backing slab", e))?;
+        // Readers that opened before close can seek anywhere inside their mapped bounds.
+        // Keep those views valid, including on Unix where truncation would succeed.
+        if guard.try_lock().is_err() {
+            return publish_main(self, header);
+        }
+        // Publish the compact bounds first. An interruption at any later step
+        // leaves a readable log with some spare space still on disk.
+        let mut header = header.clone();
+        header.sections_end = end;
+        publish_main(self, &header)?;
+
+        let stride = self.slab_size as u64;
+        let retained = end.div_ceil(stride) as usize;
+        let last_len = (end - 1) % stride + 1;
+        let last_index = retained - 1;
+        let last_needs_trim = last_len != self.maps[last_index].length as u64;
+        let count = self.maps.len();
+        // Release our views before resizing on Windows. Delete suffixes from
+        // the end so even a partial cleanup leaves a contiguous slab family.
+        self.maps.truncate(last_index);
+        let trim = || -> io::Result<()> {
+            for index in (retained..count).rev() {
+                std::fs::remove_file(slab_path(&self.path, index)?)?;
+            }
+            if last_needs_trim && last_index == 0 {
+                guard.set_len(last_len)?;
+            } else if last_needs_trim {
+                OpenOptions::new()
+                    .write(true)
+                    .open(slab_path(&self.path, last_index)?)?
+                    .set_len(last_len)?;
+            }
+            Ok(())
+        };
+        if let Err(error) = trim() {
+            eprintln!("Failed to trim closed log: {error}");
         }
         Ok(())
     }
@@ -372,11 +493,10 @@ impl MmapUnifiedLoggerBuilder {
             * 512;
         let slab_size = slab_size.max(1024);
         let logger = if self.append {
-            let storage = MmapStorage::open(&path, true)?;
-            if storage.slab_size != slab_size {
-                return Err(io::Error::other("Append slab allocation size mismatch"));
-            }
-            let capacity = self.capacity.unwrap_or(storage.len());
+            let storage = MmapStorage::open(&path, Some(slab_size))?;
+            let capacity = self
+                .capacity
+                .unwrap_or(storage.maps.len() as u64 * slab_size as u64);
             ByteLogger::append(storage, self.policy, capacity)
         } else {
             ByteLogger::new(
@@ -402,7 +522,7 @@ pub struct MmapUnifiedLoggerRead {
 }
 impl MmapUnifiedLoggerRead {
     pub fn new(path: &Path) -> io::Result<Self> {
-        let storage = MmapStorage::open(path, false)?;
+        let storage = MmapStorage::open(path, None)?;
         let main_header = read_main(&storage).map_err(io::Error::other)?;
         let cursor = if main_header.metadata_offset != 0 {
             main_header.metadata_offset

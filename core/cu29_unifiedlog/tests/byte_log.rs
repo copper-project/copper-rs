@@ -491,3 +491,177 @@ fn invalid_links_are_rejected_before_append_mutates_the_log() {
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
     }
 }
+
+#[test]
+fn append_uses_configured_stride_and_defers_tail_extension() {
+    let dir = test_dir();
+    let path = dir.path().join("short.copper");
+    let slab = dir.path().join("short_0.copper");
+    drop(writer(
+        &path,
+        8192,
+        2048,
+        false,
+        CapacityPolicy::StopWhenFull,
+    ));
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&slab)
+        .unwrap()
+        .set_len(2048)
+        .unwrap();
+    UnifiedLoggerRead::new(&path).unwrap().end_of_log().unwrap();
+    let build = || {
+        UnifiedLoggerBuilder::new()
+            .file_base_name(&path)
+            .preallocated_size(8192)
+            .write(true)
+            .create(true)
+            .append(true)
+            .build()
+            .unwrap()
+    };
+    drop(build());
+    assert_eq!(std::fs::metadata(&slab).unwrap().len(), 2048);
+    let UnifiedLogger::Write(mut logger) = build() else {
+        unreachable!()
+    };
+    let mut section = logger
+        .add_section(UnifiedLogType::CopperList, 8192)
+        .unwrap();
+    section.append(17u32).unwrap();
+    logger.try_flush_section(&mut section).unwrap();
+    assert_eq!(std::fs::metadata(&slab).unwrap().len(), 8192);
+    drop(section);
+    drop(logger);
+    assert_eq!(values(&path)[0].1, 17);
+}
+
+#[test]
+fn growing_writer_trims_to_retained_extents_and_can_append_again() {
+    let dir = test_dir();
+    for (section_size, expected_lengths) in [
+        (1536, vec![2048]),
+        (3584, vec![4096]),
+        (4096, vec![4096, 512]),
+    ] {
+        let path = dir.path().join("trim.copper");
+        let mut logger = writer(&path, 4096, 16384, false, CapacityPolicy::Grow);
+        let mut section = logger
+            .add_section(UnifiedLogType::CopperList, section_size)
+            .unwrap();
+        section.append(11u32).unwrap();
+        logger.try_flush_section(&mut section).unwrap();
+        drop(section);
+        drop(logger);
+        for (index, &length) in expected_lengths.iter().enumerate() {
+            assert_eq!(
+                std::fs::metadata(dir.path().join(format!("trim_{index}.copper")))
+                    .unwrap()
+                    .len(),
+                length
+            );
+        }
+        assert!(
+            !dir.path()
+                .join(format!("trim_{}.copper", expected_lengths.len()))
+                .exists()
+        );
+        assert_eq!(values(&path)[0].1, 11);
+
+        let mut logger = writer(&path, 4096, 16384, true, CapacityPolicy::Grow);
+        let mut section = logger
+            .add_section(UnifiedLogType::CopperList, 4096)
+            .unwrap();
+        section.append(12u32).unwrap();
+        logger.try_flush_section(&mut section).unwrap();
+        drop(section);
+        drop(logger);
+        assert_eq!(
+            values(&path).iter().map(|(_, v)| *v).collect::<Vec<_>>(),
+            [11, 12]
+        );
+    }
+}
+
+#[test]
+fn empty_growing_log_keeps_its_header_and_fixed_capacity_keeps_all_slabs() {
+    let dir = test_dir();
+    let path = dir.path().join("empty.copper");
+    for policy in [
+        CapacityPolicy::StopWhenFull,
+        CapacityPolicy::OverwriteOldest,
+        CapacityPolicy::Grow,
+    ] {
+        drop(writer(&path, 4096, 8192, false, policy));
+        let growing = policy == CapacityPolicy::Grow;
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().len(),
+            if growing { 512 } else { 4096 }
+        );
+        assert_eq!(dir.path().join("empty_1.copper").exists(), !growing);
+        UnifiedLoggerRead::new(&path).unwrap().end_of_log().unwrap();
+    }
+}
+
+#[test]
+fn active_reader_keeps_its_mapped_bounds_when_writer_exits() {
+    let dir = test_dir();
+    let path = dir.path().join("live.copper");
+    let logger = writer(&path, 8192, 8192, false, CapacityPolicy::Grow);
+    let reader = UnifiedLoggerRead::new(&path).unwrap();
+    drop(logger);
+    assert_eq!(reader.raw_main_header().sections_end, 8192);
+    assert_eq!(std::fs::metadata(&path).unwrap().len(), 8192);
+    drop(reader);
+    UnifiedLoggerRead::new(&path).unwrap().end_of_log().unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn sparse_volume_allocates_only_touched_ranges_while_writer_is_live() {
+    use std::os::windows::{ffi::OsStrExt, fs::MetadataExt, io::AsRawHandle};
+    use std::ptr::null_mut;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_SPARSE_FILE, GetCompressedFileSizeW, GetVolumeInformationByHandleW,
+    };
+    use windows_sys::Win32::System::SystemServices::FILE_SUPPORTS_SPARSE_FILES;
+
+    let dir = test_dir();
+    let path = dir.path().join("sparse.copper");
+    let size = 16 * 1024 * 1024;
+    let logger = writer(&path, size, 2 * size, false, CapacityPolicy::Grow);
+    let file = std::fs::File::open(&path).unwrap();
+    let mut flags = 0;
+    // SAFETY: Only the volume flags are requested from this live file handle.
+    assert_ne!(
+        unsafe {
+            GetVolumeInformationByHandleW(
+                file.as_raw_handle(),
+                null_mut(),
+                0,
+                null_mut(),
+                null_mut(),
+                &mut flags,
+                null_mut(),
+                0,
+            )
+        },
+        0
+    );
+    if flags & FILE_SUPPORTS_SPARSE_FILES == 0 {
+        return;
+    }
+    for index in 0..2 {
+        let slab = dir.path().join(format!("sparse_{index}.copper"));
+        let metadata = std::fs::metadata(&slab).unwrap();
+        assert_eq!(metadata.len(), size as u64);
+        assert_ne!(metadata.file_attributes() & FILE_ATTRIBUTE_SPARSE_FILE, 0);
+        let wide: Vec<_> = slab.as_os_str().encode_wide().chain(Some(0)).collect();
+        // SAFETY: The path is NUL-terminated. Both the logical and allocated
+        // sizes fit in the low word for this test, so the high word is optional.
+        let allocated = unsafe { GetCompressedFileSizeW(wide.as_ptr(), null_mut()) };
+        assert!(allocated < size as u32, "allocated {allocated} bytes");
+    }
+    drop(logger);
+}
