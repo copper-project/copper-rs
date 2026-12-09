@@ -234,14 +234,14 @@ cu-serial-bridge = { path = "components/bridges/cu_serial_bridge", version = "~1
 
 
 # Copper Core
-cu29 = { path = "core/cu29", version = "~1.2.9" } # default std
+cu29 = { path = "core/cu29", version = "~1.2.10" } # default std
 cu29-build = { path = "core/cu29_build", version = "~1.2.1" }
 cu29-reflect-derive = { path = "core/cu29_reflect_derive", version = "~1.2.1" }
 cu29-clock = { path = "core/cu29_clock", default-features = false, version = "~1.2.8" }
-cu29-derive = { path = "core/cu29_derive", default-features = false, version = "~1.2.9" }
+cu29-derive = { path = "core/cu29_derive", default-features = false, version = "~1.2.10" }
 cu29-export = { path = "core/cu29_export", version = "~1.2.1" } # std only
 cu29-helpers = { path = "core/cu29_helpers", version = "~1.2.1" } # compatibility stub
-cu29-intern-strs = { path = "core/cu29_intern_strs", version = "~1.2.1" } # std only
+cu29-intern-strs = { path = "core/cu29_intern_strs", version = "~1.2.9" } # std only
 cu29-log = { path = "core/cu29_log", default-features = false, version = "~1.2.1" }
 cu29-log-derive = { path = "core/cu29_log_derive", default-features = false, version = "~1.2.1" }
 cu29-log-runtime = { path = "core/cu29_log_runtime", default-features = false, version = "~1.2.5" }
@@ -267,8 +267,8 @@ cu-ahrs = { path = "components/tasks/cu_ahrs", version = "~1.2.1" }
 cu-anynet = { path = "components/tasks/cu_anynet", version = "~1.2.1" }
 cu-bdshot = { path = "components/bridges/cu_bdshot", version = "~1.2.1" }
 cu-bevymon = { path = "components/monitors/cu_bevymon", version = "~1.2.1" }
-cu-bmi088 = { path = "components/sources/cu_bmi088", version = "~1.2.1" }
-cu-consolemon = { path = "components/monitors/cu_consolemon", version = "~1.2.1" }
+cu-bmi088 = { path = "components/sources/cu_bmi088", version = "~1.2.9" }
+cu-consolemon = { path = "components/monitors/cu_consolemon", version = "~1.2.9" }
 cu-crsf = { path = "components/bridges/cu_crsf", version = "~1.2.1" }
 cu-dps310 = { path = "components/sources/cu_dps310", version = "~1.2.1" }
 cu-feetech = { path = "components/bridges/cu_feetech", version = "~1.2.1" }

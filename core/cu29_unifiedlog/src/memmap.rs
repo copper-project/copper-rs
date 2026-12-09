@@ -543,6 +543,38 @@ fn build_slab_path(base_file_path: &Path, slab_index: usize) -> io::Result<PathB
     Ok(file_path)
 }
 
+#[cfg(windows)]
+fn mark_sparse(file: &File) -> io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::Foundation::{ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED};
+    use windows_sys::Win32::System::{IO::DeviceIoControl, Ioctl::FSCTL_SET_SPARSE};
+
+    let mut returned = 0;
+    // SAFETY: The file and byte count outlive the synchronous call. This control
+    // code sets the sparse flag when called without an input buffer.
+    if unsafe {
+        DeviceIoControl(
+            file.as_raw_handle(),
+            FSCTL_SET_SPARSE,
+            null(),
+            0,
+            null_mut(),
+            0,
+            &mut returned,
+            null_mut(),
+        )
+    } != 0
+    {
+        return Ok(());
+    }
+    let error = io::Error::last_os_error();
+    match error.raw_os_error().map(|code| code as u32) {
+        Some(ERROR_INVALID_FUNCTION | ERROR_NOT_SUPPORTED) => Ok(()),
+        _ => Err(error),
+    }
+}
+
 fn make_slab_file(base_file_path: &Path, slab_size: usize, slab_suffix: usize) -> io::Result<File> {
     let file_path = build_slab_path(base_file_path, slab_suffix)?;
     let file = OpenOptions::new()
@@ -557,6 +589,8 @@ fn make_slab_file(base_file_path: &Path, slab_size: usize, slab_suffix: usize) -
                 format!("Failed to open file {}: {e}", file_path.display()),
             )
         })?;
+    #[cfg(windows)]
+    mark_sparse(&file)?;
     file.set_len(slab_size as u64).map_err(|e| {
         io::Error::new(
             e.kind(),

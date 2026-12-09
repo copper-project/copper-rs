@@ -1,7 +1,7 @@
 [package]
 name = "cu-bmi088"
 description = "Copper source driver for the BMI088 6-axis IMU (accelerometer + gyroscope)."
-version.workspace = true
+version = "1.2.9"
 authors.workspace = true
 edition.workspace = true
 rust-version.workspace = true
