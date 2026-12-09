@@ -13,10 +13,10 @@ source <(cargo +"$TOOLCHAIN" llvm-cov show-env --sh)
 cargo +"$TOOLCHAIN" llvm-cov clean --workspace
 
 cargo +"$TOOLCHAIN" nextest run --all-targets --workspace $WORKSPACE_EXCLUDES
-cargo +"$TOOLCHAIN" nextest run --all-targets --workspace $FEATURES_FLAG $WORKSPACE_EXCLUDES
+cargo +"$TOOLCHAIN" nextest run --features cu29/disable-critical-update-checks --all-targets --workspace $WORKSPACE_EXCLUDES
 
 RAYON_NUM_THREADS=1 COPPER_DETERMINISM_ITERS=256 COPPER_DETERMINISM_DT_TICKS=1000 \
-    cargo +"$TOOLCHAIN" test -p cu-caterpillar --features determinism_ci \
+    cargo +"$TOOLCHAIN" test -p cu-caterpillar --features cu29/disable-critical-update-checks,determinism_ci \
     -- determinism_record_and_resim --test-threads=1
 
 mkdir -p target/llvm-cov
