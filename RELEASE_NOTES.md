@@ -2,9 +2,11 @@
 
 ## 1.2.9
 
-Copper builds display cached, version-specific critical update notices. Enable the `disable-critical-update-checks` feature on `cu29` to opt out.
+This final 1.2 maintenance release rejects out-of-range integer configuration values, keeps GStreamer pipeline credentials out of startup debug logs, and disables Linux readahead on writable log slabs.
 
-Updated packages: cu-gstreamer, cu29, cu29-derive, cu29-runtime, cu29-unifiedlog.
+Copper builds check for critical notices for the installed derive crate version and cache each lookup for 24 hours. Set `CARGO_NET_OFFLINE=true` to read cached notices only, or enable `disable-critical-update-checks` on `cu29` to skip the check. [#1786](https://github.com/copper-project/copper-rs/pull/1786)
+
+Set `cu29 = "~1.2.9"` and run `cargo update`. Packages advancing to 1.2.9 include `cu-gstreamer`, `cu29`, `cu29-derive`, `cu29-runtime`, `cu29-unifiedlog`.
 
 ## 1.2.8
 
