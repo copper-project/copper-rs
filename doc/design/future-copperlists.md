@@ -55,3 +55,11 @@ If the scheduler chooses one iteration for B → C, B[10] supplies C[11], which 
 4. **Record and restore.** Encode each delayed input, including an empty input, in its destination CopperList. On seek, restore task state from the keyframe. In `replay.rs` and `distributed_replay.rs`, bind inputs produced before the seek boundary from each consuming list’s own record. Define a skipped producer as publishing empty; publish after the producer outcome is settled. Stop on fatal failure and discard outstanding work.
 
 **Acceptance.** Verify B[10] → C[11] → A[11] under serial execution. Validate a fixed worker schedule where one iteration is too early and two is feasible: `future` resolves to two and `plus(1)` fails. Verify alias equivalence and exercise the stage-4 case with iteration 12 admitted before publication; assert stage 1[12] starts only after stage 4[10] publishes. Cover +2/+5/+4 recurrence, an all-current cycle, exhausted capacity and period wrap. Exercise the mixed fanout above with source payload logging disabled. Recycle CL 10 before either delayed reader runs, then verify both read the original value and CL 12 records it once. With `plus(2)`, have B publish 42 on CL 10 and 43 on CL 11. Start replay at the CL 12 keyframe with only records from CL 12 onward. Verify C reads 42 from CL 12 and 43 from CL 13. Export and reimport the plan and verify identical offsets.
+
+## 3. Profile-guided scheduling
+
+- In `planner/propose.rs`, fix the storage budget before search. Resolve `future` per candidate within `W + H + retained slots` capacity. Include cross-period waits in predicted throughput and chain latency before ranking.
+- In `cu29_export/src/pgs.rs`, trace each consumed input to its source occurrence. For fan-in paths with different ages, identify the input covered by the chain deadline.
+- Include declared delivery policies in `planner/pgs.rs::graph_signature`. Before ranking a measurement, verify its recorded offsets match the named candidate.
+
+**Acceptance.** Use one CL per schedule period and separate source and sink workers. Publish on even CLs with `plus(1)`. Assert the predicted sink start on each odd CL waits for the preceding publication and the measured profile counts one sample per delivery, from source ToV to sink completion. Reject an over-capacity candidate and a measurement with mismatched offsets.
