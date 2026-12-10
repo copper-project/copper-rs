@@ -15,13 +15,17 @@ mod writeback;
 pub use structured_log::BufferedStructuredLog;
 
 use crate::app::Subsystem;
+#[cfg(all(test, feature = "std"))]
+use crate::arena::allocate_slots;
 #[cfg(feature = "std")]
-use crate::arena::{CuSlotLease, allocate_slots};
+use crate::arena::{ArenaPool, CuSlotLease, DispatchSlots};
 use crate::config::{ComponentConfig, DEFAULT_KEYFRAME_INTERVAL, Node, TaskKind};
 use crate::config::{
     CuConfig, CuGraph, MAX_RATE_TARGET_HZ, NodeId, RuntimeConfig, resolve_task_kind_for_id,
 };
-use crate::copperlist::{CopperList, CopperListState, CuListZeroedInit, CuListsManager};
+use crate::copperlist::{
+    CopperList, CopperListState, CuListZeroedInit, CuListsManager, FutureLists,
+};
 use crate::cutask::{BincodeAdapter, Freezable};
 #[cfg(feature = "std")]
 use crate::monitoring::ExecutionProbeHandle;
@@ -632,7 +636,7 @@ pub struct SyncCopperListsManager<P: CopperListTuple + Default, const NBCL: usiz
     manual: Option<crate::manual_output::ManualOutput<P>>,
     inner: Option<CuListsManager<P, NBCL>>,
     #[cfg(feature = "std")]
-    free_pool: Vec<CuSlotLease<P>>,
+    arena: ArenaPool<P>,
     keyframe_sink: Option<Box<CompletedKeyFrameSink>>,
     #[cfg(feature = "std")]
     next_distributed_id: u64,
@@ -653,6 +657,10 @@ impl<P: CopperListTuple + Default, const NBCL: usize> SyncCopperListsManager<P, 
         if let Some(manual) = &self.manual {
             return manual.reservation(id);
         }
+        #[cfg(feature = "std")]
+        if let Some(slots) = &self.arena.dispatch {
+            return slots.reservation(id);
+        }
         self.inner.as_ref()?.reservation(id)
     }
 
@@ -665,6 +673,10 @@ impl<P: CopperListTuple + Default, const NBCL: usize> SyncCopperListsManager<P, 
         #[cfg(feature = "telemetry")]
         if let Some(manual) = &mut self.manual {
             return manual.with_reserved_field(token, field, use_field);
+        }
+        #[cfg(feature = "std")]
+        if let Some(slots) = &mut self.arena.dispatch {
+            return slots.with_reserved_field(token, field, use_field);
         }
         self.inner
             .as_mut()?
@@ -704,11 +716,7 @@ impl<P: CopperListTuple + Default, const NBCL: usize> SyncCopperListsManager<P, 
             manual: None,
             inner: (!P::DISTRIBUTED).then(CuListsManager::new),
             #[cfg(feature = "std")]
-            free_pool: if P::DISTRIBUTED {
-                allocate_slots::<P>(NBCL)
-            } else {
-                Vec::new()
-            },
+            arena: ArenaPool::new(if P::DISTRIBUTED { NBCL } else { 0 }),
             keyframe_sink,
             #[cfg(feature = "std")]
             next_distributed_id: 0,
@@ -800,6 +808,9 @@ impl<P: CopperListTuple + Default, const NBCL: usize> SyncCopperListsManager<P, 
         #[cfg(feature = "std")]
         if self.next_distributed_id != next_id {
             self.next_distributed_id = next_id;
+            if let Some(slots) = &mut self.arena.dispatch {
+                slots.restart(next_id);
+            }
         }
         Ok(())
     }
@@ -833,6 +844,21 @@ impl<P: CopperListTuple + Default, const NBCL: usize> SyncCopperListsManager<P, 
 
     #[cfg(not(feature = "remote-debug"))]
     pub fn set_last_completed_encoded(&mut self, _snapshot: Option<Vec<u8>>) {}
+
+    pub fn create_with_window(&mut self) -> CuResult<(&mut CopperList<P>, FutureLists<'_, P>)>
+    where
+        P: CuListZeroedInit,
+    {
+        #[cfg(feature = "telemetry")]
+        if let Some(manual) = &mut self.manual {
+            return manual.create_with_window();
+        }
+        self.inner
+            .as_mut()
+            .expect("serial storage")
+            .create_with_window()
+            .ok_or_else(|| CuError::from("Ran out of space for copper lists"))
+    }
 
     pub fn create(&mut self) -> CuResult<&mut CopperList<P>>
     where
@@ -974,6 +1000,10 @@ impl<P: CopperListTuple + Default, const NBCL: usize> SyncCopperListsManager<P, 
         if let Some(inner) = &mut self.inner {
             inner.discard_reservations();
         }
+        #[cfg(feature = "std")]
+        if let Some(slots) = &mut self.arena.dispatch {
+            slots.restart(self.next_distributed_id);
+        }
     }
 
     /// Recycles the current serial iteration without publishing its partial output.
@@ -1011,7 +1041,7 @@ impl<P: CopperListTuple + Default, const NBCL: usize> SyncCopperListsManager<P, 
         }
         #[cfg(feature = "std")]
         {
-            Ok(self.free_pool.len())
+            Ok(self.arena.available())
         }
         #[cfg(not(feature = "std"))]
         {
@@ -1036,20 +1066,26 @@ impl<P: CopperListTuple + Default, const NBCL: usize> SyncCopperListsManager<P, 
         #[cfg(debug_assertions)]
         debug_assert_processing_completion_state(culist.as_ref(), "sync slot completion");
 
-        self.note_admission(culist.id + 1);
         culist.change_state(CopperListState::DoneProcessing);
         culist.change_state(CopperListState::BeingSerialized);
-        let output = write_completed_output(
-            &mut self.sink,
-            &mut self.keyframe_sink,
-            &culist,
-            culist.keyframe().filter(|keyframe| keyframe.is_active()),
-        );
+        let output = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            write_completed_output(
+                &mut self.sink,
+                &mut self.keyframe_sink,
+                &culist,
+                culist.keyframe().filter(|keyframe| keyframe.is_active()),
+            )
+        }))
+        .unwrap_or_else(|panic| {
+            Err(CuError::from(crate::monitoring::panic_payload_to_string(
+                panic.as_ref(),
+            )))
+        });
         let (encoded, handles, keyframes) = match output {
             Ok(stats) => stats,
             Err(error) => {
                 culist.change_state(CopperListState::Free);
-                self.free_pool.push(culist);
+                self.arena.free.push(culist);
                 return Err(error);
             }
         };
@@ -1113,31 +1149,57 @@ impl<P: CopperListTuple + Default, const NBCL: usize> SyncCopperListsManager<P, 
 
 #[cfg(feature = "std")]
 impl<P: CopperListTuple + Default, const NBCL: usize> SyncCopperListsManager<P, NBCL> {
+    pub fn take_dispatch_slots(&mut self) -> DispatchSlots<P>
+    where
+        P: CuListZeroedInit,
+    {
+        self.arena.take_dispatch(NBCL, self.next_cl_id())
+    }
+
+    pub fn finish_dispatch(&mut self, mut slots: DispatchSlots<P>) -> CuResult<()>
+    where
+        P: CuListZeroedInit,
+    {
+        let result = self.finish_pending_with(|lease| slots.recycle(lease));
+        self.arena.finish_dispatch(slots);
+        result
+    }
+
+    pub fn admit_iteration_slot(&mut self) -> CuResult<CuSlotLease<P>>
+    where
+        P: CuListZeroedInit,
+    {
+        let id = self.next_cl_id();
+        let slot = self
+            .arena
+            .try_admit(id)?
+            .ok_or_else(|| CuError::from("No free CopperList for admission"))?;
+        self.note_admission(id + 1);
+        Ok(slot)
+    }
+
     pub fn acquire_iteration_slot(&mut self) -> CuResult<CuSlotLease<P>> {
-        self.free_pool
+        self.arena
+            .free
             .pop()
             .ok_or_else(|| CuError::from("CopperList arena has no free slot"))
     }
 
     pub fn prepare_keyframes(&mut self, capacities: &[usize]) {
-        if !capacities.is_empty()
-            && let Some(slot) = self.free_pool.first_mut()
-        {
-            slot.prepare_keyframes(capacities);
-        }
+        self.arena.prepare_keyframes(capacities);
     }
 
     pub fn recycle_slot(&mut self, slot: CuSlotLease<P>) {
-        self.free_pool.push(slot);
+        self.arena.free.push(slot);
     }
 
     pub fn take_execution_slots(&mut self) -> Vec<CuSlotLease<P>> {
-        core::mem::take(&mut self.free_pool)
+        core::mem::take(&mut self.arena.free)
     }
 
     pub fn return_execution_slots(&mut self, mut slots: Vec<CuSlotLease<P>>) {
-        slots.append(&mut self.free_pool);
-        self.free_pool = slots;
+        slots.append(&mut self.arena.free);
+        self.arena.free = slots;
     }
 }
 
@@ -1179,7 +1241,7 @@ impl Drop for AsyncOutputWorkerRunningGuard {
 #[cfg(all(feature = "std", feature = "async-cl-io"))]
 #[doc(hidden)]
 pub struct AsyncCopperListsManager<P: CopperListTuple + Default, const NBCL: usize> {
-    free_pool: Vec<CuSlotLease<P>>,
+    arena: ArenaPool<P>,
     current: Option<CuSlotLease<P>>,
     #[cfg(feature = "remote-debug")]
     last_completed_encoded: Option<Vec<u8>>,
@@ -1189,6 +1251,7 @@ pub struct AsyncCopperListsManager<P: CopperListTuple + Default, const NBCL: usi
         target_os = "linux"
     ))]
     admission: Option<writeback::Admission>,
+    serial_output_limit: usize,
     policy_drops: u64,
     keyframe_reserve_drops: u64,
     pending_count: usize,
@@ -1214,8 +1277,25 @@ pub struct AsyncCopperListsManager<P: CopperListTuple + Default, const NBCL: usi
 
 #[cfg(all(feature = "std", feature = "async-cl-io"))]
 impl<P: CopperListTuple + Default, const NBCL: usize> AsyncCopperListsManager<P, NBCL> {
+    pub fn reservation(&self, id: u64) -> Option<crate::copperlist::Reservation> {
+        self.arena.dispatch.as_ref()?.reservation(id)
+    }
+
+    pub fn with_reserved_field<F, R>(
+        &mut self,
+        token: crate::copperlist::Reservation,
+        field: fn(&mut P) -> &mut F,
+        use_field: impl FnOnce(&mut F) -> R,
+    ) -> Option<R> {
+        self.arena
+            .dispatch
+            .as_mut()?
+            .with_reserved_field(token, field, use_field)
+    }
+
     #[doc(hidden)]
     pub fn close_output(&mut self) -> CuResult<()> {
+        self.discard_reservations();
         self.shutdown_worker()
     }
 
@@ -1253,13 +1333,10 @@ impl<P: CopperListTuple + Default, const NBCL: usize> AsyncCopperListsManager<P,
     where
         P: CuListZeroedInit + AsyncCopperListPayload + 'static,
     {
-        let free_pool = allocate_slots::<P>(NBCL);
-
-        if (sink.is_some() || keyframe_sink.is_some()) && !P::DISTRIBUTED && NBCL < 2 {
-            return Err(CuError::from(
-                "async CopperList output requires at least two CopperList slots",
-            ));
-        }
+        // Serial async output keeps one completed record and guarantees room for
+        // the next complete window. The distributed dispatcher can wait for reclaim.
+        let retained = usize::from(!P::DISTRIBUTED && (sink.is_some() || keyframe_sink.is_some()));
+        crate::planner::validate_copperlist_capacity(1, P::LOOKAHEAD, retained, NBCL)?;
 
         let (
             pending_producer,
@@ -1397,7 +1474,7 @@ impl<P: CopperListTuple + Default, const NBCL: usize> AsyncCopperListsManager<P,
         };
 
         Ok(Self {
-            free_pool,
+            arena: ArenaPool::new(NBCL),
             current: None,
             #[cfg(feature = "remote-debug")]
             last_completed_encoded: None,
@@ -1422,39 +1499,70 @@ impl<P: CopperListTuple + Default, const NBCL: usize> AsyncCopperListsManager<P,
             last_handle_bytes: 0,
             last_keyframe_bytes: 0,
             distributed: P::DISTRIBUTED,
+            serial_output_limit: NBCL.saturating_sub(P::LOOKAHEAD).saturating_sub(1),
             output_error: None,
             returned_keyframes: Vec::with_capacity(ASYNC_KEYFRAME_HANDOFF_CAPACITY),
             dropped_keyframes_total: 0,
         })
     }
 
+    pub fn take_dispatch_slots(&mut self) -> DispatchSlots<P>
+    where
+        P: CuListZeroedInit,
+    {
+        self.arena.take_dispatch(NBCL, self.next_cl_id())
+    }
+
+    pub fn finish_dispatch(&mut self, mut slots: DispatchSlots<P>) -> CuResult<()>
+    where
+        P: CuListZeroedInit,
+    {
+        let result = self.finish_pending_with(|lease| slots.recycle(lease));
+        self.arena.finish_dispatch(slots);
+        result
+    }
+
+    pub fn admit_iteration_slot(&mut self) -> CuResult<CuSlotLease<P>>
+    where
+        P: CuListZeroedInit,
+    {
+        self.reclaim_completed()?;
+        let id = self.next_cl_id();
+        loop {
+            if let Some(slot) = self.arena.try_admit(id)? {
+                self.note_admission(id + 1);
+                return Ok(slot);
+            }
+            if !self.has_pending_slots() {
+                return Err("No free CopperList for admission".into());
+            }
+            self.wait_for_completion()?;
+        }
+    }
+
     pub fn acquire_iteration_slot(&mut self) -> CuResult<CuSlotLease<P>> {
         self.reclaim_completed()?;
-        match self.free_pool.pop() {
+        match self.arena.free.pop() {
             Some(slot) => Ok(slot),
             None => self.wait_reclaim_slot(),
         }
     }
 
     pub fn prepare_keyframes(&mut self, capacities: &[usize]) {
-        if !capacities.is_empty()
-            && let Some(slot) = self.free_pool.first_mut()
-        {
-            slot.prepare_keyframes(capacities);
-        }
+        self.arena.prepare_keyframes(capacities);
     }
 
     pub fn recycle_slot(&mut self, slot: CuSlotLease<P>) {
-        self.free_pool.push(slot);
+        self.arena.free.push(slot);
     }
 
     pub fn take_execution_slots(&mut self) -> Vec<CuSlotLease<P>> {
-        core::mem::take(&mut self.free_pool)
+        core::mem::take(&mut self.arena.free)
     }
 
     pub fn return_execution_slots(&mut self, mut slots: Vec<CuSlotLease<P>>) {
-        slots.append(&mut self.free_pool);
-        self.free_pool = slots;
+        slots.append(&mut self.arena.free);
+        self.arena.free = slots;
     }
 
     pub fn note_admission(&mut self, next_id: u64) {
@@ -1469,7 +1577,13 @@ impl<P: CopperListTuple + Default, const NBCL: usize> AsyncCopperListsManager<P,
     /// This may wait for the worker; generated production task steps never call it.
     pub fn prepare_recorded_replay(&mut self, next_id: u64) -> CuResult<()> {
         self.finish_pending()?;
+        if self.next_cl_id == next_id {
+            return Ok(());
+        }
         self.next_cl_id = next_id;
+        if let Some(slots) = &mut self.arena.dispatch {
+            slots.restart(next_id);
+        }
         Ok(())
     }
 
@@ -1499,6 +1613,26 @@ impl<P: CopperListTuple + Default, const NBCL: usize> AsyncCopperListsManager<P,
     #[cfg(not(feature = "remote-debug"))]
     pub fn set_last_completed_encoded(&mut self, _snapshot: Option<Vec<u8>>) {}
 
+    pub fn create_with_window(&mut self) -> CuResult<(&mut CopperList<P>, FutureLists<'_, P>)>
+    where
+        P: CuListZeroedInit,
+    {
+        if P::LOOKAHEAD == 0 {
+            return Err("This mission has no future CopperLists".into());
+        }
+        let source = self.create()?.id;
+        let current = self.current.as_deref_mut().expect("admitted serial list");
+        let slots = self
+            .arena
+            .dispatch
+            .as_mut()
+            .expect("prepared serial window");
+        Ok((
+            current,
+            FutureLists(crate::copperlist::FutureStorage::Arena { source, slots }),
+        ))
+    }
+
     pub fn create(&mut self) -> CuResult<&mut CopperList<P>>
     where
         P: CuListZeroedInit,
@@ -1509,9 +1643,13 @@ impl<P: CopperListTuple + Default, const NBCL: usize> AsyncCopperListsManager<P,
             ));
         }
 
+        if P::LOOKAHEAD > 0 {
+            self.current = Some(self.admit_iteration_slot()?);
+            return Ok(self.current.as_deref_mut().expect("admitted serial slot"));
+        }
         self.reclaim_completed()?;
 
-        let culist = self.free_pool.pop().ok_or_else(|| {
+        let culist = self.arena.free.pop().ok_or_else(|| {
             CuError::from("CopperList output handoff exhausted the slot reserved for execution")
         })?;
         self.current = Some(culist);
@@ -1571,7 +1709,7 @@ impl<P: CopperListTuple + Default, const NBCL: usize> AsyncCopperListsManager<P,
             });
             self.dropped_keyframes_total = self.dropped_keyframes_total.saturating_add(1);
             if let OwnedCopperListSubmission::Recycled(culist) = recycled {
-                self.free_pool.push(culist);
+                self.arena.free.push(culist);
             }
             return Ok(());
         }
@@ -1587,7 +1725,7 @@ impl<P: CopperListTuple + Default, const NBCL: usize> AsyncCopperListsManager<P,
                 });
                 self.dropped_keyframes_total = self.dropped_keyframes_total.saturating_add(1);
                 if let OwnedCopperListSubmission::Recycled(culist) = recycled {
-                    self.free_pool.push(culist);
+                    self.arena.free.push(culist);
                 }
                 keyframes.locked = false;
                 return Ok(());
@@ -1628,11 +1766,17 @@ impl<P: CopperListTuple + Default, const NBCL: usize> AsyncCopperListsManager<P,
         self.last_handle_bytes = 0;
 
         match self.try_submit(RuntimeOutputItem { culist, keyframe })? {
-            OwnedCopperListSubmission::Recycled(culist) => self.free_pool.push(culist),
+            OwnedCopperListSubmission::Recycled(culist) => self.arena.free.push(culist),
             OwnedCopperListSubmission::Pending => {}
         }
 
         Ok(())
+    }
+
+    pub fn discard_reservations(&mut self) {
+        if let Some(slots) = &mut self.arena.dispatch {
+            slots.restart(self.next_cl_id);
+        }
     }
 
     /// Recycles the current serial iteration without publishing its partial output.
@@ -1640,7 +1784,7 @@ impl<P: CopperListTuple + Default, const NBCL: usize> AsyncCopperListsManager<P,
     pub fn discard_current(&mut self) {
         if let Some(mut culist) = self.current.take() {
             culist.change_state(CopperListState::Free);
-            self.free_pool.push(culist);
+            self.arena.free.push(culist);
         }
     }
 
@@ -1659,7 +1803,7 @@ impl<P: CopperListTuple + Default, const NBCL: usize> AsyncCopperListsManager<P,
 
     pub fn available_copper_lists(&mut self) -> CuResult<usize> {
         self.reclaim_completed()?;
-        Ok(self.free_pool.len())
+        Ok(self.arena.available())
     }
 
     #[inline]
@@ -1673,7 +1817,6 @@ impl<P: CopperListTuple + Default, const NBCL: usize> AsyncCopperListsManager<P,
     ) -> CuResult<OwnedCopperListSubmission<P>> {
         #[cfg(debug_assertions)]
         debug_assert_processing_completion_state(culist.as_ref(), "async slot completion");
-        self.next_cl_id = self.next_cl_id.max(culist.id + 1);
         culist.change_state(CopperListState::DoneProcessing);
         self.last_encoded_bytes = 0;
         self.last_handle_bytes = 0;
@@ -1696,10 +1839,9 @@ impl<P: CopperListTuple + Default, const NBCL: usize> AsyncCopperListsManager<P,
             return Ok(OwnedCopperListSubmission::Recycled(item.culist));
         };
 
-        // Keep one of the preallocated CopperLists available to execute the
-        // next iteration. Queue capacity alone cannot enforce this because a
+        // Keep the next serial execution and reservation window available. Queue capacity alone cannot enforce this because a
         // record may be in the worker or waiting on the completion channel.
-        if !self.distributed && self.pending_count >= NBCL - 1 {
+        if !self.distributed && self.pending_count >= self.serial_output_limit {
             return Ok(self.drop_copperlist(item));
         }
 
@@ -1712,7 +1854,10 @@ impl<P: CopperListTuple + Default, const NBCL: usize> AsyncCopperListsManager<P,
             && item.keyframe.is_none()
             && !item.culist.keyframe().is_some_and(|k| k.is_active())
         {
-            if NBCL > 2 && self.pending_count >= NBCL - 2 && policy.reserves_keyframe_slot() {
+            if self.serial_output_limit > 1
+                && self.pending_count >= self.serial_output_limit - 1
+                && policy.reserves_keyframe_slot()
+            {
                 self.keyframe_reserve_drops += 1;
                 return Ok(self.drop_copperlist(item));
             }
@@ -1824,7 +1969,7 @@ impl<P: CopperListTuple + Default, const NBCL: usize> AsyncCopperListsManager<P,
             reclaimed.push(self.wait_reclaim_slot()?);
         }
         if let Some(error) = &self.output_error {
-            self.free_pool.extend(reclaimed);
+            self.arena.free.extend(reclaimed);
             return Err(error.clone());
         }
         Ok(reclaimed)
@@ -1847,14 +1992,14 @@ impl<P: CopperListTuple + Default, const NBCL: usize> AsyncCopperListsManager<P,
             let Some(culist) = self.try_reclaim_slot()? else {
                 break;
             };
-            self.free_pool.push(culist);
+            self.arena.free.push(culist);
         }
         Ok(())
     }
 
     fn wait_for_completion(&mut self) -> CuResult<()> {
         let culist = self.wait_reclaim_slot()?;
-        self.free_pool.push(culist);
+        self.arena.free.push(culist);
         Ok(())
     }
 
@@ -4839,7 +4984,7 @@ mod tests {
         assert_eq!(calls.get(), 2);
         assert_eq!(manager.dropped_copperlists_total(), 1);
         assert_eq!(manager.dropped_keyframes_total(), 1);
-        assert_eq!(manager.free_pool.len(), 2);
+        assert_eq!(manager.arena.free.len(), 2);
         assert_eq!(*events.lock().unwrap(), ["keyframe"]);
         release_tx.send(()).unwrap();
         started_rx
@@ -4847,7 +4992,7 @@ mod tests {
             .unwrap();
         release_tx.send(()).unwrap();
         manager.reclaim_keyframes(&mut keyframes).unwrap();
-        assert_eq!(manager.free_pool.len(), 4);
+        assert_eq!(manager.arena.free.len(), 4);
         assert_eq!(keyframes.spares.len(), 2);
         assert_eq!(
             *events.lock().unwrap(),
@@ -4986,7 +5131,7 @@ mod tests {
         assert_eq!(returned.len(), 1);
         assert_eq!(returned[0].get_state(), CopperListState::Free);
         manager.return_execution_slots(returned);
-        assert_eq!(manager.free_pool.len(), 1);
+        assert_eq!(manager.arena.free.len(), 1);
         manager.close_output().unwrap();
     }
 
@@ -5074,10 +5219,11 @@ mod tests {
             );
             assert_eq!(flushes.load(std::sync::atomic::Ordering::Relaxed), 2);
             assert_eq!(manager.pending_count, 0);
-            assert_eq!(manager.free_pool.len(), 4);
+            assert_eq!(manager.arena.free.len(), 4);
             assert!(
                 manager
-                    .free_pool
+                    .arena
+                    .free
                     .iter()
                     .all(|slot| slot.get_state() == CopperListState::Free)
             );
@@ -5250,7 +5396,7 @@ mod tests {
                 Err(error) => error,
             };
 
-        assert!(error.to_string().contains("at least two CopperList slots"));
+        assert!(error.to_string().contains("require 2 CopperLists"));
     }
 
     #[cfg(all(feature = "std", feature = "async-cl-io"))]

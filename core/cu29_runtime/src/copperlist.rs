@@ -4,12 +4,16 @@
 extern crate alloc;
 
 mod reservations;
+mod window;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use cu29_traits::{CuError, CuResult};
 #[doc(hidden)]
 pub use reservations::Reservation;
 pub(crate) use reservations::Reservations;
+#[doc(hidden)]
+pub use window::FutureLists;
+pub(crate) use window::{FutureStorage, split_current};
 
 use bincode::{Decode, Encode};
 use core::fmt;
@@ -92,6 +96,13 @@ impl<P: CopperListTuple> CopperList<P> {
 
     pub fn change_state(&mut self, new_state: CopperListState) {
         self.state = new_state; // TODO: probably wise here to enforce a state machine.
+    }
+
+    #[cfg(feature = "std")]
+    pub(crate) unsafe fn start_processing(ptr: *mut Self) {
+        unsafe {
+            core::ptr::addr_of_mut!((*ptr).state).write(CopperListState::Processing);
+        }
     }
 
     pub fn get_state(&self) -> CopperListState {
@@ -221,7 +232,7 @@ impl<P: CopperListTuple, const N: usize> CuListsManager<P, N> {
         CuListsManager {
             data,
             admitted: 0..0,
-            reservations: Reservations::default(),
+            reservations: Reservations::new::<P>(0),
         }
     }
 
@@ -317,6 +328,15 @@ impl<P: CopperListTuple, const N: usize> CuListsManager<P, N> {
         };
         self.admitted.end = index + 1;
         Some(&mut self.data[index])
+    }
+
+    pub(crate) fn create_with_window(&mut self) -> Option<(&mut CopperList<P>, FutureLists<'_, P>)>
+    where
+        P: CuListZeroedInit,
+    {
+        self.create()?;
+        let (current, tail, head) = split_current(self.data.as_mut_slice(), self.admitted.end - 1);
+        Some((current, FutureLists(FutureStorage::Ring(tail, head))))
     }
 
     #[inline]

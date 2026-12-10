@@ -1,5 +1,7 @@
 //! Ownership handoff for manually serviced serial output.
-use crate::copperlist::{CopperList, CuListZeroedInit, Reservations};
+use crate::copperlist::{
+    CopperList, CuListZeroedInit, FutureLists, FutureStorage, Reservations, split_current,
+};
 use crate::curuntime::KeyFrame;
 use alloc::{boxed::Box, collections::VecDeque, vec::Vec};
 use cu29_traits::{CopperListTuple, CuResult};
@@ -41,7 +43,7 @@ impl<P: CuListZeroedInit> ManualOutput<P> {
         };
         Ok(Self {
             slots: (0..=P::LOOKAHEAD).map(|_| slot()).collect(),
-            reserved: Reservations::default(),
+            reserved: Reservations::new::<P>(0),
             active: None,
             free: (0..count).map(|_| slot()).collect(),
             pending: VecDeque::with_capacity(usize::from(count)),
@@ -78,6 +80,16 @@ impl<P: CopperListTuple> ManualOutput<P> {
         };
         self.active = Some(index);
         Ok(&mut self.slots[index])
+    }
+
+    pub fn create_with_window(&mut self) -> CuResult<(&mut CopperList<P>, FutureLists<'_, P>)>
+    where
+        P: CuListZeroedInit,
+    {
+        self.create()?;
+        let (current, tail, head) =
+            split_current(&mut self.slots, self.active.expect("admitted manual list"));
+        Ok((current, FutureLists(FutureStorage::Manual(tail, head))))
     }
 
     pub fn current(&self) -> Option<&CopperList<P>> {
