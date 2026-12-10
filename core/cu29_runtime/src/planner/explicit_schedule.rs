@@ -113,12 +113,14 @@ impl CuPlan {
         Ok(orders)
     }
 
-    /// Raise CopperList storage to the largest admission window in this plan.
+    /// Provide space for each mission's admitted lists and prepared suffix.
     pub fn provide_capacity(&self, config: &mut CuConfig) {
         let needed = self
             .missions
             .values()
-            .map(|mission| mission.max_in_flight as usize)
+            .map(|mission| {
+                (mission.max_in_flight as usize).saturating_add(mission.reservation_horizon())
+            })
             .max()
             .unwrap_or(0);
         let current = config
@@ -264,6 +266,7 @@ impl ExplicitSchedule {
                 })
             })
             .collect::<CuResult<Vec<_>>>()?;
+        assembled.reservation_horizon = plan.reservation_horizon();
         assembled.background = plan.background.clone();
         if !plan.is_serial() {
             let step_of: BTreeMap<_, _> = requested

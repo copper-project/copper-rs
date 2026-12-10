@@ -389,6 +389,12 @@ fn validate_policy(what: &str, policy: SchedulingPolicy) -> CuResult<()> {
 }
 
 impl CuMissionPlan {
+    /// Current plan files contain only same-iteration connections. Offset
+    /// resolution will supply the maximum here when the format gains delivery.
+    pub(super) fn reservation_horizon(&self) -> usize {
+        0
+    }
+
     /// Whether this is the serial subset.
     pub fn is_serial(&self) -> bool {
         self.copperlists_per_cycle == 1
@@ -447,12 +453,12 @@ impl CuMissionPlan {
             .as_ref()
             .and_then(|logging| logging.copperlist_count)
             .unwrap_or(super::DEFAULT_COPPERLIST_COUNT);
-        if self.max_in_flight as usize > storage {
-            return Err(CuError::from(format!(
-                "max_in_flight {} exceeds the {storage} preallocated CopperLists",
-                self.max_in_flight
-            )));
-        }
+        super::validate_copperlist_capacity(
+            self.max_in_flight as usize,
+            self.reservation_horizon(),
+            0,
+            storage,
+        )?;
         let expected = shape
             .keys
             .len()

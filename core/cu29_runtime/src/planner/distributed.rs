@@ -22,6 +22,7 @@ use cu29_traits::CuResult;
 pub struct DistributedSchedule {
     pub plan: LanePlan,
     pub storage_slots: usize,
+    pub reservation_horizon: usize,
     pub async_output: bool,
     pub stage_of_step: Vec<Option<usize>>,
     pub stages: usize,
@@ -57,7 +58,14 @@ impl DistributedSchedule {
             dispatcher: None,
             dependencies: Vec::new(),
         });
-        Self::compile(&plan, &assembled.execution)
+        let mut compiled = Self::compile(&plan, &assembled.execution)?;
+        compiled.reservation_horizon = assembled.reservation_horizon;
+        compiled.storage_slots = required_copperlists(
+            plan.max_in_flight as usize,
+            assembled.reservation_horizon,
+            0,
+        )?;
+        Ok(compiled)
     }
 
     pub fn is_serial(&self) -> bool {
@@ -79,7 +87,7 @@ impl DistributedSchedule {
         if self.async_output {
             self.storage_slots
         } else {
-            self.plan.max_in_flight as usize
+            self.plan.max_in_flight as usize + self.reservation_horizon
         }
     }
 
@@ -89,11 +97,12 @@ impl DistributedSchedule {
     }
 
     pub fn with_storage_slots(mut self, slots: usize) -> CuResult<Self> {
-        if slots < self.plan.max_in_flight as usize {
-            return Err(CuError::from(
-                "Arena capacity is smaller than schedule concurrency",
-            ));
-        }
+        validate_copperlist_capacity(
+            self.plan.max_in_flight as usize,
+            self.reservation_horizon,
+            0,
+            slots,
+        )?;
         self.storage_slots = slots;
         Ok(self)
     }
@@ -121,6 +130,7 @@ impl DistributedSchedule {
                 finish_counts[last] = count as u32;
             }
             return Ok(Self {
+                reservation_horizon: 0,
                 storage_slots: 1,
                 async_output: false,
                 plan: plan.clone(),
@@ -252,6 +262,7 @@ impl DistributedSchedule {
             }
         }
         Ok(Self {
+            reservation_horizon: 0,
             storage_slots: plan.max_in_flight as usize,
             async_output: false,
             plan: plan.clone(),
@@ -269,4 +280,32 @@ impl DistributedSchedule {
             completion,
         })
     }
+}
+
+/// Fixed execution, reservation, and output storage for a mission.
+pub(crate) fn required_copperlists(
+    window: usize,
+    horizon: usize,
+    retained: usize,
+) -> CuResult<usize> {
+    window
+        .checked_add(horizon)
+        .and_then(|slots| slots.checked_add(retained))
+        .ok_or_else(|| CuError::from("CopperList storage budget overflow"))
+}
+
+#[doc(hidden)]
+pub fn validate_copperlist_capacity(
+    window: usize,
+    horizon: usize,
+    retained: usize,
+    capacity: usize,
+) -> CuResult<()> {
+    let needed = required_copperlists(window, horizon, retained)?;
+    if needed > capacity {
+        return Err(CuError::from(format!(
+            "Admission window {window}, lookahead {horizon} and {retained} output slots require {needed} CopperLists, but only {capacity} are configured"
+        )));
+    }
+    Ok(())
 }
