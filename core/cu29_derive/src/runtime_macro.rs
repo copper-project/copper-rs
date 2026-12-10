@@ -3467,6 +3467,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
         });
         let live_replay_impl = if live_replay {
             live_twin::runtime_support(
+                &culist_schedule.direct_deliveries,
                 application_name,
                 &mission_mod,
                 mission_index,

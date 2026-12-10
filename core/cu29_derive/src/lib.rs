@@ -516,13 +516,18 @@ fn gen_culist_support(
 
     #[cfg(feature = "macro_debug")]
     eprintln!("[build the copperlist tuple bincode support]");
-    let slot_handle_modes = build_slot_handle_modes(
+    let mut slot_handle_modes = build_slot_handle_modes(
         cuconfig,
         mission_label,
         &output_packs,
         node_output_positions,
         task_names,
     );
+    // A delayed field is a recorded consumer input, even when the producing
+    // task requests metadata-only logging for its own outputs.
+    for &slot in direct_deliveries.keys() {
+        slot_handle_modes[slot as usize] = HandleContent::default();
+    }
     let compressed = !cfg!(feature = "flat-copperlist-encoding");
     let (msgs_types_tuple_encode, msgs_types_tuple_decode) = if compressed {
         (
@@ -946,6 +951,7 @@ fn gen_culist_support(
 
     let capture_support = if cfg!(any(feature = "logstream", feature = "telemetry")) {
         live_twin::dataset_support(
+            direct_deliveries,
             runtime_plan,
             &output_packs,
             &encode_helper_names,

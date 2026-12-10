@@ -31,7 +31,7 @@ On stop, join workers before releasing unused reservations. Reserved-only IDs pr
 
 ## 2. Choose which iteration receives an output
 
-Proposed RON field on any connection. `delivery: plus(D)` delivers output from iteration N to N + D. Omission and `current` mean `plus(0)`. `next` means `plus(1)`. With `future`, the compile-time scheduler chooses a strictly positive D.
+The connection field is `delivery`. `delivery: plus(D)` delivers output from iteration N to N + D. Omission and `current` mean `plus(0)`. `next` means `plus(1)`. With `future`, the compile-time scheduler chooses a strictly positive D.
 
 ```ron
 (src: "A", dst: "B", msg: "Request"),
@@ -40,6 +40,20 @@ Proposed RON field on any connection. `delivery: plus(D)` delivers output from i
 ```
 
 If the scheduler chooses one iteration for B → C, B[10] supplies C[11], which supplies A[11]. Each edge gets one fixed offset D for the entire compiled mission. The first D inputs start empty. Preserve the original message and time of validity. For background work, count from the iteration where the wrapper publishes.
+
+**Implementation status.** The planner resolves all four spellings per mission
+and checks imported schedules against their worker order and storage budget.
+Generated whole-task, bridge-receive and anytime producers can write directly
+into a reserved destination when every connected port has the same delay.
+Readers at that delay share the destination field. The recorded port carries
+the arriving message, including its original ToV and metadata. A keyframe
+seek restores it before any consuming task runs. For mixed offsets the macro
+currently reports the producer that needs shared publication storage.
+
+The current clock recovery uses process timestamps from the recording's own
+iteration. A mission in which every output is delayed has no such field for
+a replay step between keyframes. The live feedback example exercises this
+graph shape and checks its values and ToVs across storage reuse.
 
 **Mixed fanout.** Suppose one output of B[10] feeds three readers on CL 10 (`current`) and two on CL 12 (`plus(2)`). The three current readers share one field on CL 10. Both delayed readers share one field in reserved CL 12. With inline storage this costs one extra message copy. With a shared immutable message, CL 12 takes one owning handle. In either case CL 12 can still read and record the message after CL 10 is recycled.
 
@@ -69,7 +83,7 @@ If the scheduler chooses one iteration for B → C, B[10] supplies C[11], which 
 These runs compare the Part 1 stack tip, `0ca8000a461`, with the Part 2
 planner changes on a Ryzen 9 9950X3D2 under Linux, built with Rust 1.100.0
 in release mode. Both workloads use their existing zero-offset graphs.
-Typed publication and delayed-input replay are still pending.
+These first measurements predate generated destination writes and replay support.
 
 | Workload | Metric | Part 1 | Part 2 planner |
 | --- | --- | ---: | ---: |
@@ -147,3 +161,40 @@ The timing distributions overlap. At the offered logging rate, the candidate
 had more deadline misses in two of three trials. These samples establish
 lossless bandwidth at this load. They leave tail latency and userspace
 lock contention unresolved.
+
+### Paired check with fixed CPU affinity
+
+The final comparison used the Part 1 tip `0ca8000a461` and Part 2
+`f4df3b000bd`. Both were rebuilt with the same lockfile, release profile and
+explicit feature flags. Each process could use CPUs 0–15, one hardware thread
+per physical core. No local builds ran during these five paired trials. Build
+order alternated. The input graphs use current delivery throughout.
+
+| Metric | Part 1 | Part 2 |
+| --- | ---: | ---: |
+| ManyToMany throughput, median lists/s | 4,721.41 | 4,721.24 |
+| ManyToMany p99 − p50, median µs (trial range) | 6.93 (4.63–10.60) | 7.29 (5.04–12.66) |
+| ManyToManyBackground throughput, median lists/s | 4,707.09 | 4,710.12 |
+| ManyToManyBackground p99 − p50, median µs (trial range) | 5.11 (4.43–8.15) | 5.54 (4.50–6.92) |
+| Mandelbrot elapsed seconds, two continuous runs | 18.42, 18.37 | 18.25, 18.33 |
+| Logging payload, median recovered MiB/s | 63.99 | 63.99 |
+| Dropped lists by trial, 49,152 offered each | 0, 10, 30, 3, 0 | 0, 0, 12, 14, 0 |
+| Logging deadline misses by trial | 0, 7, 11, 7, 11 | 1, 5, 11, 7, 2 |
+| Futex calls in 1,000 ManyToMany iterations | 2,269 | 2,269 |
+| Aggregate wall time in those futex calls, seconds | 0.748 | 0.753 |
+
+Runtime Matrix used `async-cl-io,parallel-rt`, 256 warmups and at least three
+seconds per mission. Mandelbrot used `std,parallel-rt`. The headless logger
+used `async-cl-io,writeback-stats`, 8,192 Hz, 64 MiB/s and six seconds per run.
+An earlier pinned Part 2 trial dropped 11 lists during concurrent compilation.
+In the paired runs, both builds shed ordinary lists to reserve a keyframe
+slot. All ten runs recovered all 164 keyframes. Runs with dropped lists
+failed the zero-drop criterion and are included above.
+
+Median throughput differed by less than 0.1% and logging bandwidth matched.
+Median jitter increased by 0.36 and 0.43 µs, with overlapping trial ranges.
+The futex trace (`strace -f -cw -e trace=futex`) includes thread wakeups and
+waits. The two stepped mission entry points also had identical code sizes
+across builds (6,176 and 6,753 bytes), each with 22 lock-prefixed x86
+instructions. These measurements leave sub-microsecond jitter differences and
+userspace wait times unresolved.
