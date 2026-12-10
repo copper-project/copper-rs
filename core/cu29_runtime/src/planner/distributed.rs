@@ -100,7 +100,7 @@ impl DistributedSchedule {
         validate_copperlist_capacity(
             self.plan.max_in_flight as usize,
             self.reservation_horizon,
-            0,
+            usize::from(self.is_serial() && self.async_output),
             slots,
         )?;
         self.storage_slots = slots;

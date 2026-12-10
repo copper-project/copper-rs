@@ -7,7 +7,7 @@ use cu29_traits::{CuResult, ErasedCuStampedData, ErasedCuStampedDataSet, Matchin
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Default, Encode, Decode, Serialize, Deserialize)]
-struct Messages<const DISTRIBUTED: bool, const H: usize = 1> {
+struct Messages<const DISTRIBUTED: bool, const H: usize> {
     future: Option<u64>,
 }
 
@@ -32,7 +32,7 @@ impl<const D: bool, const H: usize> CuListZeroedInit for Messages<D, H> {
     }
 }
 
-fn run_serial(manager: &mut SyncCopperListsManager<Messages<false>, 2>) -> CuResult<()> {
+fn run_serial(manager: &mut SyncCopperListsManager<Messages<false, 1>, 2>) -> CuResult<()> {
     for id in 0u64..12 {
         let current = manager.create()?;
         assert_eq!((current.id, current.msgs.future), (id, id.checked_sub(1)));
@@ -114,5 +114,5 @@ fn capacity_includes_execution_reservations_and_retained_output() {
     assert!(validate_copperlist_capacity(3, 2, 1, 6).is_ok());
     assert!(validate_copperlist_capacity(3, 2, 1, 5).is_err());
     assert!(validate_copperlist_capacity(usize::MAX, 1, 0, 2).is_err());
-    assert!(SyncCopperListsManager::<Messages<false>, 1>::new(None).is_err());
+    assert!(SyncCopperListsManager::<Messages<false, 1>, 1>::new(None).is_err());
 }
