@@ -195,7 +195,14 @@ impl ExplicitSchedule {
     /// Validate all missions and select this exact plan in `config`.
     pub fn apply(&self, config: &mut CuConfig) -> CuResult<()> {
         let mut prepared = config.clone();
-        self.plan.provide_capacity(&mut prepared);
+        // Existing same-iteration plans can provision their execution window.
+        // Delayed plans are resolved against the configured reservation budget.
+        if !mission_graphs(config)
+            .iter()
+            .any(|(_, graph)| graph.has_delayed_delivery())
+        {
+            self.plan.provide_capacity(&mut prepared);
+        }
         let mut plan = self.plan.clone();
         plan.resolve_deliveries(&prepared)?;
         let value = cu29_value::to_value(&plan)

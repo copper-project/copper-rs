@@ -14,7 +14,9 @@ mod tests {
         let graph = config.get_graph(None).expect("graph should load");
         let err = compute_runtime_plan(graph).expect_err("loopback should fail");
         let msg = err.to_string();
-        assert!(msg.contains("loopback"), "unexpected error: {msg}");
-        assert!(msg.contains("Missing"), "unexpected error: {msg}");
+        assert!(
+            msg.contains("Same-iteration connection cycle: loopback -> loopback"),
+            "unexpected error: {msg}"
+        );
     }
 }

@@ -80,7 +80,9 @@ Typed publication and delayed-input replay are still pending.
 | Log stress test | Median recovered payload (MiB/s) | 63.94 | 63.94 |
 | Log stress test | Deadline misses (range per 49,152 iterations) | 3–8 | 3–12 |
 
-Runtime Matrix ran three trials per build with `async-cl-io,parallel-rt`,
+Runtime Matrix measured explicit single stepping with a mock robot clock. Background
+work and asynchronous log output could overlap those steps. Continuous lane
+dispatch requires a separate measurement. Runtime Matrix ran three trials per build with `async-cl-io,parallel-rt`,
 128 warmups, 2 seconds per mission, 2,048 compute words, and 16 rounds.
 In a separate 1,000-iteration `ManyToMany` trial, both builds made 2,269
 futex calls under `strace -f -c -e trace=futex`. The trace counts kernel

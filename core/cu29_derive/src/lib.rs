@@ -361,21 +361,22 @@ fn build_gen_cumsgs_support(
 ) -> CuResult<proc_macro2::TokenStream> {
     let channel_usage = collect_bridge_channel_usage(graph);
     let mut bridge_specs = build_bridge_specs(cuconfig, graph, &channel_usage);
-    let (culist_plan, exec_entities, plan_to_original) = build_execution_plan(
-        cuconfig,
-        graph,
-        mission_label.unwrap_or(DEFAULT_MISSION_ID),
-        &mut bridge_specs,
-    )
-    .map_err(|e| {
-        if let Some(mission) = mission_label {
-            CuError::from(format!(
-                "Could not compute copperlist plan for mission '{mission}': {e}"
-            ))
-        } else {
-            CuError::from(format!("Could not compute copperlist plan: {e}"))
-        }
-    })?;
+    let (culist_plan, exec_entities, plan_to_original, schedule) =
+        build_execution_plan_with_schedule(
+            cuconfig,
+            graph,
+            mission_label.unwrap_or(DEFAULT_MISSION_ID),
+            &mut bridge_specs,
+        )
+        .map_err(|e| {
+            if let Some(mission) = mission_label {
+                CuError::from(format!(
+                    "Could not compute copperlist plan for mission '{mission}': {e}"
+                ))
+            } else {
+                CuError::from(format!("Could not compute copperlist plan: {e}"))
+            }
+        })?;
     let task_names = collect_task_names(graph);
     let (culist_order, node_output_positions) = collect_culist_metadata(
         &culist_plan,
@@ -414,7 +415,7 @@ fn build_gen_cumsgs_support(
         CuListSupportOptions {
             cuconfig,
             distributed: false,
-            reservation_horizon: 0,
+            reservation_horizon: schedule.reservation_horizon,
             output_packs,
         },
         mission_label,
@@ -3993,20 +3994,6 @@ type ExecutionPlanBuild = (
     HashMap<NodeId, NodeId>,
     ExecutionSchedule,
 );
-
-fn build_execution_plan(
-    config: &CuConfig,
-    graph: &CuGraph,
-    mission: &str,
-    bridge_specs: &mut [BridgeSpec],
-) -> CuResult<(
-    CuExecutionLoop,
-    Vec<ExecutionEntity>,
-    HashMap<NodeId, NodeId>,
-)> {
-    build_execution_plan_with_schedule(config, graph, mission, bridge_specs)
-        .map(|(execution, entities, plan_to_original, _)| (execution, entities, plan_to_original))
-}
 
 fn build_execution_plan_with_schedule(
     config: &CuConfig,

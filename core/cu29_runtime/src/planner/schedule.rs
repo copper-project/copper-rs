@@ -995,6 +995,16 @@ mod tests {
         let restored = CuPlan::deserialize_ron(&plan.serialize_ron().unwrap()).unwrap();
         restored.validate(&config).unwrap();
         assert_eq!(restored, plan);
+        let mut undersized = config.clone();
+        undersized.logging.as_mut().unwrap().copperlist_count = Some(7);
+        let error = ExplicitSchedule::new(restored.clone())
+            .apply(&mut undersized)
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("require 8 CopperLists"),
+            "{error}"
+        );
+        assert_eq!(undersized.logging.unwrap().copperlist_count, Some(7));
 
         let mut invalid = restored;
         invalid

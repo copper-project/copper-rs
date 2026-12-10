@@ -4339,6 +4339,7 @@ fn process_includes(
                             c.src == included_c.src
                                 && c.dst == included_c.dst
                                 && c.msg == included_c.msg
+                                && c.delivery.normalized() == included_c.delivery.normalized()
                         }) {
                             merge_connection_missions(
                                 &mut existing_cnx.missions,
