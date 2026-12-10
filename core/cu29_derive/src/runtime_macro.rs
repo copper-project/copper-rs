@@ -1938,7 +1938,9 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                         step.output_msg_pack
                     );
 
-                    match &culist_exec_entities[step.node_id as usize].kind {
+                    let delayed = step.output_msg_pack.as_ref()
+                        .is_some_and(|pack| culist_schedule.direct_deliveries.contains_key(&pack.culist_index));
+                    let generated = match &culist_exec_entities[step.node_id as usize].kind {
                         ExecutionEntityKind::Task { task_index } => {
                             let step_ctx = StepGenerationContext::new(
                                 &output_pack_sizes,
@@ -1948,7 +1950,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                 keyframe_logging_enabled,
                                 &mission_mod,
                                 ParallelLifecyclePlacement::default(),
-                                false,
+                                delayed,
                             );
                             let task_instance = {
                                 let node_index = int2sliceindex(*task_index as u32);
@@ -1957,7 +1959,6 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                             match step.phase {
                                 CuStepPhase::Whole => generate_task_execution_tokens(
                                     step,
-                                    step.output_msg_pack.as_ref().and_then(|p| culist_schedule.direct_deliveries.get(&p.culist_index).copied()),
                                     *task_index,
                                     &task_specs,
                                     &runtime_task_types[*task_index],
@@ -2007,7 +2008,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                     keyframe_logging_enabled,
                                     &mission_mod,
                                     ParallelLifecyclePlacement::default(),
-                                    false,
+                                    delayed,
                                 ),
                                 {
                                     let bridge_tuple_index =
@@ -2033,7 +2034,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                     keyframe_logging_enabled,
                                     &mission_mod,
                                     ParallelLifecyclePlacement::default(),
-                                    false,
+                                    delayed,
                                 ),
                                 {
                                     let bridge_tuple_index =
@@ -2042,7 +2043,8 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                 },
                             )
                         }
-                    }
+                    };
+                    bind_direct_delivery(step, &culist_schedule.direct_deliveries, generated, false)
                 }
                 CuExecutionUnit::Loop(_) => {
                     panic!("Execution loops are not supported in runtime generation");
@@ -2166,7 +2168,8 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                     .iter()
                     .enumerate()
                     .filter_map(|(step_index, unit)| match unit {
-                        CuExecutionUnit::Step(step) => match &culist_exec_entities
+                        CuExecutionUnit::Step(step) => {
+                            let generated = match &culist_exec_entities
                             [step.node_id as usize]
                             .kind
                         {
@@ -2232,7 +2235,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                         #(#refine_blocks)*
                                         #parallel_post
                                     };
-                                    return Some((wrap_process_step_tokens(true, body), logging));
+                                    return Some(bind_direct_delivery(step, &culist_schedule.direct_deliveries, (wrap_process_step_tokens(true, body), logging), true));
                                 }
                                 let task_access = if task_specs.stateless_flags[*task_index] {
                                     quote! { let task = unsafe { step_rt.task_ptrs.#task_index_ts.as_ref() }; }
@@ -2241,7 +2244,6 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                 };
                                 Some(generate_task_execution_tokens(
                                     step,
-                                    step.output_msg_pack.as_ref().and_then(|p| culist_schedule.direct_deliveries.get(&p.culist_index).copied()),
                                     *task_index,
                                     &task_specs,
                                     &task_specs.task_types[*task_index],
@@ -2317,7 +2319,9 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                     },
                                 ))
                             }
-                        },
+                        };
+                        generated.map(|tokens| bind_direct_delivery(step, &culist_schedule.direct_deliveries, tokens, true))
+                        }
                         CuExecutionUnit::Loop(_) => {
                             panic!("Execution loops are not supported in runtime generation");
                         }
@@ -4349,13 +4353,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 };
                 let src_channel = channel(&edge.src_channel);
                 let dst_channel = channel(&edge.dst_channel);
-                let delivery = match edge.delivery {
-                    cu29_runtime::config::ConnectionDelivery::Current => quote! { Current },
-                    cu29_runtime::config::ConnectionDelivery::Next => quote! { Next },
-                    cu29_runtime::config::ConnectionDelivery::Plus(d) => quote! { Plus(#d) },
-                    cu29_runtime::config::ConnectionDelivery::Future => quote! { Future },
-                };
-                quote! { (#src, #dst, #msg, #src_channel, #dst_channel, cu29::config::ConnectionDelivery::#delivery) }
+                quote! { (#src, #dst, #msg, #src_channel, #dst_channel) }
             });
             let plan = cu29_runtime::planner::CuPlan::from_config(&copper_config)
                 .expect("validated compile-time plan").missions[mission].clone();
@@ -4363,7 +4361,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
             quote! {
                 let graph = config.get_graph(Some(#mission))?;
                 if !graph.edges().map(|e| (e.src.as_str(), e.dst.as_str(), e.msg.as_str(),
-                    e.src_channel.as_deref(), e.dst_channel.as_deref(), e.delivery)).eq([#(#expected),*]) ||
+                    e.src_channel.as_deref(), e.dst_channel.as_deref())).eq([#(#expected),*]) ||
                     !cu29::planner::CuPlan::from_config(&config)?.missions[#mission].delivery_offsets
                         .iter().map(|(&e, &d)| (e,d)).eq([#(#offsets),*]) {
                     return Err(CuError::from("Connection delivery differs from the compiled mission"));

@@ -594,10 +594,15 @@ fn gen_culist_support(
             .get(*idx)
             .unwrap_or_else(|| panic!("Missing output pack for index {idx}"));
         if direct_deliveries.contains_key(&(*idx as u32)) {
-            zeroed_init_tokens.push(quote! {
-                self.0.#slot_index.clear_payload();
-                self.0.#slot_index.tov = Default::default();
+            let fields = (0..pack.msg_types.len()).map(|port| {
+                let port = syn::Index::from(port);
+                let port = pack.is_multi().then(|| quote!(.#port));
+                quote! {
+                    self.0.#slot_index #port.clear_payload();
+                    self.0.#slot_index #port.tov = Default::default();
+                }
             });
+            zeroed_init_tokens.extend(fields);
         }
         let region_value = distributed.then(|| quote!(.value));
         if pack.is_multi() {
@@ -847,6 +852,15 @@ fn gen_culist_support(
         }
     }
 
+    let recorded_delivery_offsets = (!direct_deliveries.is_empty()).then(|| {
+        let offsets = output_packs.iter().enumerate().flat_map(|(index, pack)| {
+            core::iter::repeat_n(
+                direct_deliveries.get(&(index as u32)).copied().unwrap_or(0),
+                pack.msg_types.len(),
+            )
+        });
+        quote! { fn recorded_delivery_offsets() -> &'static [u32] { &[#(#offsets),*] } }
+    });
     let task_name_literals = flatten_slot_origin_ids(&output_packs, &slot_origin_ids);
     let task_output_specs = flatten_task_output_specs(&output_packs, &slot_origin_ids);
     let task_output_spec_literals: Vec<proc_macro2::TokenStream> = task_output_specs
@@ -863,15 +877,24 @@ fn gen_culist_support(
     let catalog_description = if cfg!(feature = "self-describing-logs") {
         let mut slots = Vec::new();
         let mut error = None;
-        for (index, (task_id, msg_type, payload_type)) in task_output_specs.iter().enumerate() {
+        let arrival_ports = output_packs.iter().enumerate().flat_map(|(slot, pack)| {
+            core::iter::repeat_n(
+                direct_deliveries.contains_key(&(slot as u32)),
+                pack.msg_types.len(),
+            )
+        });
+        for (index, ((task_id, msg_type, payload_type), is_arrival)) in
+            task_output_specs.iter().zip(arrival_ports).enumerate()
+        {
             let captured = (cfg!(any(feature = "logstream", feature = "telemetry"))
                 || cuconfig
                     .logging
                     .as_ref()
                     .is_none_or(|logging| logging.enable_task_logging))
-                && cuconfig
-                    .find_task_node(mission_label, task_id)
-                    .is_none_or(|node| node.is_logging_enabled());
+                && (is_arrival
+                    || cuconfig
+                        .find_task_node(mission_label, task_id)
+                        .is_none_or(|node| node.is_logging_enabled()));
             let payload = if !captured {
                 quote! { None }
             } else if let Some(codec) = &flat_codec_bindings[index] {
@@ -970,6 +993,7 @@ fn gen_culist_support(
 
         #payload_raw_bytes_impl
         impl MatchingTasks for CuStampedDataSet {
+            #recorded_delivery_offsets
             #[allow(dead_code)]
             fn get_all_task_ids() -> &'static [&'static str] {
                 &[#(#task_name_literals),*]
@@ -1188,7 +1212,7 @@ fn gen_recorded_replay_support(
                     let culist_index = int2sliceindex(output_pack.culist_index);
                     let restore = if direct_deliveries.contains_key(&output_pack.culist_index) {
                         // This record contains the arrival, not this iteration's publication.
-                        quote! { output.clear_payload(); }
+                        quote! { let _ = output; }
                     } else {
                         quote! { *output = recorded.msgs.0.#culist_index.clone(); }
                     };
@@ -1223,15 +1247,18 @@ fn gen_recorded_replay_support(
                             )
                         });
                     let culist_index = int2sliceindex(output_pack.culist_index);
-                    let recorded_slot = if output_pack.msg_types.len() == 1 {
-                        quote! { recorded.msgs.0.#culist_index.clone() }
+                    let recorded_slot = if direct_deliveries.contains_key(&output_pack.culist_index)
+                    {
+                        quote! { msg.clear_payload(); }
+                    } else if output_pack.msg_types.len() == 1 {
+                        quote! { *msg = recorded.msgs.0.#culist_index.clone(); }
                     } else {
                         let port_index = syn::Index::from(port_index);
-                        quote! { recorded.msgs.0.#culist_index.#port_index.clone() }
+                        quote! { *msg = recorded.msgs.0.#culist_index.#port_index.clone(); }
                     };
                     Some(quote! {
                         SimStep::#enum_ident { msg, .. } => {
-                            *msg = #recorded_slot;
+                            #recorded_slot
                             SimOverride::ExecutedBySim
                         }
                     })
@@ -1280,7 +1307,7 @@ fn gen_recorded_replay_support(
                         let culist_index = int2sliceindex(output_pack.culist_index);
                         let restore = if direct_deliveries.contains_key(&output_pack.culist_index) {
                             // This record contains the arrival, not this iteration's publication.
-                            quote! { output.clear_payload(); }
+                            quote! { let _ = output; }
                         } else {
                             quote! { *output = recorded.msgs.0.#culist_index.clone(); }
                         };
@@ -1314,15 +1341,18 @@ fn gen_recorded_replay_support(
                                 )
                             });
                         let culist_index = int2sliceindex(output_pack.culist_index);
-                        let recorded_slot = if output_pack.msg_types.len() == 1 {
-                            quote! { recorded.msgs.0.#culist_index.clone() }
-                        } else {
-                            let port_index = syn::Index::from(port_index);
-                            quote! { recorded.msgs.0.#culist_index.#port_index.clone() }
-                        };
+                        let recorded_slot =
+                            if direct_deliveries.contains_key(&output_pack.culist_index) {
+                                quote! { msg.clear_payload(); }
+                            } else if output_pack.msg_types.len() == 1 {
+                                quote! { *msg = recorded.msgs.0.#culist_index.clone(); }
+                            } else {
+                                let port_index = syn::Index::from(port_index);
+                                quote! { *msg = recorded.msgs.0.#culist_index.#port_index.clone(); }
+                            };
                         Some(quote! {
                             SimStep::#enum_ident { msg, .. } => {
-                                *msg = #recorded_slot;
+                                #recorded_slot
                                 SimOverride::ExecutedBySim
                             }
                         })
@@ -4076,14 +4106,7 @@ fn build_execution_plan_with_schedule(
             if offset == 0 {
                 continue;
             }
-            if deliveries.len() != 1
-                || output.msg_types.len() != 1
-                || step.phase != CuStepPhase::Whole
-                || !matches!(
-                    assembled.entities[step.node_id as usize].kind,
-                    PlanEntityKind::Task { .. }
-                )
-            {
+            if deliveries.len() != 1 {
                 return Err(CuError::from(format!(
                     "Output '{}' needs shared delayed publication storage",
                     step.node.get_id()
@@ -5371,7 +5394,6 @@ impl TaskExecutionTokens {
 
 fn generate_task_execution_tokens(
     step: &CuExecutionStep,
-    delivery_offset: Option<u32>,
     task_index: usize,
     task_specs: &CuTaskSpecSet,
     runtime_task_type: &Type,
@@ -5388,8 +5410,6 @@ fn generate_task_execution_tokens(
         lifecycle_placement,
         wrap_process_step,
     } = ctx;
-    let is_worker_step = wrap_process_step;
-    let wrap_process_step = is_worker_step || delivery_offset.is_some();
     let TaskExecutionTokens {
         setup: task_setup,
         instance: task_instance,
@@ -5483,7 +5503,7 @@ fn generate_task_execution_tokens(
         }
     };
 
-    let (body, logging) = match step.task_type {
+    match step.task_type {
         CuTaskType::Source => {
             let monitoring_action = process_monitoring_action_tokens(
                 tid,
@@ -5743,20 +5763,51 @@ fn generate_task_execution_tokens(
                 logging_tokens,
             )
         }
+    }
+}
+
+/// The producer borrows only its output in the target list. Inputs still
+/// project into the current list, including for delayed feedback to itself.
+fn bind_direct_delivery(
+    step: &CuExecutionStep,
+    deliveries: &BTreeMap<u32, u32>,
+    generated: (proc_macro2::TokenStream, proc_macro2::TokenStream),
+    is_worker_step: bool,
+) -> (proc_macro2::TokenStream, proc_macro2::TokenStream) {
+    let Some(pack) = &step.output_msg_pack else {
+        return generated;
     };
-    let Some(offset) = delivery_offset else {
-        return (body, logging);
+    let Some(&offset) = deliveries.get(&pack.culist_index) else {
+        return generated;
+    };
+    let (body, _) = generated;
+    let body = if !is_worker_step && step.phase != CuStepPhase::Whole {
+        wrap_process_step_tokens(true, body)
+    } else {
+        body
     };
     let offset = offset as usize;
-    let payload: Type = parse_str(&output_pack.msg_types[0]).expect("validated output type");
+    let output_culist_index = int2sliceindex(pack.culist_index);
+    let types = pack
+        .msg_types
+        .iter()
+        .map(|ty| parse_str(ty).expect("validated output type"))
+        .collect::<Vec<Type>>();
+    let slot = build_output_slot_type(&types);
+    let clear = (0..types.len()).map(|i| {
+        let port = syn::Index::from(i);
+        let port = (types.len() > 1).then(|| quote!(.#port));
+        quote! { destination #port.clear_payload(); }
+    });
     let publish = quote! {
-        __cu_output!(future #offset, #output_culist_index, |destination: &mut CuMsg<#payload>| {
+        __cu_output!(future #offset, #output_culist_index, |destination: &mut #slot| {
             macro_rules! __cu_output {
                 ($field:tt) => { &mut *destination };
+                ($field:tt, $port:tt) => { &mut destination.$port };
             }
             let outcome = #body;
             if !matches!(outcome, Ok(cu29::curuntime::ProcessStepOutcome::Continue)) {
-                destination.clear_payload();
+                #(#clear)*
             }
             outcome
         }).ok_or_else(|| CuError::from("Missing reserved CopperList for delayed publication"))?

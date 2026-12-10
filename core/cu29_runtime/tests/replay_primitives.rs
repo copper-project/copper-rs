@@ -489,7 +489,7 @@ mod delayed {
         let recorded = temp.path().join("recorded.copper");
         let replayed = temp.path().join("replayed.copper");
         let mut callback = |_: default::SimStep| SimOverride::ExecuteByRuntime;
-        let (clock, _) = RobotClock::mock();
+        let (clock, record_clock) = RobotClock::mock();
         let mut app = DelayedApp::builder()
             .with_clock(clock)
             .with_logger::<MmapSectionStorage, MmapUnifiedLoggerWrite>(build_logger(&recorded)?)
@@ -497,8 +497,13 @@ mod delayed {
             .build()?
             .into_inner();
         app.start_all_tasks(&mut callback)?;
-        for _ in 0..14 {
+        for id in 0..14 {
+            record_clock.set_value(id * 100);
             app.run_one_iteration(&mut callback)?;
+            // The seek fixture needs a lossless archive even with asynchronous output.
+            app.copper_runtime_mut()
+                .copperlists_manager
+                .finish_pending()?;
         }
         app.stop_all_tasks(&mut callback)?;
         drop(app);
@@ -514,6 +519,10 @@ mod delayed {
             .unwrap();
         assert_eq!(records.len(), 2);
         for (record, expected) in records.iter().zip([11, 12]) {
+            assert_eq!(
+                cu29::simulation::recorded_copperlist_timestamp(record),
+                Some(CuTime::from_nanos(record.id * 100)),
+            );
             assert_eq!(
                 record.msgs.get_src_output().payload().unwrap().value,
                 expected

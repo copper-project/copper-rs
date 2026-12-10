@@ -807,6 +807,12 @@ pub trait DebugScalarType: 'static {
 }
 
 pub trait MatchingTasks {
+    /// Iteration age of each recorded port in `cumsgs` order. An empty
+    /// slice denotes a dataset whose ports all belong to the current list.
+    fn recorded_delivery_offsets() -> &'static [u32] {
+        &[]
+    }
+
     fn get_all_task_ids() -> &'static [&'static str];
 
     fn get_output_specs() -> &'static [TaskOutputSpec] {

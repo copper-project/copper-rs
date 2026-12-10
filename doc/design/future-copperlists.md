@@ -118,3 +118,32 @@ median publication cost was 0.61 ns for an inline copy and 11.35 ns for a
 reference-counted cell. With a 4 KiB payload, the corresponding times were
 45.86 ns and 11.38 ns. These measure cell ownership overhead in isolation.
 They exclude task execution, recording and cross-core cache traffic.
+
+### Generated direct delivery and replay
+
+The same zero-offset workloads were rerun against `c85a3679551`, which
+includes generated destination writes and recorded-input replay. Each build
+used the same host and release settings for a given workload. Runtime Matrix
+used five paired trials with alternating build order. Some trials overlapped
+local compilation. GNU time measured continuous workers in Part 1, Part 2,
+Part 2, Part 1 order.
+
+| Metric | Part 1 | Part 2 |
+| --- | ---: | ---: |
+| ManyToMany throughput, median lists/s | 4,727 | 4,700 |
+| ManyToMany p99 − p50, median µs | 6.97 | 6.83 |
+| ManyToManyBackground throughput, median lists/s | 4,718 | 4,697 |
+| ManyToManyBackground p99 − p50, median µs | 10.60 | 7.29 |
+| ManyToMany futex system calls, one traced run | 2,269 | 2,265 |
+| Mandelbrot elapsed seconds, two runs | 19.10, 18.98 | 19.11, 19.16 |
+| Mandelbrot voluntary context switches | 569,813, 574,360 | 569,173, 567,398 |
+| Mandelbrot involuntary context switches | 54,154, 45,897 | 45,977, 45,658 |
+| Recovered logging payload, median MiB/s | 63.95 | 64.00 |
+| Logging deadline misses per 49,152 lists, range | 3–6 | 6–11 |
+
+All six logging runs recovered every list and all four continuous runs
+completed all frames. Median matrix throughput decreased by 0.6% and 0.5%.
+The timing distributions overlap. At the offered logging rate, the candidate
+had more deadline misses in two of three trials. These samples establish
+lossless bandwidth at this load. They leave tail latency and userspace
+lock contention unresolved.

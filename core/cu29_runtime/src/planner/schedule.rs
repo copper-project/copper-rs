@@ -15,12 +15,14 @@ use crate::config::TaskKind;
 use crate::curuntime::CuExecutionUnit;
 use alloc::collections::BTreeMap;
 use alloc::collections::BTreeSet;
+use alloc::collections::BinaryHeap;
 use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::string::String;
 use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cmp::Reverse;
 use cu29_traits::CuError;
 use cu29_traits::CuResult;
 use serde::Deserialize;
@@ -733,7 +735,29 @@ impl CuMissionPlan {
                 }
                 offset
             } else {
-                (1..=max_offset).find(|&offset| proves(offset)).ok_or_else(|| {
+                // For each residue in the worker period, advancing by one period
+                // adds exactly one cycle lag. Every worker has a one-cycle wrap.
+                // Binary search that monotone predicate within the storage budget.
+                let period = self.copperlists_per_cycle;
+                (1..=period.min(max_offset)).filter_map(|first| {
+                    if proves(first) {
+                        return Some(first);
+                    }
+                    let mut low = 1;
+                    let mut high = (max_offset - first) / period;
+                    if low > high || !proves(first + high * period) {
+                        return None;
+                    }
+                    while low < high {
+                        let middle = low + (high - low) / 2;
+                        if proves(first + middle * period) {
+                            high = middle;
+                        } else {
+                            low = middle + 1;
+                        }
+                    }
+                    Some(first + low * period)
+                }).min().ok_or_else(|| {
                     CuError::from(format!(
                         "Worker schedule cannot deliver connection {connection} ('{producer}' -> '{consumer}') at any offset in 1..={max_offset} with {storage} CopperLists"
                     ))
@@ -817,22 +841,28 @@ fn reaches(edges: &[Vec<(usize, u32)>], from: usize, to: usize, lag: u32) -> boo
     if edges[from].contains(&(to, lag)) {
         return true;
     }
-    let mut visited = vec![false; edges.len() * (lag as usize + 1)];
-    let mut ready = vec![(from, 0u32)];
-    visited[from] = true;
-    while let Some((node, elapsed)) = ready.pop() {
+    // Each occurrence is on a worker ring of total lag one. A path with
+    // smaller lag therefore proves precedence at every greater lag.
+    if from == to {
+        return lag > 0;
+    }
+    let mut earliest = vec![u64::MAX; edges.len()];
+    earliest[from] = 0;
+    let mut ready = BinaryHeap::from([Reverse((0_u64, from))]);
+    while let Some(Reverse((elapsed, node))) = ready.pop() {
+        if elapsed != earliest[node] {
+            continue;
+        }
         for &(next, distance) in &edges[node] {
-            let Some(next_lag) = elapsed.checked_add(distance).filter(|&sum| sum <= lag) else {
+            let candidate = elapsed + u64::from(distance);
+            if candidate > u64::from(lag) || candidate >= earliest[next] {
                 continue;
-            };
-            if next == to && next_lag == lag {
+            }
+            if next == to {
                 return true;
             }
-            let index = next_lag as usize * edges.len() + next;
-            if !visited[index] {
-                visited[index] = true;
-                ready.push((next, next_lag));
-            }
+            earliest[next] = candidate;
+            ready.push(Reverse((candidate, next)));
         }
     }
     false
@@ -958,6 +988,33 @@ mod tests {
         let resolved = CuPlan::from_config(&configured).unwrap();
         assert_eq!(resolved.missions["default"].delivery_offsets[&0], 2);
         assert!(plan.validate(&make_config("plus(1)")).is_err());
+    }
+
+    #[test]
+    fn large_delivery_budget_is_bounded_by_schedule_size() {
+        let config = CuConfig::deserialize_ron(
+            r#"(
+            logging: (copperlist_count: 4294967295),
+            tasks: [(id: "src", type: "Source"), (id: "sink", type: "Sink")],
+            cnx: [(src: "src", dst: "sink", msg: "u32", delivery: future)],
+        )"#,
+        )
+        .unwrap();
+        let mut plan = CuPlan::from_config(&config).unwrap();
+        let mission = plan.missions.get_mut("default").unwrap();
+        mission.workers = vec![worker(0, vec![0]), worker(1, vec![1])];
+        mission.dependencies = vec![CuPlanDependency {
+            from: 0,
+            to: 1,
+            cycle_lag: 1_000_000_000,
+        }];
+        mission.delivery_offsets.clear();
+        let mut configured = config;
+        ExplicitSchedule::new(plan).apply(&mut configured).unwrap();
+        assert_eq!(
+            CuPlan::from_config(&configured).unwrap().missions["default"].delivery_offsets[&0],
+            1_000_000_000
+        );
     }
 
     #[test]
