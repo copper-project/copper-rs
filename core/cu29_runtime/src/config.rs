@@ -1139,6 +1139,20 @@ impl CuGraph {
         nodes
     }
 
+    /// Each incoming edge with its producer node id and mission-local edge id.
+    pub(crate) fn incoming_connections(
+        &self,
+        node_id: NodeId,
+    ) -> impl Iterator<Item = (NodeId, usize, &Cnx)> {
+        self.0.edges_directed(node_id.into(), Incoming).map(|edge| {
+            (
+                edge.source().index() as NodeId,
+                edge.id().index(),
+                edge.weight(),
+            )
+        })
+    }
+
     #[allow(dead_code)]
     pub fn incoming_neighbor_count(&self, node_id: NodeId) -> usize {
         self.0.neighbors_directed(node_id.into(), Incoming).count()

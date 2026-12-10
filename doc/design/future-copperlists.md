@@ -4,14 +4,12 @@ Proposal. The runtime reserves future CopperLists. Each connection declares whic
 
 ## 0. Refactor the planner on existing graphs
 
-Split `plan_from_order` in `core/cu29_runtime/src/planner.rs` into two passes before adding reservations or delivery offsets. Both passes use the same validated step order.
+Implemented in [planner/layout.rs](../../core/cu29_runtime/src/planner/layout.rs). Both passes use the same validated step order.
 
-1. Assign each node its CopperList index and output ports. Index the resulting layout by plan node ID. Source and regular tasks can share the port-building code. Preserve the sink’s unit output slot and the existing port order.
-2. Build each execution step and bind its inputs against the completed layout by producer ID and source port. Today `collect_step_inputs` recursively searches the partially built plan and clones a producer’s entire output pack for each incoming edge. A lookup can borrow the port information directly, including when several consumers use the same port. Preserve serialized connection order across missions.
+1. Assign each node its CopperList index and ordered output ports. Sources and regular tasks use the same port layout. A declared task with no connected or explicitly typed output gets its payload type from the task trait. Sinks keep their unit slot.
+2. Bind each input by producer node ID, payload type and source channel. Fanout reads the same producer port from the completed layout. The serialized connection order determines the input tuple across missions.
 
-One further cleanup to check here is inferred outputs on declared tasks with no connected or typed output. Today `build_plan_graph` calls `add_nc_output(..., usize::MAX)` on a mirrored node so materialization can discover the inferred type. The layout pass could assign that type directly. Keep the inference criteria and explicitly declared unconnected ports intact.
-
-**Acceptance.** Run `topo_bfs_matches_legacy_walk_over_corpus` to compare step order, CopperList indices, and input bindings on existing graphs. Verify inferred outputs still generate the same payload type. Once offsets are added, pass one also assigns the delayed destination fields and pass two can bind a consumer whose producer comes later in the step order.
+**Acceptance.** `topo_bfs_matches_legacy_walk_over_corpus` compares step order, CopperList indices, and input bindings on existing graphs. Compile fixtures exercise the inferred payload types. When offsets are added, pass one also assigns the delayed destination fields. Pass two can then bind a consumer whose producer comes later in the step order.
 
 ## 1. Reserve future CopperLists
 
