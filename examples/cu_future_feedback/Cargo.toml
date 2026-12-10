@@ -16,3 +16,6 @@ cu29-build.workspace = true
 [features]
 default = []
 parallel-rt = ["cu29/parallel-rt"]
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -5,7 +5,24 @@ static FINISHED: AtomicBool = AtomicBool::new(false);
 const ITERATIONS: u64 = 1024;
 
 fn check(id: u64, input: &CuMsg<u64>, delay: u64) {
-    assert_eq!(input.payload().copied(), id.checked_sub(delay));
+    let source = id.checked_sub(delay);
+    assert_eq!(
+        input.tov,
+        source.map_or(Tov::None, |n| Tov::Time(CuTime::from_nanos(n)))
+    );
+    assert_eq!(
+        input.payload().copied(),
+        source.filter(|n| !n.is_multiple_of(17))
+    );
+}
+
+fn publish(id: u64, output: &mut CuMsg<u64>) {
+    output.tov = Tov::Time(CuTime::from_nanos(id));
+    if id.is_multiple_of(17) {
+        output.clear_payload();
+    } else {
+        output.set_payload(id);
+    }
 }
 
 #[derive(Reflect)]
@@ -30,7 +47,7 @@ impl<const DELAY: u64> CuTask for Stage<DELAY> {
     ) -> CuResult<()> {
         let id = ctx.cl_id();
         check(id, input, DELAY);
-        output.set_payload(id);
+        publish(id, output);
         if id == ITERATIONS - 1 {
             FINISHED.store(true, Ordering::Release);
         }
@@ -60,7 +77,7 @@ impl CuTask for Join {
         let id = ctx.cl_id();
         check(id, input.0, 2);
         check(id, input.1, 4);
-        output.set_payload(id);
+        publish(id, output);
         Ok(())
     }
 }
@@ -86,6 +103,10 @@ fn main() -> CuResult<()> {
     let logs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("logs");
     std::fs::create_dir_all(&logs)
         .map_err(|e| CuError::new_with_cause("Create logs directory", e))?;
+    run_missions(&logs)
+}
+
+fn run_missions(logs: &std::path::Path) -> CuResult<()> {
     exercise(
         Nested::Feedback::builder()
             .with_log_path(logs.join("nested.copper"), Some(1024 * 1024))?
@@ -98,4 +119,11 @@ fn main() -> CuResult<()> {
     )?;
     println!("Both feedback missions verified {ITERATIONS} iterations.");
     Ok(())
+}
+
+#[test]
+fn feedback_survives_wrap_and_dispatch_handoff() -> CuResult<()> {
+    let logs =
+        tempfile::tempdir().map_err(|e| CuError::new_with_cause("Create test directory", e))?;
+    run_missions(logs.path())
 }

@@ -14,5 +14,7 @@ check their inputs on every iteration until at least 1,024 lists have run.
 The [connections](copperconfig.ron) set each input's age. C publishes one
 value that reaches both A and B four iterations later. B also consumes A's
 value from two iterations ago. At startup, each input stays empty for its own
-delay. Every stage publishes its current list ID so an early read, a stale
-value after wrap, or an incorrect input binding fails an assertion.
+delay. Every publication carries the producing list ID as its time of validity.
+Every seventeenth publication has an empty payload. Each consumer checks both
+fields, including the difference between startup and a deliberately empty
+publication after wrap.
