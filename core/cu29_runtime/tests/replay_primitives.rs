@@ -554,3 +554,106 @@ mod delayed {
         Ok(())
     }
 }
+
+mod interrupted {
+    use super::{AccumMsg, Accumulator, CounterMsg, CounterSrc, TEST_MUTEX};
+    use cu29::cutask_anytime::{AnytimeStatus, CuAnytimeTask};
+    use cu29::prelude::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static REFINES: AtomicUsize = AtomicUsize::new(0);
+
+    #[derive(Reflect)]
+    struct Work;
+    impl Freezable for Work {}
+    impl CuAnytimeTask for Work {
+        type Resources<'r> = ();
+        type Input<'m> = input_msg!(CounterMsg);
+        type Output<'m> = output_msg!(u32);
+        type Quality = ();
+        fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
+            Ok(Self)
+        }
+        fn base(
+            &mut self,
+            ctx: &CuContext,
+            _: &Self::Input<'_>,
+            out: &mut Self::Output<'_>,
+        ) -> CuResult<AnytimeStatus<()>> {
+            out.set_payload(ctx.cl_id() as u32);
+            Ok(AnytimeStatus::Improved(()))
+        }
+        fn refine(
+            &mut self,
+            _: &CuContext,
+            _: &mut Self::Output<'_>,
+        ) -> CuResult<AnytimeStatus<()>> {
+            REFINES.fetch_add(1, Ordering::Relaxed);
+            Ok(AnytimeStatus::Improved(()))
+        }
+    }
+
+    #[derive(Reflect)]
+    struct Pair;
+    impl Freezable for Pair {}
+    impl CuSinkTask for Pair {
+        type Resources<'r> = ();
+        type Input<'m> = input_msg!('m, u32, AccumMsg);
+        fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
+            Ok(Self)
+        }
+        fn process(&mut self, ctx: &CuContext, input: &Self::Input<'_>) -> CuResult<()> {
+            let expected = (ctx.cl_id() >= 2).then(|| (ctx.cl_id() - 1) as u32);
+            assert_eq!(input.0.payload().copied(), expected);
+            Ok(())
+        }
+    }
+
+    struct AbortList;
+    impl CuMonitor for AbortList {
+        fn new(_: CuMonitoringMetadata, _: CuMonitoringRuntime) -> CuResult<Self> {
+            Ok(Self)
+        }
+        fn process_copperlist(&self, _: &CuContext, _: CopperListView<'_>) -> CuResult<()> {
+            Ok(())
+        }
+        fn process_error(&self, _: ComponentId, _: CuComponentState, _: &CuError) -> Decision {
+            Decision::Abort
+        }
+    }
+
+    #[copper_runtime(config = "tests/replay_delayed_abort.ron", sim_mode = true)]
+    struct App {}
+
+    #[test]
+    fn interrupted_refinement_delivers_empty() -> CuResult<()> {
+        let _guard = TEST_MUTEX.lock().unwrap_or_else(|p| p.into_inner());
+        let temp = tempfile::tempdir().unwrap();
+        let mut interrupt = true;
+        REFINES.store(0, Ordering::Relaxed);
+        let mut callback = |step: default::SimStep<'_>| {
+            if matches!(
+                step,
+                default::SimStep::Gate(CuTaskCallbackState::Process(_, _))
+            ) && interrupt
+            {
+                interrupt = false;
+                assert_eq!(REFINES.load(Ordering::Relaxed), 1);
+                return SimOverride::Errored("interrupt refinement".into());
+            }
+            SimOverride::ExecuteByRuntime
+        };
+        let mut app = App::builder()
+            .with_log_path(temp.path().join("aborted.copper"), Some(1024 * 1024))?
+            .with_sim_callback(&mut callback)
+            .build()?
+            .into_inner();
+        app.start_all_tasks(&mut callback)?;
+        for _ in 0..3 {
+            app.run_one_iteration(&mut callback)?;
+        }
+        app.stop_all_tasks(&mut callback)?;
+        assert_eq!(REFINES.load(Ordering::Relaxed), 7);
+        Ok(())
+    }
+}

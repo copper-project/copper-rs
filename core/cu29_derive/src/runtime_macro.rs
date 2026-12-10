@@ -3505,6 +3505,22 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 return Err(reason.into());
             }
         });
+        let discard_unfinished_deliveries = culist_plan.steps.iter().filter_map(|unit| {
+            let CuExecutionUnit::Step(step) = unit else { return None };
+            if step.phase != CuStepPhase::AnytimeBase { return None; }
+            let index = step.output_msg_pack.as_ref()?.culist_index;
+            let offset = *culist_schedule.direct_deliveries.get(&index)? as usize;
+            let field = int2sliceindex(index);
+            let job = anytime_job_ident(&step.node.get_id());
+            Some(quote! {
+                if __cu_abort_copperlist && #job.is_some() {
+                    __cu_output!(future #offset, #field, |message| {
+                        message.clear_payload();
+                        message.tov = Tov::None;
+                    }).ok_or_else(|| CuError::from("Missing destination for interrupted anytime task"))?;
+                }
+            })
+        });
         let iteration_body = if parallel_rt_run_supported {
             quote! {
                 // Explicit stepping uses one lease from the same arena and the
@@ -3638,6 +3654,8 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                     '__cu_process_steps: {
                         #(#runtime_plan_code)*
                     }
+                    // An unrelated step can abort between the base and last refine.
+                    #(#discard_unfinished_deliveries)*
                 }
                 if __cu_abort_copperlist {
                     ctx.clear_current_component();
