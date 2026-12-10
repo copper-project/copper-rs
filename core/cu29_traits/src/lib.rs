@@ -55,6 +55,9 @@ use std::error::Error;
 
 #[cfg(not(feature = "std"))]
 use spin::Mutex as SyncMutex;
+// Cargo checks dependency usage one feature configuration at a time.
+#[cfg(feature = "std")]
+use spin as _;
 
 // Type alias for the boxed error type to simplify conditional compilation
 #[cfg(feature = "std")]
