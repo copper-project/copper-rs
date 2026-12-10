@@ -112,6 +112,7 @@ members = [
   "examples/cu_bevymon_demo",
   "examples/cu_caterpillar",
   "examples/cu_future_delivery",
+  "examples/cu_future_feedback",
   "examples/cu_clock_sync",
   "examples/cu_self_describing_logs",
   "examples/cu_log_stresstest",
