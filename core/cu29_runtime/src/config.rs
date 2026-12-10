@@ -913,6 +913,44 @@ fn insert_bridge_node(graph: &mut CuGraph, bridge: &BridgeConfig) -> Result<(), 
         .map_err(|e| e.to_string())
 }
 
+/// Iteration in which a connection delivers its message.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectionDelivery {
+    /// Deliver in the producer's iteration.
+    #[default]
+    Current,
+    /// Deliver in the following iteration.
+    Next,
+    /// Deliver this many iterations after publication.
+    Plus(u32),
+    /// Let the scheduler choose a strictly positive offset.
+    Future,
+}
+
+impl ConnectionDelivery {
+    pub(crate) fn exact_offset(self) -> Option<u32> {
+        match self {
+            Self::Current => Some(0),
+            Self::Next => Some(1),
+            Self::Plus(offset) => Some(offset),
+            Self::Future => None,
+        }
+    }
+
+    fn normalized(self) -> Self {
+        match self.exact_offset() {
+            Some(0) => Self::Current,
+            Some(offset) => Self::Plus(offset),
+            None => Self::Future,
+        }
+    }
+
+    fn is_current(&self) -> bool {
+        self.exact_offset() == Some(0)
+    }
+}
+
 /// Serialized representation of a connection used for the RON config.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 struct SerializedCnx {
@@ -920,6 +958,8 @@ struct SerializedCnx {
     dst: String,
     msg: String,
     missions: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "ConnectionDelivery::is_current")]
+    delivery: ConnectionDelivery,
 }
 
 /// Special destination endpoint used to mark an output as intentionally not connected.
@@ -942,6 +982,8 @@ pub struct Cnx {
     pub dst_channel: Option<String>,
     /// Original serialized connection index used to preserve output ordering.
     pub order: usize,
+    /// Iteration in which the consumer receives this output.
+    pub delivery: ConnectionDelivery,
 }
 
 impl From<&Cnx> for SerializedCnx {
@@ -951,6 +993,7 @@ impl From<&Cnx> for SerializedCnx {
             dst: format_endpoint(&cnx.dst, cnx.dst_channel.as_deref()),
             msg: cnx.msg.clone(),
             missions: cnx.missions.clone(),
+            delivery: cnx.delivery.normalized(),
         }
     }
 }
@@ -1129,6 +1172,12 @@ impl CuGraph {
             .filter_map(|edge| self.0.edge_weight(edge))
     }
 
+    /// Whether the graph has any strictly future delivery policies.
+    #[doc(hidden)]
+    pub fn has_delayed_delivery(&self) -> bool {
+        self.edges().any(|edge| !edge.delivery.is_current())
+    }
+
     #[allow(dead_code)]
     pub fn bfs_nodes(&self, start: NodeId) -> Vec<NodeId> {
         let mut visitor = Bfs::new(&self.0, start.into());
@@ -1231,6 +1280,7 @@ impl CuGraph {
                 src_channel,
                 dst_channel,
                 order,
+                delivery: ConnectionDelivery::Current,
             },
         );
         Ok(())
@@ -2665,6 +2715,53 @@ where
     }))
 }
 
+fn register_connection<E>(
+    graph: &mut CuGraph,
+    connection: &SerializedCnx,
+    order: usize,
+    missions: Option<Vec<String>>,
+    bridges: &HashMap<&str, &BridgeConfig>,
+) -> Result<(), E>
+where
+    E: From<String>,
+{
+    let delivery = connection.delivery.normalized();
+    if connection.dst == NC_ENDPOINT {
+        if !delivery.is_current() {
+            return Err(E::from(format!(
+                "Output '{}' declares delivery without a consumer",
+                connection.src
+            )));
+        }
+        return register_nc_output(graph, &connection.src, &connection.msg, order, bridges);
+    }
+    let (src, src_channel) =
+        parse_endpoint(&connection.src, EndpointRole::Source, bridges).map_err(E::from)?;
+    let (dst, dst_channel) =
+        parse_endpoint(&connection.dst, EndpointRole::Destination, bridges).map_err(E::from)?;
+    let src_id = graph
+        .get_node_id_by_name(&src)
+        .ok_or_else(|| E::from(format!("Source node not found: {}", connection.src)))?;
+    let dst_id = graph
+        .get_node_id_by_name(&dst)
+        .ok_or_else(|| E::from(format!("Destination node not found: {}", connection.dst)))?;
+    graph.0.add_edge(
+        src_id.into(),
+        dst_id.into(),
+        Cnx {
+            src,
+            dst,
+            msg: connection.msg.clone(),
+            missions,
+            src_channel,
+            dst_channel,
+            order,
+            delivery,
+        },
+    );
+    Ok(())
+}
+
 /// Shared implementation for deserializing a CuConfigRepresentation into a CuConfig
 fn deserialize_config_representation<E>(
     representation: &CuConfigRepresentation,
@@ -2712,88 +2809,15 @@ where
             }
 
             if let Some(cnx) = &representation.cnx {
-                for (connection_order, c) in cnx.iter().enumerate() {
-                    if let Some(cnx_missions) = &c.missions {
-                        // if there is a filter by mission on the connection, only add the connection to the mission if it matches the filter.
-                        if cnx_missions.contains(&mission_id.to_owned()) {
-                            if c.dst == NC_ENDPOINT {
-                                register_nc_output::<E>(
-                                    graph,
-                                    &c.src,
-                                    &c.msg,
-                                    connection_order,
-                                    &bridge_lookup,
-                                )?;
-                                continue;
-                            }
-                            let (src_name, src_channel) =
-                                parse_endpoint(&c.src, EndpointRole::Source, &bridge_lookup)
-                                    .map_err(E::from)?;
-                            let (dst_name, dst_channel) =
-                                parse_endpoint(&c.dst, EndpointRole::Destination, &bridge_lookup)
-                                    .map_err(E::from)?;
-                            let src =
-                                graph
-                                    .get_node_id_by_name(src_name.as_str())
-                                    .ok_or_else(|| {
-                                        E::from(format!("Source node not found: {}", c.src))
-                                    })?;
-                            let dst =
-                                graph
-                                    .get_node_id_by_name(dst_name.as_str())
-                                    .ok_or_else(|| {
-                                        E::from(format!("Destination node not found: {}", c.dst))
-                                    })?;
-                            graph
-                                .connect_ext_with_order(
-                                    src,
-                                    dst,
-                                    &c.msg,
-                                    Some(cnx_missions.clone()),
-                                    src_channel,
-                                    dst_channel,
-                                    connection_order,
-                                )
-                                .map_err(|e| E::from(e.to_string()))?;
-                        }
-                    } else {
-                        // if there is no filter by mission on the connection, add the connection to the mission.
-                        if c.dst == NC_ENDPOINT {
-                            register_nc_output::<E>(
-                                graph,
-                                &c.src,
-                                &c.msg,
-                                connection_order,
-                                &bridge_lookup,
-                            )?;
-                            continue;
-                        }
-                        let (src_name, src_channel) =
-                            parse_endpoint(&c.src, EndpointRole::Source, &bridge_lookup)
-                                .map_err(E::from)?;
-                        let (dst_name, dst_channel) =
-                            parse_endpoint(&c.dst, EndpointRole::Destination, &bridge_lookup)
-                                .map_err(E::from)?;
-                        let src = graph
-                            .get_node_id_by_name(src_name.as_str())
-                            .ok_or_else(|| E::from(format!("Source node not found: {}", c.src)))?;
-                        let dst =
-                            graph
-                                .get_node_id_by_name(dst_name.as_str())
-                                .ok_or_else(|| {
-                                    E::from(format!("Destination node not found: {}", c.dst))
-                                })?;
-                        graph
-                            .connect_ext_with_order(
-                                src,
-                                dst,
-                                &c.msg,
-                                None,
-                                src_channel,
-                                dst_channel,
-                                connection_order,
-                            )
-                            .map_err(|e| E::from(e.to_string()))?;
+                for (order, connection) in cnx.iter().enumerate() {
+                    if mission_applies(&connection.missions, mission_id) {
+                        register_connection::<E>(
+                            graph,
+                            connection,
+                            order,
+                            connection.missions.clone(),
+                            &bridge_lookup,
+                        )?;
                     }
                 }
             }
@@ -2818,40 +2842,8 @@ where
         }
 
         if let Some(cnx) = &representation.cnx {
-            for (connection_order, c) in cnx.iter().enumerate() {
-                if c.dst == NC_ENDPOINT {
-                    register_nc_output::<E>(
-                        &mut graph,
-                        &c.src,
-                        &c.msg,
-                        connection_order,
-                        &bridge_lookup,
-                    )?;
-                    continue;
-                }
-                let (src_name, src_channel) =
-                    parse_endpoint(&c.src, EndpointRole::Source, &bridge_lookup)
-                        .map_err(E::from)?;
-                let (dst_name, dst_channel) =
-                    parse_endpoint(&c.dst, EndpointRole::Destination, &bridge_lookup)
-                        .map_err(E::from)?;
-                let src = graph
-                    .get_node_id_by_name(src_name.as_str())
-                    .ok_or_else(|| E::from(format!("Source node not found: {}", c.src)))?;
-                let dst = graph
-                    .get_node_id_by_name(dst_name.as_str())
-                    .ok_or_else(|| E::from(format!("Destination node not found: {}", c.dst)))?;
-                graph
-                    .connect_ext_with_order(
-                        src,
-                        dst,
-                        &c.msg,
-                        None,
-                        src_channel,
-                        dst_channel,
-                        connection_order,
-                    )
-                    .map_err(|e| E::from(e.to_string()))?;
+            for (order, connection) in cnx.iter().enumerate() {
+                register_connection::<E>(&mut graph, connection, order, None, &bridge_lookup)?;
             }
         }
         cuconfig.graphs = Simple(graph);
@@ -2955,6 +2947,7 @@ impl Serialize for CuConfig {
                                 dst: NC_ENDPOINT.to_string(),
                                 msg: msg.clone(),
                                 missions: None,
+                                delivery: ConnectionDelivery::Current,
                             },
                         ));
                     }
@@ -3022,6 +3015,7 @@ impl Serialize for CuConfig {
                                 c.src == serialized.src
                                     && c.dst == serialized.dst
                                     && c.msg == serialized.msg
+                                    && c.delivery == serialized.delivery
                             })
                         {
                             if order < *existing_order {
@@ -3046,12 +3040,14 @@ impl Serialize for CuConfig {
                                 dst: NC_ENDPOINT.to_string(),
                                 msg: msg.clone(),
                                 missions: Some(vec![mission_id.clone()]),
+                                delivery: ConnectionDelivery::Current,
                             };
                             if let Some((existing_order, existing_serialized)) =
                                 ordered_cnx.iter_mut().find(|(_, c)| {
                                     c.src == serialized.src
                                         && c.dst == serialized.dst
                                         && c.msg == serialized.msg
+                                        && c.delivery == serialized.delivery
                                 })
                             {
                                 if order < *existing_order {

@@ -4321,6 +4321,11 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 ::cu29::logcodec::set_effective_config_ron::<super::#mission_mod::CuStampedDataSet>(&effective_config_ron);
             }
         };
+        let reject_delayed_overrides = (!static_config).then(|| quote! {
+            if config.get_graph(Some(#mission))?.has_delayed_delivery() {
+                return Err(CuError::from("Delayed delivery requires typed CopperList storage"));
+            }
+        });
         let build_with_resources_fn = quote! {
             #build_with_resources_sig {
                 let AppResources {
@@ -4335,6 +4340,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 #[allow(unused_mut)]
                 let mut resources = resources;
                 #clock_maintenance_compat
+                #reject_delayed_overrides
                 let (log_context, _producer_metadata) = match log_context {
                     Some(context) => context,
                     None => Self::prepare_log_metadata::<S, L>(&unified_logger, &config, instance_id, true)?,

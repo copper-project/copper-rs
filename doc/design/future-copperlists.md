@@ -63,3 +63,33 @@ If the scheduler chooses one iteration for B → C, B[10] supplies C[11], which 
 - Include declared delivery policies in `planner/pgs.rs::graph_signature`. Before ranking a measurement, verify its recorded offsets match the named candidate.
 
 **Acceptance.** Use one CL per schedule period and separate source and sink workers. Publish on even CLs with `plus(1)`. Assert the predicted sink start on each odd CL waits for the preceding publication and the measured profile counts one sample per delivery, from source ToV to sink completion. Reject an over-capacity candidate and a measurement with mismatched offsets.
+
+## Part 2 planner measurements
+
+These runs compare the Part 1 stack tip, `0ca8000a461`, with the Part 2
+planner changes on a Ryzen 9 9950X3D2 under Linux, built with Rust 1.100.0
+in release mode. Both workloads use their existing zero-offset graphs.
+Typed publication and delayed-input replay are still pending.
+
+| Workload | Metric | Part 1 | Part 2 planner |
+| --- | --- | ---: | ---: |
+| Runtime Matrix `ManyToMany` | Median throughput (lists/s) | 4,729 | 4,724 |
+| Runtime Matrix `ManyToMany` | Median p99 − p50 iteration latency (µs) | 4.20 | 5.80 |
+| Runtime Matrix `ManyToManyBackground` | Median throughput (lists/s) | 4,722 | 4,700 |
+| Runtime Matrix `ManyToManyBackground` | Median p99 − p50 iteration latency (µs) | 3.80 | 9.81 |
+| Log stress test | Median recovered payload (MiB/s) | 63.94 | 63.94 |
+| Log stress test | Deadline misses (range per 49,152 iterations) | 3–8 | 3–12 |
+
+Runtime Matrix ran three trials per build with `async-cl-io,parallel-rt`,
+128 warmups, 2 seconds per mission, 2,048 compute words, and 16 rounds.
+In a separate 1,000-iteration `ManyToMany` trial, both builds made 2,269
+futex calls under `strace -f -c -e trace=futex`. The trace counts kernel
+calls. Measuring userspace lock contention would require a separate profile.
+The headless log stress test ran three 6-second trials per build at 8,192 Hz
+and 64 MiB/s. Each recovered all 49,152 lists through final sync with zero drops.
+
+Five additional paired runs alternated build order and used 256 warmups and
+3 seconds per mission. Median throughput stayed within 0.3% for both
+missions. The median p99 − p50 latency spread changed from 5.44 to 9.49 µs in
+`ManyToMany` and from 6.26 to 5.94 µs in `ManyToManyBackground`. The run-to-run
+spread overlapped in both cases, so the latency result remains inconclusive.

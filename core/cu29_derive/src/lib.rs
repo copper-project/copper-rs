@@ -4015,6 +4015,11 @@ fn build_execution_plan_with_schedule(
     bridge_specs: &mut [BridgeSpec],
 ) -> CuResult<ExecutionPlanBuild> {
     let assembled = assemble_runtime_plan_for_mission(config, graph, mission)?;
+    if assembled.reservation_horizon > 0 {
+        return Err(CuError::from(
+            "Delayed delivery requires typed CopperList storage",
+        ));
+    }
     let mut exec_entities = Vec::with_capacity(assembled.entities.len());
     for (plan_node_id, entity) in assembled.entities.iter().enumerate() {
         let kind = match entity.kind {

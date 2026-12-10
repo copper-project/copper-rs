@@ -13,7 +13,7 @@ use super::assemble_from_order;
 use super::assemble_runtime_plan_with_planner;
 use super::build_plan_graph;
 use super::mission_graphs;
-use super::schedule::PlanShape;
+use super::schedule::{PlanShape, ValidatedMission};
 use super::step_key;
 use crate::config::CuConfig;
 use crate::config::CuGraph;
@@ -85,10 +85,20 @@ impl CuPlan {
 
     /// Validate inventory, placement, precedence, recurrence, and capacity.
     pub fn validate(&self, config: &CuConfig) -> CuResult<()> {
-        self.validate_orders(config).map(|_| ())
+        self.validate_missions(config).map(|_| ())
     }
 
-    fn validate_orders(&self, config: &CuConfig) -> CuResult<BTreeMap<String, Vec<usize>>> {
+    pub(super) fn resolve_deliveries(&mut self, config: &CuConfig) -> CuResult<()> {
+        for (mission, validated) in self.validate_missions(config)? {
+            self.missions
+                .get_mut(&mission)
+                .expect("validated mission")
+                .delivery_offsets = validated.delivery_offsets;
+        }
+        Ok(())
+    }
+
+    fn validate_missions(&self, config: &CuConfig) -> CuResult<BTreeMap<String, ValidatedMission>> {
         let missions = mission_graphs(config);
         if !self.missions.keys().eq(missions.iter().map(|(id, _)| id)) {
             return Err(CuError::from(
@@ -186,8 +196,9 @@ impl ExplicitSchedule {
     pub fn apply(&self, config: &mut CuConfig) -> CuResult<()> {
         let mut prepared = config.clone();
         self.plan.provide_capacity(&mut prepared);
-        self.plan.validate(&prepared)?;
-        let value = cu29_value::to_value(&self.plan)
+        let mut plan = self.plan.clone();
+        plan.resolve_deliveries(&prepared)?;
+        let value = cu29_value::to_value(&plan)
             .map_err(|error| CuError::new_with_cause("Could not encode execution plan", error))?;
         let value = Value::deserialize(value)
             .map_err(|error| CuError::new_with_cause("Could not embed execution plan", error))?;
@@ -210,8 +221,8 @@ impl ExplicitSchedule {
         graph: &CuGraph,
         mission: &str,
     ) -> CuResult<AssembledPlan> {
-        let orders = self.plan.validate_orders(config)?;
-        self.assemble_steps(config, graph, mission, &orders[mission])
+        let validated = self.plan.validate_missions(config)?;
+        self.assemble_steps(config, graph, mission, &validated[mission])
             .map_err(|error| {
                 CuError::from(format!(
                     "ExplicitSchedule plan for mission '{mission}': {error}"
@@ -224,7 +235,7 @@ impl ExplicitSchedule {
         config: &CuConfig,
         graph: &CuGraph,
         mission: &str,
-        order: &[usize],
+        validated: &ValidatedMission,
     ) -> CuResult<AssembledPlan> {
         let plan = self
             .plan
@@ -234,7 +245,7 @@ impl ExplicitSchedule {
         let requested = if plan.is_serial() {
             plan.serial_keys()?
         } else {
-            plan.layout_keys(order)
+            plan.layout_keys(&validated.order)
         };
         let canonical = assemble_runtime_plan_with_planner(config, graph, &Serial)?;
         let keys = execution_keys(&canonical, mission)?;
@@ -266,7 +277,22 @@ impl ExplicitSchedule {
                 })
             })
             .collect::<CuResult<Vec<_>>>()?;
-        assembled.reservation_horizon = plan.reservation_horizon();
+        for unit in &mut assembled.execution.steps {
+            let CuExecutionUnit::Step(step) = unit else {
+                return Err(CuError::from("Nested loops cannot be materialized"));
+            };
+            for input in &mut step.input_msg_indices_types {
+                if let Some(&offset) = validated.delivery_offsets.get(&input.edge_id) {
+                    input.delivery = crate::config::ConnectionDelivery::Plus(offset);
+                }
+            }
+        }
+        assembled.reservation_horizon = validated
+            .delivery_offsets
+            .values()
+            .copied()
+            .max()
+            .unwrap_or(0) as usize;
         assembled.background = plan.background.clone();
         if !plan.is_serial() {
             let step_of: BTreeMap<_, _> = requested
