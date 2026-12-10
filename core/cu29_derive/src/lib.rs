@@ -415,6 +415,7 @@ fn build_gen_cumsgs_support(
         CuListSupportOptions {
             cuconfig,
             distributed: false,
+            direct_deliveries: &schedule.direct_deliveries,
             reservation_horizon: schedule.reservation_horizon,
             output_packs,
         },
@@ -429,6 +430,7 @@ fn build_gen_cumsgs_support(
 
 /// Build the inner support of the copper list.
 struct CuListSupportOptions<'a> {
+    direct_deliveries: &'a BTreeMap<u32, u32>,
     reservation_horizon: usize,
     output_packs: Vec<OutputPack>,
     cuconfig: &'a CuConfig,
@@ -445,6 +447,7 @@ fn gen_culist_support(
     bridge_specs: &[BridgeSpec],
 ) -> proc_macro2::TokenStream {
     let CuListSupportOptions {
+        direct_deliveries,
         reservation_horizon,
         cuconfig,
         distributed,
@@ -590,6 +593,12 @@ fn gen_culist_support(
         let pack = output_packs
             .get(*idx)
             .unwrap_or_else(|| panic!("Missing output pack for index {idx}"));
+        if direct_deliveries.contains_key(&(*idx as u32)) {
+            zeroed_init_tokens.push(quote! {
+                self.0.#slot_index.clear_payload();
+                self.0.#slot_index.tov = Default::default();
+            });
+        }
         let region_value = distributed.then(|| quote!(.value));
         if pack.is_multi() {
             for port_idx in 0..pack.msg_types.len() {
@@ -1013,6 +1022,7 @@ fn gen_culist_support(
 }
 
 fn gen_sim_support(
+    direct_deliveries: &BTreeMap<u32, u32>,
     runtime_plan: &CuExecutionLoop,
     exec_entities: &[ExecutionEntity],
     bridge_specs: &[BridgeSpec],
@@ -1137,6 +1147,12 @@ fn gen_sim_support(
     )) {
         variants.push(quote! { CopperListCompleted(&'a mut CopperList<CuStampedDataSet>) });
     }
+    if !direct_deliveries.is_empty() {
+        variants.push(quote! {
+            /// Runs at admission, before any task reads an input from an earlier list.
+            DelayedInputs(&'a mut CuStampedDataSet)
+        });
+    }
     variants.push(quote! { __Phantom(core::marker::PhantomData<&'a ()>) });
     quote! {
         // not used if sim is not generated but this is ok.
@@ -1148,6 +1164,7 @@ fn gen_sim_support(
 }
 
 fn gen_recorded_replay_support(
+    direct_deliveries: &BTreeMap<u32, u32>,
     runtime_plan: &CuExecutionLoop,
     exec_entities: &[ExecutionEntity],
     bridge_specs: &[BridgeSpec],
@@ -1169,9 +1186,15 @@ fn gen_recorded_replay_support(
                         .as_ref()
                         .expect("Task step missing output pack for recorded replay");
                     let culist_index = int2sliceindex(output_pack.culist_index);
+                    let restore = if direct_deliveries.contains_key(&output_pack.culist_index) {
+                        // This record contains the arrival, not this iteration's publication.
+                        quote! { output.clear_payload(); }
+                    } else {
+                        quote! { *output = recorded.msgs.0.#culist_index.clone(); }
+                    };
                     Some(quote! {
                         SimStep::#enum_ident(CuTaskCallbackState::Process(_, output)) => {
-                            *output = recorded.msgs.0.#culist_index.clone();
+                            #restore
                             SimOverride::ExecutedBySim
                         }
                     })
@@ -1255,9 +1278,15 @@ fn gen_recorded_replay_support(
                             .as_ref()
                             .expect("Task step missing output pack for recorded debug replay");
                         let culist_index = int2sliceindex(output_pack.culist_index);
+                        let restore = if direct_deliveries.contains_key(&output_pack.culist_index) {
+                            // This record contains the arrival, not this iteration's publication.
+                            quote! { output.clear_payload(); }
+                        } else {
+                            quote! { *output = recorded.msgs.0.#culist_index.clone(); }
+                        };
                         Some(quote! {
                             SimStep::#enum_ident(CuTaskCallbackState::Process(_, output)) => {
-                                *output = recorded.msgs.0.#culist_index.clone();
+                                #restore
                                 SimOverride::ExecutedBySim
                             }
                         })
@@ -1323,6 +1352,15 @@ fn gen_recorded_replay_support(
             })
             .collect();
 
+    let restore_arrivals = (!direct_deliveries.is_empty()).then(|| {
+        let fields = direct_deliveries.keys().map(|&i| int2sliceindex(i));
+        quote! {
+            SimStep::DelayedInputs(destination) => {
+                #(destination.0.#fields.clone_from(&recorded.msgs.0.#fields);)*
+                SimOverride::ExecutedBySim
+            }
+        }
+    });
     quote! {
         /// Exact-output replay callback: every recorded task and bridge output is
         /// copied from the CopperList and the runtime implementation is skipped.
@@ -1334,6 +1372,7 @@ fn gen_recorded_replay_support(
             recorded: &CopperList<CuStampedDataSet>,
         ) -> SimOverride {
             match step {
+                #restore_arrivals
                 #(#replay_arms),*,
                 _ => SimOverride::ExecuteByRuntime,
             }
@@ -1350,6 +1389,7 @@ fn gen_recorded_replay_support(
             recorded: &CopperList<CuStampedDataSet>,
         ) -> SimOverride {
             match step {
+                #restore_arrivals
                 #(#debug_replay_arms),*,
                 _ => SimOverride::ExecuteByRuntime,
             }
@@ -3983,6 +4023,7 @@ fn build_bridge_resource_mappings(
 }
 
 struct ExecutionSchedule {
+    direct_deliveries: BTreeMap<u32, u32>,
     reservation_horizon: usize,
     background: Vec<CuPlanBackground>,
     lanes: Option<LanePlan>,
@@ -4002,10 +4043,54 @@ fn build_execution_plan_with_schedule(
     bridge_specs: &mut [BridgeSpec],
 ) -> CuResult<ExecutionPlanBuild> {
     let assembled = assemble_runtime_plan_for_mission(config, graph, mission)?;
+    let mut direct_deliveries = BTreeMap::new();
     if assembled.reservation_horizon > 0 {
-        return Err(CuError::from(
-            "Delayed delivery requires typed CopperList storage",
-        ));
+        let mut offsets = BTreeMap::<u32, BTreeSet<u32>>::new();
+        for unit in &assembled.execution.steps {
+            let CuExecutionUnit::Step(step) = unit else {
+                continue;
+            };
+            for input in &step.input_msg_indices_types {
+                let offset = match input.delivery {
+                    cu29_runtime::config::ConnectionDelivery::Plus(d) => d,
+                    cu29_runtime::config::ConnectionDelivery::Current => 0,
+                    _ => return Err(CuError::from("Expected a resolved connection offset")),
+                };
+                offsets
+                    .entry(input.culist_index)
+                    .or_default()
+                    .insert(offset);
+            }
+        }
+        for unit in &assembled.execution.steps {
+            let CuExecutionUnit::Step(step) = unit else {
+                continue;
+            };
+            let Some(output) = &step.output_msg_pack else {
+                continue;
+            };
+            let Some(deliveries) = offsets.get(&output.culist_index) else {
+                continue;
+            };
+            let offset = *deliveries.last().expect("connected output");
+            if offset == 0 {
+                continue;
+            }
+            if deliveries.len() != 1
+                || output.msg_types.len() != 1
+                || step.phase != CuStepPhase::Whole
+                || !matches!(
+                    assembled.entities[step.node_id as usize].kind,
+                    PlanEntityKind::Task { .. }
+                )
+            {
+                return Err(CuError::from(format!(
+                    "Output '{}' needs shared delayed publication storage",
+                    step.node.get_id()
+                )));
+            }
+            direct_deliveries.insert(output.culist_index, offset);
+        }
     }
     let mut exec_entities = Vec::with_capacity(assembled.entities.len());
     for (plan_node_id, entity) in assembled.entities.iter().enumerate() {
@@ -4063,6 +4148,7 @@ fn build_execution_plan_with_schedule(
         })
         .collect();
     let schedule = ExecutionSchedule {
+        direct_deliveries,
         reservation_horizon: assembled.reservation_horizon,
         background: assembled.background,
         lanes: assembled.lanes,
@@ -5285,6 +5371,7 @@ impl TaskExecutionTokens {
 
 fn generate_task_execution_tokens(
     step: &CuExecutionStep,
+    delivery_offset: Option<u32>,
     task_index: usize,
     task_specs: &CuTaskSpecSet,
     runtime_task_type: &Type,
@@ -5301,6 +5388,8 @@ fn generate_task_execution_tokens(
         lifecycle_placement,
         wrap_process_step,
     } = ctx;
+    let is_worker_step = wrap_process_step;
+    let wrap_process_step = is_worker_step || delivery_offset.is_some();
     let TaskExecutionTokens {
         setup: task_setup,
         instance: task_instance,
@@ -5394,7 +5483,7 @@ fn generate_task_execution_tokens(
         }
     };
 
-    match step.task_type {
+    let (body, logging) = match step.task_type {
         CuTaskType::Source => {
             let monitoring_action = process_monitoring_action_tokens(
                 tid,
@@ -5654,7 +5743,36 @@ fn generate_task_execution_tokens(
                 logging_tokens,
             )
         }
-    }
+    };
+    let Some(offset) = delivery_offset else {
+        return (body, logging);
+    };
+    let offset = offset as usize;
+    let payload: Type = parse_str(&output_pack.msg_types[0]).expect("validated output type");
+    let publish = quote! {
+        __cu_output!(future #offset, #output_culist_index, |destination: &mut CuMsg<#payload>| {
+            macro_rules! __cu_output {
+                ($field:tt) => { &mut *destination };
+            }
+            let outcome = #body;
+            if !matches!(outcome, Ok(cu29::curuntime::ProcessStepOutcome::Continue)) {
+                destination.clear_payload();
+            }
+            outcome
+        }).ok_or_else(|| CuError::from("Missing reserved CopperList for delayed publication"))?
+    };
+    let body = if is_worker_step {
+        publish
+    } else {
+        quote! {
+            if (#publish)? == cu29::curuntime::ProcessStepOutcome::AbortCopperList {
+                __cu_abort_copperlist = true;
+                break '__cu_process_steps;
+            }
+        }
+    };
+    // The destination list owns the input, including when source logging is disabled.
+    (body, quote! {})
 }
 
 fn generate_bridge_rx_execution_tokens(

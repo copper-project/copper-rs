@@ -95,3 +95,26 @@ Five additional paired runs alternated build order and used 256 warmups and
 missions. The median p99 − p50 latency spread changed from 5.44 to 9.49 µs in
 `ManyToMany` and from 6.26 to 5.94 µs in `ManyToManyBackground`. The run-to-run
 spread overlapped in both cases, so the latency result remains inconclusive.
+
+For continuous dispatch, the headless Mandelbrot pipeline ran 384 frames
+(6,528 stripes) with eight lists in flight. GNU time measured two release
+runs per build in Part 1, planner, planner, Part 1 order.
+
+| Metric per complete run | Part 1 | Part 2 planner |
+| --- | --- | --- |
+| Wall time (s) | 18.89, 19.03 | 19.02, 19.08 |
+| User CPU time (s) | 131.92, 132.68 | 132.60, 132.73 |
+| System CPU time (s) | 1.30, 1.22 | 1.24, 1.22 |
+| Voluntary context switches | 569,853, 568,646 | 567,348, 566,959 |
+| Involuntary context switches | 48,010, 44,326 | 46,007, 44,288 |
+
+All four processes exited successfully. The mean wall time increased 0.5%.
+Context switches include scheduling and I/O waits as well as lock waits.
+
+A separate single-threaded publication microbenchmark used 16 physical slots,
+one current reader and one delayed group at D = 2. Five optimized runs each
+published three million times to preallocated storage. With an 8-byte payload,
+median publication cost was 0.61 ns for an inline copy and 11.35 ns for a
+reference-counted cell. With a 4 KiB payload, the corresponding times were
+45.86 ns and 11.38 ns. These measure cell ownership overhead in isolation.
+They exclude task execution, recording and cross-core cache traffic.

@@ -1,0 +1,12 @@
+(
+    logging: (copperlist_count: 5, keyframe_interval: 1),
+    tasks: [
+        (id: "src", type: "CounterSrc", run_in_sim: true, logging: (enabled: false)),
+        (id: "accum", type: "Accumulator", run_in_sim: true),
+        (id: "sink", type: "SpySink", run_in_sim: true),
+    ],
+    cnx: [
+        (src: "src", dst: "accum", msg: "CounterMsg", delivery: plus(2)),
+        (src: "accum", dst: "sink", msg: "AccumMsg"),
+    ],
+)

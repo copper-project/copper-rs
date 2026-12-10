@@ -461,3 +461,87 @@ fn recorded_replay_rejects_missing_history_before_changing_clock_or_state() -> C
     );
     Ok(())
 }
+
+mod delayed {
+    use super::{
+        AccumMsg, Accumulator, CounterMsg, CounterSrc, SpySink, TEST_MUTEX, build_logger,
+        encode_bytes,
+    };
+    use cu29::prelude::*;
+    use cu29_export::{copperlists_reader, keyframes_reader};
+    use cu29_unifiedlog::UnifiedLoggerIOReader;
+    use cu29_unifiedlog::memmap::{MmapSectionStorage, MmapUnifiedLoggerWrite};
+    use std::path::Path;
+
+    #[copper_runtime(config = "tests/replay_delayed.ron", sim_mode = true)]
+    struct DelayedApp {}
+
+    fn reader(path: &Path, kind: UnifiedLogType) -> CuResult<UnifiedLoggerIOReader> {
+        let log = UnifiedLoggerRead::new(path)
+            .map_err(|error| CuError::new_with_cause("Open delayed replay archive", error))?;
+        Ok(UnifiedLoggerIOReader::new(log, kind))
+    }
+
+    #[test]
+    fn seek_restores_arrivals_from_the_destination_record() -> CuResult<()> {
+        let _guard = TEST_MUTEX.lock().unwrap_or_else(|p| p.into_inner());
+        let temp = tempfile::tempdir().unwrap();
+        let recorded = temp.path().join("recorded.copper");
+        let replayed = temp.path().join("replayed.copper");
+        let mut callback = |_: default::SimStep| SimOverride::ExecuteByRuntime;
+        let (clock, _) = RobotClock::mock();
+        let mut app = DelayedApp::builder()
+            .with_clock(clock)
+            .with_logger::<MmapSectionStorage, MmapUnifiedLoggerWrite>(build_logger(&recorded)?)
+            .with_sim_callback(&mut callback)
+            .build()?
+            .into_inner();
+        app.start_all_tasks(&mut callback)?;
+        for _ in 0..14 {
+            app.run_one_iteration(&mut callback)?;
+        }
+        app.stop_all_tasks(&mut callback)?;
+        drop(app);
+
+        let records: Vec<_> = copperlists_reader::<default::CuStampedDataSet>(reader(
+            &recorded,
+            UnifiedLogType::CopperList,
+        )?)
+        .skip(12)
+        .collect();
+        let keyframe = keyframes_reader(reader(&recorded, UnifiedLogType::FrozenTasks)?)
+            .find(|kf| kf.culistid == 12)
+            .unwrap();
+        assert_eq!(records.len(), 2);
+        for (record, expected) in records.iter().zip([11, 12]) {
+            assert_eq!(
+                record.msgs.get_src_output().payload().unwrap().value,
+                expected
+            );
+        }
+
+        let (clock, mock) = RobotClock::mock();
+        let mut replay = DelayedApp::builder()
+            .with_clock(clock)
+            .with_logger::<MmapSectionStorage, MmapUnifiedLoggerWrite>(build_logger(&replayed)?)
+            .with_sim_callback(&mut callback)
+            .build()?
+            .into_inner();
+        replay.start_all_tasks(&mut callback)?;
+        replay.replay_recorded_copperlist(&mock, &records[0], Some(&keyframe))?;
+        replay.replay_recorded_copperlist(&mock, &records[1], None)?;
+        replay.stop_all_tasks(&mut callback)?;
+        drop(replay);
+
+        let actual: Vec<_> = copperlists_reader::<default::CuStampedDataSet>(reader(
+            &replayed,
+            UnifiedLogType::CopperList,
+        )?)
+        .collect();
+        assert_eq!(actual.len(), records.len());
+        for (actual, recorded) in actual.iter().zip(records) {
+            assert_eq!(encode_bytes(actual), encode_bytes(&recorded));
+        }
+        Ok(())
+    }
+}

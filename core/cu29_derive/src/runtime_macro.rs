@@ -424,6 +424,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
 
         let culist_support: proc_macro2::TokenStream = gen_culist_support(
             CuListSupportOptions {
+                direct_deliveries: &culist_schedule.direct_deliveries,
                 reservation_horizon: culist_schedule.reservation_horizon,
                 cuconfig: &copper_config,
                 distributed: distributed_selected,
@@ -1956,6 +1957,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                             match step.phase {
                                 CuStepPhase::Whole => generate_task_execution_tokens(
                                     step,
+                                    step.output_msg_pack.as_ref().and_then(|p| culist_schedule.direct_deliveries.get(&p.culist_index).copied()),
                                     *task_index,
                                     &task_specs,
                                     &runtime_task_types[*task_index],
@@ -2239,6 +2241,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                 };
                                 Some(generate_task_execution_tokens(
                                     step,
+                                    step.output_msg_pack.as_ref().and_then(|p| culist_schedule.direct_deliveries.get(&p.culist_index).copied()),
                                     *task_index,
                                     &task_specs,
                                     &task_specs.task_types[*task_index],
@@ -2327,6 +2330,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
 
         let sim_support = if sim_mode {
             Some(gen_sim_support(
+                &culist_schedule.direct_deliveries,
                 &culist_plan,
                 &culist_exec_entities,
                 &culist_bridge_specs,
@@ -2337,6 +2341,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
 
         let recorded_replay_support = if sim_mode {
             Some(gen_recorded_replay_support(
+                &culist_schedule.direct_deliveries,
                 &culist_plan,
                 &culist_exec_entities,
                 &culist_bridge_specs,
@@ -2492,12 +2497,12 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
             (future $offset:expr, $field:tt $(.$port:tt)?, $use_field:expr) => {
                 // SAFETY: the planner assigns the destination port to this writer
                 // and orders consumer reads after this step's progress publication.
-                unsafe {
-                    cu29::arena::with_future_field::<_, _, _, #copperlist_count_tokens>(
+                match $use_field {
+                    publish => unsafe { cu29::arena::with_future_field::<_, _, _, #copperlist_count_tokens>(
                         step_rt.culist, clid, $offset,
                         |msgs| core::ptr::addr_of_mut!((*msgs).0.$field.value $(.$port)?),
-                        $use_field,
-                    )
+                        publish,
+                    ) }
                 }
             };
         });
@@ -3490,6 +3495,11 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
         } else {
             (quote! { let culist = cl_manager.create()?; }, quote! {})
         };
+        let restore_arrivals = (sim_mode && !culist_schedule.direct_deliveries.is_empty()).then(|| quote! {
+            if let SimOverride::Errored(reason) = sim_callback(SimStep::DelayedInputs(&mut culist.msgs)) {
+                return Err(reason.into());
+            }
+        });
         let iteration_body = if parallel_rt_run_supported {
             quote! {
                 // Explicit stepping uses one lease from the same arena and the
@@ -3597,6 +3607,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 #(#preprocess_calls)*
                 #keyframe_poll
                 #serial_admission
+                #restore_arrivals
                 let clid = culist.id;
                 debug_assert_eq!(clid, iteration_clid);
                 #keyframe_reset
@@ -4321,11 +4332,44 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 ::cu29::logcodec::set_effective_config_ron::<super::#mission_mod::CuStampedDataSet>(&effective_config_ron);
             }
         };
-        let reject_delayed_overrides = (!static_config).then(|| quote! {
-            if config.get_graph(Some(#mission))?.has_delayed_delivery() {
-                return Err(CuError::from("Delayed delivery requires typed CopperList storage"));
+        let reject_delayed_overrides = if static_config {
+            quote! {}
+        } else if culist_schedule.reservation_horizon == 0 {
+            quote! {
+                if config.get_graph(Some(#mission))?.has_delayed_delivery() {
+                    return Err(CuError::from("Connection delivery differs from the compiled mission"));
+                }
             }
-        });
+        } else {
+            let expected = graph.edges().map(|edge| {
+                let (src, dst, msg) = (&edge.src, &edge.dst, &edge.msg);
+                let channel = |s: &Option<String>| match s {
+                    Some(s) => quote! { Some(#s) },
+                    None => quote! { None },
+                };
+                let src_channel = channel(&edge.src_channel);
+                let dst_channel = channel(&edge.dst_channel);
+                let delivery = match edge.delivery {
+                    cu29_runtime::config::ConnectionDelivery::Current => quote! { Current },
+                    cu29_runtime::config::ConnectionDelivery::Next => quote! { Next },
+                    cu29_runtime::config::ConnectionDelivery::Plus(d) => quote! { Plus(#d) },
+                    cu29_runtime::config::ConnectionDelivery::Future => quote! { Future },
+                };
+                quote! { (#src, #dst, #msg, #src_channel, #dst_channel, cu29::config::ConnectionDelivery::#delivery) }
+            });
+            let plan = cu29_runtime::planner::CuPlan::from_config(&copper_config)
+                .expect("validated compile-time plan").missions[mission].clone();
+            let offsets = plan.delivery_offsets.iter().map(|(edge, d)| quote! { (#edge, #d) });
+            quote! {
+                let graph = config.get_graph(Some(#mission))?;
+                if !graph.edges().map(|e| (e.src.as_str(), e.dst.as_str(), e.msg.as_str(),
+                    e.src_channel.as_deref(), e.dst_channel.as_deref(), e.delivery)).eq([#(#expected),*]) ||
+                    !cu29::planner::CuPlan::from_config(&config)?.missions[#mission].delivery_offsets
+                        .iter().map(|(&e, &d)| (e,d)).eq([#(#offsets),*]) {
+                    return Err(CuError::from("Connection delivery differs from the compiled mission"));
+                }
+            }
+        };
         let build_with_resources_fn = quote! {
             #build_with_resources_sig {
                 let AppResources {
