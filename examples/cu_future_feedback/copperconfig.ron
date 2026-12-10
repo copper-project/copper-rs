@@ -12,7 +12,7 @@
         (src: "b", dst: "c", msg: "u64", delivery: plus(5), missions: ["Nested"]),
         (src: "c", dst: "a", msg: "u64", delivery: plus(4), missions: ["Nested"]),
         (src: "c", dst: "b", msg: "u64", delivery: plus(4), missions: ["Nested"]),
-        (src: "echo", dst: "echo", msg: "u64", delivery: next, missions: ["Short"]),
+        (src: "echo", dst: "echo", msg: "u64", delivery: future, missions: ["Short"]),
     ],
     logging: (copperlist_count: 15),
 )

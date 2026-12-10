@@ -9,8 +9,9 @@ check their inputs on every iteration until at least 1,024 lists have run.
 | --- | --- | ---: |
 | Nested | A → B (+2), B → C (+5), C → A (+4) | 11 lists |
 | Nested | B → C (+5), C → B (+4) | 9 lists |
-| Short | Echo → Echo (next) | 1 list |
+| Short | Echo → Echo (future) | 1 list |
 
+The scheduler resolves the short mission’s flexible edge to one list in both supplied schedules.
 The [connections](copperconfig.ron) set each input's age. C publishes one
 value that reaches both A and B four iterations later. B also consumes A's
 value from two iterations ago. At startup, each input stays empty for its own
