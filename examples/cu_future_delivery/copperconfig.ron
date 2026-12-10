@@ -1,0 +1,5 @@
+(
+    tasks: [(id: "counter", type: "Counter"), (id: "display", type: "DisplayValue")],
+    cnx: [(src: "counter", dst: "display", msg: "u64", delivery: next)],
+    logging: (copperlist_count: 3),
+)
