@@ -124,7 +124,7 @@ pub(super) fn bind_shared(
         let target = int2sliceindex(route.field);
         let offset = route.offset as usize;
         quote! {
-            __cu_output!(future #offset, #target, |arrival| __cu_publication!(#source).deliver(arrival))
+            __cu_output!(future #offset, #target, |arrival: &mut _| __cu_publication!(#source).deliver(arrival))
                 .ok_or_else(|| CuError::from("Missing reserved CopperList for shared publication"))?;
         }
     });
