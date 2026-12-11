@@ -464,14 +464,65 @@ fn recorded_replay_rejects_missing_history_before_changing_clock_or_state() -> C
 
 mod delayed {
     use super::{
-        AccumMsg, Accumulator, CounterMsg, CounterSrc, SpySink, TEST_MUTEX, build_logger,
-        encode_bytes,
+        AccumMsg, Accumulator, CounterMsg, SpySink, TEST_MUTEX, build_logger, encode_bytes,
     };
     use cu29::prelude::*;
     use cu29_export::{copperlists_reader, keyframes_reader};
     use cu29_unifiedlog::UnifiedLoggerIOReader;
     use cu29_unifiedlog::memmap::{MmapSectionStorage, MmapUnifiedLoggerWrite};
     use std::path::Path;
+
+    #[derive(Reflect)]
+    struct MixedSrc;
+    impl Freezable for MixedSrc {}
+    impl CuSrcTask for MixedSrc {
+        type Resources<'r> = ();
+        type Output<'m> = output_msg!(CounterMsg, bool);
+        fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
+            Ok(Self)
+        }
+        fn process(&mut self, ctx: &CuContext, output: &mut Self::Output<'_>) -> CuResult<()> {
+            output.0.set_payload(CounterMsg {
+                value: ctx.cl_id() as u32 + 1,
+            });
+            output.1.set_payload(ctx.cl_id().is_multiple_of(2));
+            Ok(())
+        }
+    }
+    #[derive(Reflect)]
+    struct FlagReader;
+    impl Freezable for FlagReader {}
+    impl CuSinkTask for FlagReader {
+        type Resources<'r> = ();
+        type Input<'m> = input_msg!(bool);
+        fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
+            Ok(Self)
+        }
+        fn process(&mut self, ctx: &CuContext, msg: &Self::Input<'_>) -> CuResult<()> {
+            assert_eq!(
+                msg.payload().copied(),
+                ctx.cl_id().checked_sub(1).map(|n| n.is_multiple_of(2))
+            );
+            Ok(())
+        }
+    }
+    #[derive(Reflect)]
+    struct Reader<const DELAY: u64>;
+    impl<const DELAY: u64> Freezable for Reader<DELAY> {}
+    impl<const DELAY: u64> CuSinkTask for Reader<DELAY> {
+        type Resources<'r> = ();
+        type Input<'m> = input_msg!(CounterMsg);
+        fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
+            Ok(Self)
+        }
+        fn process(&mut self, ctx: &CuContext, input: &Self::Input<'_>) -> CuResult<()> {
+            assert_eq!(
+                input.payload().map(|p| u64::from(p.value)),
+                ctx.cl_id().checked_sub(DELAY).map(|n| n + 1)
+            );
+            Ok(())
+        }
+    }
 
     #[copper_runtime(config = "tests/replay_delayed.ron", sim_mode = true)]
     struct DelayedApp {}
@@ -519,12 +570,17 @@ mod delayed {
             .unwrap();
         assert_eq!(records.len(), 2);
         for (record, expected) in records.iter().zip([11, 12]) {
+            assert!(record.msgs.get_src_output_0().payload().is_none());
+            assert_eq!(
+                record.msgs.get_src_port_0_plus_3().payload().unwrap().value,
+                expected - 1
+            );
             assert_eq!(
                 cu29::simulation::recorded_copperlist_timestamp(record),
                 Some(CuTime::from_nanos(record.id * 100)),
             );
             assert_eq!(
-                record.msgs.get_src_output().payload().unwrap().value,
+                record.msgs.get_src_port_0_plus_2().payload().unwrap().value,
                 expected
             );
         }
@@ -707,10 +763,11 @@ mod feedback_clock {
                 .build()?
                 .into_inner();
             app.start_all_tasks(&mut callback)?;
+            let mut recorded = records.iter();
             for i in 0..9 {
                 let now = (i as u64 + 1) * 137;
                 if replay {
-                    app.replay_recorded_copperlist(&mock, &records[i], None)?;
+                    app.replay_recorded_copperlist(&mock, recorded.next().unwrap(), None)?;
                     assert_eq!(app.copper_runtime_mut().clock().now().as_nanos(), now);
                 } else {
                     mock.set_value(now);

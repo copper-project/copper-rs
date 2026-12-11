@@ -64,9 +64,16 @@ pub(super) fn dataset_support(
                 digests.push(quote! { self.0.#access.payload().encode(encoder)?; });
             }
             reconstruction.push(!capture[i]);
+            let destination = if pack.storage.is_some() {
+                let port = syn::Index::from(port);
+                let port = pack.is_multi().then(|| quote!(.#port));
+                quote!(self.0.#slot.detach_for_replay() #port)
+            } else {
+                quote!(self.0.#access)
+            };
             metadata.push(quote! {
-                self.0.#access.tov = captured.0.#access.tov;
-                self.0.#access.metadata = captured.0.#access.metadata.clone();
+                #destination.tov = captured.0.#access.tov;
+                #destination.metadata = captured.0.#access.metadata.clone();
             });
         }
     }

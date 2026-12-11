@@ -945,3 +945,6 @@ mod tests {
         let _ = CuListsManager::<TestStruct, 3>::new();
     }
 }
+
+#[doc(hidden)]
+pub mod publication;

@@ -1,0 +1,128 @@
+//! Typed storage for one producer with consumers at different delivery offsets.
+
+use alloc::sync::Arc;
+use core::marker::PhantomData;
+use core::ops::{Deref, DerefMut};
+
+/// The physical slot can be reserved again while a later slot still records
+/// the preceding publication. Its spare is private during that interval.
+/// Every destination lies within one ring revolution and is reset before
+/// this physical producer can publish a third generation.
+#[doc(hidden)]
+pub struct Publication<P> {
+    active: Arc<P>,
+    spare: Arc<P>,
+}
+
+impl<P: Default> From<P> for Publication<P> {
+    fn from(value: P) -> Self {
+        Self {
+            active: Arc::new(value),
+            spare: Arc::default(),
+        }
+    }
+}
+
+impl<P: Default> Default for Publication<P> {
+    fn default() -> Self {
+        Self::from(P::default())
+    }
+}
+
+impl<P> Publication<P> {
+    pub fn prepare(&mut self) {
+        if Arc::strong_count(&self.active) != 1 {
+            core::mem::swap(&mut self.active, &mut self.spare);
+        }
+    }
+
+    pub fn deliver<M, Port: Project<P, M>>(&self, to: &mut Arrival<P, M, Port>) {
+        to.publication = Some(Arc::clone(&self.active));
+    }
+}
+
+impl<P> Deref for Publication<P> {
+    type Target = P;
+    fn deref(&self) -> &P {
+        &self.active
+    }
+}
+impl<P> DerefMut for Publication<P> {
+    fn deref_mut(&mut self) -> &mut P {
+        Arc::get_mut(&mut self.active).expect("published CopperList output is immutable")
+    }
+}
+
+/// Generated projection of one statically typed port in the producer's output pack.
+#[doc(hidden)]
+pub trait Project<P, M> {
+    fn get(pack: &P) -> &M;
+}
+
+/// One field shared by all readers of a port at the same positive offset.
+/// The local value represents startup, or a message decoded for offline replay.
+#[doc(hidden)]
+pub struct Arrival<P, M, Port> {
+    publication: Option<Arc<P>>,
+    port: PhantomData<Port>,
+    local: M,
+}
+impl<P, M, Port> From<M> for Arrival<P, M, Port> {
+    fn from(local: M) -> Self {
+        Self {
+            publication: None,
+            port: PhantomData,
+            local,
+        }
+    }
+}
+impl<P, M: Default, Port> Default for Arrival<P, M, Port> {
+    fn default() -> Self {
+        Self::from(M::default())
+    }
+}
+impl<P, M, Port> Arrival<P, M, Port> {
+    fn release(&mut self) {
+        self.publication = None;
+    }
+    pub fn restore(&mut self, recorded: &M)
+    where
+        M: Clone,
+    {
+        self.release();
+        self.local.clone_from(recorded);
+    }
+}
+impl<P, M, Port: Project<P, M>> Deref for Arrival<P, M, Port> {
+    type Target = M;
+    fn deref(&self) -> &M {
+        match &self.publication {
+            Some(pack) => Port::get(pack),
+            None => &self.local,
+        }
+    }
+}
+
+impl<P, T: crate::cutask::CuMsgPayload, Port> Arrival<P, crate::cutask::CuMsg<T>, Port> {
+    pub fn reset(&mut self) {
+        self.release();
+        self.local.clear_payload();
+        self.local.tov = Default::default();
+        self.local.metadata = Default::default();
+    }
+}
+
+// Offline streaming may restore metadata on an already shared message.
+impl<P: Clone> Publication<P> {
+    pub fn detach_for_replay(&mut self) -> &mut P {
+        Arc::make_mut(&mut self.active)
+    }
+}
+impl<P, M: Clone, Port: Project<P, M>> Arrival<P, M, Port> {
+    pub fn detach_for_replay(&mut self) -> &mut M {
+        if let Some(pack) = self.publication.take() {
+            self.local.clone_from(Port::get(&pack));
+        }
+        &mut self.local
+    }
+}

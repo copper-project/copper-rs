@@ -1916,7 +1916,8 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
         postprocess_calls.extend(bridge_postprocess_calls);
         let parallel_rt_run_supported = std && parallel_rt_enabled && distributed_selected;
 
-        let output_pack_sizes = collect_output_pack_sizes(&culist_plan);
+        let mut output_pack_sizes = collect_output_pack_sizes(&culist_plan);
+        output_pack_sizes.extend(core::iter::repeat_n(1, culist_schedule.shared.len()));
         let runtime_plan_code_and_logging: Vec<(
             proc_macro2::TokenStream,
             proc_macro2::TokenStream,
@@ -1939,7 +1940,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                     );
 
                     let delayed = step.output_msg_pack.as_ref()
-                        .is_some_and(|pack| culist_schedule.direct_deliveries.contains_key(&pack.culist_index));
+                        .is_some_and(|pack| culist_schedule.direct_deliveries.contains_key(&pack.culist_index) || culist_schedule.shared.iter().any(|r|r.source==pack.culist_index));
                     let generated = match &culist_exec_entities[step.node_id as usize].kind {
                         ExecutionEntityKind::Task { task_index } => {
                             let step_ctx = StepGenerationContext::new(
@@ -2334,7 +2335,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
 
         let sim_support = if sim_mode {
             Some(gen_sim_support(
-                &culist_schedule.direct_deliveries,
+                culist_schedule.reservation_horizon > 0,
                 &culist_plan,
                 &culist_exec_entities,
                 &culist_bridge_specs,
@@ -2497,6 +2498,8 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 )
             })
             .collect();
+        let (worker_reads,worker_writes) = delivery::access_arms(&culist_schedule.shared,true);
+        let (serial_reads,serial_writes) = delivery::access_arms(&culist_schedule.shared,false);
         let future_output_arm = (culist_schedule.reservation_horizon > 0).then(|| quote! {
             (future $offset:expr, $field:tt $(.$port:tt)?, $use_field:expr) => {
                 // SAFETY: the planner assigns the destination port to this writer
@@ -2555,7 +2558,10 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                     core::ptr::addr_of_mut!((*step_rt.culist).msgs.0)
                                 };
                                 #[allow(unused_macros)]
+                                macro_rules! __cu_publication { ($field:tt) => { unsafe { &(*msgs).$field.value } }; }
+                                #[allow(unused_macros)]
                                 macro_rules! __cu_input {
+                                    #worker_reads
                                     ($field:tt) => { unsafe { &(*msgs).$field.value } };
                                     ($field:tt, $port:tt) => {
                                         unsafe { &(*msgs).$field.value.$port }
@@ -2564,6 +2570,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                 #[allow(unused_macros)]
                                 macro_rules! __cu_output {
                                     #future_output_arm
+                                    #worker_writes
                                     ($field:tt) => { unsafe { &mut (*msgs).$field.value } };
                                     ($field:tt, $port:tt) => {
                                         unsafe { &mut (*msgs).$field.value.$port }
@@ -3500,7 +3507,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
         } else {
             (quote! { let culist = cl_manager.create()?; }, quote! {})
         };
-        let restore_arrivals = (sim_mode && !culist_schedule.direct_deliveries.is_empty()).then(|| quote! {
+        let restore_arrivals = (sim_mode && culist_schedule.reservation_horizon > 0).then(|| quote! {
             if let SimOverride::Errored(reason) = sim_callback(SimStep::DelayedInputs(&mut culist.msgs)) {
                 return Err(reason.into());
             }
@@ -3640,13 +3647,17 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 {
                     let msgs = &mut culist.msgs.0;
                     #[allow(unused_macros)]
+                    macro_rules! __cu_publication { ($field:tt) => { &msgs.$field }; }
+                    #[allow(unused_macros)]
                     macro_rules! __cu_input {
+                        #serial_reads
                         ($field:tt) => { &msgs.$field };
                         ($field:tt, $port:tt) => { &msgs.$field.$port };
                     }
                     #[allow(unused_macros)]
                     macro_rules! __cu_output {
                         #serial_future_output_arm
+                        #serial_writes
                         ($field:tt) => { &mut msgs.$field };
                         ($field:tt, $port:tt) => { &mut msgs.$field.$port };
                     }
