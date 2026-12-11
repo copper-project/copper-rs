@@ -36,7 +36,7 @@ use crate::monitoring::{
 use crate::parallel_rt::ParallelRt;
 #[cfg(feature = "std")]
 use crate::parallel_rt::ParallelRtMetadata;
-use crate::planner::{check_order, plan_from_order, topo_bfs_order};
+use crate::planner::{plan_from_order, topo_bfs_order};
 use crate::resource::ResourceManager;
 #[cfg(feature = "std")]
 use alloc::sync::Arc;
@@ -3468,7 +3468,6 @@ pub fn find_task_type_for_id(graph: &CuGraph, node_id: NodeId) -> CuResult<CuTas
 /// Compute the default serial execution plan for `graph`.
 pub fn compute_runtime_plan(graph: &CuGraph) -> CuResult<CuExecutionLoop> {
     let order = topo_bfs_order(graph)?;
-    check_order(graph, &order)?;
     plan_from_order(graph, &order)
 }
 
