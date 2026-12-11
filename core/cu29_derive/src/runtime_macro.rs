@@ -77,11 +77,10 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
     if copper_config.runtime.as_ref().and_then(|r| r.clock_sync_config()).is_some() && !clock_sync_enabled {
         return return_error("runtime.clock requires the cu29 'clock-sync' feature".to_string());
     }
-    let copperlist_count = copper_config
-        .logging
-        .as_ref()
-        .and_then(|logging| logging.copperlist_count)
-        .unwrap_or(DEFAULT_COPPERLIST_COUNT);
+    let selected_plan = match cu29_runtime::planner::CuPlan::from_config(&copper_config) {
+        Ok(plan) => plan,
+        Err(error) => return return_error(format!("Could not compute copperlist plan: {error}")),
+    };
     let pipeline_selected = copper_config.planner_kind() == PlannerKind::Pipeline;
     if pipeline_selected && copper_config.runtime.as_ref().and_then(|r| r.clock_sync_config()).is_some() {
         return return_error("Clock synchronization requires the Serial planner".to_string());
@@ -92,7 +91,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
         );
     }
     let pipeline_max_in_flight = match copper_config.planner_config() {
-        Some(planner) => match planner.max_in_flight(copperlist_count) {
+        Some(planner) => match planner.configured_window(copper_config.logging.as_ref().and_then(|l| l.copperlist_count)) {
             Ok(limit) => limit,
             Err(error) => return return_error(error.to_string()),
         },
@@ -108,7 +107,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
     // does not. Compile the capture path in that case; runtime output requirements keep it idle
     // when no logstream destination is configured.
     let keyframe_logging_enabled = local_keyframe_logging_enabled || logstream_enabled || manual || live_replay;
-    let copperlist_count_tokens = proc_macro2::Literal::usize_unsuffixed(copperlist_count);
+
     let fixed_keyframes = static_config && !std && keyframe_logging_enabled;
     let keyframe_capacity = copper_config.logging.as_ref()
         .and_then(|logging| logging.keyframe_capacity).unwrap_or(4096);
@@ -232,11 +231,11 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
     // add that to a new field
     let runtime_field: Field = if sim_mode {
         parse_quote! {
-            copper_runtime: cu29::curuntime::CuRuntime<CuSimTasks, CuBridges, CuStampedDataSet, #monitor_type, #copperlist_count_tokens>
+            copper_runtime: cu29::curuntime::CuRuntime<CuSimTasks, CuBridges, CuStampedDataSet, #monitor_type, __CU_STORAGE_COUNT>
         }
     } else {
         parse_quote! {
-            copper_runtime: cu29::curuntime::CuRuntime<CuTasks, CuBridges, CuStampedDataSet, #monitor_type, #copperlist_count_tokens>
+            copper_runtime: cu29::curuntime::CuRuntime<CuTasks, CuBridges, CuStampedDataSet, #monitor_type, __CU_STORAGE_COUNT>
         }
     };
     let lifecycle_sink_field: Field = parse_quote! {
@@ -373,11 +372,12 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
         let schedule_max_in_flight = lane_plan
             .map(|plan| plan.max_in_flight as usize)
             .unwrap_or(1);
-        if let Err(error) = cu29_runtime::planner::validate_copperlist_capacity(
-            schedule_max_in_flight, culist_schedule.reservation_horizon, 0, copperlist_count,
-        ) {
-            return return_error(format!("Mission '{mission}': {error}"));
-        }
+        let async_output = std && cfg!(feature = "async-cl-io") && (logstream_enabled || copper_config.logging.as_ref().is_none_or(|l| l.enable_task_logging));
+        let copperlist_count = match selected_plan.missions[mission].copperlist_capacity(&copper_config, async_output, sim_mode) {
+            Ok(capacity) => capacity.slots,
+            Err(error) => return return_error(format!("Mission '{mission}': {error}")),
+        };
+        let copperlist_count_tokens = proc_macro2::Literal::usize_unsuffixed(copperlist_count);
         let schedule_max_in_flight_tokens =
             proc_macro2::Literal::usize_unsuffixed(schedule_max_in_flight);
 
@@ -2823,7 +2823,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 let configured_max_in_flight = config
                     .planner_config()
                     .expect("Pipeline planner configuration disappeared")
-                    .max_in_flight(configured_copperlist_count)?;
+                    .configured_window(config.logging.as_ref().and_then(|l| l.copperlist_count))?;
                 if configured_max_in_flight != #pipeline_max_in_flight_tokens {
                     return Err(CuError::from(format!(
                         "Configured Pipeline max_in_flight ({configured_max_in_flight}) does not match the runtime compiled into this binary ({})",
@@ -4385,8 +4385,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 let dst_channel = channel(&edge.dst_channel);
                 quote! { (#src, #dst, #msg, #src_channel, #dst_channel) }
             });
-            let plan = cu29_runtime::planner::CuPlan::from_config(&copper_config)
-                .expect("validated compile-time plan").missions[mission].clone();
+            let plan = &selected_plan.missions[mission];
             let offsets = plan.delivery_offsets.iter().map(|(edge, d)| quote! { (#edge, #d) });
             quote! {
                 let graph = config.get_graph(Some(#mission))?;
@@ -5689,6 +5688,8 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 ) -> #monitor_type {
                     #monitor_instanciator_body
                 }
+
+                const __CU_STORAGE_COUNT: usize = #copperlist_count_tokens;
 
                 // The application for this mission
                 #app_resources_struct

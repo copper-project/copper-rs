@@ -19,3 +19,10 @@ delay. Each nonempty payload identifies its producer and iteration. Every public
 Every seventeenth publication has an empty payload. Each consumer checks both
 fields, including the difference between startup and a deliberately empty
 publication after wrap.
+
+The example leaves `logging.copperlist_count` unset. From the workspace root,
+run `just sched examples/cu_future_feedback/copperconfig.ron schedule.svg Nested parallel-rt`
+to see why the pipeline preallocates 13 CopperLists: eight in flight and five
+reserved for future deliveries. For a serial build using asynchronous output,
+pass `async-cl-io` as the feature argument to include the retained output slot.
+Setting an explicit count makes it a hard storage budget.

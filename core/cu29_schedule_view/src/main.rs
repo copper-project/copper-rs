@@ -148,7 +148,24 @@ fn run(mut args: Args) -> CuResult<()> {
         args.predictions.as_deref(),
         args.measurements.as_deref(),
     )?;
-    let svg = render_document(&config, &sections, logstats.as_ref(), pgs.as_ref())?;
+    let has_feature = |name| {
+        features
+            .iter()
+            .any(|f| f.trim_start_matches("cu29/") == name)
+    };
+    let async_output = has_feature("logstream")
+        || (has_feature("async-cl-io")
+            && config
+                .logging
+                .as_ref()
+                .is_none_or(|l| l.enable_task_logging));
+    let svg = render_document_with_output(
+        &config,
+        &sections,
+        logstats.as_ref(),
+        pgs.as_ref(),
+        async_output,
+    )?;
     if let Some(parent) = args
         .output
         .parent()
@@ -280,11 +297,22 @@ fn selected_graphs<'a>(
         })
 }
 
+#[cfg(test)]
 fn render_document(
     config: &CuConfig,
     sections: &[(String, &CuGraph)],
     logstats: Option<&ObservedLogStats>,
     pgs: Option<&PgsContext>,
+) -> CuResult<String> {
+    render_document_with_output(config, sections, logstats, pgs, false)
+}
+
+fn render_document_with_output(
+    config: &CuConfig,
+    sections: &[(String, &CuGraph)],
+    logstats: Option<&ObservedLogStats>,
+    pgs: Option<&PgsContext>,
+    async_output: bool,
 ) -> CuResult<String> {
     let mut rendered = Vec::new();
     let pgs_height = pgs.map_or(0.0, |context| 48.0 + context.lines.len() as f64 * 18.0);
@@ -298,7 +326,7 @@ fn render_document(
         let observed = logstats
             .filter(|stats| mission_key(stats.mission.as_deref()) == mission_key(Some(mission)))
             .and_then(|stats| stats.schedule.as_ref());
-        let section = render_mission(config, mission, &plan, observed)?;
+        let section = render_mission(config, mission, &plan, observed, async_output)?;
         total_height += section.height + SECTION_GAP;
         rendered.push(section);
     }
@@ -658,6 +686,7 @@ fn render_mission(
     mission: &str,
     plan: &AssembledPlan,
     observed: Option<&ObservedSchedule>,
+    async_output: bool,
 ) -> CuResult<RenderedSection> {
     let steps = plan
         .execution
@@ -718,7 +747,28 @@ fn render_mission(
     )
     .unwrap();
 
-    let mut y = 61.0;
+    let capacity = mission_schedule.copperlist_capacity(config, async_output, false)?;
+    let source = if config
+        .logging
+        .as_ref()
+        .and_then(|l| l.copperlist_count)
+        .is_some()
+    {
+        "configured"
+    } else {
+        "automatic"
+    };
+    let budget = format!(
+        "CopperLists: {} ({source}); minimum = {} in flight + {} lookahead + {} retained for output",
+        capacity.slots, capacity.in_flight, capacity.lookahead, capacity.retained
+    );
+    println!("{mission}: {budget}");
+    writeln!(
+        svg,
+        r#"<text class="meta mono" x="0" y="61">{budget}</text>"#
+    )
+    .unwrap();
+    let mut y = 79.0;
     for pool in pools {
         writeln!(
             svg,
@@ -2085,6 +2135,7 @@ mod tests {
         let sections = selected_graphs(&config, None).unwrap();
         let svg = render_document(&config, &sections, None, None).unwrap();
         assert!(svg.contains("2 CL max"));
+        assert!(svg.contains("CopperLists: 2 (configured); minimum = 2 in flight + 0 lookahead + 0 retained for output"));
         assert!(svg.contains("Schedule"));
         assert!(svg.contains("data-worker=\"stage_0\""));
         assert!(svg.contains("data-worker=\"stage_1\""));

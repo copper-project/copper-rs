@@ -454,9 +454,49 @@ pub(super) struct ValidatedMission {
     pub delivery_offsets: BTreeMap<usize, u32>,
 }
 
+/// Per-mission storage counts used by code generation and the schedule viewer.
+#[doc(hidden)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct CopperListCapacity {
+    pub slots: usize,
+    pub in_flight: usize,
+    pub lookahead: usize,
+    pub retained: usize,
+}
+
 impl CuMissionPlan {
     pub(super) fn reservation_horizon(&self) -> usize {
         self.delivery_offsets.values().copied().max().unwrap_or(0) as usize
+    }
+
+    /// Storage for the compiled mission, including its output policy.
+    #[doc(hidden)]
+    pub fn copperlist_capacity(
+        &self,
+        config: &CuConfig,
+        async_output: bool,
+        serial_simulation: bool,
+    ) -> CuResult<CopperListCapacity> {
+        let window = if serial_simulation {
+            1
+        } else {
+            self.max_in_flight as usize
+        };
+        let lookahead = self.reservation_horizon();
+        let retained = usize::from(async_output && (serial_simulation || self.is_serial()));
+        let minimum = super::distributed::required_copperlists(window, lookahead, retained)?;
+        let capacity = config
+            .logging
+            .as_ref()
+            .and_then(|l| l.copperlist_count)
+            .unwrap_or(minimum);
+        super::validate_copperlist_capacity(window, lookahead, retained, capacity)?;
+        Ok(CopperListCapacity {
+            slots: capacity,
+            in_flight: window,
+            lookahead,
+            retained,
+        })
     }
 
     /// Whether this is the serial subset.
@@ -516,11 +556,16 @@ impl CuMissionPlan {
                 self.max_in_flight, self.copperlists_per_cycle
             )));
         }
-        let storage = config
+        let budget = config
             .logging
             .as_ref()
-            .and_then(|logging| logging.copperlist_count)
-            .unwrap_or(super::DEFAULT_COPPERLIST_COUNT);
+            .and_then(|logging| logging.copperlist_count);
+        let storage = budget.unwrap_or(usize::MAX);
+        let describe_budget = || {
+            budget
+                .map(|slots| format!(" with {slots} configured CopperLists"))
+                .unwrap_or_default()
+        };
         super::validate_copperlist_capacity(
             self.max_in_flight as usize,
             self.reservation_horizon(),
@@ -730,7 +775,8 @@ impl CuMissionPlan {
                 }
                 if offset > max_offset || !proves(offset) {
                     return Err(CuError::from(format!(
-                        "Worker schedule cannot deliver connection {connection} ('{producer}' -> '{consumer}') at offset {offset} with {storage} CopperLists"
+                        "Worker schedule cannot deliver connection {connection} ('{producer}' -> '{consumer}') at offset {offset}{}",
+                        describe_budget()
                     )));
                 }
                 offset
@@ -759,7 +805,7 @@ impl CuMissionPlan {
                     Some(first + low * period)
                 }).min().ok_or_else(|| {
                     CuError::from(format!(
-                        "Worker schedule cannot deliver connection {connection} ('{producer}' -> '{consumer}') at any offset in 1..={max_offset} with {storage} CopperLists"
+                        "Worker schedule cannot deliver connection {connection} ('{producer}' -> '{consumer}') at any offset in 1..={max_offset}{}", describe_budget()
                     ))
                 })?
             };
@@ -970,7 +1016,8 @@ mod tests {
             ))
             .unwrap()
         };
-        let config = make_config("future");
+        let mut config = make_config("future");
+        config.logging = None;
         let mut plan = CuPlan::from_config(&config).unwrap();
         let mission = plan.missions.get_mut("default").unwrap();
         mission.workers = vec![worker(0, vec![0]), worker(1, vec![1])];
@@ -988,6 +1035,68 @@ mod tests {
         let resolved = CuPlan::from_config(&configured).unwrap();
         assert_eq!(resolved.missions["default"].delivery_offsets[&0], 2);
         assert!(plan.validate(&make_config("plus(1)")).is_err());
+    }
+
+    #[test]
+    fn automatic_capacity_follows_the_selected_schedule() {
+        let mut config = CuConfig::deserialize_ron(
+            r#"(
+            runtime: (planner: (kind: Pipeline, config: {"max_in_flight": 8})),
+            tasks: [(id:"a", type:"A")],
+            cnx: [(src:"a", dst:"a", msg:"u32", delivery:plus(5))],
+        )"#,
+        )
+        .unwrap();
+        let plan = CuPlan::from_config(&config).unwrap();
+        let mission = &plan.missions["default"];
+        assert_eq!(
+            mission
+                .copperlist_capacity(&config, true, false)
+                .unwrap()
+                .slots,
+            13
+        );
+        ExplicitSchedule::new(plan.clone())
+            .apply(&mut config)
+            .unwrap();
+        assert!(config.logging.is_none());
+        config
+            .logging
+            .get_or_insert_with(Default::default)
+            .copperlist_count = Some(12);
+        assert!(ExplicitSchedule::new(plan).apply(&mut config).is_err());
+    }
+
+    #[test]
+    fn serial_capacity_accounts_for_output_retention() {
+        let mut config = CuConfig::deserialize_ron(
+            r#"(
+            tasks: [(id:"a", type:"A")],
+            cnx: [(src:"a", dst:"a", msg:"u32", delivery:next)],
+        )"#,
+        )
+        .unwrap();
+        let plan = CuPlan::from_config(&config).unwrap();
+        let mission = &plan.missions["default"];
+        assert_eq!(
+            mission
+                .copperlist_capacity(&config, false, false)
+                .unwrap()
+                .slots,
+            2
+        );
+        assert_eq!(
+            mission
+                .copperlist_capacity(&config, true, false)
+                .unwrap()
+                .slots,
+            3
+        );
+        config
+            .logging
+            .get_or_insert_with(Default::default)
+            .copperlist_count = Some(2);
+        assert!(mission.copperlist_capacity(&config, true, false).is_err());
     }
 
     #[test]
@@ -1145,7 +1254,11 @@ mod tests {
 
     #[test]
     fn rejects_malformed_inventory_assignment_placement_and_capacity() {
-        let (config, plan) = two_cl_pipeline();
+        let (mut config, plan) = two_cl_pipeline();
+        config
+            .logging
+            .get_or_insert_with(Default::default)
+            .copperlist_count = Some(2);
         for mutation in 0..15 {
             let mut invalid = plan.clone();
             let mission = invalid.missions.get_mut("default").unwrap();

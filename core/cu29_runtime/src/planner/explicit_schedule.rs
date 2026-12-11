@@ -133,12 +133,13 @@ impl CuPlan {
             })
             .max()
             .unwrap_or(0);
-        let current = config
+        if config
             .logging
             .as_ref()
-            .and_then(|logging| logging.copperlist_count)
-            .unwrap_or(super::DEFAULT_COPPERLIST_COUNT);
-        if needed > current {
+            .and_then(|log| log.copperlist_count)
+            .is_none()
+            && needed > 0
+        {
             config
                 .logging
                 .get_or_insert_with(Default::default)
@@ -195,14 +196,6 @@ impl ExplicitSchedule {
     /// Validate all missions and select this exact plan in `config`.
     pub fn apply(&self, config: &mut CuConfig) -> CuResult<()> {
         let mut prepared = config.clone();
-        // Existing same-iteration plans can provision their execution window.
-        // Delayed plans are resolved against the configured reservation budget.
-        if !mission_graphs(config)
-            .iter()
-            .any(|(_, graph)| graph.has_delayed_delivery())
-        {
-            self.plan.provide_capacity(&mut prepared);
-        }
         let mut plan = self.plan.clone();
         plan.resolve_deliveries(&prepared)?;
         let value = cu29_value::to_value(&plan)

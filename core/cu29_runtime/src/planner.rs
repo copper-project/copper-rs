@@ -32,6 +32,8 @@ mod propose;
 mod schedule;
 #[cfg(feature = "std")]
 mod score;
+#[doc(hidden)]
+pub use schedule::CopperListCapacity;
 pub use schedule::CuMissionPlan;
 pub use schedule::CuPlanBackground;
 pub use schedule::CuPlanBackgroundResult;
