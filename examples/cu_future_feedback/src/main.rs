@@ -82,6 +82,24 @@ impl CuTask for Join {
     }
 }
 
+#[derive(Reflect)]
+pub struct Observe;
+impl Freezable for Observe {}
+
+impl CuSinkTask for Observe {
+    type Resources<'r> = ();
+    type Input<'m> = input_msg!(u64);
+
+    fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
+        Ok(Self)
+    }
+
+    fn process(&mut self, ctx: &CuContext, input: &Self::Input<'_>) -> CuResult<()> {
+        check(ctx.cl_id(), input, 0);
+        Ok(())
+    }
+}
+
 #[copper_runtime(config = "copperconfig.ron")]
 struct Feedback {}
 

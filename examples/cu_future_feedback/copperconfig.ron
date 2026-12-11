@@ -5,6 +5,7 @@
         (id: "a", type: "Stage<4>", missions: ["Nested"]),
         (id: "b", type: "Join", missions: ["Nested"]),
         (id: "c", type: "Stage<5>", missions: ["Nested"]),
+        (id: "observe", type: "Observe", missions: ["Nested"]),
         (id: "echo", type: "Stage<1>", missions: ["Short"]),
     ],
     cnx: [
@@ -12,6 +13,7 @@
         (src: "b", dst: "c", msg: "u64", delivery: plus(5), missions: ["Nested"]),
         (src: "c", dst: "a", msg: "u64", delivery: plus(4), missions: ["Nested"]),
         (src: "c", dst: "b", msg: "u64", delivery: plus(4), missions: ["Nested"]),
+        (src: "c", dst: "observe", msg: "u64", missions: ["Nested"]),
         (src: "echo", dst: "echo", msg: "u64", delivery: future, missions: ["Short"]),
     ],
     logging: (copperlist_count: 15),

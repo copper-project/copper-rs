@@ -13,7 +13,7 @@ check their inputs on every iteration until at least 1,024 lists have run.
 
 The scheduler resolves the short mission’s flexible edge to one list in both supplied schedules.
 The [connections](copperconfig.ron) set each input's age. C publishes one
-value that reaches both A and B four iterations later. B also consumes A's
+value that Observe reads immediately and both A and B read four iterations later. B also consumes A's
 value from two iterations ago. At startup, each input stays empty for its own
 delay. Every publication carries the producing list ID as its time of validity.
 Every seventeenth publication has an empty payload. Each consumer checks both
