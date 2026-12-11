@@ -574,7 +574,8 @@ impl<T: Copy + Debug + Default + 'static, const N: usize> ConstTransformBufferSy
         }
 
         let mut best_pair: Option<(usize, usize)> = None;
-        let mut best_distance = u64::MAX;
+        // (distance to the target time, time span of the pair)
+        let mut best_key = (u64::MAX, u64::MAX);
 
         // Compare all pairs of transforms to find the ones closest to the target time
         let transforms = &buffer.transforms[..buffer.count.min(N)];
@@ -601,8 +602,13 @@ impl<T: Copy + Debug + Default + 'static, const N: usize> ConstTransformBufferSy
                             0
                         };
 
-                        if distance < best_distance {
-                            best_distance = distance;
+                        // Many pairs can tie on distance (every pair that brackets the
+                        // target is at distance 0), so prefer the tightest pair, which
+                        // is the adjacent one, like TransformBuffer does.
+                        let span = later.stamp.as_nanos() - earlier.stamp.as_nanos();
+                        let key = (distance, span);
+                        if key < best_key {
+                            best_key = key;
                             best_pair = Some((i, j));
                         }
                     }
@@ -1357,6 +1363,54 @@ mod tests {
         assert_approx_eq(vel.linear[0], 3.0, 1e-5);
         assert_approx_eq(vel.linear[1], 0.0, 1e-5);
         assert_approx_eq(vel.linear[2], 0.0, 1e-5);
+    }
+
+    #[test]
+    fn test_const_transform_buffer_sync_transforms_around_uses_adjacent_pair() {
+        let buffer = ConstTransformBufferSync::<f32, 10>::new();
+
+        // The robot holds still at x=0 for two seconds, then moves 3 m in the
+        // last second.
+        for (secs, x) in [(0u64, 0.0f32), (1, 0.0), (2, 0.0), (3, 3.0)] {
+            let mut transform = StampedTransform {
+                transform: Transform3D::<f32>::default(),
+                stamp: CuTime::from_nanos(secs * 1_000_000_000),
+                parent_frame: FrameIdString::from("world").unwrap(),
+                child_frame: FrameIdString::from("robot").unwrap(),
+            };
+            transform.transform = Transform3D::from_matrix([
+                [1.0, 0.0, 0.0, x],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ]);
+            buffer.add_transform(transform);
+        }
+
+        // Between samples: the pair on either side of the requested time.
+        let (t1, t2) = buffer
+            .get_transforms_around(CuTime::from_nanos(2_500_000_000))
+            .unwrap();
+        assert_eq!(t1.stamp.as_nanos(), 2_000_000_000);
+        assert_eq!(t2.stamp.as_nanos(), 3_000_000_000);
+
+        // After the last sample: the last two samples.
+        let (t1, t2) = buffer
+            .get_transforms_around(CuTime::from_nanos(4_000_000_000))
+            .unwrap();
+        assert_eq!(t1.stamp.as_nanos(), 2_000_000_000);
+        assert_eq!(t2.stamp.as_nanos(), 3_000_000_000);
+
+        // Before the first sample: the first two samples.
+        let (t1, t2) = buffer.get_transforms_around(CuTime::from_nanos(0)).unwrap();
+        assert_eq!(t1.stamp.as_nanos(), 0);
+        assert_eq!(t2.stamp.as_nanos(), 1_000_000_000);
+
+        // The velocity over the last second is 3 m/s, matching TransformBuffer.
+        let vel = buffer
+            .compute_velocity_at_time(CuTime::from_nanos(2_500_000_000))
+            .unwrap();
+        assert_approx_eq(vel.linear[0], 3.0, 1e-5);
     }
 
     #[test]
