@@ -539,17 +539,18 @@ impl MspPacket {
     /// Serialize to MSPv2-over-MSPv1 (MSP_V2_FRAME) bytes.
     pub fn serialize_v2_over_v1(&self, output: &mut [u8]) -> Result<(), MspPacketParseError> {
         let MspPacketData(data) = &self.data;
+        let v1_payload_len =
+            u8::try_from(data.len() + 6).map_err(|_| MspPacketParseError::InvalidDataLength)?;
         let l = output.len();
 
         if l != self.packet_size_bytes_v2_over_v1() {
             return Err(MspPacketParseError::OutputBufferSizeMismatch);
         }
 
-        let v1_payload_len = data.len() + 6;
         output[0] = b'$';
         output[1] = b'M';
         output[2] = self.direction.to_byte();
-        output[3] = v1_payload_len as u8;
+        output[3] = v1_payload_len;
         output[4] = MSP_V2_FRAME_ID;
 
         output[5] = 0; // flags
@@ -679,5 +680,42 @@ mod tests {
             };
             roundtrip(&packet);
         }
+    }
+
+    #[test]
+    fn test_serialize_v2_over_v1_rejects_oversized_payload() {
+        let max_valid_packet = MspPacket {
+            cmd: 0x0101,
+            direction: MspPacketDirection::ToFlightController,
+            data: MspPacketData::from(&[0xABu8; 249][..]),
+        };
+        let mut valid_buf = [0u8; 12 + 249];
+        max_valid_packet
+            .serialize_v2_over_v1(&mut valid_buf)
+            .unwrap();
+        let mut parser = MspParser::new();
+        let mut parsed = None;
+        for b in valid_buf {
+            if let Ok(Some(p)) = parser.parse(b) {
+                parsed = Some(p);
+                break;
+            }
+        }
+        assert_eq!(parsed.unwrap(), max_valid_packet);
+
+        let oversized_packet = MspPacket {
+            cmd: 0x0101,
+            direction: MspPacketDirection::ToFlightController,
+            data: MspPacketData::from(&[0xCDu8; 250][..]),
+        };
+        let mut oversized_buf = [0u8; 12 + 250];
+        assert_eq!(
+            oversized_packet.serialize_v2_over_v1(&mut oversized_buf),
+            Err(MspPacketParseError::InvalidDataLength)
+        );
+        assert_eq!(
+            oversized_packet.serialize(&mut oversized_buf),
+            Err(MspPacketParseError::InvalidDataLength)
+        );
     }
 }
