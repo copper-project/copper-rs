@@ -415,7 +415,7 @@ fn build_gen_cumsgs_support(
         CuListSupportOptions {
             cuconfig,
             distributed: false,
-            direct_deliveries: &schedule.direct_deliveries,
+            schedule: &schedule,
             reservation_horizon: schedule.reservation_horizon,
             output_packs,
         },
@@ -430,7 +430,7 @@ fn build_gen_cumsgs_support(
 
 /// Build the inner support of the copper list.
 struct CuListSupportOptions<'a> {
-    direct_deliveries: &'a BTreeMap<u32, u32>,
+    schedule: &'a ExecutionSchedule,
     reservation_horizon: usize,
     output_packs: Vec<OutputPack>,
     cuconfig: &'a CuConfig,
@@ -447,17 +447,24 @@ fn gen_culist_support(
     bridge_specs: &[BridgeSpec],
 ) -> proc_macro2::TokenStream {
     let CuListSupportOptions {
-        direct_deliveries,
+        schedule,
         reservation_horizon,
         cuconfig,
         distributed,
-        output_packs,
+        mut output_packs,
     } = options;
+    let direct_deliveries = &schedule.direct_deliveries;
+    if schedule.replay_clock.is_some() {
+        output_packs.push(OutputPack {
+            msg_types: vec![parse_quote!(())],
+            msg_type_names: vec!["()".into()],
+        });
+    }
     #[cfg(feature = "macro_debug")]
     eprintln!("[Extract msgs types]");
     let slot_types: Vec<Type> = output_packs.iter().map(|pack| pack.slot_type()).collect();
 
-    let culist_size = output_packs.len();
+    let culist_size = culist_indices_in_plan_order.len();
 
     #[cfg(feature = "macro_debug")]
     eprintln!("[build the copperlist struct]");
@@ -593,12 +600,12 @@ fn gen_culist_support(
         .collect();
     let mut zeroed_init_tokens: Vec<proc_macro2::TokenStream> = Vec::new();
     let mut in_place_init_tokens: Vec<proc_macro2::TokenStream> = Vec::new();
-    for idx in culist_indices_in_plan_order {
-        let slot_index = syn::Index::from(*idx);
+    for idx in 0..output_packs.len() {
+        let slot_index = syn::Index::from(idx);
         let pack = output_packs
-            .get(*idx)
+            .get(idx)
             .unwrap_or_else(|| panic!("Missing output pack for index {idx}"));
-        if direct_deliveries.contains_key(&(*idx as u32)) {
+        if direct_deliveries.contains_key(&(idx as u32)) {
             let fields = (0..pack.msg_types.len()).map(|port| {
                 let port = syn::Index::from(port);
                 let port = pack.is_multi().then(|| quote!(.#port));
@@ -857,6 +864,9 @@ fn gen_culist_support(
         }
     }
 
+    if let Some((_, clock_slot)) = schedule.replay_clock {
+        slot_origin_ids[clock_slot as usize] = Some("runtime::iteration_clock".into());
+    }
     let recorded_delivery_offsets = (!direct_deliveries.is_empty()).then(|| {
         let offsets = output_packs.iter().enumerate().flat_map(|(index, pack)| {
             core::iter::repeat_n(
@@ -1194,11 +1204,12 @@ fn gen_sim_support(
 }
 
 fn gen_recorded_replay_support(
-    direct_deliveries: &BTreeMap<u32, u32>,
+    schedule: &ExecutionSchedule,
     runtime_plan: &CuExecutionLoop,
     exec_entities: &[ExecutionEntity],
     bridge_specs: &[BridgeSpec],
 ) -> proc_macro2::TokenStream {
+    let direct_deliveries = &schedule.direct_deliveries;
     let replay_arms: Vec<proc_macro2::TokenStream> = runtime_plan
         .steps
         .iter()
@@ -1389,7 +1400,11 @@ fn gen_recorded_replay_support(
             .collect();
 
     let restore_arrivals = (!direct_deliveries.is_empty()).then(|| {
-        let fields = direct_deliveries.keys().map(|&i| int2sliceindex(i));
+        let fields = direct_deliveries
+            .keys()
+            .copied()
+            .chain(schedule.replay_clock.map(|(_, i)| i))
+            .map(int2sliceindex);
         quote! {
             SimStep::DelayedInputs(destination) => {
                 #(destination.0.#fields.clone_from(&recorded.msgs.0.#fields);)*
@@ -4059,6 +4074,8 @@ fn build_bridge_resource_mappings(
 }
 
 struct ExecutionSchedule {
+    /// One designated writer copies its existing process start to this record slot.
+    replay_clock: Option<(u32, u32)>,
     direct_deliveries: BTreeMap<u32, u32>,
     reservation_horizon: usize,
     background: Vec<CuPlanBackground>,
@@ -4176,7 +4193,23 @@ fn build_execution_plan_with_schedule(
             original.map(|original| (plan_node_id as NodeId, original))
         })
         .collect();
+    let output_count = extract_output_packs(&assembled.execution).len() as u32;
+    let replay_clock = if output_count > 0 && direct_deliveries.len() == output_count as usize {
+        assembled
+            .execution
+            .steps
+            .iter()
+            .find_map(|unit| match unit {
+                CuExecutionUnit::Step(step) => {
+                    Some((step.output_msg_pack.as_ref()?.culist_index, output_count))
+                }
+                _ => None,
+            })
+    } else {
+        None
+    };
     let schedule = ExecutionSchedule {
+        replay_clock,
         direct_deliveries,
         reservation_horizon: assembled.reservation_horizon,
         background: assembled.background,
@@ -5776,14 +5809,14 @@ fn generate_task_execution_tokens(
 /// project into the current list, including for delayed feedback to itself.
 fn bind_direct_delivery(
     step: &CuExecutionStep,
-    deliveries: &BTreeMap<u32, u32>,
+    schedule: &ExecutionSchedule,
     generated: (proc_macro2::TokenStream, proc_macro2::TokenStream),
     is_worker_step: bool,
 ) -> (proc_macro2::TokenStream, proc_macro2::TokenStream) {
     let Some(pack) = &step.output_msg_pack else {
         return generated;
     };
-    let Some(&offset) = deliveries.get(&pack.culist_index) else {
+    let Some(&offset) = schedule.direct_deliveries.get(&pack.culist_index) else {
         return generated;
     };
     let (body, _) = generated;
@@ -5805,19 +5838,35 @@ fn bind_direct_delivery(
         let port = (types.len() > 1).then(|| quote!(.#port));
         quote! { destination #port.clear_payload(); }
     });
-    let publish = quote! {
+    let clock_slot = schedule.replay_clock.filter(|(writer, _)| {
+        *writer == pack.culist_index && step.phase != CuStepPhase::AnytimeRefine
+    });
+    let clock_binding = clock_slot.map(|(_, index)| {
+        let field = int2sliceindex(index);
+        quote!(let iteration_clock = __cu_output!(#field);)
+    });
+    let clock_capture = clock_slot.map(|_| {
+        let port = (types.len() > 1).then(|| quote!(.0));
+        quote! {
+            let start = destination #port.metadata.process_time.start;
+            if !start.is_none() { iteration_clock.metadata.process_time.start = start; }
+        }
+    });
+    let publish = quote! {{
+        #clock_binding
         __cu_output!(future #offset, #output_culist_index, |destination: &mut #slot| {
             macro_rules! __cu_output {
                 ($field:tt) => { &mut *destination };
                 ($field:tt, $port:tt) => { &mut destination.$port };
             }
             let outcome = #body;
+            #clock_capture
             if !matches!(outcome, Ok(cu29::curuntime::ProcessStepOutcome::Continue)) {
                 #(#clear)*
             }
             outcome
         }).ok_or_else(|| CuError::from("Missing reserved CopperList for delayed publication"))?
-    };
+    }};
     let body = if is_worker_step {
         publish
     } else {

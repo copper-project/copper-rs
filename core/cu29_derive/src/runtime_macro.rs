@@ -424,7 +424,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
 
         let culist_support: proc_macro2::TokenStream = gen_culist_support(
             CuListSupportOptions {
-                direct_deliveries: &culist_schedule.direct_deliveries,
+                schedule: &culist_schedule,
                 reservation_horizon: culist_schedule.reservation_horizon,
                 cuconfig: &copper_config,
                 distributed: distributed_selected,
@@ -2044,7 +2044,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                             )
                         }
                     };
-                    bind_direct_delivery(step, &culist_schedule.direct_deliveries, generated, false)
+                    bind_direct_delivery(step, &culist_schedule, generated, false)
                 }
                 CuExecutionUnit::Loop(_) => {
                     panic!("Execution loops are not supported in runtime generation");
@@ -2235,7 +2235,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                         #(#refine_blocks)*
                                         #parallel_post
                                     };
-                                    return Some(bind_direct_delivery(step, &culist_schedule.direct_deliveries, (wrap_process_step_tokens(true, body), logging), true));
+                                    return Some(bind_direct_delivery(step, &culist_schedule, (wrap_process_step_tokens(true, body), logging), true));
                                 }
                                 let task_access = if task_specs.stateless_flags[*task_index] {
                                     quote! { let task = unsafe { step_rt.task_ptrs.#task_index_ts.as_ref() }; }
@@ -2320,7 +2320,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                 ))
                             }
                         };
-                        generated.map(|tokens| bind_direct_delivery(step, &culist_schedule.direct_deliveries, tokens, true))
+                        generated.map(|tokens| bind_direct_delivery(step, &culist_schedule, tokens, true))
                         }
                         CuExecutionUnit::Loop(_) => {
                             panic!("Execution loops are not supported in runtime generation");
@@ -2345,7 +2345,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
 
         let recorded_replay_support = if sim_mode {
             Some(gen_recorded_replay_support(
-                &culist_schedule.direct_deliveries,
+                &culist_schedule,
                 &culist_plan,
                 &culist_exec_entities,
                 &culist_bridge_specs,

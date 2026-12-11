@@ -50,10 +50,12 @@ the arriving message, including its original ToV and metadata. A keyframe
 seek restores it before any consuming task runs. For mixed offsets the macro
 currently reports the producer that needs shared publication storage.
 
-The current clock recovery uses process timestamps from the recording's own
-iteration. A mission in which every output is delayed has no such field for
-a replay step between keyframes. The live feedback example exercises this
-graph shape and checks its values and ToVs across storage reuse.
+Replay sets the mock robot clock from the keyframe or the current iteration's
+process starts. When every recorded output is delayed, the generated dataset
+also records the first scheduled producer's existing process start in a
+metadata-only slot named `runtime::iteration_clock`. This lets replay recover
+the iteration time even on startup, before any message has arrived. The
+producer uses the timestamp it already measured.
 
 **Mixed fanout.** Suppose one output of B[10] feeds three readers on CL 10 (`current`) and two on CL 12 (`plus(2)`). The three current readers share one field on CL 10. Both delayed readers share one field in reserved CL 12. With inline storage this costs one extra message copy. With a shared immutable message, CL 12 takes one owning handle. In either case CL 12 can still read and record the message after CL 10 is recycled.
 

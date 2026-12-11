@@ -1,0 +1,5 @@
+(
+    logging: (copperlist_count: 4, keyframe_interval: 4),
+    tasks: [(id: "echo", type: "Echo", run_in_sim: true)],
+    cnx: [(src: "echo", dst: "echo", msg: "u64", delivery: next)],
+)
