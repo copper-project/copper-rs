@@ -13,6 +13,8 @@ Implemented in [planner/layout.rs](../../core/cu29_runtime/src/planner/layout.rs
 
 ## 1. Reserve future CopperLists
 
+The serial ring, manual capture pool and worker arena now reserve storage before admission. A managed dispatcher can yield to single stepping with the same prepared values. Stop and seek invalidate outstanding reservations. Current plan files select a horizon of zero. The storage tests exercise positive horizons, arena wrap and output backpressure directly. [Reservation tests](../../core/cu29_runtime/tests/reservations.rs)
+
 **Contract.** Before dispatching a producer on CL N, the runtime prepares the storage it may address through N + H. H is the largest resolved connection offset in the mission, zero when every connection delivers in the current iteration. A reservation binds an absolute CL ID to initialized storage. Only admission starts processing, advances the admission cursor, captures a keyframe, or consumes a rate-limiter tick.
 
 | Insert at | Change and reason |

@@ -2,6 +2,8 @@
 //! Only the dispatcher advances these cursors. The storage owner decides
 //! when a recycled physical slot is available for another absolute ID.
 
+use super::CuListZeroedInit;
+use crate::sync_compat::{Mutex, lock};
 use cu29_traits::{CuError, CuResult};
 
 /// Identifies a prepared list within one dispatcher's current run.
@@ -12,7 +14,7 @@ pub struct Reservation {
     epoch: u64,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Reservations {
     /// Oldest prepared ID awaiting admission.
     next: u64,
@@ -21,7 +23,26 @@ pub(crate) struct Reservations {
     epoch: u64,
 }
 
+// Assigned only at startup, seek, or stop. A handle from a previous mission
+// cannot name a replacement dispatcher that starts at the same CopperList ID.
+fn fresh_epoch() -> u64 {
+    static LAST: Mutex<u64> = Mutex::new(0);
+    let mut last = lock(&LAST);
+    *last = last
+        .checked_add(1)
+        .expect("CopperList reservation epoch exhausted");
+    *last
+}
+
 impl Reservations {
+    pub(crate) fn new<P: CuListZeroedInit>(first: u64) -> Self {
+        Self {
+            next: first,
+            count: 0,
+            epoch: if P::LOOKAHEAD == 0 { 0 } else { fresh_epoch() },
+        }
+    }
+
     pub(crate) fn next(&self) -> u64 {
         self.next
     }
@@ -75,9 +96,8 @@ impl Reservations {
     pub(crate) fn restart(&mut self, id: u64) {
         self.next = id;
         self.count = 0;
-        self.epoch = self
-            .epoch
-            .checked_add(1)
-            .expect("CopperList reservation epoch exhausted");
+        if self.epoch != 0 {
+            self.epoch = fresh_epoch();
+        }
     }
 }
