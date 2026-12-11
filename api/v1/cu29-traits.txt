@@ -163,6 +163,7 @@ pub fn cu29_traits::ErasedCuStampedDataSet::cumsgs(&self) -> alloc::vec::Vec<&dy
 pub trait cu29_traits::MatchingTasks
 pub fn cu29_traits::MatchingTasks::get_all_task_ids() -> &'static [&'static str]
 pub fn cu29_traits::MatchingTasks::get_output_specs() -> &'static [cu29_traits::TaskOutputSpec]
+pub fn cu29_traits::MatchingTasks::recorded_delivery_offsets() -> &'static [u32]
 pub trait cu29_traits::Metadata: core::default::Default + core::fmt::Debug + core::clone::Clone + cu_bincode::enc::Encode + cu_bincode::de::Decode<()> + serde_core::ser::Serialize
 impl cu29_traits::Metadata for ()
 pub trait cu29_traits::PayloadSchemas

@@ -424,6 +424,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
 
         let culist_support: proc_macro2::TokenStream = gen_culist_support(
             CuListSupportOptions {
+                schedule: &culist_schedule,
                 reservation_horizon: culist_schedule.reservation_horizon,
                 cuconfig: &copper_config,
                 distributed: distributed_selected,
@@ -1915,7 +1916,8 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
         postprocess_calls.extend(bridge_postprocess_calls);
         let parallel_rt_run_supported = std && parallel_rt_enabled && distributed_selected;
 
-        let output_pack_sizes = collect_output_pack_sizes(&culist_plan);
+        let mut output_pack_sizes = collect_output_pack_sizes(&culist_plan);
+        output_pack_sizes.extend(core::iter::repeat_n(1, culist_schedule.shared.len()));
         let runtime_plan_code_and_logging: Vec<(
             proc_macro2::TokenStream,
             proc_macro2::TokenStream,
@@ -1937,7 +1939,9 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                         step.output_msg_pack
                     );
 
-                    match &culist_exec_entities[step.node_id as usize].kind {
+                    let delayed = step.output_msg_pack.as_ref()
+                        .is_some_and(|pack| culist_schedule.direct_deliveries.contains_key(&pack.culist_index) || culist_schedule.shared.iter().any(|r|r.source==pack.culist_index));
+                    let generated = match &culist_exec_entities[step.node_id as usize].kind {
                         ExecutionEntityKind::Task { task_index } => {
                             let step_ctx = StepGenerationContext::new(
                                 &output_pack_sizes,
@@ -1947,7 +1951,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                 keyframe_logging_enabled,
                                 &mission_mod,
                                 ParallelLifecyclePlacement::default(),
-                                false,
+                                delayed,
                             );
                             let task_instance = {
                                 let node_index = int2sliceindex(*task_index as u32);
@@ -2005,7 +2009,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                     keyframe_logging_enabled,
                                     &mission_mod,
                                     ParallelLifecyclePlacement::default(),
-                                    false,
+                                    delayed,
                                 ),
                                 {
                                     let bridge_tuple_index =
@@ -2031,7 +2035,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                     keyframe_logging_enabled,
                                     &mission_mod,
                                     ParallelLifecyclePlacement::default(),
-                                    false,
+                                    delayed,
                                 ),
                                 {
                                     let bridge_tuple_index =
@@ -2040,7 +2044,8 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                 },
                             )
                         }
-                    }
+                    };
+                    bind_direct_delivery(step, &culist_schedule, generated, false)
                 }
                 CuExecutionUnit::Loop(_) => {
                     panic!("Execution loops are not supported in runtime generation");
@@ -2164,7 +2169,8 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                     .iter()
                     .enumerate()
                     .filter_map(|(step_index, unit)| match unit {
-                        CuExecutionUnit::Step(step) => match &culist_exec_entities
+                        CuExecutionUnit::Step(step) => {
+                            let generated = match &culist_exec_entities
                             [step.node_id as usize]
                             .kind
                         {
@@ -2230,7 +2236,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                         #(#refine_blocks)*
                                         #parallel_post
                                     };
-                                    return Some((wrap_process_step_tokens(true, body), logging));
+                                    return Some(bind_direct_delivery(step, &culist_schedule, (wrap_process_step_tokens(true, body), logging), true));
                                 }
                                 let task_access = if task_specs.stateless_flags[*task_index] {
                                     quote! { let task = unsafe { step_rt.task_ptrs.#task_index_ts.as_ref() }; }
@@ -2314,7 +2320,9 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                     },
                                 ))
                             }
-                        },
+                        };
+                        generated.map(|tokens| bind_direct_delivery(step, &culist_schedule, tokens, true))
+                        }
                         CuExecutionUnit::Loop(_) => {
                             panic!("Execution loops are not supported in runtime generation");
                         }
@@ -2327,6 +2335,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
 
         let sim_support = if sim_mode {
             Some(gen_sim_support(
+                culist_schedule.reservation_horizon > 0,
                 &culist_plan,
                 &culist_exec_entities,
                 &culist_bridge_specs,
@@ -2337,6 +2346,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
 
         let recorded_replay_support = if sim_mode {
             Some(gen_recorded_replay_support(
+                &culist_schedule,
                 &culist_plan,
                 &culist_exec_entities,
                 &culist_bridge_specs,
@@ -2488,16 +2498,18 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 )
             })
             .collect();
+        let (worker_reads,worker_writes) = delivery::access_arms(&culist_schedule.shared,true);
+        let (serial_reads,serial_writes) = delivery::access_arms(&culist_schedule.shared,false);
         let future_output_arm = (culist_schedule.reservation_horizon > 0).then(|| quote! {
             (future $offset:expr, $field:tt $(.$port:tt)?, $use_field:expr) => {
                 // SAFETY: the planner assigns the destination port to this writer
                 // and orders consumer reads after this step's progress publication.
-                unsafe {
-                    cu29::arena::with_future_field::<_, _, _, #copperlist_count_tokens>(
+                match $use_field {
+                    publish => unsafe { cu29::arena::with_future_field::<_, _, _, #copperlist_count_tokens>(
                         step_rt.culist, clid, $offset,
                         |msgs| core::ptr::addr_of_mut!((*msgs).0.$field.value $(.$port)?),
-                        $use_field,
-                    )
+                        publish,
+                    ) }
                 }
             };
         });
@@ -2546,7 +2558,10 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                     core::ptr::addr_of_mut!((*step_rt.culist).msgs.0)
                                 };
                                 #[allow(unused_macros)]
+                                macro_rules! __cu_publication { ($field:tt) => { unsafe { &(*msgs).$field.value } }; }
+                                #[allow(unused_macros)]
                                 macro_rules! __cu_input {
+                                    #worker_reads
                                     ($field:tt) => { unsafe { &(*msgs).$field.value } };
                                     ($field:tt, $port:tt) => {
                                         unsafe { &(*msgs).$field.value.$port }
@@ -2555,6 +2570,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                 #[allow(unused_macros)]
                                 macro_rules! __cu_output {
                                     #future_output_arm
+                                    #worker_writes
                                     ($field:tt) => { unsafe { &mut (*msgs).$field.value } };
                                     ($field:tt, $port:tt) => {
                                         unsafe { &mut (*msgs).$field.value.$port }
@@ -3458,6 +3474,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
         });
         let live_replay_impl = if live_replay {
             live_twin::runtime_support(
+                &culist_schedule.direct_deliveries,
                 application_name,
                 &mission_mod,
                 mission_index,
@@ -3490,6 +3507,27 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
         } else {
             (quote! { let culist = cl_manager.create()?; }, quote! {})
         };
+        let restore_arrivals = (sim_mode && culist_schedule.reservation_horizon > 0).then(|| quote! {
+            if let SimOverride::Errored(reason) = sim_callback(SimStep::DelayedInputs(&mut culist.msgs)) {
+                return Err(reason.into());
+            }
+        });
+        let discard_unfinished_deliveries = culist_plan.steps.iter().filter_map(|unit| {
+            let CuExecutionUnit::Step(step) = unit else { return None };
+            if step.phase != CuStepPhase::AnytimeBase { return None; }
+            let index = step.output_msg_pack.as_ref()?.culist_index;
+            let offset = *culist_schedule.direct_deliveries.get(&index)? as usize;
+            let field = int2sliceindex(index);
+            let job = anytime_job_ident(&step.node.get_id());
+            Some(quote! {
+                if __cu_abort_copperlist && #job.is_some() {
+                    __cu_output!(future #offset, #field, |message| {
+                        message.clear_payload();
+                        message.tov = Tov::None;
+                    }).ok_or_else(|| CuError::from("Missing destination for interrupted anytime task"))?;
+                }
+            })
+        });
         let iteration_body = if parallel_rt_run_supported {
             quote! {
                 // Explicit stepping uses one lease from the same arena and the
@@ -3597,6 +3635,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 #(#preprocess_calls)*
                 #keyframe_poll
                 #serial_admission
+                #restore_arrivals
                 let clid = culist.id;
                 debug_assert_eq!(clid, iteration_clid);
                 #keyframe_reset
@@ -3608,13 +3647,17 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 {
                     let msgs = &mut culist.msgs.0;
                     #[allow(unused_macros)]
+                    macro_rules! __cu_publication { ($field:tt) => { &msgs.$field }; }
+                    #[allow(unused_macros)]
                     macro_rules! __cu_input {
+                        #serial_reads
                         ($field:tt) => { &msgs.$field };
                         ($field:tt, $port:tt) => { &msgs.$field.$port };
                     }
                     #[allow(unused_macros)]
                     macro_rules! __cu_output {
                         #serial_future_output_arm
+                        #serial_writes
                         ($field:tt) => { &mut msgs.$field };
                         ($field:tt, $port:tt) => { &mut msgs.$field.$port };
                     }
@@ -3622,6 +3665,8 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                     '__cu_process_steps: {
                         #(#runtime_plan_code)*
                     }
+                    // An unrelated step can abort between the base and last refine.
+                    #(#discard_unfinished_deliveries)*
                 }
                 if __cu_abort_copperlist {
                     ctx.clear_current_component();
@@ -4321,6 +4366,38 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 ::cu29::logcodec::set_effective_config_ron::<super::#mission_mod::CuStampedDataSet>(&effective_config_ron);
             }
         };
+        let reject_delayed_overrides = if static_config {
+            quote! {}
+        } else if culist_schedule.reservation_horizon == 0 {
+            quote! {
+                if config.get_graph(Some(#mission))?.has_delayed_delivery() {
+                    return Err(CuError::from("Connection delivery differs from the compiled mission"));
+                }
+            }
+        } else {
+            let expected = graph.edges().map(|edge| {
+                let (src, dst, msg) = (&edge.src, &edge.dst, &edge.msg);
+                let channel = |s: &Option<String>| match s {
+                    Some(s) => quote! { Some(#s) },
+                    None => quote! { None },
+                };
+                let src_channel = channel(&edge.src_channel);
+                let dst_channel = channel(&edge.dst_channel);
+                quote! { (#src, #dst, #msg, #src_channel, #dst_channel) }
+            });
+            let plan = cu29_runtime::planner::CuPlan::from_config(&copper_config)
+                .expect("validated compile-time plan").missions[mission].clone();
+            let offsets = plan.delivery_offsets.iter().map(|(edge, d)| quote! { (#edge, #d) });
+            quote! {
+                let graph = config.get_graph(Some(#mission))?;
+                if !graph.edges().map(|e| (e.src.as_str(), e.dst.as_str(), e.msg.as_str(),
+                    e.src_channel.as_deref(), e.dst_channel.as_deref())).eq([#(#expected),*]) ||
+                    !cu29::planner::CuPlan::from_config(&config)?.missions[#mission].delivery_offsets
+                        .iter().map(|(&e, &d)| (e,d)).eq([#(#offsets),*]) {
+                    return Err(CuError::from("Connection delivery differs from the compiled mission"));
+                }
+            }
+        };
         let build_with_resources_fn = quote! {
             #build_with_resources_sig {
                 let AppResources {
@@ -4335,6 +4412,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 #[allow(unused_mut)]
                 let mut resources = resources;
                 #clock_maintenance_compat
+                #reject_delayed_overrides
                 let (log_context, _producer_metadata) = match log_context {
                     Some(context) => context,
                     None => Self::prepare_log_metadata::<S, L>(&unified_logger, &config, instance_id, true)?,

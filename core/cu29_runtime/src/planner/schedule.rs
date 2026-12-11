@@ -15,12 +15,14 @@ use crate::config::TaskKind;
 use crate::curuntime::CuExecutionUnit;
 use alloc::collections::BTreeMap;
 use alloc::collections::BTreeSet;
+use alloc::collections::BinaryHeap;
 use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::string::String;
 use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cmp::Reverse;
 use cu29_traits::CuError;
 use cu29_traits::CuResult;
 use serde::Deserialize;
@@ -50,6 +52,9 @@ pub struct CuMissionPlan {
     /// Additional precedence edges.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dependencies: Vec<CuPlanDependency>,
+    /// Positive delivery offsets indexed by connection in mission graph order.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub delivery_offsets: BTreeMap<usize, u32>,
 }
 
 /// One occurrence of a concrete process step within a schedule cycle.
@@ -135,9 +140,22 @@ pub struct CuPlanDependency {
     pub cycle_lag: u32,
 }
 
+struct DelayedConnection {
+    producer: usize,
+    consumers: Vec<usize>,
+    policy: crate::config::ConnectionDelivery,
+}
+
+fn delivery_occurrence(copperlist: u32, offset: u32, period: u32) -> (u32, u32) {
+    let target = u64::from(copperlist) + u64::from(offset);
+    let period = u64::from(period);
+    ((target % period) as u32, (target / period) as u32)
+}
+
 pub(super) struct PlanShape {
     keys: Vec<String>,
     required: BTreeSet<(usize, usize)>,
+    delayed: BTreeMap<usize, DelayedConnection>,
     components: Vec<Vec<usize>>,
     background: Vec<CuPlanBackground>,
 }
@@ -215,6 +233,7 @@ impl PlanShape {
                 required.insert((pair[0], pair[1]));
             }
         }
+        let mut delayed = BTreeMap::<usize, DelayedConnection>::new();
         for (index, unit) in plan.execution.steps.iter().enumerate() {
             let CuExecutionUnit::Step(step) = unit else {
                 continue;
@@ -223,7 +242,19 @@ impl PlanShape {
                 let producer = producers
                     .get(&input.culist_index)
                     .ok_or_else(|| CuError::from("Missing process-step producer"))?;
-                required.insert((*producer, index));
+                if input.delivery.exact_offset() != Some(0) {
+                    delayed
+                        .entry(input.edge_id)
+                        .or_insert_with(|| DelayedConnection {
+                            producer: *producer,
+                            consumers: Vec::new(),
+                            policy: input.delivery,
+                        })
+                        .consumers
+                        .push(index);
+                } else {
+                    required.insert((*producer, index));
+                }
             }
         }
 
@@ -243,9 +274,35 @@ impl PlanShape {
         Ok(Self {
             keys,
             required,
+            delayed,
             components,
             background,
         })
+    }
+
+    fn insert_deliveries(
+        &self,
+        period: u32,
+        dependencies: &mut BTreeSet<CuPlanDependency>,
+    ) -> CuResult<BTreeMap<usize, u32>> {
+        let mut offsets = BTreeMap::new();
+        let occurrence =
+            |index: usize, offset: u32| step_id(offset as usize * self.keys.len() + index);
+        for (&connection, delayed) in &self.delayed {
+            let offset = delayed.policy.exact_offset().unwrap_or(1);
+            offsets.insert(connection, offset);
+            for copperlist in 0..period {
+                let (target, cycle_lag) = delivery_occurrence(copperlist, offset, period);
+                for &consumer in &delayed.consumers {
+                    dependencies.insert(CuPlanDependency {
+                        from: occurrence(delayed.producer, copperlist)?,
+                        to: occurrence(consumer, target)?,
+                        cycle_lag,
+                    });
+                }
+            }
+        }
+        Ok(offsets)
     }
 
     pub(super) fn cyclic_plan(self, copperlists_per_cycle: u32) -> CuResult<CuMissionPlan> {
@@ -255,6 +312,7 @@ impl PlanShape {
         let per_cl = self.keys.len();
         let occurrence = |index: usize, offset: u32| step_id(offset as usize * per_cl + index);
         let mut dependencies = BTreeSet::new();
+        let delivery_offsets = self.insert_deliveries(copperlists_per_cycle, &mut dependencies)?;
         for offset in 0..copperlists_per_cycle {
             for &(from, to) in &self.required {
                 dependencies.insert(CuPlanDependency {
@@ -312,11 +370,13 @@ impl PlanShape {
             dispatcher: None,
             background: self.background,
             dependencies: dependencies.into_iter().collect(),
+            delivery_offsets,
         })
     }
 
     pub(super) fn serial_plan(self) -> CuResult<CuMissionPlan> {
         let mut dependencies = BTreeSet::new();
+        let delivery_offsets = self.insert_deliveries(1, &mut dependencies)?;
         for (from, to) in self.required {
             dependencies.insert(CuPlanDependency {
                 from: step_id(from)?,
@@ -359,6 +419,7 @@ impl PlanShape {
             dispatcher: None,
             background: self.background,
             dependencies: dependencies.into_iter().collect(),
+            delivery_offsets,
         })
     }
 }
@@ -388,11 +449,14 @@ fn validate_policy(what: &str, policy: SchedulingPolicy) -> CuResult<()> {
     Ok(())
 }
 
+pub(super) struct ValidatedMission {
+    pub order: Vec<usize>,
+    pub delivery_offsets: BTreeMap<usize, u32>,
+}
+
 impl CuMissionPlan {
-    /// Current plan files contain only same-iteration connections. Offset
-    /// resolution will supply the maximum here when the format gains delivery.
     pub(super) fn reservation_horizon(&self) -> usize {
-        0
+        self.delivery_offsets.values().copied().max().unwrap_or(0) as usize
     }
 
     /// Whether this is the serial subset.
@@ -435,7 +499,11 @@ impl CuMissionPlan {
             .collect()
     }
 
-    pub(super) fn validate(&self, config: &CuConfig, shape: &PlanShape) -> CuResult<Vec<usize>> {
+    pub(super) fn validate(
+        &self,
+        config: &CuConfig,
+        shape: &PlanShape,
+    ) -> CuResult<ValidatedMission> {
         if self.copperlists_per_cycle == 0 {
             return Err(CuError::from("copperlists_per_cycle must be positive"));
         }
@@ -623,6 +691,80 @@ impl CuMissionPlan {
                 )?;
             }
         }
+        if self
+            .delivery_offsets
+            .keys()
+            .any(|key| !shape.delayed.contains_key(key))
+        {
+            return Err(CuError::from(
+                "Plan has an offset for an unknown or current connection",
+            ));
+        }
+        let mut delivery_offsets = BTreeMap::new();
+        let max_offset = u32::try_from(storage - self.max_in_flight as usize).unwrap_or(u32::MAX);
+        for (&connection, delayed) in &shape.delayed {
+            let proves = |offset| {
+                (0..self.copperlists_per_cycle).all(|copperlist| {
+                    let (target, lag) =
+                        delivery_occurrence(copperlist, offset, self.copperlists_per_cycle);
+                    delayed.consumers.iter().all(|&consumer| {
+                        reaches(
+                            &edges,
+                            occurrences[&(delayed.producer, copperlist)],
+                            occurrences[&(consumer, target)],
+                            lag,
+                        )
+                    })
+                })
+            };
+            let producer = &shape.keys[delayed.producer];
+            let consumer = &shape.keys[delayed.consumers[0]];
+            let specified = self.delivery_offsets.get(&connection).copied();
+            let exact = delayed.policy.exact_offset();
+            let offset = if let Some(offset) = specified.or(exact) {
+                if offset == 0 || exact.is_some_and(|exact| exact != offset) {
+                    return Err(CuError::from(format!(
+                        "Connection {connection} ('{producer}' -> '{consumer}') has delivery offset {offset}, incompatible with {:?}",
+                        delayed.policy
+                    )));
+                }
+                if offset > max_offset || !proves(offset) {
+                    return Err(CuError::from(format!(
+                        "Worker schedule cannot deliver connection {connection} ('{producer}' -> '{consumer}') at offset {offset} with {storage} CopperLists"
+                    )));
+                }
+                offset
+            } else {
+                // For each residue in the worker period, advancing by one period
+                // adds exactly one cycle lag. Every worker has a one-cycle wrap.
+                // Binary search that monotone predicate within the storage budget.
+                let period = self.copperlists_per_cycle;
+                (1..=period.min(max_offset)).filter_map(|first| {
+                    if proves(first) {
+                        return Some(first);
+                    }
+                    let mut low = 1;
+                    let mut high = (max_offset - first) / period;
+                    if low > high || !proves(first + high * period) {
+                        return None;
+                    }
+                    while low < high {
+                        let middle = low + (high - low) / 2;
+                        if proves(first + middle * period) {
+                            high = middle;
+                        } else {
+                            low = middle + 1;
+                        }
+                    }
+                    Some(first + low * period)
+                }).min().ok_or_else(|| {
+                    CuError::from(format!(
+                        "Worker schedule cannot deliver connection {connection} ('{producer}' -> '{consumer}') at any offset in 1..={max_offset} with {storage} CopperLists"
+                    ))
+                })?
+            };
+            delivery_offsets.insert(connection, offset);
+        }
         for component in &shape.components {
             let mut endpoints = Vec::new();
             for copperlist in 0..self.copperlists_per_cycle {
@@ -645,7 +787,10 @@ impl CuMissionPlan {
                 require(last.1, first.0, 1)?;
             }
         }
-        Ok(order)
+        Ok(ValidatedMission {
+            order,
+            delivery_offsets,
+        })
     }
 
     pub(super) fn layout_keys(&self, order: &[usize]) -> Vec<String> {
@@ -696,22 +841,28 @@ fn reaches(edges: &[Vec<(usize, u32)>], from: usize, to: usize, lag: u32) -> boo
     if edges[from].contains(&(to, lag)) {
         return true;
     }
-    let mut visited = vec![false; edges.len() * (lag as usize + 1)];
-    let mut ready = vec![(from, 0u32)];
-    visited[from] = true;
-    while let Some((node, elapsed)) = ready.pop() {
+    // Each occurrence is on a worker ring of total lag one. A path with
+    // smaller lag therefore proves precedence at every greater lag.
+    if from == to {
+        return lag > 0;
+    }
+    let mut earliest = vec![u64::MAX; edges.len()];
+    earliest[from] = 0;
+    let mut ready = BinaryHeap::from([Reverse((0_u64, from))]);
+    while let Some(Reverse((elapsed, node))) = ready.pop() {
+        if elapsed != earliest[node] {
+            continue;
+        }
         for &(next, distance) in &edges[node] {
-            let Some(next_lag) = elapsed.checked_add(distance).filter(|&sum| sum <= lag) else {
+            let candidate = elapsed + u64::from(distance);
+            if candidate > u64::from(lag) || candidate >= earliest[next] {
                 continue;
-            };
-            if next == to && next_lag == lag {
+            }
+            if next == to {
                 return true;
             }
-            let index = next_lag as usize * edges.len() + next;
-            if !visited[index] {
-                visited[index] = true;
-                ready.push((next, next_lag));
-            }
+            earliest[next] = candidate;
+            ready.push(Reverse((candidate, next)));
         }
     }
     false
@@ -779,6 +930,147 @@ mod tests {
             },
         ];
         (config, plan)
+    }
+
+    #[test]
+    fn delivery_recurrence_requires_a_positive_offset_and_enough_slots() {
+        let make_config = |policy| {
+            CuConfig::deserialize_ron(&format!(
+                r#"(
+                    logging: (copperlist_count: 2),
+                    tasks: [(id: "a", type: "A"), (id: "b", type: "B")],
+                    cnx: [
+                        (src: "a", dst: "b", msg: "u32"),
+                        (src: "b", dst: "a", msg: "u32", delivery: {policy}),
+                    ],
+                )"#
+            ))
+            .unwrap()
+        };
+        let error = CuPlan::from_config(&make_config("current"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("a -> b -> a"), "{error}");
+        assert!(CuPlan::from_config(&make_config("next")).is_ok());
+        let error = CuPlan::from_config(&make_config("plus(2)"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("lookahead 2"), "{error}");
+    }
+
+    #[test]
+    fn flexible_delivery_selects_first_offset_proven_by_worker_schedule() {
+        let make_config = |policy| {
+            CuConfig::deserialize_ron(&format!(
+                r#"(
+                    logging: (copperlist_count: 4),
+                    tasks: [(id: "src", type: "Source"), (id: "sink", type: "Sink")],
+                    cnx: [(src: "src", dst: "sink", msg: "u32", delivery: {policy})],
+                )"#
+            ))
+            .unwrap()
+        };
+        let config = make_config("future");
+        let mut plan = CuPlan::from_config(&config).unwrap();
+        let mission = plan.missions.get_mut("default").unwrap();
+        mission.workers = vec![worker(0, vec![0]), worker(1, vec![1])];
+        mission.dependencies = vec![CuPlanDependency {
+            from: 0,
+            to: 1,
+            cycle_lag: 2,
+        }];
+        mission.delivery_offsets.clear();
+
+        let mut configured = config.clone();
+        ExplicitSchedule::new(plan.clone())
+            .apply(&mut configured)
+            .unwrap();
+        let resolved = CuPlan::from_config(&configured).unwrap();
+        assert_eq!(resolved.missions["default"].delivery_offsets[&0], 2);
+        assert!(plan.validate(&make_config("plus(1)")).is_err());
+    }
+
+    #[test]
+    fn large_delivery_budget_is_bounded_by_schedule_size() {
+        let config = CuConfig::deserialize_ron(
+            r#"(
+            logging: (copperlist_count: 4294967295),
+            tasks: [(id: "src", type: "Source"), (id: "sink", type: "Sink")],
+            cnx: [(src: "src", dst: "sink", msg: "u32", delivery: future)],
+        )"#,
+        )
+        .unwrap();
+        let mut plan = CuPlan::from_config(&config).unwrap();
+        let mission = plan.missions.get_mut("default").unwrap();
+        mission.workers = vec![worker(0, vec![0]), worker(1, vec![1])];
+        mission.dependencies = vec![CuPlanDependency {
+            from: 0,
+            to: 1,
+            cycle_lag: 1_000_000_000,
+        }];
+        mission.delivery_offsets.clear();
+        let mut configured = config;
+        ExplicitSchedule::new(plan).apply(&mut configured).unwrap();
+        assert_eq!(
+            CuPlan::from_config(&configured).unwrap().missions["default"].delivery_offsets[&0],
+            1_000_000_000
+        );
+    }
+
+    #[test]
+    fn delivery_offsets_wrap_and_survive_plan_roundtrip() {
+        let config = CuConfig::deserialize_ron(
+            r#"(
+                logging: (copperlist_count: 16),
+                tasks: [(id: "a", type: "A"), (id: "b", type: "B"), (id: "c", type: "C")],
+                cnx: [
+                    (src: "a", dst: "b", msg: "u32", delivery: plus(2)),
+                    (src: "b", dst: "c", msg: "u32", delivery: plus(5)),
+                    (src: "c", dst: "a", msg: "u32", delivery: plus(4)),
+                ],
+            )"#,
+        )
+        .unwrap();
+        let plan = CuPlan::from_config_cyclic(&config, 3).unwrap();
+        plan.validate(&config).unwrap();
+        let mission = &plan.missions["default"];
+        assert_eq!(
+            mission
+                .delivery_offsets
+                .values()
+                .copied()
+                .collect::<Vec<_>>(),
+            [2, 5, 4]
+        );
+        let a = 6u32; // a in the third list of the period
+        let b = 4u32; // b in the second list of the next period
+        assert!(mission.dependencies.contains(&CuPlanDependency {
+            from: a,
+            to: b,
+            cycle_lag: 1,
+        }));
+        let restored = CuPlan::deserialize_ron(&plan.serialize_ron().unwrap()).unwrap();
+        restored.validate(&config).unwrap();
+        assert_eq!(restored, plan);
+        let mut undersized = config.clone();
+        undersized.logging.as_mut().unwrap().copperlist_count = Some(7);
+        let error = ExplicitSchedule::new(restored.clone())
+            .apply(&mut undersized)
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("require 8 CopperLists"),
+            "{error}"
+        );
+        assert_eq!(undersized.logging.unwrap().copperlist_count, Some(7));
+
+        let mut invalid = restored;
+        invalid
+            .missions
+            .get_mut("default")
+            .unwrap()
+            .delivery_offsets
+            .insert(0, 1);
+        assert!(invalid.validate(&config).is_err());
     }
 
     #[test]

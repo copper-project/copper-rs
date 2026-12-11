@@ -461,3 +461,345 @@ fn recorded_replay_rejects_missing_history_before_changing_clock_or_state() -> C
     );
     Ok(())
 }
+
+mod delayed {
+    use super::{
+        AccumMsg, Accumulator, CounterMsg, SpySink, TEST_MUTEX, build_logger, encode_bytes,
+    };
+    use cu29::prelude::*;
+    use cu29_export::{copperlists_reader, keyframes_reader};
+    use cu29_unifiedlog::UnifiedLoggerIOReader;
+    use cu29_unifiedlog::memmap::{MmapSectionStorage, MmapUnifiedLoggerWrite};
+    use std::path::Path;
+
+    #[derive(Reflect)]
+    struct MixedSrc;
+    impl Freezable for MixedSrc {}
+    impl CuSrcTask for MixedSrc {
+        type Resources<'r> = ();
+        type Output<'m> = output_msg!(CounterMsg, bool);
+        fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
+            Ok(Self)
+        }
+        fn process(&mut self, ctx: &CuContext, output: &mut Self::Output<'_>) -> CuResult<()> {
+            output.0.set_payload(CounterMsg {
+                value: ctx.cl_id() as u32 + 1,
+            });
+            output.1.set_payload(ctx.cl_id().is_multiple_of(2));
+            Ok(())
+        }
+    }
+    #[derive(Reflect)]
+    struct FlagReader;
+    impl Freezable for FlagReader {}
+    impl CuSinkTask for FlagReader {
+        type Resources<'r> = ();
+        type Input<'m> = input_msg!(bool);
+        fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
+            Ok(Self)
+        }
+        fn process(&mut self, ctx: &CuContext, msg: &Self::Input<'_>) -> CuResult<()> {
+            assert_eq!(
+                msg.payload().copied(),
+                ctx.cl_id().checked_sub(1).map(|n| n.is_multiple_of(2))
+            );
+            Ok(())
+        }
+    }
+    #[derive(Reflect)]
+    struct Reader<const DELAY: u64>;
+    impl<const DELAY: u64> Freezable for Reader<DELAY> {}
+    impl<const DELAY: u64> CuSinkTask for Reader<DELAY> {
+        type Resources<'r> = ();
+        type Input<'m> = input_msg!(CounterMsg);
+        fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
+            Ok(Self)
+        }
+        fn process(&mut self, ctx: &CuContext, input: &Self::Input<'_>) -> CuResult<()> {
+            assert_eq!(
+                input.payload().map(|p| u64::from(p.value)),
+                ctx.cl_id().checked_sub(DELAY).map(|n| n + 1)
+            );
+            Ok(())
+        }
+    }
+
+    #[copper_runtime(config = "tests/replay_delayed.ron", sim_mode = true)]
+    struct DelayedApp {}
+
+    fn reader(path: &Path, kind: UnifiedLogType) -> CuResult<UnifiedLoggerIOReader> {
+        let log = UnifiedLoggerRead::new(path)
+            .map_err(|error| CuError::new_with_cause("Open delayed replay archive", error))?;
+        Ok(UnifiedLoggerIOReader::new(log, kind))
+    }
+
+    #[test]
+    fn seek_restores_arrivals_from_the_destination_record() -> CuResult<()> {
+        let _guard = TEST_MUTEX.lock().unwrap_or_else(|p| p.into_inner());
+        let temp = tempfile::tempdir().unwrap();
+        let recorded = temp.path().join("recorded.copper");
+        let replayed = temp.path().join("replayed.copper");
+        let mut callback = |_: default::SimStep| SimOverride::ExecuteByRuntime;
+        let (clock, record_clock) = RobotClock::mock();
+        let mut app = DelayedApp::builder()
+            .with_clock(clock)
+            .with_logger::<MmapSectionStorage, MmapUnifiedLoggerWrite>(build_logger(&recorded)?)
+            .with_sim_callback(&mut callback)
+            .build()?
+            .into_inner();
+        app.start_all_tasks(&mut callback)?;
+        for id in 0..14 {
+            record_clock.set_value(id * 100);
+            app.run_one_iteration(&mut callback)?;
+            // The seek fixture needs a lossless archive even with asynchronous output.
+            app.copper_runtime_mut()
+                .copperlists_manager
+                .finish_pending()?;
+        }
+        app.stop_all_tasks(&mut callback)?;
+        drop(app);
+
+        let records: Vec<_> = copperlists_reader::<default::CuStampedDataSet>(reader(
+            &recorded,
+            UnifiedLogType::CopperList,
+        )?)
+        .skip(12)
+        .collect();
+        let keyframe = keyframes_reader(reader(&recorded, UnifiedLogType::FrozenTasks)?)
+            .find(|kf| kf.culistid == 12)
+            .unwrap();
+        assert_eq!(records.len(), 2);
+        for (record, expected) in records.iter().zip([11, 12]) {
+            assert!(record.msgs.get_src_output_0().payload().is_none());
+            assert_eq!(
+                record.msgs.get_src_port_0_plus_3().payload().unwrap().value,
+                expected - 1
+            );
+            assert_eq!(
+                cu29::simulation::recorded_copperlist_timestamp(record),
+                Some(CuTime::from_nanos(record.id * 100)),
+            );
+            assert_eq!(
+                record.msgs.get_src_port_0_plus_2().payload().unwrap().value,
+                expected
+            );
+        }
+
+        let (clock, mock) = RobotClock::mock();
+        let mut replay = DelayedApp::builder()
+            .with_clock(clock)
+            .with_logger::<MmapSectionStorage, MmapUnifiedLoggerWrite>(build_logger(&replayed)?)
+            .with_sim_callback(&mut callback)
+            .build()?
+            .into_inner();
+        replay.start_all_tasks(&mut callback)?;
+        replay.replay_recorded_copperlist(&mock, &records[0], Some(&keyframe))?;
+        replay.replay_recorded_copperlist(&mock, &records[1], None)?;
+        replay.stop_all_tasks(&mut callback)?;
+        drop(replay);
+
+        let actual: Vec<_> = copperlists_reader::<default::CuStampedDataSet>(reader(
+            &replayed,
+            UnifiedLogType::CopperList,
+        )?)
+        .collect();
+        assert_eq!(actual.len(), records.len());
+        for (actual, recorded) in actual.iter().zip(records) {
+            assert_eq!(encode_bytes(actual), encode_bytes(&recorded));
+        }
+        Ok(())
+    }
+}
+
+mod interrupted {
+    use super::{AccumMsg, Accumulator, CounterMsg, CounterSrc, TEST_MUTEX};
+    use cu29::cutask_anytime::{AnytimeStatus, CuAnytimeTask};
+    use cu29::prelude::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static REFINES: AtomicUsize = AtomicUsize::new(0);
+
+    #[derive(Reflect)]
+    struct Work;
+    impl Freezable for Work {}
+    impl CuAnytimeTask for Work {
+        type Resources<'r> = ();
+        type Input<'m> = input_msg!(CounterMsg);
+        type Output<'m> = output_msg!(u32);
+        type Quality = ();
+        fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
+            Ok(Self)
+        }
+        fn base(
+            &mut self,
+            ctx: &CuContext,
+            _: &Self::Input<'_>,
+            out: &mut Self::Output<'_>,
+        ) -> CuResult<AnytimeStatus<()>> {
+            out.set_payload(ctx.cl_id() as u32);
+            Ok(AnytimeStatus::Improved(()))
+        }
+        fn refine(
+            &mut self,
+            _: &CuContext,
+            _: &mut Self::Output<'_>,
+        ) -> CuResult<AnytimeStatus<()>> {
+            REFINES.fetch_add(1, Ordering::Relaxed);
+            Ok(AnytimeStatus::Improved(()))
+        }
+    }
+
+    #[derive(Reflect)]
+    struct Pair;
+    impl Freezable for Pair {}
+    impl CuSinkTask for Pair {
+        type Resources<'r> = ();
+        type Input<'m> = input_msg!('m, u32, AccumMsg);
+        fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
+            Ok(Self)
+        }
+        fn process(&mut self, ctx: &CuContext, input: &Self::Input<'_>) -> CuResult<()> {
+            let expected = (ctx.cl_id() >= 2).then(|| (ctx.cl_id() - 1) as u32);
+            assert_eq!(input.0.payload().copied(), expected);
+            Ok(())
+        }
+    }
+
+    struct AbortList;
+    impl CuMonitor for AbortList {
+        fn new(_: CuMonitoringMetadata, _: CuMonitoringRuntime) -> CuResult<Self> {
+            Ok(Self)
+        }
+        fn process_copperlist(&self, _: &CuContext, _: CopperListView<'_>) -> CuResult<()> {
+            Ok(())
+        }
+        fn process_error(&self, _: ComponentId, _: CuComponentState, _: &CuError) -> Decision {
+            Decision::Abort
+        }
+    }
+
+    #[copper_runtime(config = "tests/replay_delayed_abort.ron", sim_mode = true)]
+    struct App {}
+
+    #[test]
+    fn interrupted_refinement_delivers_empty() -> CuResult<()> {
+        let _guard = TEST_MUTEX.lock().unwrap_or_else(|p| p.into_inner());
+        let temp = tempfile::tempdir().unwrap();
+        let mut interrupt = true;
+        REFINES.store(0, Ordering::Relaxed);
+        let mut callback = |step: default::SimStep<'_>| {
+            if matches!(
+                step,
+                default::SimStep::Gate(CuTaskCallbackState::Process(_, _))
+            ) && interrupt
+            {
+                interrupt = false;
+                assert_eq!(REFINES.load(Ordering::Relaxed), 1);
+                return SimOverride::Errored("interrupt refinement".into());
+            }
+            SimOverride::ExecuteByRuntime
+        };
+        let mut app = App::builder()
+            .with_log_path(temp.path().join("aborted.copper"), Some(1024 * 1024))?
+            .with_sim_callback(&mut callback)
+            .build()?
+            .into_inner();
+        app.start_all_tasks(&mut callback)?;
+        for _ in 0..3 {
+            app.run_one_iteration(&mut callback)?;
+        }
+        app.stop_all_tasks(&mut callback)?;
+        assert_eq!(REFINES.load(Ordering::Relaxed), 7);
+        Ok(())
+    }
+}
+
+mod feedback_clock {
+    use super::{TEST_MUTEX, build_logger, encode_bytes, recorded_copperlist_timestamp};
+    use cu29::prelude::*;
+    use cu29_export::copperlists_reader;
+    use cu29_unifiedlog::UnifiedLoggerIOReader;
+    use cu29_unifiedlog::memmap::{MmapSectionStorage, MmapUnifiedLoggerWrite};
+
+    #[derive(Reflect)]
+    struct Echo;
+    impl Freezable for Echo {}
+    impl CuTask for Echo {
+        type Resources<'r> = ();
+        type Input<'m> = input_msg!(u64);
+        type Output<'m> = output_msg!(u64);
+        fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
+            Ok(Self)
+        }
+        fn process(
+            &mut self,
+            ctx: &CuContext,
+            _: &Self::Input<'_>,
+            out: &mut Self::Output<'_>,
+        ) -> CuResult<()> {
+            out.set_payload(ctx.now().as_nanos());
+            Ok(())
+        }
+    }
+    #[copper_runtime(config = "tests/replay_feedback_clock.ron", sim_mode = true)]
+    struct App {}
+    #[test]
+    fn all_delayed_records_replay_at_the_producing_iterations_clock() -> CuResult<()> {
+        let _guard = TEST_MUTEX.lock().unwrap_or_else(|p| p.into_inner());
+        let temp = tempfile::tempdir().unwrap();
+        let mut records = Vec::new();
+        for replay in [false, true] {
+            let path = temp.path().join(if replay {
+                "replay.copper"
+            } else {
+                "live.copper"
+            });
+            let (clock, mock) = RobotClock::mock();
+            let mut callback = |_: default::SimStep| SimOverride::ExecuteByRuntime;
+            let mut app = App::builder()
+                .with_clock(clock)
+                .with_logger::<MmapSectionStorage, MmapUnifiedLoggerWrite>(build_logger(&path)?)
+                .with_sim_callback(&mut callback)
+                .build()?
+                .into_inner();
+            app.start_all_tasks(&mut callback)?;
+            let mut recorded = records.iter();
+            for i in 0..9 {
+                let now = (i as u64 + 1) * 137;
+                if replay {
+                    app.replay_recorded_copperlist(&mock, recorded.next().unwrap(), None)?;
+                    assert_eq!(app.copper_runtime_mut().clock().now().as_nanos(), now);
+                } else {
+                    mock.set_value(now);
+                    app.run_one_iteration(&mut callback)?;
+                }
+                app.copper_runtime_mut()
+                    .copperlists_manager
+                    .finish_pending()?;
+            }
+            app.stop_all_tasks(&mut callback)?;
+            drop(app);
+            let reader = UnifiedLoggerIOReader::new(
+                UnifiedLoggerRead::new(&path).unwrap(),
+                UnifiedLogType::CopperList,
+            );
+            let decoded: Vec<_> = copperlists_reader::<default::CuStampedDataSet>(reader).collect();
+            assert_eq!(decoded.len(), 9);
+            for (i, cl) in decoded.iter().enumerate() {
+                assert_eq!(
+                    recorded_copperlist_timestamp(cl).unwrap().as_nanos(),
+                    (i as u64 + 1) * 137
+                );
+                assert_eq!(
+                    cl.msgs.get_echo_output().payload().copied(),
+                    (i > 0).then_some(i as u64 * 137)
+                );
+                if replay {
+                    assert_eq!(encode_bytes(cl), encode_bytes(&records[i]));
+                }
+            }
+            records = decoded;
+        }
+        Ok(())
+    }
+}

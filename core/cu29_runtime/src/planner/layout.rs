@@ -106,6 +106,7 @@ fn bind_inputs(
             src_port,
             edge_id,
             connection_order: edge.order,
+            delivery: edge.delivery,
         });
     }
     // Edge ids are local to a mission. The serialized order defines the

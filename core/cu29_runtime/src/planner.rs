@@ -251,8 +251,8 @@ fn resolve_schedule(config: &CuConfig) -> CuResult<CuPlan> {
         }
     };
     let input = PlanningInput::new(config)?;
-    let plan = planner.plan(&input)?;
-    plan.validate(config)?;
+    let mut plan = planner.plan(&input)?;
+    plan.resolve_deliveries(config)?;
     Ok(plan)
 }
 
@@ -326,6 +326,9 @@ fn resolve_task_order_ids(graph: &CuGraph, ids: &[String]) -> CuResult<Vec<NodeI
 pub(crate) fn topo_bfs_order(graph: &CuGraph) -> CuResult<StepOrder> {
     #[cfg(all(feature = "std", feature = "macro_debug"))]
     eprintln!("[step order: graph order]");
+    if graph.has_delayed_delivery() {
+        return current_delivery_order(graph);
+    }
     let mut order: Vec<NodeId> = Vec::new();
     let mut planned: BTreeSet<NodeId> = BTreeSet::new();
 
@@ -353,7 +356,100 @@ pub(crate) fn topo_bfs_order(graph: &CuGraph) -> CuResult<StepOrder> {
         }
     }
 
+    if order.len() != graph.0.node_count() {
+        return current_delivery_order(graph);
+    }
     Ok(StepOrder(order))
+}
+
+/// Order only the same-iteration edges when the graph contains recurrences.
+fn current_delivery_order(graph: &CuGraph) -> CuResult<StepOrder> {
+    let mut consumers = BTreeMap::<NodeId, Vec<NodeId>>::new();
+    let mut pending = BTreeMap::<NodeId, usize>::new();
+    let mut ready = VecDeque::new();
+    for node in graph.node_ids() {
+        let mut count = 0;
+        for (producer, _, edge) in graph.incoming_connections(node) {
+            if edge.delivery.exact_offset() == Some(0) {
+                consumers.entry(producer).or_default().push(node);
+                count += 1;
+            }
+        }
+        pending.insert(node, count);
+        if count == 0 {
+            ready.push_back(node);
+        }
+    }
+
+    let mut order = Vec::with_capacity(pending.len());
+    while let Some(node) = ready.pop_front() {
+        order.push(node);
+        if let Some(consumers) = consumers.get(&node) {
+            for consumer in consumers {
+                let count = pending.get_mut(consumer).expect("known consumer");
+                *count -= 1;
+                if *count == 0 {
+                    ready.push_back(*consumer);
+                }
+            }
+        }
+    }
+    if order.len() != pending.len() {
+        let mut node = *pending.iter().find(|(_, count)| **count > 0).unwrap().0;
+        let mut chain = Vec::new();
+        let mut positions = BTreeMap::new();
+        let start = loop {
+            if let Some(start) = positions.insert(node, chain.len()) {
+                chain.push(node);
+                break start;
+            }
+            chain.push(node);
+            node = graph
+                .incoming_connections(node)
+                .find(|(producer, _, edge)| {
+                    pending[producer] > 0 && edge.delivery.exact_offset() == Some(0)
+                })
+                .expect("each blocked node has a blocked producer")
+                .0;
+        };
+        let cycle = &mut chain[start..];
+        cycle.reverse();
+        return Err(cycle_delivery_error(graph, cycle));
+    }
+    Ok(StepOrder(order))
+}
+
+/// Report one concrete edit per possible feedback direction. Parallel connections
+/// in the same direction must all be delayed to break that dependency.
+fn cycle_delivery_error(graph: &CuGraph, cycle: &[NodeId]) -> CuError {
+    let path: Vec<_> = cycle
+        .iter()
+        .map(|&node| graph[node.into()].get_id())
+        .collect();
+    let policy = if cycle.len() == 2 { "next" } else { "future" };
+    let mut choices = Vec::new();
+    for pair in cycle.windows(2) {
+        let mut entries = Vec::new();
+        for (producer, _, edge) in graph.incoming_connections(pair[1]) {
+            if producer == pair[0] && edge.delivery.exact_offset() == Some(0) {
+                let missions = edge
+                    .missions
+                    .as_ref()
+                    .map(|ids| format!(", missions: {ids:?}"))
+                    .unwrap_or_default();
+                entries.push(format!(
+                    "  (src: {:?}, dst: {:?}, msg: {:?}{missions}, delivery: {policy}),",
+                    edge.src, edge.dst, edge.msg
+                ));
+            }
+        }
+        choices.push(entries.join("\n"));
+    }
+    CuError::from(format!(
+        "Same-iteration connection cycle: {}. Choose which edge to delay. Update the existing RON cnx entries using one of these alternatives:\n{}",
+        path.join(" -> "),
+        choices.join("\nor\n")
+    ))
 }
 
 /// One branch of the walk: emit nodes reachable from `starting_point` whose
@@ -499,7 +595,7 @@ fn check_order(graph: &CuGraph, order: &StepOrder) -> CuResult<BTreeMap<NodeId, 
 
     for (index, &dst) in order.0.iter().enumerate() {
         for (src, _, edge) in graph.incoming_connections(dst) {
-            if position[&src] >= index {
+            if position[&src] >= index && edge.delivery.exact_offset() == Some(0) {
                 return Err(CuError::from(format!(
                     "Task '{}' is scheduled before its input '{}'.",
                     edge.dst, edge.src
@@ -663,17 +759,14 @@ fn build_plan_graph(config: &CuConfig, graph: &CuGraph) -> CuResult<PlanGraph> {
             })?
         };
 
+        let mut edge = connection.clone();
+        edge.src = plan_graph[src_plan.into()].get_id();
+        edge.dst = plan_graph[dst_plan.into()].get_id();
+        edge.src_channel = None;
+        edge.dst_channel = None;
         plan_graph
-            .connect_ext_with_order(
-                src_plan,
-                dst_plan,
-                &connection.msg,
-                connection.missions.clone(),
-                None,
-                None,
-                connection.order,
-            )
-            .map_err(|error| CuError::from(error.to_string()))?;
+            .0
+            .add_edge(src_plan.into(), dst_plan.into(), edge);
     }
 
     Ok(PlanGraph {
@@ -1331,6 +1424,7 @@ mod tests {
                                 src_port,
                                 edge_id,
                                 connection_order: edge.order,
+                                delivery: edge.delivery,
                             });
                         } else {
                             return Ok((next_culist_output_index, handled));
@@ -1374,6 +1468,7 @@ mod tests {
                                 src_port,
                                 edge_id,
                                 connection_order: edge.order,
+                                delivery: edge.delivery,
                             });
                         } else {
                             return Ok((next_culist_output_index, handled));

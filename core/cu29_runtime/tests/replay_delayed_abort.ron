@@ -1,0 +1,16 @@
+(
+    logging: (copperlist_count: 5),
+    monitor: (type: "AbortList"),
+    tasks: [
+        (id: "src", type: "CounterSrc", run_in_sim: true),
+        (id: "work", type: "Work", run_in_sim: true, anytime: (max_refines: 3)),
+        (id: "gate", type: "Accumulator", run_in_sim: true),
+        (id: "pair", type: "Pair", run_in_sim: true),
+    ],
+    cnx: [
+        (src: "src", dst: "work", msg: "CounterMsg"),
+        (src: "src", dst: "gate", msg: "CounterMsg"),
+        (src: "work", dst: "pair", msg: "u32", delivery: next),
+        (src: "gate", dst: "pair", msg: "AccumMsg"),
+    ],
+)

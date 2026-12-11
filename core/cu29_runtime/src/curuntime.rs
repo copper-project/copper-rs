@@ -3539,6 +3539,7 @@ pub struct CuInputMsg {
     pub src_port: usize,
     pub edge_id: usize,
     pub connection_order: usize,
+    pub delivery: crate::config::ConnectionDelivery,
 }
 
 /// Which part of its node's job one plan step runs.
@@ -5934,6 +5935,7 @@ mod tests {
                     src_port: 0,
                     edge_id: 0,
                     connection_order: 0,
+                    delivery: Default::default(),
                 })
                 .collect(),
             output_msg_pack: Some(CuOutputPack {

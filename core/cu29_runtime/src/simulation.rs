@@ -138,16 +138,20 @@ use core::marker::PhantomData;
 use cu29_clock::CuTime;
 use cu29_traits::{CopperListTuple, CuResult, ErasedCuStampedDataSet};
 
-/// Returns the earliest recorded `process_time.start` found in a CopperList.
+/// Returns the earliest process start belonging to the current iteration.
+/// Arrival fields carry processing times from their producing iterations.
 ///
 /// This is the default timestamp used by exact-output replay when no matching
 /// recorded keyframe is being injected for the current CL.
 pub fn recorded_copperlist_timestamp<P: CopperListTuple>(
     copperlist: &CopperList<P>,
 ) -> Option<CuTime> {
+    let offsets = P::recorded_delivery_offsets();
     <CopperList<P> as ErasedCuStampedDataSet>::cumsgs(copperlist)
         .into_iter()
-        .filter_map(|msg| Option::<CuTime>::from(msg.metadata().process_time().start))
+        .enumerate()
+        .filter(|(index, _)| offsets.get(*index).copied().unwrap_or(0) == 0)
+        .filter_map(|(_, msg)| Option::<CuTime>::from(msg.metadata().process_time().start))
         .min()
 }
 
