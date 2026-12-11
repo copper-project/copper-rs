@@ -77,10 +77,6 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
     if copper_config.runtime.as_ref().and_then(|r| r.clock_sync_config()).is_some() && !clock_sync_enabled {
         return return_error("runtime.clock requires the cu29 'clock-sync' feature".to_string());
     }
-    let selected_plan = match cu29_runtime::planner::CuPlan::from_config(&copper_config) {
-        Ok(plan) => plan,
-        Err(error) => return return_error(format!("Could not compute copperlist plan: {error}")),
-    };
     let pipeline_selected = copper_config.planner_kind() == PlannerKind::Pipeline;
     if pipeline_selected && copper_config.runtime.as_ref().and_then(|r| r.clock_sync_config()).is_some() {
         return return_error("Clock synchronization requires the Serial planner".to_string());
@@ -308,6 +304,10 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
     let task_input_layouts = match collect_task_input_layouts(&all_missions) {
         Ok(layouts) => layouts,
         Err(e) => return return_error(e.to_string()),
+    };
+    let selected_plan = match cu29_runtime::planner::CuPlan::from_config(&copper_config) {
+        Ok(plan) => plan,
+        Err(error) => return return_error(format!("Could not compute copperlist plan: {error}")),
     };
     let mut all_missions_tokens = Vec::<proc_macro2::TokenStream>::new();
     for (mission_index, (mission, graph)) in all_missions.iter().enumerate() {
