@@ -156,3 +156,32 @@ impl<P, M: Clone, Port: Project<P, M>> Arrival<P, M, Port> {
         &mut self.local
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Value;
+    impl Project<u64, u64> for Value {
+        fn get(pack: &u64) -> &u64 {
+            pack
+        }
+    }
+
+    #[test]
+    fn source_reuse_preserves_the_cell_held_by_later_lists() {
+        let mut source = Publication::from(42_u64);
+        let mut next = Arrival::<_, _, Value>::default();
+        let mut last = Arrival::<_, _, Value>::default();
+        source.deliver(&mut next);
+        source.deliver(&mut last);
+        source.prepare();
+        *source = 43;
+
+        assert!(core::ptr::eq(&*next, &*last));
+        assert_eq!(*last, 42);
+        source.deliver(&mut next);
+        assert_eq!((*next, *last), (43, 42));
+        assert!(core::ptr::eq(&*next, &*source));
+    }
+}
