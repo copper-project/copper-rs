@@ -4,7 +4,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 static FINISHED: AtomicBool = AtomicBool::new(false);
 const ITERATIONS: u64 = 1024;
 
-fn check(id: u64, input: &CuMsg<u64>, delay: u64) {
+fn tagged_payload(producer: u8, iteration: u64) -> u64 {
+    (iteration << 8) | u64::from(producer)
+}
+
+fn check(id: u64, input: &CuMsg<u64>, delay: u64, producer: u8) {
     let source = id.checked_sub(delay);
     assert_eq!(
         input.tov,
@@ -12,25 +16,30 @@ fn check(id: u64, input: &CuMsg<u64>, delay: u64) {
     );
     assert_eq!(
         input.payload().copied(),
-        source.filter(|n| !n.is_multiple_of(17))
+        source
+            .filter(|n| !n.is_multiple_of(17))
+            .map(|n| tagged_payload(producer, n))
     );
 }
 
-fn publish(id: u64, output: &mut CuMsg<u64>) {
+fn publish(id: u64, producer: u8, output: &mut CuMsg<u64>) {
     output.tov = Tov::Time(CuTime::from_nanos(id));
     if id.is_multiple_of(17) {
         output.clear_payload();
     } else {
-        output.set_payload(id);
+        output.set_payload(tagged_payload(producer, id));
     }
 }
 
 #[derive(Reflect)]
-pub struct Stage<const DELAY: u64>;
+pub struct Stage<const ID: u8, const INPUT: u8, const DELAY: u64>;
+pub type StageA = Stage<b'A', b'C', 4>;
+pub type StageC = Stage<b'C', b'B', 5>;
+pub type Echo = Stage<b'E', b'E', 1>;
 
-impl<const DELAY: u64> Freezable for Stage<DELAY> {}
+impl<const ID: u8, const INPUT: u8, const DELAY: u64> Freezable for Stage<ID, INPUT, DELAY> {}
 
-impl<const DELAY: u64> CuTask for Stage<DELAY> {
+impl<const ID: u8, const INPUT: u8, const DELAY: u64> CuTask for Stage<ID, INPUT, DELAY> {
     type Resources<'r> = ();
     type Input<'m> = input_msg!(u64);
     type Output<'m> = output_msg!(u64);
@@ -46,8 +55,8 @@ impl<const DELAY: u64> CuTask for Stage<DELAY> {
         output: &mut Self::Output<'_>,
     ) -> CuResult<()> {
         let id = ctx.cl_id();
-        check(id, input, DELAY);
-        publish(id, output);
+        check(id, input, DELAY, INPUT);
+        publish(id, ID, output);
         if id == ITERATIONS - 1 {
             FINISHED.store(true, Ordering::Release);
         }
@@ -75,9 +84,9 @@ impl CuTask for Join {
         output: &mut Self::Output<'_>,
     ) -> CuResult<()> {
         let id = ctx.cl_id();
-        check(id, input.0, 2);
-        check(id, input.1, 4);
-        publish(id, output);
+        check(id, input.0, 2, b'A');
+        check(id, input.1, 4, b'C');
+        publish(id, b'B', output);
         Ok(())
     }
 }
@@ -95,7 +104,7 @@ impl CuSinkTask for Observe {
     }
 
     fn process(&mut self, ctx: &CuContext, input: &Self::Input<'_>) -> CuResult<()> {
-        check(ctx.cl_id(), input, 0);
+        check(ctx.cl_id(), input, 0, b'C');
         Ok(())
     }
 }

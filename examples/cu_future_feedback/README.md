@@ -15,7 +15,7 @@ The scheduler resolves the short mission’s flexible edge to one list in both s
 The [connections](copperconfig.ron) set each input's age. C publishes one
 value that Observe reads immediately and both A and B read four iterations later. B also consumes A's
 value from two iterations ago. At startup, each input stays empty for its own
-delay. Every publication carries the producing list ID as its time of validity.
+delay. Each nonempty payload identifies its producer and iteration. Every publication carries the producing list ID as its time of validity.
 Every seventeenth publication has an empty payload. Each consumer checks both
 fields, including the difference between startup and a deliberately empty
 publication after wrap.
