@@ -20,6 +20,7 @@
 //! # }
 //! ```
 
+use cu29_runtime::config::ConnectionDelivery;
 use cu29_runtime::config::{self, ConfigGraphs, PortLookup, build_render_topology};
 use cu29_traits::{CuError, CuResult};
 use hashbrown::HashMap;
@@ -81,6 +82,7 @@ const PORT_HEADER_FONT_SIZE: usize = FONT_SIZE * 4 / 6;
 const PORT_VALUE_FONT_SIZE: usize = FONT_SIZE * 4 / 6;
 const CONFIG_FONT_SIZE: usize = PORT_VALUE_FONT_SIZE - 1;
 const EDGE_FONT_SIZE: usize = 7;
+const DELIVERY_FONT_SIZE: usize = 11;
 const TYPE_WRAP_WIDTH: usize = 24;
 const CONFIG_WRAP_WIDTH: usize = 32;
 const MODULE_TRUNC_MARKER: &str = "…";
@@ -545,6 +547,12 @@ fn build_section_layout(
             .and_then(|lookup| lookup.resolve_input(cnx.dst_port.as_deref()))
             .map(|port| port.to_string());
 
+        let timing = match cnx.delivery {
+            ConnectionDelivery::Current | ConnectionDelivery::Plus(0) => None,
+            ConnectionDelivery::Next => Some(DelayBadge::Fixed(1)),
+            ConnectionDelivery::Plus(n) => Some(DelayBadge::Fixed(n)),
+            ConnectionDelivery::Future => Some(DelayBadge::Future),
+        };
         let arrow = Arrow::new(
             LineEndKind::None,
             LineEndKind::Arrow,
@@ -569,15 +577,17 @@ fn build_section_layout(
                 (color_idx, true)
             }
         };
+        let label = if show_label {
+            cnx.msg.clone()
+        } else {
+            String::new()
+        };
         edges.push(RenderEdge {
             src: *src_handle,
             dst: *dst_handle,
             arrow,
-            label: if show_label {
-                cnx.msg.clone()
-            } else {
-                String::new()
-            },
+            label,
+            timing,
             color_idx,
             src_port,
             dst_port,
@@ -1657,25 +1667,22 @@ fn render_sections_to_svg(
                     end: seg.end.add(content_offset),
                 })
                 .collect::<Vec<_>>();
-            let dashed = matches!(
-                edge.arrow.line_style,
-                LineStyleKind::Dashed | LineStyleKind::Dotted
-            );
             let start = matches!(edge.arrow.start, LineEndKind::Arrow);
             let end = matches!(edge.arrow.end, LineEndKind::Arrow);
             let line_color = EDGE_COLOR_PALETTE[edge.color_idx];
             let label = if edge.label.is_empty() {
                 None
             } else {
+                let base_size = EDGE_FONT_SIZE;
                 let (text, font_size) = if edge_is_self[idx] {
-                    fit_edge_label(&edge.label, &path, EDGE_FONT_SIZE)
+                    fit_edge_label(&edge.label, &path, base_size)
                 } else if let Some(slot) = straight_slots.get(&idx) {
                     let mut max_width = slot.width;
                     if slot.group_count <= 1 {
                         let path_width = approximate_path_length(&path);
                         max_width = max_width.max(path_width);
                     }
-                    fit_label_to_width(&edge.label, max_width, EDGE_FONT_SIZE)
+                    fit_label_to_width(&edge.label, max_width, base_size)
                 } else if let Some(slot) = detour_slots.get(&idx) {
                     let mut max_width = slot.width;
                     if slot.group_count <= 1 {
@@ -1685,17 +1692,13 @@ fn render_sections_to_svg(
                             max_width = max_width.max(slot.group_width * 0.9);
                         }
                     }
-                    fit_label_to_width(&edge.label, max_width, EDGE_FONT_SIZE)
+                    fit_label_to_width(&edge.label, max_width, base_size)
                 } else if edge_is_detour[idx] {
                     let (lane_left, lane_right) =
                         detour_lane_bounds_from_points(edge_points[idx].0, edge_points[idx].1);
-                    fit_label_to_width(
-                        &edge.label,
-                        (lane_right - lane_left).max(1.0),
-                        EDGE_FONT_SIZE,
-                    )
+                    fit_label_to_width(&edge.label, (lane_right - lane_left).max(1.0), base_size)
                 } else {
-                    fit_edge_label(&edge.label, &path, EDGE_FONT_SIZE)
+                    fit_edge_label(&edge.label, &path, base_size)
                 };
                 let label_color = lighten_hex(line_color, EDGE_LABEL_LIGHTEN);
                 let mut label =
@@ -1792,12 +1795,34 @@ fn render_sections_to_svg(
             let tooltip = edge.stats.as_ref().map(format_edge_tooltip);
             svg.draw_arrow(
                 &path,
-                dashed,
+                None,
                 (start, end),
                 &edge_look,
                 label.as_ref(),
                 tooltip.as_deref(),
             );
+            if let Some(badge) = edge.timing {
+                let (anchor, _) = path_label_anchor(&path);
+                // Offset along the curve from its type label.
+                let target = Point::new(anchor.x + 24.0, anchor.y);
+                let label_bounds = label.as_ref().and_then(|label| {
+                    let pos = label.position?;
+                    let size = get_size_for_str(&label.text, label.font_size);
+                    Some((pos, size))
+                });
+                let center = path
+                    .iter()
+                    .flat_map(|seg| (1..20).map(move |i| segment_point(seg, f64::from(i) / 20.0)))
+                    .filter(|p| {
+                        label_bounds.is_none_or(|(pos, size)| {
+                            (p.x - pos.x).abs() > size.x / 2.0 + badge.half_width() + 3.0
+                                || (p.y - pos.y).abs() > size.y / 2.0 + 10.0
+                        })
+                    })
+                    .min_by(|a, b| a.distance_to(target).total_cmp(&b.distance_to(target)))
+                    .unwrap_or(anchor);
+                svg.draw_delay_badge(center, badge);
+            }
         }
 
         for node in &section.nodes {
@@ -1822,7 +1847,10 @@ fn render_sections_to_svg(
     last_section_right = last_section_right.max(interconnect_bounds.x);
 
     let legend_top = last_section_bottom + GRAPH_MARGIN;
-    let _legend_height = draw_legend(&mut svg, legend_top, last_section_right);
+    let has_delays = sections
+        .iter()
+        .any(|section| section.edges.iter().any(|edge| edge.timing.is_some()));
+    draw_legend(&mut svg, legend_top, last_section_right, has_delays);
 
     Ok(svg.finalize())
 }
@@ -1987,8 +2015,8 @@ fn draw_cluster(svg: &mut SvgWriter, min: Point, max: Point, title: &str, offset
 }
 
 /// Render a legend cartridge for task colors and the copper-rs credit line.
-fn draw_legend(svg: &mut SvgWriter, top_y: f64, content_right: f64) -> f64 {
-    let metrics = measure_legend();
+fn draw_legend(svg: &mut SvgWriter, top_y: f64, content_right: f64, has_delays: bool) -> f64 {
+    let metrics = measure_legend(has_delays);
     let legend_x = (content_right - metrics.width).max(GRAPH_MARGIN);
     let top_left = Point::new(legend_x, top_y);
 
@@ -2059,6 +2087,33 @@ fn draw_legend(svg: &mut SvgWriter, top_y: f64, content_right: f64) -> f64 {
             FontFamily::Sans,
         );
         cursor_y += item_height + LEGEND_ROW_GAP;
+    }
+
+    if has_delays {
+        cursor_y += LEGEND_SECTION_GAP;
+        for (caption, badge, pattern) in DELIVERY_LEGEND {
+            let left = top_left.x + LEGEND_PADDING;
+            let y = cursor_y + 9.0;
+            let path = [straight_segment(
+                Point::new(left, y),
+                Point::new(left + 64.0, y),
+            )];
+            let look = StyleAttr::new(Color::fast("#cdd6f4"), 1, None, 0, LEGEND_FONT_SIZE);
+            svg.draw_arrow(&path, pattern, (false, true), &look, None, None);
+            if let Some(badge) = badge {
+                svg.draw_delay_badge(Point::new(left + 31.0, y), badge);
+            }
+            svg.draw_text(
+                Point::new(left + 76.0, y),
+                caption,
+                LEGEND_FONT_SIZE,
+                "#cdd6f4",
+                false,
+                "start",
+                FontFamily::Sans,
+            );
+            cursor_y += DELIVERY_ROW_HEIGHT;
+        }
     }
 
     if !RESOURCE_LEGEND_ITEMS.is_empty() {
@@ -2200,7 +2255,32 @@ struct LegendMetrics {
     height: f64,
 }
 
-fn measure_legend() -> LegendMetrics {
+#[derive(Clone, Copy)]
+enum DelayBadge {
+    Fixed(u32),
+    Future,
+}
+
+impl DelayBadge {
+    fn half_width(self) -> f64 {
+        let digits = match self {
+            Self::Fixed(n) => n.checked_ilog10().unwrap_or(0) + 1,
+            Self::Future => 1,
+        };
+        f64::from(digits + 1) * 3.5 + 7.0
+    }
+}
+
+const INTERSYSTEM_STROKE: &str = "5,5";
+const DELIVERY_ROW_HEIGHT: f64 = 24.0;
+const DELIVERY_LEGEND: [(&str, Option<DelayBadge>, Option<&str>); 4] = [
+    ("Current iteration", None, None),
+    ("Fixed delay", Some(DelayBadge::Fixed(2)), None),
+    ("Future", Some(DelayBadge::Future), None),
+    ("Inter-system", None, Some(INTERSYSTEM_STROKE)),
+];
+
+fn measure_legend(has_delays: bool) -> LegendMetrics {
     let title_width = get_size_for_str("Legend", LEGEND_TITLE_SIZE).x;
     let mut max_line_width = title_width;
 
@@ -2220,6 +2300,12 @@ fn measure_legend() -> LegendMetrics {
         }
     }
 
+    if has_delays {
+        for (caption, _, _) in DELIVERY_LEGEND {
+            max_line_width =
+                max_line_width.max(76.0 + get_size_for_str(caption, LEGEND_FONT_SIZE).x);
+        }
+    }
     let credit_left = "Created with";
     let credit_link = "Copper-rs";
     let credit_version = format!("v{}", env!("CARGO_PKG_VERSION"));
@@ -2234,6 +2320,11 @@ fn measure_legend() -> LegendMetrics {
 
     let item_height = LEGEND_SWATCH_SIZE.max(LEGEND_FONT_SIZE as f64);
     let items_count = LEGEND_ITEMS.len() as f64;
+    let delivery_height = if has_delays {
+        LEGEND_SECTION_GAP + DELIVERY_ROW_HEIGHT * DELIVERY_LEGEND.len() as f64
+    } else {
+        0.0
+    };
     let items_height = if items_count > 0.0 {
         items_count * item_height + (items_count - 1.0) * LEGEND_ROW_GAP
     } else {
@@ -2256,6 +2347,7 @@ fn measure_legend() -> LegendMetrics {
         + LEGEND_TITLE_SIZE as f64
         + LEGEND_ROW_GAP
         + items_height
+        + delivery_height
         + LEGEND_ROW_GAP
         + resource_section_height
         + LEGEND_SECTION_GAP
@@ -2456,6 +2548,7 @@ impl LogStatsIndex {
 }
 
 struct RenderEdge {
+    timing: Option<DelayBadge>,
     src: NodeHandle,
     dst: NodeHandle,
     arrow: Arrow,
@@ -3028,10 +3121,44 @@ impl SvgWriter {
         self.grow_window(top_left, size);
     }
 
+    fn draw_delay_badge(&mut self, center: Point, badge: DelayBadge) {
+        let text = match badge {
+            DelayBadge::Fixed(n) => format!("+{n}"),
+            DelayBadge::Future => "+n".to_owned(),
+        };
+        let half = badge.half_width();
+        let mut group =
+            Group::new().set("transform", format!("translate({} {})", center.x, center.y));
+        let inset = half - 5.0;
+        group.append(
+            Polygon::new()
+                .set("class", "delivery-offset")
+                .set(
+                    "points",
+                    format!("-{half},0 -{inset},-8 {inset},-8 {half},0 {inset},8 -{inset},8"),
+                )
+                .set("fill", "#cba6f7"),
+        );
+        group.append(
+            Text::new(text)
+                .set("text-anchor", "middle")
+                .set("dominant-baseline", "central")
+                .set("font-family", MONO_FONT_FAMILY)
+                .set("font-size", DELIVERY_FONT_SIZE)
+                .set("font-weight", "bold")
+                .set("fill", "#181825"),
+        );
+        self.overlay.append(group);
+        self.grow_window(
+            Point::new(center.x - half, center.y - 8.0),
+            Point::new(half * 2.0, 16.0),
+        );
+    }
+
     fn draw_arrow(
         &mut self,
         path: &[BezierSegment],
-        dashed: bool,
+        pattern: Option<&str>,
         head: (bool, bool),
         look: &StyleAttr,
         label: Option<&ArrowLabel>,
@@ -3059,8 +3186,8 @@ impl SvgWriter {
             .set("stroke", stroke_color.clone())
             .set("stroke-width", look.line_width)
             .set("fill", "none");
-        if dashed {
-            path_el = path_el.set("stroke-dasharray", "5,5");
+        if let Some(pattern) = pattern {
+            path_el = path_el.set("stroke-dasharray", pattern);
         }
         if head.0 {
             path_el = path_el.set("marker-start", "url(#startarrow)");
@@ -3508,7 +3635,14 @@ fn draw_interconnects(
             )
         };
 
-        svg.draw_arrow(&path, true, (false, true), &edge_look, label.as_ref(), None);
+        svg.draw_arrow(
+            &path,
+            Some(INTERSYSTEM_STROKE),
+            (false, true),
+            &edge_look,
+            label.as_ref(),
+            None,
+        );
     }
 
     Ok(max_bounds)
@@ -4763,6 +4897,26 @@ mod tests {
         assert!(tooltip.contains("In-memory size (avg): n/a"));
         assert!(tooltip.contains("In-memory rate: n/a"));
         assert!(tooltip.contains("None: n/a"));
+    }
+
+    #[test]
+    fn feedback_fanout_labels_each_delayed_edge() {
+        let config = config::CuConfig::deserialize_ron(r#"(
+            logging: (copperlist_count: 8),
+            tasks: [(id: "a", type: "A"), (id: "b", type: "B"), (id: "c", type: "C"), (id: "d", type: "D")],
+            cnx: [
+                (src: "a", dst: "d", msg: "u64", delivery: plus(2)),
+                (src: "a", dst: "a", msg: "u64"),
+                (src: "a", dst: "c", msg: "u64", delivery: future),
+                (src: "a", dst: "b", msg: "u64"),
+            ],
+        )"#).unwrap();
+        let svg = render_config_svg(&config, None).unwrap();
+        assert_eq!(svg.matches(r#"class="delivery-offset""#).count(), 5);
+        assert_eq!(svg.matches(r#"stroke-dasharray="5,5""#).count(), 1);
+        assert_eq!(svg.matches("\n+1\n").count(), 1);
+        assert_eq!(svg.matches("\n+2\n").count(), 2);
+        assert_eq!(svg.matches("\n+n\n").count(), 2);
     }
 
     #[test]
