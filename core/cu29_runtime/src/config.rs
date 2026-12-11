@@ -3726,6 +3726,7 @@ pub struct RenderNode {
 #[derive(Clone)]
 #[doc(hidden)]
 pub struct RenderConnection {
+    pub delivery: ConnectionDelivery,
     pub src: String,
     pub src_port: Option<String>,
     #[allow(dead_code)]
@@ -4020,6 +4021,7 @@ pub fn build_render_topology(graph: &CuGraph, bridges: &[BridgeConfig]) -> Rende
         }
 
         connections.push(RenderConnection {
+            delivery: cnx.delivery,
             src: cnx.src.clone(),
             src_port,
             src_channel: cnx.src_channel.clone(),
