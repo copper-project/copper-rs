@@ -648,8 +648,32 @@ pub struct SyncCopperListsManager<P: CopperListTuple + Default, const NBCL: usiz
 }
 
 impl<P: CopperListTuple + Default, const NBCL: usize> SyncCopperListsManager<P, NBCL> {
+    pub fn reservation(&self, id: u64) -> Option<crate::copperlist::Reservation> {
+        #[cfg(feature = "telemetry")]
+        if let Some(manual) = &self.manual {
+            return manual.reservation(id);
+        }
+        self.inner.as_ref()?.reservation(id)
+    }
+
+    pub fn with_reserved_field<F, R>(
+        &mut self,
+        token: crate::copperlist::Reservation,
+        field: fn(&mut P) -> &mut F,
+        use_field: impl FnOnce(&mut F) -> R,
+    ) -> Option<R> {
+        #[cfg(feature = "telemetry")]
+        if let Some(manual) = &mut self.manual {
+            return manual.with_reserved_field(token, field, use_field);
+        }
+        self.inner
+            .as_mut()?
+            .with_reserved_field(token, field, use_field)
+    }
+
     #[doc(hidden)]
     pub fn close_output(&mut self) -> CuResult<()> {
+        self.discard_reservations();
         let result = self.finish_pending();
         while let Some(culist) = self.inner.as_mut().and_then(CuListsManager::pop) {
             culist.change_state(CopperListState::Free);
@@ -674,6 +698,7 @@ impl<P: CopperListTuple + Default, const NBCL: usize> SyncCopperListsManager<P, 
     where
         P: CuListZeroedInit,
     {
+        crate::planner::validate_copperlist_capacity(1, P::LOOKAHEAD, 0, NBCL)?;
         Ok(Self {
             #[cfg(feature = "telemetry")]
             manual: None,
@@ -731,7 +756,7 @@ impl<P: CopperListTuple + Default, const NBCL: usize> SyncCopperListsManager<P, 
     pub fn next_cl_id(&self) -> u64 {
         #[cfg(feature = "telemetry")]
         if let Some(manual) = &self.manual {
-            return manual.active.next_cl_id();
+            return manual.next_cl_id();
         }
         #[cfg(feature = "std")]
         {
@@ -758,11 +783,22 @@ impl<P: CopperListTuple + Default, const NBCL: usize> SyncCopperListsManager<P, 
                 "Cannot reposition replay with active CopperLists",
             ));
         }
-        if let Some(inner) = &mut self.inner {
+        #[cfg(feature = "telemetry")]
+        if let Some(manual) = &mut self.manual {
+            if manual.current().is_some() {
+                return Err("Cannot reposition replay with active CopperLists".into());
+            }
+            if manual.next_cl_id() != next_id {
+                manual.restart(next_id);
+            }
+        }
+        if let Some(inner) = &mut self.inner
+            && inner.next_cl_id() != next_id
+        {
             inner.set_next_replay_id(next_id);
         }
         #[cfg(feature = "std")]
-        {
+        if self.next_distributed_id != next_id {
             self.next_distributed_id = next_id;
         }
         Ok(())
@@ -775,7 +811,7 @@ impl<P: CopperListTuple + Default, const NBCL: usize> SyncCopperListsManager<P, 
     pub fn peek(&self) -> Option<&CopperList<P>> {
         #[cfg(feature = "telemetry")]
         if let Some(manual) = &self.manual {
-            return manual.active.peek();
+            return manual.current();
         }
         self.inner.as_ref().and_then(CuListsManager::peek)
     }
@@ -804,10 +840,7 @@ impl<P: CopperListTuple + Default, const NBCL: usize> SyncCopperListsManager<P, 
     {
         #[cfg(feature = "telemetry")]
         if let Some(manual) = &mut self.manual {
-            return manual
-                .active
-                .create()
-                .ok_or_else(|| CuError::from("manual capture already active"));
+            return manual.create();
         }
         self.inner
             .as_mut()
@@ -862,9 +895,7 @@ impl<P: CopperListTuple + Default, const NBCL: usize> SyncCopperListsManager<P, 
         #[cfg(feature = "telemetry")]
         if let Some(manual) = &mut self.manual {
             let list = manual
-                .active
-                .iter_mut()
-                .next()
+                .current_mut()
                 .filter(|list| list.id == culistid)
                 .ok_or_else(|| CuError::from("missing completed capture"))?;
             list.change_state(CopperListState::BeingSerialized);
@@ -887,7 +918,7 @@ impl<P: CopperListTuple + Default, const NBCL: usize> SyncCopperListsManager<P, 
                     return Ok(());
                 }
                 Err(error) => {
-                    manual.active.pop();
+                    manual.discard();
                     return Err(error);
                 }
             }
@@ -934,12 +965,23 @@ impl<P: CopperListTuple + Default, const NBCL: usize> SyncCopperListsManager<P, 
         Ok(())
     }
 
+    #[doc(hidden)]
+    pub fn discard_reservations(&mut self) {
+        #[cfg(feature = "telemetry")]
+        if let Some(manual) = &mut self.manual {
+            manual.restart(manual.next_cl_id());
+        }
+        if let Some(inner) = &mut self.inner {
+            inner.discard_reservations();
+        }
+    }
+
     /// Recycles the current serial iteration without publishing its partial output.
     #[doc(hidden)]
     pub fn discard_current(&mut self) {
         #[cfg(feature = "telemetry")]
         if let Some(manual) = &mut self.manual {
-            manual.active.pop();
+            manual.discard();
             return;
         }
         if let Some(inner) = &mut self.inner
@@ -962,10 +1004,10 @@ impl<P: CopperListTuple + Default, const NBCL: usize> SyncCopperListsManager<P, 
     pub fn available_copper_lists(&mut self) -> CuResult<usize> {
         #[cfg(feature = "telemetry")]
         if let Some(manual) = &self.manual {
-            return Ok(usize::from(manual.active.is_empty()));
+            return Ok(manual.available());
         }
         if let Some(inner) = &self.inner {
-            return Ok(NBCL - inner.len());
+            return Ok(inner.available());
         }
         #[cfg(feature = "std")]
         {

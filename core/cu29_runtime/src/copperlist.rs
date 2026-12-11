@@ -3,8 +3,13 @@
 #[cfg(not(feature = "std"))]
 extern crate alloc;
 
+mod reservations;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
+use cu29_traits::{CuError, CuResult};
+#[doc(hidden)]
+pub use reservations::Reservation;
+pub(crate) use reservations::Reservations;
 
 use bincode::{Decode, Encode};
 use core::fmt;
@@ -140,22 +145,22 @@ impl<P: CopperListTuple> ErasedCuStampedDataSet for CopperList<P> {
 /// N is the maximum number of in flight Copper List the runtime can support.
 pub struct CuListsManager<P: CopperListTuple, const N: usize> {
     data: Box<[CopperList<P>; N]>,
-    length: usize,
-    insertion_index: usize,
-    current_cl_id: u64,
+    // Ordinary lists form a stack starting at zero. A serial lookahead
+    // mission admits just the head of its rotating physical window.
+    admitted: core::ops::Range<usize>,
+    reservations: Reservations,
 }
 
 impl<P: CopperListTuple + fmt::Debug, const N: usize> fmt::Debug for CuListsManager<P, N> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CuListsManager")
             .field("data", &self.data)
-            .field("length", &self.length)
-            .field("insertion_index", &self.insertion_index)
-            // Do not include on_drop field
+            .field("admitted", &self.admitted)
             .finish()
     }
 }
 
+// Keep the published iterator types even though admitted storage is now contiguous.
 pub type Iter<'a, T> = Chain<Rev<SliceIter<'a, T>>, Rev<SliceIter<'a, T>>>;
 pub type IterMut<'a, T> = Chain<Rev<SliceIterMut<'a, T>>, Rev<SliceIterMut<'a, T>>>;
 pub type AscIter<'a, T> = Chain<SliceIter<'a, T>, SliceIter<'a, T>>;
@@ -170,6 +175,10 @@ pub trait CuListZeroedInit: CopperListTuple {
     /// Whether generated execution uses move-only arena slots.
     #[doc(hidden)]
     const DISTRIBUTED: bool = false;
+
+    /// Largest resolved delivery offset in this mission.
+    #[doc(hidden)]
+    const LOOKAHEAD: usize = 0;
 
     /// Resets per-cycle metadata on an already initialized dataset.
     fn init_zeroed(&mut self);
@@ -206,15 +215,13 @@ impl<P: CopperListTuple, const N: usize> CuListsManager<P, N> {
                 slots.set_len(index + 1);
             }
         }
-        // SAFETY: Exactly N initialized slots were placed in the boxed slice.
-        let data = unsafe {
-            Box::from_raw(Box::into_raw(slots.into_boxed_slice()) as *mut [CopperList<P>; N])
+        let Ok(data) = slots.into_boxed_slice().try_into() else {
+            unreachable!("initialized exactly N CopperList slots")
         };
         CuListsManager {
             data,
-            length: 0,
-            insertion_index: 0,
-            current_cl_id: 0,
+            admitted: 0..0,
+            reservations: Reservations::default(),
         }
     }
 
@@ -222,29 +229,72 @@ impl<P: CopperListTuple, const N: usize> CuListsManager<P, N> {
     ///
     #[inline]
     pub fn len(&self) -> usize {
-        self.length
+        self.admitted.len()
     }
 
     /// Returns `true` if the queue contains no elements.
     ///
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.length == 0
+        self.admitted.is_empty()
     }
 
     /// Returns `true` if the queue is full.
     ///
     #[inline]
     pub fn is_full(&self) -> bool {
-        N == self.len()
+        self.available() == 0
     }
 
     /// Clears the queue.
     ///
     #[inline]
     pub fn clear(&mut self) {
-        self.insertion_index = 0;
-        self.length = 0;
+        self.admitted = 0..0;
+        self.discard_reservations();
+    }
+
+    pub(crate) fn discard_reservations(&mut self) {
+        self.reservations.restart(self.next_cl_id());
+    }
+
+    pub(crate) fn available(&self) -> usize {
+        N - self.len() - self.reservations.len()
+    }
+
+    /// Serial execution has one admitted list. Its future lists occupy
+    /// consecutive physical slots and never enter the completed-output stack.
+    pub(crate) fn reserve_window(&mut self) -> CuResult<()>
+    where
+        P: CuListZeroedInit,
+    {
+        if !self.is_empty() || P::LOOKAHEAD >= N {
+            return Err(CuError::from(
+                "Insufficient free serial CopperLists for reservation",
+            ));
+        }
+        self.reservations.prepare(P::LOOKAHEAD, |id| {
+            self.data[(id % N as u64) as usize].reset_for_runtime_use(id);
+            true
+        })?;
+        Ok(())
+    }
+
+    #[doc(hidden)]
+    pub fn reservation(&self, id: u64) -> Option<Reservation> {
+        self.reservations.token(id)
+    }
+
+    /// The projection and the operation share one exclusive dispatcher borrow.
+    #[doc(hidden)]
+    pub fn with_reserved_field<F, R>(
+        &mut self,
+        token: Reservation,
+        field: fn(&mut P) -> &mut F,
+        use_field: impl FnOnce(&mut F) -> R,
+    ) -> Option<R> {
+        let index = self.reservations.slot(token, N)?;
+        Some(use_field(field(&mut self.data[index].msgs)))
     }
 
     #[inline]
@@ -252,30 +302,31 @@ impl<P: CopperListTuple, const N: usize> CuListsManager<P, N> {
     where
         P: CuListZeroedInit,
     {
-        if self.is_full() {
-            return None;
-        }
-        let next_id = self.current_cl_id;
-        let result = &mut self.data[self.insertion_index];
-        self.insertion_index = (self.insertion_index + 1) % N;
-        self.length += 1;
-
-        // We assign a unique id to each CopperList to be able to track them across their lifetime.
-        result.reset_for_runtime_use(next_id);
-        self.current_cl_id += 1;
-
-        Some(result)
+        let index = if P::LOOKAHEAD == 0 {
+            let index = self.admitted.end;
+            if index == N {
+                return None;
+            }
+            self.data[index].reset_for_runtime_use(self.reservations.admit_direct());
+            index
+        } else {
+            self.reserve_window().ok()?;
+            let index = (self.reservations.admit() % N as u64) as usize;
+            self.admitted.start = index;
+            index
+        };
+        self.admitted.end = index + 1;
+        Some(&mut self.data[index])
     }
 
-    /// Returns the next copper-list id that will be assigned by [`create`](Self::create).
     #[inline]
     pub fn next_cl_id(&self) -> u64 {
-        self.current_cl_id
+        self.reservations.next()
     }
 
     pub(crate) fn set_next_replay_id(&mut self, id: u64) {
-        debug_assert_eq!(self.length, 0);
-        self.current_cl_id = id;
+        debug_assert!(self.is_empty());
+        self.reservations.restart(id);
     }
 
     /// Returns the most recently assigned copper-list id.
@@ -283,49 +334,19 @@ impl<P: CopperListTuple, const N: usize> CuListsManager<P, N> {
     /// Before the first call to [`create`](Self::create), this returns `0`.
     #[inline]
     pub fn last_cl_id(&self) -> u64 {
-        self.current_cl_id.saturating_sub(1)
+        self.next_cl_id().saturating_sub(1)
     }
 
     /// Peeks at the last element in the queue.
     #[inline]
     pub fn peek(&self) -> Option<&CopperList<P>> {
-        if self.length == 0 {
-            return None;
-        }
-        let index = if self.insertion_index == 0 {
-            N - 1
-        } else {
-            self.insertion_index - 1
-        };
-        Some(&self.data[index])
-    }
-
-    #[inline]
-    #[allow(dead_code)]
-    fn drop_last(&mut self) {
-        if self.length == 0 {
-            return;
-        }
-        if self.insertion_index == 0 {
-            self.insertion_index = N - 1;
-        } else {
-            self.insertion_index -= 1;
-        }
-        self.length -= 1;
+        self.data[self.admitted.clone()].last()
     }
 
     #[inline]
     pub fn pop(&mut self) -> Option<&mut CopperList<P>> {
-        if self.length == 0 {
-            return None;
-        }
-        if self.insertion_index == 0 {
-            self.insertion_index = N - 1;
-        } else {
-            self.insertion_index -= 1;
-        }
-        self.length -= 1;
-        Some(&mut self.data[self.insertion_index])
+        let index = self.admitted.next_back()?;
+        Some(&mut self.data[index])
     }
 
     /// Returns an iterator over the queue's contents.
@@ -334,8 +355,10 @@ impl<P: CopperListTuple, const N: usize> CuListsManager<P, N> {
     ///
     #[inline]
     pub fn iter(&self) -> Iter<'_, CopperList<P>> {
-        let (a, b) = self.data[0..self.length].split_at(self.insertion_index);
-        a.iter().rev().chain(b.iter().rev())
+        self.data[self.admitted.clone()]
+            .iter()
+            .rev()
+            .chain([].iter().rev())
     }
 
     /// Returns a mutable iterator over the queue's contents.
@@ -344,8 +367,10 @@ impl<P: CopperListTuple, const N: usize> CuListsManager<P, N> {
     ///
     #[inline]
     pub fn iter_mut(&mut self) -> IterMut<'_, CopperList<P>> {
-        let (a, b) = self.data[0..self.length].split_at_mut(self.insertion_index);
-        a.iter_mut().rev().chain(b.iter_mut().rev())
+        self.data[self.admitted.clone()]
+            .iter_mut()
+            .rev()
+            .chain(SliceIterMut::default().rev())
     }
 
     /// Returns an ascending iterator over the queue's contents.
@@ -354,8 +379,7 @@ impl<P: CopperListTuple, const N: usize> CuListsManager<P, N> {
     ///
     #[inline]
     pub fn asc_iter(&self) -> AscIter<'_, CopperList<P>> {
-        let (a, b) = self.data[0..self.length].split_at(self.insertion_index);
-        b.iter().chain(a.iter())
+        self.data[self.admitted.clone()].iter().chain([].iter())
     }
 
     /// Returns a mutable ascending iterator over the queue's contents.
@@ -364,8 +388,9 @@ impl<P: CopperListTuple, const N: usize> CuListsManager<P, N> {
     ///
     #[inline]
     pub fn asc_iter_mut(&mut self) -> AscIterMut<'_, CopperList<P>> {
-        let (a, b) = self.data[0..self.length].split_at_mut(self.insertion_index);
-        b.iter_mut().chain(a.iter_mut())
+        self.data[self.admitted.clone()]
+            .iter_mut()
+            .chain(SliceIterMut::default())
     }
 }
 
@@ -702,49 +727,6 @@ mod tests {
         assert_eq!(visited, vec![2, 1, 0]);
         let res: Vec<_> = q.iter().map(|x| x.msgs.0).collect();
         assert_eq!(res, [30, 20, 10]);
-    }
-
-    #[test]
-    fn test_drop_last() {
-        let mut q = CuListsManager::<CuStampedDataSet, 5>::new();
-        q.create().unwrap().msgs.0 = 1;
-        q.create().unwrap().msgs.0 = 2;
-        q.create().unwrap().msgs.0 = 3;
-        q.create().unwrap().msgs.0 = 4;
-        q.create().unwrap().msgs.0 = 5;
-        assert_eq!(q.len(), 5);
-
-        q.drop_last();
-        assert_eq!(q.len(), 4);
-
-        let res: Vec<_> = q.iter().map(|x| x.msgs.0).collect();
-        assert_eq!(res, [4, 3, 2, 1]);
-    }
-
-    #[test]
-    fn drop_last_on_empty_queue_is_a_noop() {
-        let mut q = CuListsManager::<CuStampedDataSet, 5>::new();
-
-        q.drop_last();
-
-        assert!(q.is_empty());
-        assert!(q.peek().is_none());
-        assert!(q.pop().is_none());
-    }
-
-    #[test]
-    fn drop_last_on_non_wrapped_queue_removes_most_recent_slot() {
-        let mut q = CuListsManager::<CuStampedDataSet, 5>::new();
-        q.create().unwrap().msgs.0 = 1;
-        q.create().unwrap().msgs.0 = 2;
-        q.create().unwrap().msgs.0 = 3;
-
-        q.drop_last();
-
-        assert_eq!(q.len(), 2);
-        assert_eq!(q.peek().unwrap().msgs.0, 2);
-        let res: Vec<_> = q.iter().map(|x| x.msgs.0).collect();
-        assert_eq!(res, [2, 1]);
     }
 
     #[test]

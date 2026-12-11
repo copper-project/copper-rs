@@ -414,6 +414,7 @@ fn build_gen_cumsgs_support(
         CuListSupportOptions {
             cuconfig,
             distributed: false,
+            reservation_horizon: 0,
             output_packs,
         },
         mission_label,
@@ -427,6 +428,7 @@ fn build_gen_cumsgs_support(
 
 /// Build the inner support of the copper list.
 struct CuListSupportOptions<'a> {
+    reservation_horizon: usize,
     output_packs: Vec<OutputPack>,
     cuconfig: &'a CuConfig,
     distributed: bool,
@@ -442,6 +444,7 @@ fn gen_culist_support(
     bridge_specs: &[BridgeSpec],
 ) -> proc_macro2::TokenStream {
     let CuListSupportOptions {
+        reservation_horizon,
         cuconfig,
         distributed,
         output_packs,
@@ -986,6 +989,7 @@ fn gen_culist_support(
 
         impl CuListZeroedInit for CuStampedDataSet {
             const DISTRIBUTED: bool = #distributed;
+            const LOOKAHEAD: usize = #reservation_horizon;
 
             fn init_in_place(storage: &mut core::mem::MaybeUninit<Self>) -> &mut Self {
                 let dst = storage.as_mut_ptr();
@@ -3978,6 +3982,7 @@ fn build_bridge_resource_mappings(
 }
 
 struct ExecutionSchedule {
+    reservation_horizon: usize,
     background: Vec<CuPlanBackground>,
     lanes: Option<LanePlan>,
 }
@@ -4066,6 +4071,7 @@ fn build_execution_plan_with_schedule(
         })
         .collect();
     let schedule = ExecutionSchedule {
+        reservation_horizon: assembled.reservation_horizon,
         background: assembled.background,
         lanes: assembled.lanes,
     };

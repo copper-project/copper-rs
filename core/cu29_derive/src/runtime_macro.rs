@@ -373,6 +373,11 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
         let schedule_max_in_flight = lane_plan
             .map(|plan| plan.max_in_flight as usize)
             .unwrap_or(1);
+        if let Err(error) = cu29_runtime::planner::validate_copperlist_capacity(
+            schedule_max_in_flight, culist_schedule.reservation_horizon, 0, copperlist_count,
+        ) {
+            return return_error(format!("Mission '{mission}': {error}"));
+        }
         let schedule_max_in_flight_tokens =
             proc_macro2::Literal::usize_unsuffixed(schedule_max_in_flight);
 
@@ -419,6 +424,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
 
         let culist_support: proc_macro2::TokenStream = gen_culist_support(
             CuListSupportOptions {
+                reservation_horizon: culist_schedule.reservation_horizon,
                 cuconfig: &copper_config,
                 distributed: distributed_selected,
                 output_packs: extract_output_packs(&culist_plan),

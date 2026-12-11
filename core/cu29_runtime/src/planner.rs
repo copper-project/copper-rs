@@ -17,7 +17,7 @@ use alloc::vec::Vec;
 use cu29_traits::{CuError, CuResult};
 
 mod distributed;
-pub use distributed::DistributedSchedule;
+pub use distributed::{DistributedSchedule, validate_copperlist_capacity};
 mod explicit_schedule;
 pub use explicit_schedule::CuPlan;
 pub use explicit_schedule::ExplicitSchedule;
@@ -110,6 +110,8 @@ pub struct PlanEntity {
 /// The canonical generated plan plus the stable identity of every plan node.
 #[doc(hidden)]
 pub struct AssembledPlan {
+    /// Largest resolved delivery offset. Current-iteration connections contribute zero.
+    pub reservation_horizon: usize,
     pub execution: CuExecutionLoop,
     /// Indexed by the `NodeId` used in `execution`.
     pub entities: Vec<PlanEntity>,
@@ -687,6 +689,7 @@ fn assemble_from_order(plan_graph: PlanGraph, order: StepOrder) -> CuResult<Asse
     let mut execution = plan_from_order(&plan_graph.graph, &order)?;
     expand_anytime_steps(&mut execution)?;
     Ok(AssembledPlan {
+        reservation_horizon: 0,
         execution,
         entities: plan_graph.entities,
         plan_to_original: plan_graph.plan_to_original,
