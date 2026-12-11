@@ -142,7 +142,7 @@ runtime, then records messages, timing, and state into one replayable log.
   Send typed operator inputs with explicit semantics for latched values, latest values, and event batches. Each action is linked to the robot frame the operator saw in the twin, preserving an audit trail.
 
 - <img src="doc/static/version-1.5.svg" alt="v1.5" align="absmiddle" />&nbsp;&nbsp;&nbsp;**[Feedback Loops and Delayed Delivery](examples/cu_future_feedback)**<br>
-  Coming in Copper 1.5: feed a task its previous output, choose which edge to delay in a loop, and inspect iteration offsets with `just graph`. [Read the book chapter](https://copper-project.github.io/copper-rs-book/feedback-loops.html).
+  Feed a task its previous output, choose which edge to delay in a loop, and inspect iteration offsets with `just graph`. [Read the book chapter](https://copper-project.github.io/copper-rs-book/feedback-loops.html).
 
 ## Explore Copper
 
