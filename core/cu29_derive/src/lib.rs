@@ -621,10 +621,23 @@ fn gen_culist_support(
             .unwrap_or_else(|| panic!("Missing output pack for index {idx}"));
         if pack.storage.is_some() {
             let region = distributed.then(|| quote!(.value));
-            in_place_init_tokens.push(quote!(core::ptr::addr_of_mut!((*dst).0.#slot_index #region).write(Default::default());));
+            let field = quote!(core::ptr::addr_of_mut!((*dst).0.#slot_index #region));
             if schedule.shared.iter().any(|r| r.field == idx as u32) {
+                in_place_init_tokens
+                    .push(quote!(cu29::copperlist::publication::Arrival::init_in_place(#field);));
                 zeroed_init_tokens.push(quote!(self.0.#slot_index.reset();));
             } else {
+                let ty = pack.slot_type();
+                let initialize = (0..pack.msg_types.len()).map(|i| {
+                    let port = syn::Index::from(i);
+                    let port = pack.is_multi().then(|| quote!(.#port));
+                    quote!(CuMsg::init_in_place(core::ptr::addr_of_mut!((*pack) #port));)
+                });
+                in_place_init_tokens.push(quote! {
+                    #field.write(cu29::copperlist::publication::Publication::new_in_place(|pack: *mut #ty| {
+                        #(#initialize)*
+                    }));
+                });
                 let ports = (0..pack.msg_types.len()).map(|i| {
                     let port = syn::Index::from(i);
                     let port = pack.is_multi().then(|| quote!(.#port));

@@ -202,3 +202,36 @@ waits. The two stepped mission entry points also had identical code sizes
 across builds (6,176 and 6,753 bytes), each with 22 lock-prefixed x86
 instructions. These measurements leave sub-microsecond jitter differences and
 userspace wait times unresolved.
+
+### Mixed fanout and all-delayed replay
+
+The implemented typed cells in `fc3093c3a48` measured **11.53 ns** per
+publication for 8 bytes and **11.71 ns** for 4 KiB (median of five trials).
+The optimized single-thread harness pinned to CPU 2, reused 16 physical
+slots, and published three million times to one current reader and one +2
+group. These times include selection of the writable cell and transfer of the
+owning reference. They exclude task execution, record encoding, and cross-core
+contention. Readers at the same horizon share one reference.
+
+Three more alternating pairs compared the saved Part 1 release binaries
+(`0ca8000a461`) with a fresh build of `fc3093c3a48` using the same workload
+settings and CPU affinity as above. The matrix and logging graphs contain
+only current edges. Medians are over three runs, except for the single futex
+trace per build.
+
+| Metric | Part 1 | Part 2 with mixed fanout |
+| --- | ---: | ---: |
+| ManyToMany throughput (lists/s) | 4,743.71 | 4,729.31 |
+| ManyToMany p99 − p50 (µs) | 3.50 | 3.63 |
+| ManyToManyBackground throughput (lists/s) | 4,710.55 | 4,721.32 |
+| ManyToManyBackground p99 − p50 (µs) | 3.88 | 3.63 |
+| Recovered payload (MiB/s) | 63.99 | 63.99 |
+| Dropped lists per 49,152 offered | 0, 0, 0 | 1, 6, 0 |
+| Logging deadline misses | 5, 6, 9 | 8, 5, 8 |
+| Futex calls, 1,000 ManyToMany iterations | 2,269 | 2,271 |
+| Aggregate wall time in futex calls (s) | 0.746 | 0.734 |
+
+Both builds recovered all 164 keyframes in every run. Part 2 shed seven
+ordinary lists across 147,456 offers to reserve keyframe capacity. Recovered
+bandwidth matched, and median throughput differed by −0.30% and +0.23%.
+These samples do not establish a hard bound on scheduler jitter or lock waits.

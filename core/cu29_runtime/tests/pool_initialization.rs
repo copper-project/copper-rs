@@ -98,3 +98,28 @@ mod large_payload_initialization {
             .unwrap();
     }
 }
+
+mod mixed_payload_initialization {
+    use cu29::copperlist::CuListsManager;
+    use cu29::prelude::*;
+
+    gen_cumsgs!("tests/mixed_payload_initialization.ron");
+
+    #[test]
+    fn large_publications_and_arrivals_initialize_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(128 * 1024)
+            .spawn(|| {
+                let mut lists = CuListsManager::<cumsgs::CuStampedDataSet, 3>::new();
+                for _ in 0..6 {
+                    let list = lists.create().unwrap();
+                    assert!(list.msgs.get_source_output().payload().is_none());
+                    assert!(list.msgs.get_source_port_0_plus_1().payload().is_none());
+                    lists.pop().unwrap();
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+}

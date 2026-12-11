@@ -30,6 +30,25 @@ impl<P: Default> Default for Publication<P> {
 }
 
 impl<P> Publication<P> {
+    /// Constructs both cells directly in their final allocation.
+    ///
+    /// # Safety
+    /// The initializer must write one complete, valid `P` into its supplied pointer.
+    pub unsafe fn new_in_place(init: unsafe fn(*mut P)) -> Self {
+        let cell = || {
+            let mut cell = Arc::<P>::new_uninit();
+            // SAFETY: this allocation is private and init initializes all of P.
+            unsafe {
+                init(Arc::get_mut(&mut cell).unwrap().as_mut_ptr());
+                cell.assume_init()
+            }
+        };
+        Self {
+            active: cell(),
+            spare: cell(),
+        }
+    }
+
     pub fn prepare(&mut self) {
         if Arc::strong_count(&self.active) != 1 {
             core::mem::swap(&mut self.active, &mut self.spare);
@@ -104,6 +123,17 @@ impl<P, M, Port: Project<P, M>> Deref for Arrival<P, M, Port> {
 }
 
 impl<P, T: crate::cutask::CuMsgPayload, Port> Arrival<P, crate::cutask::CuMsg<T>, Port> {
+    /// # Safety
+    /// `dst` must be aligned and writable for one uninitialized arrival.
+    pub unsafe fn init_in_place(dst: *mut Self) {
+        // SAFETY: each field is initialized before exposing the arrival.
+        unsafe {
+            core::ptr::addr_of_mut!((*dst).publication).write(None);
+            core::ptr::addr_of_mut!((*dst).port).write(PhantomData);
+            crate::cutask::CuMsg::init_in_place(core::ptr::addr_of_mut!((*dst).local));
+        }
+    }
+
     pub fn reset(&mut self) {
         self.release();
         self.local.clear_payload();
