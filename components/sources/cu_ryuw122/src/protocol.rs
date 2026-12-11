@@ -82,7 +82,7 @@ fn parse_range_response(rest: &str) -> Result<RangeResponseEvent<'_>, ParseError
 
     let payload_and_tail = &remaining[second_comma + 1..];
     let payload_and_tail_bytes = payload_and_tail.as_bytes();
-    if payload_and_tail_bytes.len() < payload_len + 1 {
+    if payload_len >= payload_and_tail_bytes.len() {
         return Err(ParseError::InvalidPayloadBytes);
     }
     if payload_and_tail_bytes[payload_len] != b',' {
@@ -151,5 +151,11 @@ mod tests {
                 rssi_dbm: Some(-71),
             })
         );
+    }
+
+    #[test]
+    fn rejects_usize_max_payload_length_without_panicking() {
+        let line = alloc::format!("+ANCHOR_RCV=DAVID123,{},HELLO,40 cm", usize::MAX);
+        assert_eq!(parse_line(&line), Err(ParseError::InvalidPayloadBytes));
     }
 }
