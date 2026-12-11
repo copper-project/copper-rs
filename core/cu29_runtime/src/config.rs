@@ -920,7 +920,7 @@ pub enum ConnectionDelivery {
     /// Deliver in the producer's iteration.
     #[default]
     Current,
-    /// Deliver in the following iteration.
+    /// Deliver in the following iteration. This is the default for a task self-loop.
     Next,
     /// Deliver this many iterations after publication.
     Plus(u32),
@@ -958,8 +958,49 @@ struct SerializedCnx {
     dst: String,
     msg: String,
     missions: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "ConnectionDelivery::is_current")]
-    delivery: ConnectionDelivery,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "declared_delivery"
+    )]
+    delivery: Option<ConnectionDelivery>,
+}
+
+// Keep the RON field a bare policy while distinguishing omission from explicit current.
+mod declared_delivery {
+    use super::*;
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<Option<ConnectionDelivery>, D::Error> {
+        ConnectionDelivery::deserialize(d).map(Some)
+    }
+
+    pub(super) fn serialize<S: Serializer>(
+        policy: &Option<ConnectionDelivery>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        match policy {
+            Some(policy) => policy.serialize(s),
+            None => s.serialize_none(),
+        }
+    }
+}
+
+impl SerializedCnx {
+    fn effective_delivery(&self) -> ConnectionDelivery {
+        self.delivery
+            .unwrap_or_else(|| default_delivery(&self.src, &self.dst))
+            .normalized()
+    }
+}
+
+fn default_delivery(src: &str, dst: &str) -> ConnectionDelivery {
+    if src == dst && !src.contains('/') && dst != NC_ENDPOINT {
+        ConnectionDelivery::Plus(1)
+    } else {
+        ConnectionDelivery::Current
+    }
 }
 
 /// Special destination endpoint used to mark an output as intentionally not connected.
@@ -988,12 +1029,16 @@ pub struct Cnx {
 
 impl From<&Cnx> for SerializedCnx {
     fn from(cnx: &Cnx) -> Self {
+        let src = format_endpoint(&cnx.src, cnx.src_channel.as_deref());
+        let dst = format_endpoint(&cnx.dst, cnx.dst_channel.as_deref());
+        let policy = cnx.delivery.normalized();
+        let delivery = (policy != default_delivery(&src, &dst)).then_some(policy);
         SerializedCnx {
-            src: format_endpoint(&cnx.src, cnx.src_channel.as_deref()),
-            dst: format_endpoint(&cnx.dst, cnx.dst_channel.as_deref()),
+            src,
+            dst,
             msg: cnx.msg.clone(),
             missions: cnx.missions.clone(),
-            delivery: cnx.delivery.normalized(),
+            delivery,
         }
     }
 }
@@ -1269,6 +1314,11 @@ impl CuGraph {
                 .clone(),
         );
 
+        let delivery = if src_channel.is_none() && dst_channel.is_none() {
+            default_delivery(&src_id, &dst_id)
+        } else {
+            ConnectionDelivery::Current
+        };
         let _ = self.0.add_edge(
             petgraph::stable_graph::NodeIndex::from(source),
             petgraph::stable_graph::NodeIndex::from(target),
@@ -1280,7 +1330,7 @@ impl CuGraph {
                 src_channel,
                 dst_channel,
                 order,
-                delivery: ConnectionDelivery::Current,
+                delivery,
             },
         );
         Ok(())
@@ -2725,7 +2775,7 @@ fn register_connection<E>(
 where
     E: From<String>,
 {
-    let delivery = connection.delivery.normalized();
+    let delivery = connection.effective_delivery();
     if connection.dst == NC_ENDPOINT {
         if !delivery.is_current() {
             return Err(E::from(format!(
@@ -2947,7 +2997,7 @@ impl Serialize for CuConfig {
                                 dst: NC_ENDPOINT.to_string(),
                                 msg: msg.clone(),
                                 missions: None,
-                                delivery: ConnectionDelivery::Current,
+                                delivery: None,
                             },
                         ));
                     }
@@ -3040,7 +3090,7 @@ impl Serialize for CuConfig {
                                 dst: NC_ENDPOINT.to_string(),
                                 msg: msg.clone(),
                                 missions: Some(vec![mission_id.clone()]),
-                                delivery: ConnectionDelivery::Current,
+                                delivery: None,
                             };
                             if let Some((existing_order, existing_serialized)) =
                                 ordered_cnx.iter_mut().find(|(_, c)| {
@@ -4339,7 +4389,7 @@ fn process_includes(
                             c.src == included_c.src
                                 && c.dst == included_c.dst
                                 && c.msg == included_c.msg
-                                && c.delivery.normalized() == included_c.delivery.normalized()
+                                && c.effective_delivery() == included_c.effective_delivery()
                         }) {
                             merge_connection_missions(
                                 &mut existing_cnx.missions,

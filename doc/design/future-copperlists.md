@@ -31,7 +31,7 @@ On stop, join workers before releasing unused reservations. Reserved-only IDs pr
 
 ## 2. Choose which iteration receives an output
 
-The connection field is `delivery`. `delivery: plus(D)` delivers output from iteration N to N + D. Omission and `current` mean `plus(0)`. `next` means `plus(1)`. With `future`, the compile-time scheduler chooses a strictly positive D.
+The connection field is `delivery`. `delivery: plus(D)` delivers output from iteration N to N + D. `current` means `plus(0)`. A direct task self-loop defaults to `next`. Other connections default to `current`. For a cycle through multiple tasks, choose which connection to delay by setting its `delivery` field. `next` means `plus(1)`. With `future`, the compile-time scheduler chooses a strictly positive D.
 
 ```ron
 (src: "A", dst: "B", msg: "Request"),

@@ -400,10 +400,10 @@ fn current_delivery_order(graph: &CuGraph) -> CuResult<StepOrder> {
         let mut positions = BTreeMap::new();
         let start = loop {
             if let Some(start) = positions.insert(node, chain.len()) {
-                chain.push(graph[node.into()].get_id());
+                chain.push(node);
                 break start;
             }
-            chain.push(graph[node.into()].get_id());
+            chain.push(node);
             node = graph
                 .incoming_connections(node)
                 .find(|(producer, _, edge)| {
@@ -412,13 +412,44 @@ fn current_delivery_order(graph: &CuGraph) -> CuResult<StepOrder> {
                 .expect("each blocked node has a blocked producer")
                 .0;
         };
-        chain[start..].reverse();
-        return Err(CuError::from(format!(
-            "Same-iteration connection cycle: {}",
-            chain[start..].join(" -> ")
-        )));
+        let cycle = &mut chain[start..];
+        cycle.reverse();
+        return Err(cycle_delivery_error(graph, cycle));
     }
     Ok(StepOrder(order))
+}
+
+/// Report one concrete edit per possible feedback direction. Parallel connections
+/// in the same direction must all be delayed to break that dependency.
+fn cycle_delivery_error(graph: &CuGraph, cycle: &[NodeId]) -> CuError {
+    let path: Vec<_> = cycle
+        .iter()
+        .map(|&node| graph[node.into()].get_id())
+        .collect();
+    let policy = if cycle.len() == 2 { "next" } else { "future" };
+    let mut choices = Vec::new();
+    for pair in cycle.windows(2) {
+        let mut entries = Vec::new();
+        for (producer, _, edge) in graph.incoming_connections(pair[1]) {
+            if producer == pair[0] && edge.delivery.exact_offset() == Some(0) {
+                let missions = edge
+                    .missions
+                    .as_ref()
+                    .map(|ids| format!(", missions: {ids:?}"))
+                    .unwrap_or_default();
+                entries.push(format!(
+                    "  (src: {:?}, dst: {:?}, msg: {:?}{missions}, delivery: {policy}),",
+                    edge.src, edge.dst, edge.msg
+                ));
+            }
+        }
+        choices.push(entries.join("\n"));
+    }
+    CuError::from(format!(
+        "Same-iteration connection cycle: {}. Choose which edge to delay. Update the existing RON cnx entries using one of these alternatives:\n{}",
+        path.join(" -> "),
+        choices.join("\nor\n")
+    ))
 }
 
 /// One branch of the walk: emit nodes reachable from `starting_point` whose
