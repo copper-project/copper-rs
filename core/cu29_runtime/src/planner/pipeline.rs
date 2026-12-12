@@ -44,10 +44,10 @@ impl CuPlanner for Pipeline {
         let capacity = config
             .logging
             .as_ref()
-            .and_then(|logging| logging.copperlist_count)
-            .unwrap_or(super::DEFAULT_COPPERLIST_COUNT);
+            .and_then(|logging| logging.copperlist_count);
         let max_in_flight = self.max_in_flight.unwrap_or(
-            u32::try_from(capacity).map_err(|_| CuError::from("Pipeline capacity exceeds u32"))?,
+            u32::try_from(capacity.unwrap_or(super::DEFAULT_COPPERLIST_COUNT))
+                .map_err(|_| CuError::from("Pipeline capacity exceeds u32"))?,
         );
         let pool = config.runtime.as_ref().and_then(|runtime| {
             runtime
@@ -78,7 +78,7 @@ impl CuPlanner for Pipeline {
                 .collect();
             let mut plan =
                 PlanShape::new(&assembled, config, graph, &mission, &[])?.serial_plan()?;
-            plan.max_in_flight = if self.max_in_flight.is_some() {
+            plan.max_in_flight = if self.max_in_flight.is_some() || capacity.is_none() {
                 max_in_flight
             } else {
                 max_in_flight.saturating_sub(plan.reservation_horizon() as u32)

@@ -16,5 +16,4 @@
         (src: "c", dst: "observe", msg: "u64", missions: ["Nested"]),
         (src: "echo", dst: "echo", msg: "u64", delivery: future, missions: ["Short"]),
     ],
-    logging: (copperlist_count: 15),
 )

@@ -31,8 +31,8 @@ use cu29_runtime::curuntime::{
     find_task_type_for_id,
 };
 use cu29_runtime::planner::{
-    CuPlanBackground, CuPlanBackgroundResult, CuPlanPlacement, CuPlanThread,
-    DEFAULT_COPPERLIST_COUNT, LanePlan, PlanEntityKind, assemble_runtime_plan_for_mission,
+    CuPlanBackground, CuPlanBackgroundResult, CuPlanPlacement, CuPlanThread, LanePlan,
+    PlanEntityKind, assemble_runtime_plan_for_mission,
 };
 use cu29_traits::{CuError, CuResult};
 use proc_macro2::{Ident, Span};

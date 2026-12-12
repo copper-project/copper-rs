@@ -59,7 +59,7 @@ pub use value::{
 /// and the code generation.
 pub type NodeId = u32;
 pub const DEFAULT_MISSION_ID: &str = "default";
-/// Default number of preallocated CopperLists compiled into a runtime.
+/// Default pipeline admission window when neither a window nor a storage budget is specified.
 #[doc(hidden)]
 pub const DEFAULT_COPPERLIST_COUNT: usize = 2;
 
@@ -2062,7 +2062,8 @@ pub struct LoggingConfig {
     #[serde(default = "default_as_true", skip_serializing_if = "Clone::clone")]
     pub enable_keyframe_logging: bool,
 
-    /// Number of preallocated CopperLists available to the runtime.
+    /// Storage budget in CopperLists. When omitted, each mission preallocates its
+    /// admission window, longest resolved delivery delay, and required output retention.
     ///
     /// This is consumed by proc-macro codegen and must match the value compiled into the
     /// application binary.
@@ -2332,21 +2333,29 @@ impl PlannerConfig {
 
     /// Pipeline capacity, defaulting to the number of preallocated CopperLists.
     pub fn max_in_flight(&self, copperlist_count: usize) -> CuResult<usize> {
+        self.configured_window(Some(copperlist_count))
+    }
+
+    #[doc(hidden)]
+    pub fn configured_window(&self, capacity: Option<usize>) -> CuResult<usize> {
+        let default_window = capacity.unwrap_or(DEFAULT_COPPERLIST_COUNT);
         if self.kind != PlannerKind::Pipeline {
             return Ok(1);
         }
         let configured = match self.config.as_ref() {
             Some(config) => config
                 .get_value::<usize>("max_in_flight")?
-                .unwrap_or(copperlist_count),
-            None => copperlist_count,
+                .unwrap_or(default_window),
+            None => default_window,
         };
         if configured == 0 {
             return Err(CuError::from(
                 "Pipeline planner max_in_flight cannot be zero.",
             ));
         }
-        if configured > copperlist_count {
+        if let Some(copperlist_count) = capacity
+            && configured > copperlist_count
+        {
             return Err(CuError::from(format!(
                 "Pipeline planner max_in_flight ({configured}) exceeds logging.copperlist_count ({copperlist_count})."
             )));
@@ -3519,9 +3528,8 @@ impl CuConfig {
                 let copperlist_count = self
                     .logging
                     .as_ref()
-                    .and_then(|logging| logging.copperlist_count)
-                    .unwrap_or(DEFAULT_COPPERLIST_COUNT);
-                planner.max_in_flight(copperlist_count)?;
+                    .and_then(|logging| logging.copperlist_count);
+                planner.configured_window(copperlist_count)?;
             }
         }
         Ok(())
