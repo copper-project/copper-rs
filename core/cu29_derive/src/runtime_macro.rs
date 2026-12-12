@@ -3201,6 +3201,8 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                         .rate_target_hz
                         .map(|rate| cu29::curuntime::LoopRateLimiter::from_rate_target_hz(rate, clock))
                         .transpose()?;
+                    let mut output_slot_wait = cu29::curuntime::OutputSlotWait::default();
+                    let mut output_slot_waits = vec![cu29::clock::CuDuration::MIN; max_in_flight];
                     let mut in_flight = 0usize;
                     let mut stop_launching = false;
                     let mut next_launch_clid = start_clid;
@@ -3275,6 +3277,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                     culistid: clid,
                                     dropped_copperlists_total: cl_manager.dropped_copperlists_total(),
                                     dropped_keyframes_total,
+                                    output_slot_wait: output_slot_waits[slot],
                                 });
                             }
                             parallel_rt.release_commit(clid + 1);
@@ -3307,6 +3310,8 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                 let culist_ptr = culist.as_ptr().cast::<u8>();
                                 #parallel_keyframe_capture
                                 let index = (clid % max_in_flight as u64) as usize;
+                                output_slot_waits[index] =
+                                    output_slot_wait.take_for_launch(dispatch_limiter.as_ref());
                                 in_flight_slots[index] = Some(culist);
                                 lanes.admit_with_keyframe(clid, culist_ptr, keyframe_ptr, keyframe_len);
                                 cl_manager.note_admission(clid + 1);
@@ -3326,8 +3331,16 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                             }
                         }
                         if waiting_for_storage && cl_manager.has_pending_slots() {
+                            output_slot_wait.slot_wait_started(clock);
                             reservations.recycle(cl_manager.wait_reclaim_slot()?);
+                            output_slot_wait.slot_returned(clock);
                             continue;
+                        }
+                        // From here the launch waits on execution, for capacity or for
+                        // storage only in-flight CopperLists hold, so output is not what
+                        // holds it back.
+                        if in_flight >= max_in_flight || waiting_for_storage {
+                            output_slot_wait.discard();
                         }
                         let timeout = if stop_launching {
                             None
@@ -3609,6 +3622,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                     culistid: clid,
                     dropped_copperlists_total: cl_manager.dropped_copperlists_total(),
                     dropped_keyframes_total: cl_manager.dropped_keyframes_total(),
+                    output_slot_wait: cu29::clock::CuDuration::MIN,
                 });
                 Ok(())
             }
@@ -3700,6 +3714,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                     culistid: clid,
                     dropped_copperlists_total: cl_manager.dropped_copperlists_total(),
                     dropped_keyframes_total: #dropped_keyframes_total,
+                    output_slot_wait: cu29::clock::CuDuration::MIN,
                 });
                 Ok(())
             }

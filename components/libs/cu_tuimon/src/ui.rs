@@ -836,6 +836,12 @@ impl MonitorUi {
         let disk_total_bw = format_rate_bytes_or_na(disk_total_bytes, stats.rate_hz);
         let dropped_copperlists_display = stats.dropped_copperlists_total.to_string();
         let dropped_keyframes_display = stats.dropped_keyframes_total.to_string();
+        let output_stalls_display = stats.output_stalls_total.to_string();
+        let worst_output_stall_display = if stats.output_stalls_total == 0 {
+            "n/a".to_string()
+        } else {
+            stats.worst_output_slot_wait.to_string()
+        };
 
         let header_cells = ["Metric", "Value"].iter().map(|header| {
             Cell::from(Line::from(*header)).style(
@@ -869,6 +875,13 @@ impl MonitorUi {
                 .fg(palette::LIGHT_RED)
                 .add_modifier(Modifier::BOLD)
         };
+        let output_stalls_style = if stats.output_stalls_total == 0 {
+            Style::default()
+        } else {
+            Style::default()
+                .fg(palette::LIGHT_RED)
+                .add_modifier(Modifier::BOLD)
+        };
         let mem_rows = vec![
             row("Observed rate", rate_display).style(rate_style),
             spacer.clone(),
@@ -884,6 +897,8 @@ impl MonitorUi {
             row("Dropped CopperLists", dropped_copperlists_display)
                 .style(dropped_copperlists_style),
             row("Dropped keyframes", dropped_keyframes_display).style(dropped_keyframes_style),
+            row("Output stalls", output_stalls_display).style(output_stalls_style),
+            row("Worst output stall", worst_output_stall_display),
             spacer.clone(),
             row("CL serialized size", encoded_display),
             row("Space saved", space_saved_display),

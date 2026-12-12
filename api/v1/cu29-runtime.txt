@@ -1574,6 +1574,7 @@ pub cu29_runtime::monitoring::CopperListIoStats::dropped_keyframes_total: u64
 pub cu29_runtime::monitoring::CopperListIoStats::encoded_culist_bytes: u64
 pub cu29_runtime::monitoring::CopperListIoStats::handle_bytes: u64
 pub cu29_runtime::monitoring::CopperListIoStats::keyframe_bytes: u64
+pub cu29_runtime::monitoring::CopperListIoStats::output_slot_wait: cu29_clock::CuDuration
 pub cu29_runtime::monitoring::CopperListIoStats::raw_culist_bytes: u64
 pub cu29_runtime::monitoring::CopperListIoStats::structured_log_bytes_total: u64
 pub struct cu29_runtime::monitoring::CopperListLayout

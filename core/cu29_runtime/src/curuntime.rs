@@ -456,6 +456,74 @@ impl LoopRateLimiter {
     }
 }
 
+/// Measures how long the parallel dispatcher waits for the asynchronous output
+/// worker to return the arena slot required by the next CopperList.
+///
+/// The wait runs from the moment dispatch blocks on the output worker until
+/// the slot is back. Time before the rate limiter deadline is not counted, and
+/// a wait after which the launch still has to wait on CopperLists in flight
+/// (for execution capacity, or for slots only they hold) is discarded, since
+/// output was not what held the launch back. The result is reported per
+/// CopperList as
+/// [`CopperListIoStats::output_slot_wait`](crate::monitoring::CopperListIoStats::output_slot_wait).
+#[cfg(feature = "std")]
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OutputSlotWait {
+    blocked_since: Option<CuTime>,
+    slot_returned_at: Option<CuTime>,
+}
+
+#[cfg(feature = "std")]
+impl OutputSlotWait {
+    /// Dispatch is about to block until the output worker returns a slot.
+    #[inline]
+    pub fn slot_wait_started(&mut self, clock: &RobotClock) {
+        if self.blocked_since.is_none() {
+            self.blocked_since = Some(clock.now());
+        }
+    }
+
+    /// The output worker returned a slot while dispatch was blocked on it. The
+    /// last return before the launch is the one that let it through.
+    #[inline]
+    pub fn slot_returned(&mut self, clock: &RobotClock) {
+        if self.blocked_since.is_some() {
+            self.slot_returned_at = Some(clock.now());
+        }
+    }
+
+    /// The next launch still waits on CopperLists in flight, for execution
+    /// capacity or for slots only they hold, so output was not what held it
+    /// back.
+    #[inline]
+    pub fn discard(&mut self) {
+        self.blocked_since = None;
+        self.slot_returned_at = None;
+    }
+
+    /// Close the measurement for the CopperList being launched and return how
+    /// long output delayed it, or zero.
+    ///
+    /// Call before the rate limiter is advanced for this launch.
+    #[inline]
+    pub fn take_for_launch(&mut self, limiter: Option<&LoopRateLimiter>) -> CuDuration {
+        let (Some(blocked_since), Some(slot_returned_at)) =
+            (self.blocked_since.take(), self.slot_returned_at.take())
+        else {
+            return CuDuration::MIN;
+        };
+        let eligible_at = limiter.map_or(blocked_since, |limiter| {
+            blocked_since.max(limiter.next_deadline)
+        });
+        if slot_returned_at <= eligible_at {
+            CuDuration::MIN
+        } else {
+            slot_returned_at - eligible_at
+        }
+    }
+}
+
 #[cfg(all(feature = "std", feature = "async-cl-io"))]
 #[doc(hidden)]
 pub trait AsyncCopperListPayload: Send {}
@@ -4393,6 +4461,64 @@ mod tests {
         assert_eq!(limiter.next_deadline(), CuTime::from_nanos(40_000_000));
     }
 
+    #[cfg(feature = "std")]
+    fn observe_output_slot_wait(
+        wait: &mut OutputSlotWait,
+        clock: &RobotClock,
+        mock: &cu29_clock::RobotClockMock,
+        blocked_at_ms: u64,
+        returned_at_ms: u64,
+    ) {
+        mock.set_value(blocked_at_ms * 1_000_000);
+        wait.slot_wait_started(clock);
+        mock.set_value(returned_at_ms * 1_000_000);
+        wait.slot_returned(clock);
+    }
+
+    #[cfg(feature = "std")]
+    #[test]
+    fn test_output_slot_wait_measures_wait_for_arena_slot() {
+        let (clock, mock) = RobotClock::mock();
+        let mut wait = OutputSlotWait::default();
+
+        // A launch that never waited reports no wait.
+        wait.slot_returned(&clock);
+        assert_eq!(wait.take_for_launch(None), CuDuration::MIN);
+
+        // A wait that returns another slot first keeps the original start.
+        mock.set_value(3_000_000);
+        wait.slot_wait_started(&clock);
+        observe_output_slot_wait(&mut wait, &clock, &mock, 20, 50);
+        assert_eq!(wait.take_for_launch(None), CuDuration::from_millis(47));
+
+        // The measurement belongs to that launch only.
+        assert_eq!(wait.take_for_launch(None), CuDuration::MIN);
+    }
+
+    #[cfg(feature = "std")]
+    #[test]
+    fn test_output_slot_wait_excludes_rate_limiter_and_lane_waits() {
+        let (clock, mock) = RobotClock::mock();
+        let limiter = LoopRateLimiter::from_rate_target_hz(100, &clock).unwrap();
+        let mut wait = OutputSlotWait::default();
+
+        // The slot comes back before the 10 ms rate deadline.
+        observe_output_slot_wait(&mut wait, &clock, &mock, 1, 9);
+        assert_eq!(wait.take_for_launch(Some(&limiter)), CuDuration::MIN);
+
+        // Only the part after the rate deadline counts.
+        observe_output_slot_wait(&mut wait, &clock, &mock, 1, 25);
+        assert_eq!(
+            wait.take_for_launch(Some(&limiter)),
+            CuDuration::from_millis(15)
+        );
+
+        // A launch that still waits for execution capacity was not delayed by output.
+        observe_output_slot_wait(&mut wait, &clock, &mock, 30, 45);
+        wait.discard();
+        assert_eq!(wait.take_for_launch(None), CuDuration::MIN);
+    }
+
     #[cfg(all(feature = "std", feature = "high-precision-limiter"))]
     #[test]
     fn test_loop_rate_limiter_spin_window_is_fixed_scheduler_window() {
@@ -4935,6 +5061,55 @@ mod tests {
                 .recv()
                 .map_err(|_| CuError::from("failed to release blocking writer"))
         }
+    }
+
+    #[cfg(all(feature = "std", feature = "async-cl-io"))]
+    #[test]
+    fn stalled_writer_delays_the_launch_that_needs_its_arena_slot() {
+        let (started_tx, started_rx) = sync_channel(1);
+        let (release_tx, release_rx) = sync_channel(1);
+        let mut manager = AsyncCopperListsManager::<Msgs, 2>::new(Some(Box::new(BlockingWriter {
+            ids: Arc::default(),
+            started: started_tx,
+            release: Arc::new(Mutex::new(release_rx)),
+        })))
+        .unwrap();
+        let mut free_copperlists: [Option<CuSlotLease<Msgs>>; 2] = [None, None];
+        for slot in manager.take_execution_slots() {
+            let index = slot.index();
+            free_copperlists[index] = Some(slot);
+        }
+        let (clock, mock) = RobotClock::mock();
+        let mut wait = OutputSlotWait::default();
+
+        let mut culist = free_copperlists[0].take().unwrap();
+        culist.reset(0);
+        culist.change_state(CopperListState::Processing);
+        assert!(matches!(
+            manager.submit_slot(culist).unwrap(),
+            OwnedCopperListSubmission::Pending
+        ));
+        started_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+
+        // CopperList 2 reuses arena slot 0, which the stalled writer still owns.
+        mock.set_value(5_000_000);
+        assert!(manager.try_reclaim_slot().unwrap().is_none());
+        assert!(free_copperlists[0].is_none() && manager.has_pending_slots());
+        wait.slot_wait_started(&clock);
+
+        mock.set_value(52_000_000);
+        release_tx.send(()).unwrap();
+        let slot = manager.wait_reclaim_slot().unwrap();
+        assert_eq!(slot.index(), 0);
+        free_copperlists[0] = Some(slot);
+        wait.slot_returned(&clock);
+
+        assert_eq!(wait.take_for_launch(None), CuDuration::from_millis(47));
+        assert_eq!(manager.dropped_copperlists_total(), 0);
+        manager.return_execution_slots(free_copperlists.into_iter().flatten().collect());
+        manager.close_output().unwrap();
     }
 
     #[cfg(all(feature = "std", feature = "async-cl-io"))]

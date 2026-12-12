@@ -1,6 +1,7 @@
 //! Shared monitor rendering and interaction regressions.
 
 use super::*;
+use cu29::clock::CuDuration;
 #[cfg(feature = "dag")]
 use cu29::monitoring::MonitorConnection;
 use cu29::monitoring::{
@@ -485,6 +486,50 @@ fn copperlist_screen_highlights_dropped_counts() {
         .expect("dropped keyframe count value");
     assert_eq!(value.fg, palette::LIGHT_RED);
     assert!(value.modifier.contains(Modifier::BOLD));
+}
+
+#[test]
+fn copperlist_screen_highlights_output_stalls_and_shows_the_worst_wait() {
+    let model = test_monitor_model();
+    for wait_ms in [12, 0, 47] {
+        model.observe_copperlist_io(CopperListIoStats {
+            output_slot_wait: CuDuration::from_millis(wait_ms),
+            ..CopperListIoStats::default()
+        });
+    }
+    let mut ui = MonitorUi::new(model, MonitorUiOptions::default());
+    ui.set_active_screen(MonitorScreen::CopperList);
+    let mut terminal = Terminal::new(TestBackend::new(90, 18)).unwrap();
+
+    terminal.draw(|frame| ui.draw(frame)).unwrap();
+
+    let buffer = terminal.backend().buffer();
+    let row_text = |label: &str| {
+        buffer
+            .content
+            .chunks(buffer.area.width as usize)
+            .find(|cells| {
+                cells
+                    .iter()
+                    .map(|cell| cell.symbol())
+                    .collect::<String>()
+                    .contains(label)
+            })
+            .unwrap_or_else(|| panic!("{label} row"))
+    };
+    let stalls_row = row_text("Output stalls");
+    let value = stalls_row
+        .iter()
+        .find(|cell| cell.symbol() == "2")
+        .expect("output stall count value");
+    assert_eq!(value.fg, palette::LIGHT_RED);
+    assert!(value.modifier.contains(Modifier::BOLD));
+
+    let worst_row: String = row_text("Worst output stall")
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(worst_row.contains("47.000 ms"), "{worst_row}");
 }
 
 #[test]
