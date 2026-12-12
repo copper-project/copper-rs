@@ -208,6 +208,7 @@ mod tests {
 
     fn plan() -> CuMissionPlan {
         CuMissionPlan {
+            delivery_offsets: Default::default(),
             copperlists_per_cycle: 1,
             max_in_flight: 3,
             steps: ["source", "left", "right", "sink"]

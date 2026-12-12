@@ -1,6 +1,7 @@
 use super::*;
 
 pub(super) fn dataset_support(
+    direct_deliveries: &BTreeMap<u32, u32>,
     plan: &CuExecutionLoop,
     packs: &[OutputPack],
     helpers: &[Option<Ident>],
@@ -13,6 +14,11 @@ pub(super) fn dataset_support(
         let CuExecutionUnit::Step(step) = unit else {
             continue;
         };
+        let slot = step.output_msg_pack.as_ref().unwrap().culist_index;
+        if direct_deliveries.contains_key(&slot) {
+            // A twin may start after the producing occurrence.
+            continue;
+        }
         let policy = step.node.streaming();
         if policy.replay != cu29_runtime::config::StreamReplay::Reconstruct {
             continue;
@@ -25,8 +31,7 @@ pub(super) fn dataset_support(
         {
             return quote! { compile_error!("reconstruct requires an ordinary, synchronous, logged deterministic task"); };
         }
-        let slot = step.output_msg_pack.as_ref().unwrap().culist_index as usize;
-        capture[slot] = false;
+        capture[slot as usize] = false;
     }
     let hybrid = capture.contains(&false);
     if hybrid
@@ -59,9 +64,16 @@ pub(super) fn dataset_support(
                 digests.push(quote! { self.0.#access.payload().encode(encoder)?; });
             }
             reconstruction.push(!capture[i]);
+            let destination = if pack.storage.is_some() {
+                let port = syn::Index::from(port);
+                let port = pack.is_multi().then(|| quote!(.#port));
+                quote!(self.0.#slot.detach_for_replay() #port)
+            } else {
+                quote!(self.0.#access)
+            };
             metadata.push(quote! {
-                self.0.#access.tov = captured.0.#access.tov;
-                self.0.#access.metadata = captured.0.#access.metadata.clone();
+                #destination.tov = captured.0.#access.tov;
+                #destination.metadata = captured.0.#access.metadata.clone();
             });
         }
     }
@@ -100,6 +112,7 @@ pub(super) fn dataset_support(
 }
 
 pub(super) fn runtime_support(
+    direct_deliveries: &BTreeMap<u32, u32>,
     app: &Ident,
     mission: &Ident,
     mission_index: u32,
@@ -119,8 +132,12 @@ pub(super) fn runtime_support(
         {
             continue;
         }
+        let slot = step.output_msg_pack.as_ref().unwrap().culist_index;
+        if direct_deliveries.contains_key(&slot) {
+            continue;
+        }
         let variant = Ident::new(&config_id_to_enum(&step.node.get_id()), Span::call_site());
-        let slot = syn::Index::from(step.output_msg_pack.as_ref().unwrap().culist_index as usize);
+        let slot = syn::Index::from(slot as usize);
         let ports = step.output_msg_pack.as_ref().unwrap().msg_types.len();
         let metadata: Vec<_> = (0..ports).map(|port| {
             let (output, recorded) = if ports == 1 { (quote! { output }, quote! { captured.msgs.0.#slot }) }

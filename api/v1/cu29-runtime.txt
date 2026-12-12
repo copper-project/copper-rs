@@ -224,6 +224,11 @@ pub cu29_runtime::config::ConfigPredicate::All(alloc::vec::Vec<cu29_runtime::con
 pub cu29_runtime::config::ConfigPredicate::Any(alloc::vec::Vec<cu29_runtime::config::ConfigPredicate>)
 pub cu29_runtime::config::ConfigPredicate::Feature(alloc::string::String)
 pub cu29_runtime::config::ConfigPredicate::Not(alloc::boxed::Box<cu29_runtime::config::ConfigPredicate>)
+pub enum cu29_runtime::config::ConnectionDelivery
+pub cu29_runtime::config::ConnectionDelivery::Current
+pub cu29_runtime::config::ConnectionDelivery::Future
+pub cu29_runtime::config::ConnectionDelivery::Next
+pub cu29_runtime::config::ConnectionDelivery::Plus(u32)
 pub enum cu29_runtime::config::CuDirection
 pub cu29_runtime::config::CuDirection::Incoming
 pub cu29_runtime::config::CuDirection::Outgoing
@@ -301,6 +306,7 @@ pub cu29_runtime::config::ClockSyncConfig::sample_interval_ns: u64
 impl cu29_runtime::config::ClockSyncConfig
 pub fn cu29_runtime::config::ClockSyncConfig::validate(&self) -> cu29_traits::CuResult<()>
 pub struct cu29_runtime::config::Cnx
+pub cu29_runtime::config::Cnx::delivery: cu29_runtime::config::ConnectionDelivery
 pub cu29_runtime::config::Cnx::dst: alloc::string::String
 pub cu29_runtime::config::Cnx::dst_channel: core::option::Option<alloc::string::String>
 pub cu29_runtime::config::Cnx::missions: core::option::Option<alloc::vec::Vec<alloc::string::String>>
@@ -1051,6 +1057,7 @@ pub fn cu29_runtime::curuntime::CuExecutionStep::fmt(&self, f: &mut core::fmt::F
 pub struct cu29_runtime::curuntime::CuInputMsg
 pub cu29_runtime::curuntime::CuInputMsg::connection_order: usize
 pub cu29_runtime::curuntime::CuInputMsg::culist_index: u32
+pub cu29_runtime::curuntime::CuInputMsg::delivery: cu29_runtime::config::ConnectionDelivery
 pub cu29_runtime::curuntime::CuInputMsg::edge_id: usize
 pub cu29_runtime::curuntime::CuInputMsg::msg_type: alloc::string::String
 pub cu29_runtime::curuntime::CuInputMsg::src_port: usize
@@ -1976,6 +1983,7 @@ pub cu29_runtime::planner::CuPlanPlacement::Thread::policy: cu29_runtime::config
 pub struct cu29_runtime::planner::CuMissionPlan
 pub cu29_runtime::planner::CuMissionPlan::background: alloc::vec::Vec<cu29_runtime::planner::CuPlanBackground>
 pub cu29_runtime::planner::CuMissionPlan::copperlists_per_cycle: u32
+pub cu29_runtime::planner::CuMissionPlan::delivery_offsets: alloc::collections::btree::map::BTreeMap<usize, u32>
 pub cu29_runtime::planner::CuMissionPlan::dependencies: alloc::vec::Vec<cu29_runtime::planner::CuPlanDependency>
 pub cu29_runtime::planner::CuMissionPlan::dispatcher: core::option::Option<cu29_runtime::planner::CuPlanThread>
 pub cu29_runtime::planner::CuMissionPlan::max_in_flight: u32

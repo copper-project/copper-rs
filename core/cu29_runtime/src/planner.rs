@@ -3,11 +3,10 @@
 
 use crate::config::{
     BridgeChannelConfigRepresentation, Config, ConfigGraphs, CuConfig, CuDirection, CuGraph,
-    Flavor, Node, NodeId, OwnedStorage, PlannerKind, TaskKind,
+    Flavor, Node, NodeId, OwnedStorage, PlannerKind,
 };
 use crate::curuntime::{
-    CuExecutionLoop, CuExecutionStep, CuExecutionUnit, CuInputMsg, CuOutputPack, CuStepPhase,
-    CuTaskType, expand_anytime_steps, find_task_type_for_id,
+    CuExecutionLoop, CuStepPhase, CuTaskType, expand_anytime_steps, find_task_type_for_id,
 };
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -18,10 +17,12 @@ use alloc::vec::Vec;
 use cu29_traits::{CuError, CuResult};
 
 mod distributed;
-pub use distributed::DistributedSchedule;
+pub use distributed::{DistributedSchedule, validate_copperlist_capacity};
 mod explicit_schedule;
 pub use explicit_schedule::CuPlan;
 pub use explicit_schedule::ExplicitSchedule;
+mod layout;
+pub(crate) use layout::plan_from_order;
 mod pipeline;
 pub use pipeline::Pipeline;
 #[cfg(feature = "std")]
@@ -109,6 +110,8 @@ pub struct PlanEntity {
 /// The canonical generated plan plus the stable identity of every plan node.
 #[doc(hidden)]
 pub struct AssembledPlan {
+    /// Largest resolved delivery offset. Current-iteration connections contribute zero.
+    pub reservation_horizon: usize,
     pub execution: CuExecutionLoop,
     /// Indexed by the `NodeId` used in `execution`.
     pub entities: Vec<PlanEntity>,
@@ -248,8 +251,8 @@ fn resolve_schedule(config: &CuConfig) -> CuResult<CuPlan> {
         }
     };
     let input = PlanningInput::new(config)?;
-    let plan = planner.plan(&input)?;
-    plan.validate(config)?;
+    let mut plan = planner.plan(&input)?;
+    plan.resolve_deliveries(config)?;
     Ok(plan)
 }
 
@@ -323,6 +326,9 @@ fn resolve_task_order_ids(graph: &CuGraph, ids: &[String]) -> CuResult<Vec<NodeI
 pub(crate) fn topo_bfs_order(graph: &CuGraph) -> CuResult<StepOrder> {
     #[cfg(all(feature = "std", feature = "macro_debug"))]
     eprintln!("[step order: graph order]");
+    if graph.has_delayed_delivery() {
+        return current_delivery_order(graph);
+    }
     let mut order: Vec<NodeId> = Vec::new();
     let mut planned: BTreeSet<NodeId> = BTreeSet::new();
 
@@ -342,7 +348,7 @@ pub(crate) fn topo_bfs_order(graph: &CuGraph) -> CuResult<StepOrder> {
             if planned.contains(&node_id) {
                 continue;
             }
-            if topo_bfs_branch(graph, node_id, &mut order, &mut planned)? {
+            if topo_bfs_branch(graph, node_id, &mut order, &mut planned) {
                 for neighbor in graph.get_neighbor_ids(node_id, CuDirection::Outgoing) {
                     queue.push_back(neighbor);
                 }
@@ -350,7 +356,100 @@ pub(crate) fn topo_bfs_order(graph: &CuGraph) -> CuResult<StepOrder> {
         }
     }
 
+    if order.len() != graph.0.node_count() {
+        return current_delivery_order(graph);
+    }
     Ok(StepOrder(order))
+}
+
+/// Order only the same-iteration edges when the graph contains recurrences.
+fn current_delivery_order(graph: &CuGraph) -> CuResult<StepOrder> {
+    let mut consumers = BTreeMap::<NodeId, Vec<NodeId>>::new();
+    let mut pending = BTreeMap::<NodeId, usize>::new();
+    let mut ready = VecDeque::new();
+    for node in graph.node_ids() {
+        let mut count = 0;
+        for (producer, _, edge) in graph.incoming_connections(node) {
+            if edge.delivery.exact_offset() == Some(0) {
+                consumers.entry(producer).or_default().push(node);
+                count += 1;
+            }
+        }
+        pending.insert(node, count);
+        if count == 0 {
+            ready.push_back(node);
+        }
+    }
+
+    let mut order = Vec::with_capacity(pending.len());
+    while let Some(node) = ready.pop_front() {
+        order.push(node);
+        if let Some(consumers) = consumers.get(&node) {
+            for consumer in consumers {
+                let count = pending.get_mut(consumer).expect("known consumer");
+                *count -= 1;
+                if *count == 0 {
+                    ready.push_back(*consumer);
+                }
+            }
+        }
+    }
+    if order.len() != pending.len() {
+        let mut node = *pending.iter().find(|(_, count)| **count > 0).unwrap().0;
+        let mut chain = Vec::new();
+        let mut positions = BTreeMap::new();
+        let start = loop {
+            if let Some(start) = positions.insert(node, chain.len()) {
+                chain.push(node);
+                break start;
+            }
+            chain.push(node);
+            node = graph
+                .incoming_connections(node)
+                .find(|(producer, _, edge)| {
+                    pending[producer] > 0 && edge.delivery.exact_offset() == Some(0)
+                })
+                .expect("each blocked node has a blocked producer")
+                .0;
+        };
+        let cycle = &mut chain[start..];
+        cycle.reverse();
+        return Err(cycle_delivery_error(graph, cycle));
+    }
+    Ok(StepOrder(order))
+}
+
+/// Report one concrete edit per possible feedback direction. Parallel connections
+/// in the same direction must all be delayed to break that dependency.
+fn cycle_delivery_error(graph: &CuGraph, cycle: &[NodeId]) -> CuError {
+    let path: Vec<_> = cycle
+        .iter()
+        .map(|&node| graph[node.into()].get_id())
+        .collect();
+    let policy = if cycle.len() == 2 { "next" } else { "future" };
+    let mut choices = Vec::new();
+    for pair in cycle.windows(2) {
+        let mut entries = Vec::new();
+        for (producer, _, edge) in graph.incoming_connections(pair[1]) {
+            if producer == pair[0] && edge.delivery.exact_offset() == Some(0) {
+                let missions = edge
+                    .missions
+                    .as_ref()
+                    .map(|ids| format!(", missions: {ids:?}"))
+                    .unwrap_or_default();
+                entries.push(format!(
+                    "  (src: {:?}, dst: {:?}, msg: {:?}{missions}, delivery: {policy}),",
+                    edge.src, edge.dst, edge.msg
+                ));
+            }
+        }
+        choices.push(entries.join("\n"));
+    }
+    CuError::from(format!(
+        "Same-iteration connection cycle: {}. Choose which edge to delay. Update the existing RON cnx entries using one of these alternatives:\n{}",
+        path.join(" -> "),
+        choices.join("\nor\n")
+    ))
 }
 
 /// One branch of the walk: emit nodes reachable from `starting_point` whose
@@ -361,54 +460,30 @@ fn topo_bfs_branch(
     starting_point: NodeId,
     order: &mut Vec<NodeId>,
     planned: &mut BTreeSet<NodeId>,
-) -> CuResult<bool> {
+) -> bool {
     #[cfg(all(feature = "std", feature = "macro_debug"))]
     eprintln!("-- starting branch from node {starting_point}");
     let mut handled = false;
     for id in graph.bfs_nodes(starting_point) {
         #[cfg(all(feature = "std", feature = "macro_debug"))]
         eprintln!("  Visiting node: {:?}", graph.get_node(id));
-        if find_task_type_for_id(graph, id)? != CuTaskType::Source {
-            let mut edge_ids = graph.get_dst_edges(id).unwrap_or_default();
-            edge_ids.sort();
-            let mut ready = true;
-            for edge_id in edge_ids {
-                let edge = graph
-                    .edge(edge_id)
-                    .unwrap_or_else(|| panic!("Missing edge {edge_id} for node {id}"));
-                let pid = graph
-                    .get_node_id_by_name(edge.src.as_str())
-                    .unwrap_or_else(|| {
-                        panic!("Missing source node '{}' for edge {edge_id}", edge.src)
-                    });
-                if !planned.contains(&pid) {
-                    #[cfg(all(feature = "std", feature = "macro_debug"))]
-                    eprintln!("      ✗ Input from {pid} not ready, returning");
-                    ready = false;
-                    break;
-                }
-            }
-            if !ready {
-                return Ok(handled);
-            }
+        if graph
+            .incoming_connections(id)
+            .any(|(producer, _, _)| !planned.contains(&producer))
+        {
+            return handled;
         }
-        // The historical walk had a re-visit path here that reordered an
-        // already-planned step. It is unreachable for validated configs: a node
-        // is planned only once all its producers are planned, so planned ⟹ all
-        // ancestors planned; branches start only at unplanned nodes and BFS
-        // visits each node once, so a branch never reaches a planned node.
-        if planned.contains(&id) {
-            unreachable!("plan re-visit path reached for node {id}");
-        }
+        // All ancestors of a planned node are already planned. A BFS from an
+        // unplanned node can therefore only reach other unplanned nodes.
+        assert!(planned.insert(id), "plan re-visit reached node {id}");
         #[cfg(all(feature = "std", feature = "macro_debug"))]
         eprintln!("    → Node {id} added to the order");
         order.push(id);
-        planned.insert(id);
         handled = true;
     }
     #[cfg(all(feature = "std", feature = "macro_debug"))]
     eprintln!("-- finished branch from node {starting_point} with handled={handled}");
-    Ok(handled)
+    handled
 }
 
 /// Complete an explicit task order into a full
@@ -485,31 +560,29 @@ fn task_order(graph: &CuGraph, ordered_tasks: &[NodeId]) -> CuResult<StepOrder> 
     Ok(StepOrder(order))
 }
 
-/// Shared legality gate for a step order over `graph`.
+/// Validate the order and index the position of each plan node.
 ///
 /// Rejects unknown ids, duplicate nodes, missing nodes, and precedence
 /// violations (a step scheduled before one of its inputs). Errors name the
 /// offending task ids; callers that own mission context wrap them.
-pub(crate) fn check_order(graph: &CuGraph, order: &StepOrder) -> CuResult<()> {
-    let mut position: Vec<Option<usize>> = vec![None; graph.node_count()];
-
+fn check_order(graph: &CuGraph, order: &StepOrder) -> CuResult<BTreeMap<NodeId, usize>> {
+    let mut position = BTreeMap::new();
     for (index, &node_id) in order.0.iter().enumerate() {
-        let slot = position.get_mut(node_id as usize).ok_or_else(|| {
+        let node = graph.get_node(node_id).ok_or_else(|| {
             CuError::from(format!("Plan order references unknown node id {node_id}."))
         })?;
-        if slot.is_some() {
+        if position.insert(node_id, index).is_some() {
             return Err(CuError::from(format!(
                 "Task '{}' appears more than once in the plan order.",
-                node_name(graph, node_id)
+                node.get_id()
             )));
         }
-        *slot = Some(index);
     }
 
     let mut missing: Vec<String> = Vec::new();
-    for node_id in graph.node_ids() {
-        if position[node_id as usize].is_none() {
-            missing.push(node_name(graph, node_id));
+    for (node_id, node) in graph.get_all_nodes() {
+        if !position.contains_key(&node_id) {
+            missing.push(node.get_id());
         }
     }
     if !missing.is_empty() {
@@ -520,189 +593,17 @@ pub(crate) fn check_order(graph: &CuGraph, order: &StepOrder) -> CuResult<()> {
         )));
     }
 
-    for edge in graph.edges() {
-        let (Some(src), Some(dst)) = (
-            graph.get_node_id_by_name(edge.src.as_str()),
-            graph.get_node_id_by_name(edge.dst.as_str()),
-        ) else {
-            continue;
-        };
-        if position[src as usize] >= position[dst as usize] {
-            return Err(CuError::from(format!(
-                "Task '{}' is scheduled before its input '{}'.",
-                node_name(graph, dst),
-                node_name(graph, src)
-            )));
-        }
-    }
-
-    Ok(())
-}
-
-/// Materialize a validated step order into the concrete execution plan.
-///
-/// Walks the order once, assigning culist output indices in order and resolving
-/// each step's input pack from the already-materialized producers.
-pub(crate) fn plan_from_order(graph: &CuGraph, order: &StepOrder) -> CuResult<CuExecutionLoop> {
-    #[cfg(all(feature = "std", feature = "macro_debug"))]
-    eprintln!("[runtime plan]");
-    let mut plan: Vec<CuExecutionUnit> = Vec::new();
-    let mut next_culist_output_index = 0u32;
-
-    for &id in &order.0 {
-        let node_ref = graph
-            .get_node(id)
-            .ok_or_else(|| CuError::from(format!("Node id {id} not found")))?;
-        let task_type = find_task_type_for_id(graph, id)?;
-        let mut input_msg_indices_types = if task_type == CuTaskType::Source {
-            Vec::new()
-        } else {
-            collect_step_inputs(graph, id, &plan)?
-        };
-        #[cfg(all(feature = "std", feature = "macro_debug"))]
-        eprintln!(
-            "  {task_type:?} node {id} → output index {next_culist_output_index}, inputs {input_msg_indices_types:?}"
-        );
-        let output_msg_pack: Option<CuOutputPack>;
-
-        match task_type {
-            CuTaskType::Source => {
-                let ports = graph.get_node_output_ports_by_id(id)?;
-                if ports.is_empty() {
-                    return Err(CuError::from(format!(
-                        "Source node '{}' has no declared outputs",
-                        node_ref.get_id()
-                    )));
-                }
-                let (msg_types, src_channels) = ports.into_iter().unzip();
-                output_msg_pack = Some(CuOutputPack {
-                    culist_index: next_culist_output_index,
-                    msg_types,
-                    src_channels,
-                });
-                next_culist_output_index += 1;
-            }
-            CuTaskType::Sink => {
-                output_msg_pack = Some(CuOutputPack {
-                    culist_index: next_culist_output_index,
-                    msg_types: Vec::from(["()".to_string()]),
-                    src_channels: vec![None],
-                });
-                next_culist_output_index += 1;
-            }
-            CuTaskType::Regular => {
-                let ports = graph.get_node_output_ports_by_id(id)?;
-                if ports.is_empty() {
-                    return Err(CuError::from(format!(
-                        "Regular node '{}' has no declared outputs",
-                        node_ref.get_id()
-                    )));
-                }
-                let (msg_types, src_channels) = ports.into_iter().unzip();
-                output_msg_pack = Some(CuOutputPack {
-                    culist_index: next_culist_output_index,
-                    msg_types,
-                    src_channels,
-                });
-                next_culist_output_index += 1;
+    for (index, &dst) in order.0.iter().enumerate() {
+        for (src, _, edge) in graph.incoming_connections(dst) {
+            if position[&src] >= index && edge.delivery.exact_offset() == Some(0) {
+                return Err(CuError::from(format!(
+                    "Task '{}' is scheduled before its input '{}'.",
+                    edge.dst, edge.src
+                )));
             }
         }
-
-        sort_inputs_by_connection_order(&mut input_msg_indices_types);
-        plan.push(CuExecutionUnit::Step(Box::new(CuExecutionStep {
-            node_id: id,
-            node: node_ref.clone(),
-            task_type,
-            phase: CuStepPhase::default(),
-            input_msg_indices_types,
-            output_msg_pack,
-        })));
     }
-
-    Ok(CuExecutionLoop {
-        steps: plan,
-        loop_count: None,
-    })
-}
-
-/// Resolve a step's input pack from the already-materialized producers.
-///
-/// `check_order` guarantees every producer precedes this node, so each pack is
-/// present.
-fn collect_step_inputs(
-    graph: &CuGraph,
-    id: NodeId,
-    plan: &[CuExecutionUnit],
-) -> CuResult<Vec<CuInputMsg>> {
-    let mut inputs = Vec::new();
-    let mut edge_ids = graph.get_dst_edges(id).unwrap_or_default();
-    edge_ids.sort();
-    for edge_id in edge_ids {
-        let edge = graph
-            .edge(edge_id)
-            .unwrap_or_else(|| panic!("Missing edge {edge_id} for node {id}"));
-        let pid = graph
-            .get_node_id_by_name(edge.src.as_str())
-            .unwrap_or_else(|| panic!("Missing source node '{}' for edge {edge_id}", edge.src));
-        let output_pack = find_output_pack_from_nodeid(pid, plan).ok_or_else(|| {
-            CuError::from(format!(
-                "Plan materialization: input from node {pid} is not available before node {id}"
-            ))
-        })?;
-        let msg_type = edge.msg.as_str();
-        let src_channel = edge.src_channel.as_deref();
-        let src_port = output_pack
-            .msg_types
-            .iter()
-            .zip(output_pack.src_channels.iter())
-            .position(|(msg, ch)| msg == msg_type && ch.as_deref() == src_channel)
-            .unwrap_or_else(|| {
-                panic!("Missing output port for message type '{msg_type}' on node {pid}")
-            });
-        inputs.push(CuInputMsg {
-            culist_index: output_pack.culist_index,
-            msg_type: msg_type.to_string(),
-            src_port,
-            edge_id,
-            connection_order: edge.order,
-        });
-    }
-    Ok(inputs)
-}
-
-fn find_output_pack_from_nodeid(
-    node_id: NodeId,
-    steps: &[CuExecutionUnit],
-) -> Option<CuOutputPack> {
-    for step in steps {
-        match step {
-            CuExecutionUnit::Loop(loop_unit) => {
-                if let Some(output_pack) = find_output_pack_from_nodeid(node_id, &loop_unit.steps) {
-                    return Some(output_pack);
-                }
-            }
-            CuExecutionUnit::Step(step) if step.node_id == node_id => {
-                return step.output_msg_pack.clone();
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-/// Preserve the original serialized connection order across missions.
-///
-/// Edge ids are assigned per mission graph, so they are not stable enough to
-/// describe a shared input layout when missions selectively include connections.
-fn sort_inputs_by_connection_order(input_msg_indices_types: &mut [CuInputMsg]) {
-    input_msg_indices_types.sort_by_key(|input| input.connection_order);
-}
-
-fn node_name(graph: &CuGraph, node_id: NodeId) -> String {
-    graph
-        .get_node(node_id)
-        .map(|node| node.get_id())
-        .unwrap_or_else(|| format!("node_id_{node_id}"))
+    Ok(position)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -725,28 +626,6 @@ fn channel_is_used(
             connection.dst == bridge_id && connection.dst_channel.as_deref() == Some(channel_id)
         }
     })
-}
-
-fn inferred_output_name(node: &Node, task_type: CuTaskType) -> String {
-    let rust_type = node.get_type();
-    if node.get_declared_task_kind() == Some(TaskKind::Stateless) {
-        return format!(
-            "<<{rust_type} as cu29::cutask::CuStatelessTask>::Output<'static> as cu29::cutask::CuSingleOutputMsg>::Payload"
-        );
-    }
-    if node.anytime().is_some() {
-        return format!(
-            "<<{rust_type} as cu29::cutask_anytime::CuAnytimeTask>::Output<'static> as cu29::cutask::CuSingleOutputMsg>::Payload"
-        );
-    }
-    let task_trait = match task_type {
-        CuTaskType::Source => "cu29::cutask::CuSrcTask",
-        CuTaskType::Regular => "cu29::cutask::CuTask",
-        CuTaskType::Sink => unreachable!("sinks do not have inferred outputs"),
-    };
-    format!(
-        "<<{rust_type} as {task_trait}>::Output<'static> as cu29::cutask::CuSingleOutputMsg>::Payload"
-    )
 }
 
 /// The synthetic graph a planner orders, plus the identity of every node.
@@ -784,30 +663,6 @@ fn build_plan_graph(config: &CuConfig, graph: &CuGraph) -> CuResult<PlanGraph> {
             },
         });
         task_index += 1;
-    }
-
-    // A declared task kind permits output inference when an output is marked
-    // unconnected without an explicit message type. The macro later parses
-    // this projection as Rust syntax when it builds the CopperList tuple.
-    for (original_node_id, node) in graph.get_all_nodes() {
-        if node.get_flavor() != Flavor::Task || node.get_declared_task_kind().is_none() {
-            continue;
-        }
-        let task_type = find_task_type_for_id(graph, original_node_id)?;
-        if task_type == CuTaskType::Sink
-            || !graph
-                .get_node_output_msg_types_by_id(original_node_id)?
-                .is_empty()
-        {
-            continue;
-        }
-        let plan_node_id = original_to_plan[original_node_id as usize]
-            .expect("task was mirrored into the plan graph");
-        let message_type = inferred_output_name(node, task_type);
-        plan_graph
-            .get_node_mut(plan_node_id)
-            .expect("mirrored task is present")
-            .add_nc_output(&message_type, usize::MAX);
     }
 
     // The generated bridge representation creates all used receive stages,
@@ -904,17 +759,14 @@ fn build_plan_graph(config: &CuConfig, graph: &CuGraph) -> CuResult<PlanGraph> {
             })?
         };
 
+        let mut edge = connection.clone();
+        edge.src = plan_graph[src_plan.into()].get_id();
+        edge.dst = plan_graph[dst_plan.into()].get_id();
+        edge.src_channel = None;
+        edge.dst_channel = None;
         plan_graph
-            .connect_ext_with_order(
-                src_plan,
-                dst_plan,
-                &connection.msg,
-                connection.missions.clone(),
-                None,
-                None,
-                connection.order,
-            )
-            .map_err(|error| CuError::from(error.to_string()))?;
+            .0
+            .add_edge(src_plan.into(), dst_plan.into(), edge);
     }
 
     Ok(PlanGraph {
@@ -927,10 +779,10 @@ fn build_plan_graph(config: &CuConfig, graph: &CuGraph) -> CuResult<PlanGraph> {
 /// Choice (order) then bookkeeping (materialize): one legality gate, one
 /// shared materializer, for every planner and every consumer.
 fn assemble_from_order(plan_graph: PlanGraph, order: StepOrder) -> CuResult<AssembledPlan> {
-    check_order(&plan_graph.graph, &order)?;
     let mut execution = plan_from_order(&plan_graph.graph, &order)?;
     expand_anytime_steps(&mut execution)?;
     Ok(AssembledPlan {
+        reservation_horizon: 0,
         execution,
         entities: plan_graph.entities,
         plan_to_original: plan_graph.plan_to_original,
@@ -1040,7 +892,7 @@ pub fn step_key(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::curuntime::CuExecutionUnit;
+    use crate::curuntime::{CuExecutionStep, CuExecutionUnit, CuInputMsg, CuOutputPack};
 
     fn config(ron: &str) -> CuConfig {
         CuConfig::deserialize_ron(ron).expect("valid planner test config")
@@ -1142,8 +994,13 @@ mod tests {
         };
         let output = step.output_msg_pack.as_ref().unwrap();
         assert_eq!(output.culist_index, 0);
-        assert!(output.msg_types[0].contains("CuSingleOutputMsg"));
-        assert!(output.msg_types[0].contains("CuSrcTask"));
+        assert_eq!(
+            output.msg_types,
+            [
+                "<<demo::Generated as cu29::cutask::CuSrcTask>::Output<'static> as cu29::cutask::CuSingleOutputMsg>::Payload"
+            ]
+        );
+        assert!(step.node.nc_outputs().is_empty());
     }
 
     #[test]
@@ -1163,8 +1020,12 @@ mod tests {
             panic!("expected generated stateless step")
         };
         let output = step.output_msg_pack.as_ref().unwrap();
-        assert!(output.msg_types[0].contains("CuSingleOutputMsg"));
-        assert!(output.msg_types[0].contains("CuStatelessTask"));
+        assert_eq!(
+            output.msg_types,
+            [
+                "<<demo::Generated as cu29::cutask::CuStatelessTask>::Output<'static> as cu29::cutask::CuSingleOutputMsg>::Payload"
+            ]
+        );
     }
 
     // ---- TaskOrder resolution and ordering ----
@@ -1439,6 +1300,7 @@ mod tests {
                 panic!("{name}: unexpected nested loop");
             };
             assert_eq!(a.node_id, b.node_id, "{name}: step {index} node id");
+            assert_eq!(a.task_type, b.task_type, "{name}: step {index} task type");
             assert_eq!(a.phase, b.phase, "{name}: step {index} phase");
             let (oa, ob) = (a.output_msg_pack.as_ref(), b.output_msg_pack.as_ref());
             assert_eq!(
@@ -1562,6 +1424,7 @@ mod tests {
                                 src_port,
                                 edge_id,
                                 connection_order: edge.order,
+                                delivery: edge.delivery,
                             });
                         } else {
                             return Ok((next_culist_output_index, handled));
@@ -1605,6 +1468,7 @@ mod tests {
                                 src_port,
                                 edge_id,
                                 connection_order: edge.order,
+                                delivery: edge.delivery,
                             });
                         } else {
                             return Ok((next_culist_output_index, handled));
@@ -1626,7 +1490,7 @@ mod tests {
                 }
             }
 
-            sort_inputs_by_connection_order(&mut input_msg_indices_types);
+            input_msg_indices_types.sort_by_key(|input| input.connection_order);
             if let Some(pos) = plan
                 .iter()
                 .position(|step| matches!(step, CuExecutionUnit::Step(s) if s.node_id == id))

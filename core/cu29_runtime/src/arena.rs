@@ -1,5 +1,9 @@
 //! Preallocated CopperList storage whose move-only leases cross runtime queues.
 
+mod dispatch;
+pub(crate) use dispatch::ArenaPool;
+pub use dispatch::DispatchSlots;
+
 use crate::copperlist::{CopperList, CuListZeroedInit};
 use crate::curuntime::KeyFrame;
 use core::cell::UnsafeCell;
@@ -61,6 +65,13 @@ impl<P: CopperListTuple> CuSlotLease<P> {
             .checked_add(1)
             .expect("CopperList slot generation exhausted");
         self.reset_for_runtime_use(id);
+    }
+
+    /// Promotion may overlap a producer lending a disjoint future message
+    /// field. Write only the lifecycle field, without borrowing the whole list.
+    pub fn start_processing(&mut self) {
+        // SAFETY: list state belongs exclusively to the dispatcher.
+        unsafe { CopperList::start_processing(self.ptr.as_ptr()) };
     }
 
     #[inline]
@@ -150,8 +161,48 @@ pub fn allocate_slots<P: CopperListTuple + CuListZeroedInit>(count: usize) -> Ve
     (0..count)
         .map(|index| CuSlotLease {
             storage: Arc::clone(&storage),
-            ptr: NonNull::new(storage.lists[index].get()).expect("allocated CopperList slot"),
+            // Keep the provenance of the entire arena for generated future-field projections.
+            ptr: unsafe {
+                NonNull::new_unchecked(storage.lists.as_ptr().add(index).cast_mut().cast())
+            },
             generation: 0,
         })
         .collect()
+}
+
+/// Lend one generated destination field to a running producer. The physical
+/// address stays fixed when the dispatcher promotes the destination list.
+///
+/// # Safety
+/// `source` must be the executing list for `source_id` in a dispatcher arena
+/// of `N` slots. The producer must still be running. Ordered commit then keeps
+/// every list in its prepared window alive. The generated projection must
+/// point to the assigned field inside the destination dataset. The schedule
+/// must give this operation exclusive access to that field, ordering every
+/// reader after the writer's progress publication.
+#[doc(hidden)]
+pub unsafe fn with_future_field<P: CuListZeroedInit, F, R, const N: usize>(
+    source: *mut CopperList<P>,
+    source_id: u64,
+    offset: usize,
+    field: unsafe fn(*mut P) -> *mut F,
+    use_field: impl FnOnce(&mut F) -> R,
+) -> Option<R> {
+    if offset == 0 || offset > P::LOOKAHEAD || P::LOOKAHEAD >= N {
+        return None;
+    }
+    let target_id = source_id.checked_add(offset as u64)?;
+    let source_index = (source_id % N as u64) as usize;
+    let target_index = (target_id % N as u64) as usize;
+    // SAFETY: both indices belong to the live arena allocation. Promotion
+    // touches only lifecycle state. No whole-list reference is formed.
+    unsafe {
+        let target = source.sub(source_index).add(target_index);
+        if core::ptr::addr_of!((*target).id).read() != target_id {
+            return None;
+        }
+        Some(use_field(&mut *field(core::ptr::addr_of_mut!(
+            (*target).msgs
+        ))))
+    }
 }

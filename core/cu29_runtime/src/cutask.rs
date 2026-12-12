@@ -338,7 +338,17 @@ where
     }
 
     pub fn clear_payload(&mut self) {
-        self.payload = None;
+        // Unoptimized rustc materializes a plain None on the caller's stack.
+        // The constant keeps large inline payloads off small debug/embedded
+        // stacks. Optimized builds use the discriminant-only assignment.
+        #[cfg(debug_assertions)]
+        {
+            self.payload = const { None };
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            self.payload = None;
+        }
     }
 
     pub fn payload_mut(&mut self) -> &mut Option<T> {

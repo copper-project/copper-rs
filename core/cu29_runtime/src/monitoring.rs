@@ -1230,8 +1230,8 @@ pub struct CopperListIoStats {
     /// waiting for the asynchronous output worker to return its arena slot.
     ///
     /// Zero when the slot was free, when the runtime is not parallel, and for
-    /// time the launch would have waited anyway (rate limiter or execution
-    /// capacity). Monitors can count non-zero values as output stalls.
+    /// time the launch would have waited anyway (rate limiter, or CopperLists
+    /// still executing). Monitors can count non-zero values as output stalls.
     pub output_slot_wait: CuDuration,
 }
 

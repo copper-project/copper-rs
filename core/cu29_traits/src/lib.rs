@@ -55,6 +55,9 @@ use std::error::Error;
 
 #[cfg(not(feature = "std"))]
 use spin::Mutex as SyncMutex;
+// Cargo checks dependency usage one feature configuration at a time.
+#[cfg(feature = "std")]
+use spin as _;
 
 // Type alias for the boxed error type to simplify conditional compilation
 #[cfg(feature = "std")]
@@ -804,6 +807,12 @@ pub trait DebugScalarType: 'static {
 }
 
 pub trait MatchingTasks {
+    /// Iteration age of each recorded port in `cumsgs` order. An empty
+    /// slice denotes a dataset whose ports all belong to the current list.
+    fn recorded_delivery_offsets() -> &'static [u32] {
+        &[]
+    }
+
     fn get_all_task_ids() -> &'static [&'static str];
 
     fn get_output_specs() -> &'static [TaskOutputSpec] {

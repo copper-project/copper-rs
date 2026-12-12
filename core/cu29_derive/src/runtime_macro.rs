@@ -373,6 +373,11 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
         let schedule_max_in_flight = lane_plan
             .map(|plan| plan.max_in_flight as usize)
             .unwrap_or(1);
+        if let Err(error) = cu29_runtime::planner::validate_copperlist_capacity(
+            schedule_max_in_flight, culist_schedule.reservation_horizon, 0, copperlist_count,
+        ) {
+            return return_error(format!("Mission '{mission}': {error}"));
+        }
         let schedule_max_in_flight_tokens =
             proc_macro2::Literal::usize_unsuffixed(schedule_max_in_flight);
 
@@ -419,6 +424,8 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
 
         let culist_support: proc_macro2::TokenStream = gen_culist_support(
             CuListSupportOptions {
+                schedule: &culist_schedule,
+                reservation_horizon: culist_schedule.reservation_horizon,
                 cuconfig: &copper_config,
                 distributed: distributed_selected,
                 output_packs: extract_output_packs(&culist_plan),
@@ -1909,7 +1916,8 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
         postprocess_calls.extend(bridge_postprocess_calls);
         let parallel_rt_run_supported = std && parallel_rt_enabled && distributed_selected;
 
-        let output_pack_sizes = collect_output_pack_sizes(&culist_plan);
+        let mut output_pack_sizes = collect_output_pack_sizes(&culist_plan);
+        output_pack_sizes.extend(core::iter::repeat_n(1, culist_schedule.shared.len()));
         let runtime_plan_code_and_logging: Vec<(
             proc_macro2::TokenStream,
             proc_macro2::TokenStream,
@@ -1931,7 +1939,9 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                         step.output_msg_pack
                     );
 
-                    match &culist_exec_entities[step.node_id as usize].kind {
+                    let delayed = step.output_msg_pack.as_ref()
+                        .is_some_and(|pack| culist_schedule.direct_deliveries.contains_key(&pack.culist_index) || culist_schedule.shared.iter().any(|r|r.source==pack.culist_index));
+                    let generated = match &culist_exec_entities[step.node_id as usize].kind {
                         ExecutionEntityKind::Task { task_index } => {
                             let step_ctx = StepGenerationContext::new(
                                 &output_pack_sizes,
@@ -1941,7 +1951,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                 keyframe_logging_enabled,
                                 &mission_mod,
                                 ParallelLifecyclePlacement::default(),
-                                false,
+                                delayed,
                             );
                             let task_instance = {
                                 let node_index = int2sliceindex(*task_index as u32);
@@ -1999,7 +2009,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                     keyframe_logging_enabled,
                                     &mission_mod,
                                     ParallelLifecyclePlacement::default(),
-                                    false,
+                                    delayed,
                                 ),
                                 {
                                     let bridge_tuple_index =
@@ -2025,7 +2035,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                     keyframe_logging_enabled,
                                     &mission_mod,
                                     ParallelLifecyclePlacement::default(),
-                                    false,
+                                    delayed,
                                 ),
                                 {
                                     let bridge_tuple_index =
@@ -2034,7 +2044,8 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                 },
                             )
                         }
-                    }
+                    };
+                    bind_direct_delivery(step, &culist_schedule, generated, false)
                 }
                 CuExecutionUnit::Loop(_) => {
                     panic!("Execution loops are not supported in runtime generation");
@@ -2158,7 +2169,8 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                     .iter()
                     .enumerate()
                     .filter_map(|(step_index, unit)| match unit {
-                        CuExecutionUnit::Step(step) => match &culist_exec_entities
+                        CuExecutionUnit::Step(step) => {
+                            let generated = match &culist_exec_entities
                             [step.node_id as usize]
                             .kind
                         {
@@ -2224,7 +2236,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                         #(#refine_blocks)*
                                         #parallel_post
                                     };
-                                    return Some((wrap_process_step_tokens(true, body), logging));
+                                    return Some(bind_direct_delivery(step, &culist_schedule, (wrap_process_step_tokens(true, body), logging), true));
                                 }
                                 let task_access = if task_specs.stateless_flags[*task_index] {
                                     quote! { let task = unsafe { step_rt.task_ptrs.#task_index_ts.as_ref() }; }
@@ -2308,7 +2320,9 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                     },
                                 ))
                             }
-                        },
+                        };
+                        generated.map(|tokens| bind_direct_delivery(step, &culist_schedule, tokens, true))
+                        }
                         CuExecutionUnit::Loop(_) => {
                             panic!("Execution loops are not supported in runtime generation");
                         }
@@ -2321,6 +2335,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
 
         let sim_support = if sim_mode {
             Some(gen_sim_support(
+                culist_schedule.reservation_horizon > 0,
                 &culist_plan,
                 &culist_exec_entities,
                 &culist_bridge_specs,
@@ -2331,6 +2346,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
 
         let recorded_replay_support = if sim_mode {
             Some(gen_recorded_replay_support(
+                &culist_schedule,
                 &culist_plan,
                 &culist_exec_entities,
                 &culist_bridge_specs,
@@ -2482,6 +2498,21 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 )
             })
             .collect();
+        let (worker_reads,worker_writes) = delivery::access_arms(&culist_schedule.shared,true);
+        let (serial_reads,serial_writes) = delivery::access_arms(&culist_schedule.shared,false);
+        let future_output_arm = (culist_schedule.reservation_horizon > 0).then(|| quote! {
+            (future $offset:expr, $field:tt $(.$port:tt)?, $use_field:expr) => {
+                // SAFETY: the planner assigns the destination port to this writer
+                // and orders consumer reads after this step's progress publication.
+                match $use_field {
+                    publish => unsafe { cu29::arena::with_future_field::<_, _, _, #copperlist_count_tokens>(
+                        step_rt.culist, clid, $offset,
+                        |msgs| core::ptr::addr_of_mut!((*msgs).0.$field.value $(.$port)?),
+                        publish,
+                    ) }
+                }
+            };
+        });
         let (parallel_process_step_idents, parallel_process_step_fn_defs): (
             Vec<Ident>,
             Vec<proc_macro2::TokenStream>,
@@ -2527,7 +2558,10 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                     core::ptr::addr_of_mut!((*step_rt.culist).msgs.0)
                                 };
                                 #[allow(unused_macros)]
+                                macro_rules! __cu_publication { ($field:tt) => { unsafe { &(*msgs).$field.value } }; }
+                                #[allow(unused_macros)]
                                 macro_rules! __cu_input {
+                                    #worker_reads
                                     ($field:tt) => { unsafe { &(*msgs).$field.value } };
                                     ($field:tt, $port:tt) => {
                                         unsafe { &(*msgs).$field.value.$port }
@@ -2535,6 +2569,8 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                 }
                                 #[allow(unused_macros)]
                                 macro_rules! __cu_output {
+                                    #future_output_arm
+                                    #worker_writes
                                     ($field:tt) => { unsafe { &mut (*msgs).$field.value } };
                                     ($field:tt, $port:tt) => {
                                         unsafe { &mut (*msgs).$field.value.$port }
@@ -3114,6 +3150,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 let result = std::thread::scope(|scope| -> CuResult<()> {
                     #mission_mod::assert_parallel_rt_send_bounds();
                     #lane_dispatcher_scheduling
+                    #start
 
                     let runtime = &mut self.copper_runtime;
                     let clock_handle = runtime.clock();
@@ -3130,12 +3167,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                         );
                     let task_ptrs: #mission_mod::ParallelTaskPtrs = #parallel_task_ptr_values;
                     let bridge_ptrs: #mission_mod::ParallelBridgePtrs = #parallel_bridge_ptr_values;
-                    let mut free_copperlists: Vec<Option<cu29::arena::CuSlotLease<CuStampedDataSet>>> =
-                        (0..#copperlist_count_tokens).map(|_| None).collect();
-                    for token in runtime.copperlists_manager.take_execution_slots() {
-                        let index = token.index();
-                        free_copperlists[index] = Some(token);
-                    }
+                    let mut reservations = runtime.copperlists_manager.take_dispatch_slots();
                     #parallel_keyframe_runtime
                     let start_clid = runtime.copperlists_manager.next_cl_id();
                     runtime.parallel_rt.reset_cursors(start_clid);
@@ -3154,13 +3186,11 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                     ));
                     let mut in_flight_slots: Vec<Option<cu29::arena::CuSlotLease<CuStampedDataSet>>> =
                         (0..max_in_flight).map(|_| None).collect();
-                    let mut returned_copperlists = Vec::with_capacity(#copperlist_count_tokens);
                     let mut lane_handles = Vec::with_capacity(#lane_workers);
-                    #(#lane_worker_spawns)*
-
-                    let execution_result = (|| -> CuResult<()> {
-                        #start
-
+                    // Keep all live leases until the lanes have joined, including
+                    // when a dispatcher callback or a thread spawn unwinds.
+                    let execution_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> CuResult<()> {
+                        #(#lane_worker_spawns)*
                         let runtime = &mut self.copper_runtime;
                         let monitor = &runtime.monitor;
                         let cl_manager = &mut runtime.copperlists_manager;
@@ -3183,8 +3213,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                     loop {
                         let observed_progress = lanes.progress_generation();
                         while let Some(recycled) = cl_manager.try_reclaim_slot()? {
-                            let index = recycled.index();
-                            free_copperlists[index] = Some(recycled);
+                            reservations.recycle(recycled);
                         }
                         if let Some((clid, error)) = lanes.take_failure() {
                             fatal_error = Some(error);
@@ -3204,8 +3233,8 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                 break;
                             }
                             let slot = (next_commit_clid % max_in_flight as u64) as usize;
-                            let mut culist = in_flight_slots[slot]
-                                .take()
+                            let culist = in_flight_slots[slot]
+                                .as_mut()
                                 .expect("completed CopperList slot");
                             let clid = next_commit_clid;
                             debug_assert_eq!(culist.id, clid);
@@ -3219,7 +3248,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                             let monitor_result = monitor.process_copperlist(
                                 &commit_ctx,
                                 #mission_mod::MONITOR_LAYOUT.view(
-                                    &#mission_mod::collect_metadata(&culist),
+                                    &#mission_mod::collect_metadata(culist),
                                 ),
                             );
                             if outcome == cu29::curuntime::ProcessStepOutcome::AbortCopperList {
@@ -3229,11 +3258,11 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                             } else {
                                 #(#preprocess_logging_calls)*
                             }
+                            let culist = in_flight_slots[slot].take().expect("completed CopperList slot");
                             if let cu29::curuntime::OwnedCopperListSubmission::Recycled(culist) =
                                 cl_manager.submit_slot(culist)?
                             {
-                                let index = culist.index();
-                                free_copperlists[index] = Some(culist);
+                                reservations.recycle(culist);
                             }
                             monitor_result?;
                             if outcome == cu29::curuntime::ProcessStepOutcome::Continue {
@@ -3264,50 +3293,27 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
 
                         if !stop_launching
                             && (next_launch_clid - start_clid).is_multiple_of(copperlists_per_cycle)
-                            && (#shutdown_requested || std::panic::catch_unwind(
-                                std::panic::AssertUnwindSafe(|| should_stop())
-                            ).map_err(|panic| CuError::from(
-                                cu29::monitoring::panic_payload_to_string(panic.as_ref())
-                            ))?)
+                            && (#shutdown_requested || should_stop())
                         {
                             if #shutdown_requested { exit = cu29::app::CuRunExit::Shutdown; }
                             stop_launching = true;
                             lanes.stop_admitting();
                         }
-                        if !stop_launching && fatal_error.is_none() {
-                            let next_clid = next_launch_clid;
-                            let rate_ready = dispatch_limiter
-                                .as_ref()
-                                .map(|limiter| limiter.is_ready(clock))
-                                .unwrap_or(true);
-                            let arena_index =
-                                (next_clid % #copperlist_count_tokens as u64) as usize;
-                            let execution_slot =
-                                (next_clid % max_in_flight as u64) as usize;
-
-                            if in_flight < max_in_flight
-                                && rate_ready
-                                && free_copperlists[arena_index].is_some()
-                                && in_flight_slots[execution_slot].is_none()
-                            {
-                                let clid = next_clid;
-                                output_slot_waits[execution_slot] =
-                                    output_slot_wait.take_for_launch(dispatch_limiter.as_ref());
-                                let mut culist = free_copperlists[arena_index]
-                                    .take()
-                                    .expect("free CopperList slot disappeared");
-                                culist.reset(clid);
+                        let mut waiting_for_storage = false;
+                        if !stop_launching && in_flight < max_in_flight
+                            && dispatch_limiter.as_ref().is_none_or(|limiter| limiter.is_ready(clock))
+                        {
+                            let clid = next_launch_clid;
+                            if let Some(mut culist) = reservations.try_admit()? {
                                 #parallel_keyframe_reset
-                                culist.change_state(cu29::copperlist::CopperListState::Processing);
+                                culist.start_processing();
                                 let culist_ptr = culist.as_ptr().cast::<u8>();
                                 #parallel_keyframe_capture
-                                in_flight_slots[execution_slot] = Some(culist);
-                                lanes.admit_with_keyframe(
-                                    clid,
-                                    culist_ptr,
-                                    keyframe_ptr,
-                                    keyframe_len,
-                                );
+                                let index = (clid % max_in_flight as u64) as usize;
+                                output_slot_waits[index] =
+                                    output_slot_wait.take_for_launch(dispatch_limiter.as_ref());
+                                in_flight_slots[index] = Some(culist);
+                                lanes.admit_with_keyframe(clid, culist_ptr, keyframe_ptr, keyframe_len);
                                 cl_manager.note_admission(clid + 1);
                                 next_launch_clid += 1;
                                 in_flight += 1;
@@ -3316,6 +3322,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                 }
                                 continue;
                             }
+                            waiting_for_storage = true;
                         }
 
                         if in_flight == 0 {
@@ -3323,25 +3330,16 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                 break;
                             }
                         }
-                        let arena_index =
-                            (next_launch_clid % #copperlist_count_tokens as u64) as usize;
-                        if !stop_launching
-                            && free_copperlists[arena_index].is_none()
-                            && cl_manager.has_pending_slots()
-                        {
+                        if waiting_for_storage && cl_manager.has_pending_slots() {
                             output_slot_wait.slot_wait_started(clock);
-                            let token = cl_manager.wait_reclaim_slot()?;
-                            let index = token.index();
-                            free_copperlists[index] = Some(token);
-                            if index == arena_index {
-                                output_slot_wait.slot_returned(clock);
-                            }
+                            reservations.recycle(cl_manager.wait_reclaim_slot()?);
+                            output_slot_wait.slot_returned(clock);
                             continue;
                         }
-                        if in_flight >= max_in_flight
-                            || in_flight_slots[(next_launch_clid % max_in_flight as u64) as usize]
-                                .is_some()
-                        {
+                        // From here the launch waits on execution, for capacity or for
+                        // storage only in-flight CopperLists hold, so output is not what
+                        // holds it back.
+                        if in_flight >= max_in_flight || waiting_for_storage {
                             output_slot_wait.discard();
                         }
                         let timeout = if stop_launching {
@@ -3356,28 +3354,20 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                     }
 
                         fatal_error.map_or(Ok(()), Err)
-                    })();
+                    })).unwrap_or_else(|panic| Err(CuError::from(
+                        cu29::monitoring::panic_payload_to_string(panic.as_ref())
+                    )));
 
                     lanes.request_shutdown();
                     for handle in lane_handles.drain(..) {
                         let _ = handle.join();
                     }
                     for slot in in_flight_slots.into_iter().flatten() {
-                        let index = slot.index();
-                        free_copperlists[index] = Some(slot);
+                        reservations.recycle(slot);
                     }
-                    let cleanup_result = (|| -> CuResult<()> {
-                        let cl_manager = &mut self.copper_runtime.copperlists_manager;
-                        let drain_result = cl_manager.finish_pending_with(|slot| {
-                            let index = slot.index();
-                            free_copperlists[index] = Some(slot);
-                        });
-                        returned_copperlists.extend(free_copperlists.into_iter().flatten());
-                        returned_copperlists.extend(cl_manager.take_execution_slots());
-                        debug_assert_eq!(returned_copperlists.len(), #copperlist_count_tokens);
-                        cl_manager.return_execution_slots(returned_copperlists);
-                        drain_result
-                    })();
+                    let cl_manager = &mut self.copper_runtime.copperlists_manager;
+                    let cleanup_result = cl_manager.finish_dispatch(reservations);
+                    if execution_result.is_err() || cleanup_result.is_err() { cl_manager.discard_reservations(); }
                     cu29::curuntime::combine_output_results(execution_result, cleanup_result)
                 });
 
@@ -3497,6 +3487,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
         });
         let live_replay_impl = if live_replay {
             live_twin::runtime_support(
+                &culist_schedule.direct_deliveries,
                 application_name,
                 &mission_mod,
                 mission_index,
@@ -3520,6 +3511,36 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
         });
         let pipeline_iteration_keyframe_field =
             keyframe_logging_enabled.then(|| quote! { keyframe_ptr, keyframe_len, });
+        let (serial_admission, serial_future_output_arm) = if culist_schedule.reservation_horizon > 0 {
+            (quote! { let (culist, mut future_lists) = cl_manager.create_with_window()?; }, quote! {
+                (future $offset:expr, $field:tt $(.$port:tt)?, $use_field:expr) => {
+                    future_lists.with_field($offset, |msgs| &mut msgs.0.$field $(.$port)?, $use_field)
+                };
+            })
+        } else {
+            (quote! { let culist = cl_manager.create()?; }, quote! {})
+        };
+        let restore_arrivals = (sim_mode && culist_schedule.reservation_horizon > 0).then(|| quote! {
+            if let SimOverride::Errored(reason) = sim_callback(SimStep::DelayedInputs(&mut culist.msgs)) {
+                return Err(reason.into());
+            }
+        });
+        let discard_unfinished_deliveries = culist_plan.steps.iter().filter_map(|unit| {
+            let CuExecutionUnit::Step(step) = unit else { return None };
+            if step.phase != CuStepPhase::AnytimeBase { return None; }
+            let index = step.output_msg_pack.as_ref()?.culist_index;
+            let offset = *culist_schedule.direct_deliveries.get(&index)? as usize;
+            let field = int2sliceindex(index);
+            let job = anytime_job_ident(&step.node.get_id());
+            Some(quote! {
+                if __cu_abort_copperlist && #job.is_some() {
+                    __cu_output!(future #offset, #field, |message| {
+                        message.clear_payload();
+                        message.tov = Tov::None;
+                    }).ok_or_else(|| CuError::from("Missing destination for interrupted anytime task"))?;
+                }
+            })
+        });
         let iteration_body = if parallel_rt_run_supported {
             quote! {
                 // Explicit stepping uses one lease from the same arena and the
@@ -3533,68 +3554,64 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 let monitor = &runtime.monitor;
                 let cl_manager = &mut runtime.copperlists_manager;
                 let clid = cl_manager.next_cl_id();
-                let mut culist = cl_manager.acquire_iteration_slot()?;
-                cl_manager.note_admission(clid + 1);
-                culist.reset(clid);
-                culist.change_state(cu29::copperlist::CopperListState::Processing);
-                #pipeline_iteration_keyframe
-                let mut step_rt = #mission_mod::ParallelProcessStepRuntime {
-                    clock: &clock,
-                    execution_probe: runtime.execution_probe.as_ref(),
-                    monitor,
-                    task_ptrs: &task_ptrs,
-                    bridge_ptrs: &bridge_ptrs,
-                    #pipeline_iteration_keyframe_field
-                    culist: culist.as_ptr(),
-                    clid,
-                    ctx: cu29::context::CuContext::from_runtime_metadata(
-                        clock.clone(), clid, instance_id, subsystem_code,
-                        #mission_mod::TASK_IDS,
-                    ),
-                };
-                #(
-                    match #parallel_process_step_idents(&mut step_rt) {
-                        Ok(cu29::curuntime::ProcessStepOutcome::Continue) => {}
-                        Ok(cu29::curuntime::ProcessStepOutcome::AbortCopperList) => {
-                            if let Some(keyframe) = culist.keyframe_mut() {
-                                keyframe.discard_distributed();
+                let mut culist = cl_manager.admit_iteration_slot()?;
+                let processed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> CuResult<_> {
+                    use cu29::curuntime::ProcessStepOutcome;
+                    culist.start_processing();
+                    #pipeline_iteration_keyframe
+                    let mut step_rt = #mission_mod::ParallelProcessStepRuntime {
+                        clock: &clock,
+                        execution_probe: runtime.execution_probe.as_ref(),
+                        monitor,
+                        task_ptrs: &task_ptrs,
+                        bridge_ptrs: &bridge_ptrs,
+                        #pipeline_iteration_keyframe_field
+                        culist: culist.as_ptr(),
+                        clid,
+                        ctx: cu29::context::CuContext::from_runtime_metadata(
+                            clock.clone(), clid, instance_id, subsystem_code,
+                            #mission_mod::TASK_IDS,
+                        ),
+                    };
+                    let outcome = 'steps: {
+                        #(
+                            if #parallel_process_step_idents(&mut step_rt)? == ProcessStepOutcome::AbortCopperList {
+                                break 'steps ProcessStepOutcome::AbortCopperList;
                             }
-                            step_rt.ctx.clear_current_component();
-                            step_rt.ctx.clear_current_task();
-                            let monitor_result = monitor.process_copperlist(
-                                &step_rt.ctx,
-                                #mission_mod::MONITOR_LAYOUT.view(&#mission_mod::collect_metadata(&culist)),
-                            );
-                            drop(step_rt);
-                            if let cu29::curuntime::OwnedCopperListSubmission::Recycled(slot) =
-                                cl_manager.submit_slot(culist)?
-                            {
-                                cl_manager.recycle_slot(slot);
-                            }
-                            monitor_result?;
-                            return Ok(());
-                        }
-                        Err(error) => {
-                            drop(step_rt);
-                            cl_manager.recycle_slot(culist);
-                            return Err(error);
-                        }
+                        )*
+                        ProcessStepOutcome::Continue
+                    };
+                    if outcome == ProcessStepOutcome::AbortCopperList {
+                        if let Some(keyframe) = culist.keyframe_mut() { keyframe.discard_distributed(); }
                     }
-                )*
-                step_rt.ctx.clear_current_component();
-                step_rt.ctx.clear_current_task();
-                let monitor_result = monitor.process_copperlist(
-                    &step_rt.ctx,
-                    #mission_mod::MONITOR_LAYOUT.view(&#mission_mod::collect_metadata(&culist)),
-                );
-                drop(step_rt);
-                #(#preprocess_logging_calls)*
+                    step_rt.ctx.clear_current_component();
+                    step_rt.ctx.clear_current_task();
+                    let monitor_result = monitor.process_copperlist(
+                        &step_rt.ctx,
+                        #mission_mod::MONITOR_LAYOUT.view(&#mission_mod::collect_metadata(&culist)),
+                    );
+                    if outcome == ProcessStepOutcome::Continue { #(#preprocess_logging_calls)* }
+                    Ok((outcome, monitor_result))
+                }));
+                let (outcome, monitor_result) = match processed {
+                    Ok(Ok(result)) => result,
+                    Ok(Err(error)) => {
+                        cl_manager.recycle_slot(culist);
+                        return Err(error);
+                    }
+                    Err(panic) => {
+                        cl_manager.recycle_slot(culist);
+                        cl_manager.discard_reservations();
+                        std::panic::resume_unwind(panic);
+                    }
+                };
                 if let cu29::curuntime::OwnedCopperListSubmission::Recycled(slot) =
                     cl_manager.submit_slot(culist)?
                 {
                     cl_manager.recycle_slot(slot);
                 }
                 monitor_result?;
+                if outcome == cu29::curuntime::ProcessStepOutcome::AbortCopperList { return Ok(()); }
                 monitor.observe_copperlist_io(cu29::monitoring::CopperListIoStats {
                     raw_culist_bytes: core::mem::size_of::<CuList>() as u64
                         + cl_manager.last_handle_bytes,
@@ -3631,7 +3648,8 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 let mut __cu_abort_copperlist = false;
                 #(#preprocess_calls)*
                 #keyframe_poll
-                let culist = cl_manager.create()?;
+                #serial_admission
+                #restore_arrivals
                 let clid = culist.id;
                 debug_assert_eq!(clid, iteration_clid);
                 #keyframe_reset
@@ -3643,12 +3661,17 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 {
                     let msgs = &mut culist.msgs.0;
                     #[allow(unused_macros)]
+                    macro_rules! __cu_publication { ($field:tt) => { &msgs.$field }; }
+                    #[allow(unused_macros)]
                     macro_rules! __cu_input {
+                        #serial_reads
                         ($field:tt) => { &msgs.$field };
                         ($field:tt, $port:tt) => { &msgs.$field.$port };
                     }
                     #[allow(unused_macros)]
                     macro_rules! __cu_output {
+                        #serial_future_output_arm
+                        #serial_writes
                         ($field:tt) => { &mut msgs.$field };
                         ($field:tt, $port:tt) => { &mut msgs.$field.$port };
                     }
@@ -3656,6 +3679,8 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                     '__cu_process_steps: {
                         #(#runtime_plan_code)*
                     }
+                    // An unrelated step can abort between the base and last refine.
+                    #(#discard_unfinished_deliveries)*
                 }
                 if __cu_abort_copperlist {
                     ctx.clear_current_component();
@@ -3702,6 +3727,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 // A panicking iteration can leave an unpublished CopperList active.
                 // Recycle it before draining completed output during shutdown.
                 self.copper_runtime.copperlists_manager.discard_current();
+                self.copper_runtime.copperlists_manager.discard_reservations();
                 let result: CuResult<()> = (|| {
                 let lifecycle_clid = self.copper_runtime.copperlists_manager.last_cl_id();
                 let mut ctx = cu29::context::CuContext::from_runtime_metadata(
@@ -3775,6 +3801,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 #service_between_iterations
                 if let Err(error) = &result {
                     self.copper_runtime.copperlists_manager.discard_current();
+                    self.copper_runtime.copperlists_manager.discard_reservations();
                     let _ = self.log_runtime_lifecycle_event(RuntimeLifecycleEvent::LifecycleFailed {
                         operation: cu29::curuntime::RuntimeLifecycleOperation::Iteration, error: error.to_string(),
                     });
@@ -3788,6 +3815,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 let clock = &clock_handle;
                 let tasks = &mut runtime.tasks;
                 let __cu_bridges = &mut runtime.bridges;
+                runtime.copperlists_manager.discard_reservations();
                 let mut frames = cu29::curuntime::KeyFramePayloadReader::new(keyframe)?;
                 #(#keyframe_restore_code)*
                 frames.finish()?;
@@ -4353,6 +4381,38 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 ::cu29::logcodec::set_effective_config_ron::<super::#mission_mod::CuStampedDataSet>(&effective_config_ron);
             }
         };
+        let reject_delayed_overrides = if static_config {
+            quote! {}
+        } else if culist_schedule.reservation_horizon == 0 {
+            quote! {
+                if config.get_graph(Some(#mission))?.has_delayed_delivery() {
+                    return Err(CuError::from("Connection delivery differs from the compiled mission"));
+                }
+            }
+        } else {
+            let expected = graph.edges().map(|edge| {
+                let (src, dst, msg) = (&edge.src, &edge.dst, &edge.msg);
+                let channel = |s: &Option<String>| match s {
+                    Some(s) => quote! { Some(#s) },
+                    None => quote! { None },
+                };
+                let src_channel = channel(&edge.src_channel);
+                let dst_channel = channel(&edge.dst_channel);
+                quote! { (#src, #dst, #msg, #src_channel, #dst_channel) }
+            });
+            let plan = cu29_runtime::planner::CuPlan::from_config(&copper_config)
+                .expect("validated compile-time plan").missions[mission].clone();
+            let offsets = plan.delivery_offsets.iter().map(|(edge, d)| quote! { (#edge, #d) });
+            quote! {
+                let graph = config.get_graph(Some(#mission))?;
+                if !graph.edges().map(|e| (e.src.as_str(), e.dst.as_str(), e.msg.as_str(),
+                    e.src_channel.as_deref(), e.dst_channel.as_deref())).eq([#(#expected),*]) ||
+                    !cu29::planner::CuPlan::from_config(&config)?.missions[#mission].delivery_offsets
+                        .iter().map(|(&e, &d)| (e,d)).eq([#(#offsets),*]) {
+                    return Err(CuError::from("Connection delivery differs from the compiled mission"));
+                }
+            }
+        };
         let build_with_resources_fn = quote! {
             #build_with_resources_sig {
                 let AppResources {
@@ -4367,6 +4427,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 #[allow(unused_mut)]
                 let mut resources = resources;
                 #clock_maintenance_compat
+                #reject_delayed_overrides
                 let (log_context, _producer_metadata) = match log_context {
                     Some(context) => context,
                     None => Self::prepare_log_metadata::<S, L>(&unified_logger, &config, instance_id, true)?,

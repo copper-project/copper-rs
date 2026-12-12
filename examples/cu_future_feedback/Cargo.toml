@@ -1,0 +1,21 @@
+[package]
+name = "cu-future-feedback"
+description = "Feedback loops across CopperList horizons"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+cu29.workspace = true
+serde.workspace = true
+
+[build-dependencies]
+cu29-build.workspace = true
+
+[features]
+default = []
+parallel-rt = ["cu29/parallel-rt"]
+
+[dev-dependencies]
+tempfile.workspace = true

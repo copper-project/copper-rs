@@ -78,7 +78,11 @@ impl CuPlanner for Pipeline {
                 .collect();
             let mut plan =
                 PlanShape::new(&assembled, config, graph, &mission, &[])?.serial_plan()?;
-            plan.max_in_flight = max_in_flight;
+            plan.max_in_flight = if self.max_in_flight.is_some() {
+                max_in_flight
+            } else {
+                max_in_flight.saturating_sub(plan.reservation_horizon() as u32)
+            };
             let mut workers: Vec<CuPlanWorker> = Vec::new();
             for (index, unit) in assembled.execution.steps.iter().enumerate() {
                 let CuExecutionUnit::Step(step) = unit else {
