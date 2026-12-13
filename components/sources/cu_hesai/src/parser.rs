@@ -342,13 +342,26 @@ impl Tail {
         let (ref_date, ref_cu_time) = reftime;
         let utc_tov = self.utc_tov()?;
 
-        let elapsed = utc_tov
+        let elapsed_ns = utc_tov
             .signed_duration_since(*ref_date)
             .num_nanoseconds()
-            .unwrap() as u64;
-
-        let cu_time = *ref_cu_time + CuTime::from(elapsed);
-        Ok(cu_time)
+            .ok_or_else(|| HesaiError::InvalidTimestamp("Reference time is too distant".into()))?;
+        let cu_ns = if elapsed_ns >= 0 {
+            ref_cu_time
+                .as_nanos()
+                .checked_add(elapsed_ns as u64)
+                .ok_or_else(|| HesaiError::InvalidTimestamp("Timestamp overflow".into()))?
+        } else {
+            ref_cu_time
+                .as_nanos()
+                .checked_sub(elapsed_ns.unsigned_abs())
+                .ok_or_else(|| {
+                    HesaiError::InvalidTimestamp(
+                        "Packet timestamp precedes robot clock epoch".into(),
+                    )
+                })?
+        };
+        Ok(CuTime::from(cu_ns))
     }
 }
 
@@ -490,6 +503,27 @@ mod tests {
     use crate::parser::{Packet, RefTime, parse_packet};
     use cu29::clock::CuDuration;
     use cu29::prelude::RobotClock;
+
+    #[test]
+    fn test_tov_handles_packet_before_reftime_and_underflow() {
+        use bytemuck::Zeroable;
+        let mut tail = super::Tail::zeroed();
+        tail.date_time = [124, 3, 1, 0, 0, 0];
+        tail.timestamp = 500_000;
+        let ref_utc = tail.utc_tov().unwrap();
+
+        // Packet captured 100 µs before the reference UTC timestamp.
+        tail.timestamp = 499_900;
+        let reference = (ref_utc, cu29::clock::CuTime::from_nanos(200_000));
+        assert_eq!(
+            tail.tov(&reference).unwrap(),
+            cu29::clock::CuTime::from_nanos(100_000)
+        );
+
+        // Packet captured earlier than the robot clock epoch must return an error, not wrap.
+        let small_ref = (ref_utc, cu29::clock::CuTime::from_nanos(50_000));
+        assert!(tail.tov(&small_ref).is_err());
+    }
 
     #[test]
     fn test_packet() {
