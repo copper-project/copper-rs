@@ -67,6 +67,7 @@ option select constructions discovered from section context, including runs whos
   - `Borrowed`
 - Config model and RON schema:
   - `CuConfig`
+  - `ConnectionDelivery`
   - `MultiCopperConfig`
   - task, bridge, resource, monitor, runtime, logging, mission, and include config structs
   - `read_configuration`

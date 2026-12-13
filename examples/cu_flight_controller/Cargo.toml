@@ -320,7 +320,7 @@ vitfly-cuda = ["sim", "dep:cudarc", "cu-vitfly/cuda"]
 vitfly-mkl = ["sim", "cu-vitfly/mkl"]
 firmware-replay = ["rerun"]
 sim-debug = ["sim", "cu29/reflect", "cu29/remote-debug"]
-rerun = ["sim-debug", "cu29/rerun", "cu-ahrs/rerun"]
+rerun = ["sim-debug", "cu29/rerun", "cu-ahrs/rerun", "cu-sensor-payloads/rerun"]
 bevymon = [
   "sim_core",
   "dep:cu-bevymon",

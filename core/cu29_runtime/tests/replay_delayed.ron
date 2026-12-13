@@ -1,0 +1,20 @@
+(
+    logging: (copperlist_count: 5, keyframe_interval: 1),
+    tasks: [
+        (id: "src", type: "MixedSrc", run_in_sim: true, logging: (enabled: false)),
+        (id: "accum", type: "Accumulator", run_in_sim: true),
+        (id: "now", type: "Reader<0>", run_in_sim: true),
+        (id: "later", type: "Reader<2>", run_in_sim: true),
+        (id: "last", type: "Reader<3>", run_in_sim: true),
+        (id: "flag", type: "FlagReader", run_in_sim: true),
+        (id: "sink", type: "SpySink", run_in_sim: true),
+    ],
+    cnx: [
+        (src: "src", dst: "accum", msg: "CounterMsg", delivery: plus(2)),
+        (src: "src", dst: "now", msg: "CounterMsg"),
+        (src: "src", dst: "later", msg: "CounterMsg", delivery: plus(2)),
+        (src: "src", dst: "last", msg: "CounterMsg", delivery: plus(3)),
+        (src: "src", dst: "flag", msg: "bool", delivery: next),
+        (src: "accum", dst: "sink", msg: "AccumMsg"),
+    ],
+)

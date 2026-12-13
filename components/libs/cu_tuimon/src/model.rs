@@ -437,6 +437,8 @@ pub(crate) struct CopperListStats {
     pub(crate) structured_bytes_per_cl: u64,
     pub(crate) dropped_copperlists_total: u64,
     pub(crate) dropped_keyframes_total: u64,
+    pub(crate) output_stalls_total: u64,
+    pub(crate) worst_output_slot_wait: CuDuration,
     pub(crate) total_copperlists: u64,
     pub(crate) window_copperlists: u64,
     pub(crate) last_seen_clid: Option<u64>,
@@ -456,6 +458,8 @@ impl CopperListStats {
             structured_bytes_per_cl: 0,
             dropped_copperlists_total: 0,
             dropped_keyframes_total: 0,
+            output_stalls_total: 0,
+            worst_output_slot_wait: CuDuration::MIN,
             total_copperlists: 0,
             window_copperlists: 0,
             last_seen_clid: None,
@@ -478,6 +482,10 @@ impl CopperListStats {
         self.structured_total_bytes = total;
         self.dropped_copperlists_total = stats.dropped_copperlists_total;
         self.dropped_keyframes_total = stats.dropped_keyframes_total;
+        if stats.output_slot_wait > CuDuration::MIN {
+            self.output_stalls_total = self.output_stalls_total.saturating_add(1);
+            self.worst_output_slot_wait = self.worst_output_slot_wait.max(stats.output_slot_wait);
+        }
     }
 
     fn update_rate(&mut self, clid: u64) {
@@ -604,5 +612,26 @@ mod tests {
                 .dropped_keyframes_total,
             3
         );
+    }
+
+    #[test]
+    fn copperlist_io_counts_output_stalls_and_keeps_the_worst_wait() {
+        static COMPONENTS: &[MonitorComponentMetadata] = &[];
+        let model = MonitorModel::from_parts(
+            COMPONENTS,
+            CopperListInfo::new(0, 0),
+            MonitorTopology::default(),
+        );
+
+        for wait_ms in [0, 12, 0, 47, 5] {
+            model.observe_copperlist_io(CopperListIoStats {
+                output_slot_wait: CuDuration::from_millis(wait_ms),
+                ..CopperListIoStats::default()
+            });
+        }
+
+        let stats = model.inner.copperlist_stats.lock().unwrap();
+        assert_eq!(stats.output_stalls_total, 3);
+        assert_eq!(stats.worst_output_slot_wait, CuDuration::from_millis(47));
     }
 }

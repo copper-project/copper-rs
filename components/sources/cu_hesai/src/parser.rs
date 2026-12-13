@@ -344,12 +344,25 @@ impl Tail {
         let (ref_date, ref_cu_time) = reftime;
         let utc_tov = self.utc_tov()?;
 
-        let elapsed = i64::try_from(utc_tov.duration_since(*ref_date).as_nanos())
-            .map_err(|_| HesaiError::InvalidTimestamp("Reference time is too distant".into()))?
-            as u64;
+        let elapsed_ns = utc_tov.duration_since(*ref_date).as_nanos();
+        let cu_ns = if elapsed_ns >= 0 {
+            let delta = u64::try_from(elapsed_ns).map_err(|_| {
+                HesaiError::InvalidTimestamp("Reference time is too distant".into())
+            })?;
+            ref_cu_time
+                .as_nanos()
+                .checked_add(delta)
+                .ok_or_else(|| HesaiError::InvalidTimestamp("Timestamp overflow".into()))?
+        } else {
+            let delta = u64::try_from(elapsed_ns.unsigned_abs()).map_err(|_| {
+                HesaiError::InvalidTimestamp("Reference time is too distant".into())
+            })?;
+            ref_cu_time.as_nanos().checked_sub(delta).ok_or_else(|| {
+                HesaiError::InvalidTimestamp("Packet timestamp precedes robot clock epoch".into())
+            })?
+        };
 
-        let cu_time = *ref_cu_time + CuTime::from(elapsed);
-        Ok(cu_time)
+        Ok(CuTime::from(cu_ns))
     }
 }
 
@@ -518,6 +531,27 @@ mod tests {
             tail.tov(&reference).unwrap(),
             cu29::clock::CuTime::from_nanos(1100)
         );
+    }
+
+    #[test]
+    fn test_tov_handles_packet_before_reftime_and_underflow() {
+        use bytemuck::Zeroable;
+        let mut tail = super::Tail::zeroed();
+        tail.date_time = [124, 3, 1, 0, 0, 0];
+        tail.timestamp = 500_000;
+        let ref_utc = tail.utc_tov().unwrap();
+
+        // Packet captured 100 µs before the reference UTC timestamp.
+        tail.timestamp = 499_900;
+        let reference = (ref_utc, cu29::clock::CuTime::from_nanos(200_000));
+        assert_eq!(
+            tail.tov(&reference).unwrap(),
+            cu29::clock::CuTime::from_nanos(100_000)
+        );
+
+        // Packet captured earlier than the robot clock epoch must return an error, not wrap.
+        let small_ref = (ref_utc, cu29::clock::CuTime::from_nanos(50_000));
+        assert!(tail.tov(&small_ref).is_err());
     }
 
     #[test]

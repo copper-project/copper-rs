@@ -1353,9 +1353,7 @@ fn propose_shape(
         let mission = model.materialize(&assignment, max_in_flight);
         let mut plan = exported.clone();
         plan.missions.insert(request.mission.to_string(), mission);
-        let mut prepared = request.config.clone();
-        plan.provide_capacity(&mut prepared);
-        if plan.validate(&prepared).is_err() {
+        if plan.validate(request.config).is_err() {
             continue;
         }
         candidates.push(CuCandidate {

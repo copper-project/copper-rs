@@ -191,8 +191,8 @@ fn matching_task_ids_are_flattened_per_output_message() {
     let graph = config.get_graph(None).expect("missing graph");
     let channel_usage = collect_bridge_channel_usage(graph);
     let mut bridge_specs = build_bridge_specs(&config, graph, &channel_usage);
-    let (runtime_plan, exec_entities, plan_to_original) =
-        build_execution_plan(&config, graph, "default", &mut bridge_specs)
+    let (runtime_plan, exec_entities, plan_to_original, _) =
+        build_execution_plan_with_schedule(&config, graph, "default", &mut bridge_specs)
             .expect("runtime plan failed");
     let output_packs = extract_output_packs(&runtime_plan);
     let task_names = collect_task_names(graph);

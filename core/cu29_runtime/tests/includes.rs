@@ -625,6 +625,40 @@ mod tests {
     }
 
     #[test]
+    fn include_keeps_distinct_delivery_offsets_and_merges_aliases() {
+        let dir = tempdir().unwrap();
+        write(
+            dir.path().join("edges.ron"),
+            r#"(
+            cnx: [
+                (src: "src", dst: "dst", msg: "u32", delivery: plus(1)),
+                (src: "src", dst: "dst", msg: "u32", delivery: plus(3)),
+            ],
+        )"#,
+        )
+        .unwrap();
+        let path = dir.path().join("main.ron");
+        write(
+            &path,
+            r#"(
+            tasks: [(id: "src", type: "Source"), (id: "dst", type: "Sink")],
+            cnx: [(src: "src", dst: "dst", msg: "u32", delivery: next)],
+            includes: [(path: "edges.ron", params: {})],
+        )"#,
+        )
+        .unwrap();
+        let config = read_configuration(path.to_str().unwrap()).unwrap();
+        let offsets: Vec<_> = config
+            .get_graph(None)
+            .unwrap()
+            .edges()
+            .map(|edge| edge.delivery)
+            .collect();
+        use cu29_runtime::config::ConnectionDelivery::Plus;
+        assert_eq!(offsets, [Plus(1), Plus(3)]);
+    }
+
+    #[test]
     fn test_multiple_parameterized_includes() {
         let temp_dir = tempdir().unwrap();
         let base_path = temp_dir.path();

@@ -1,0 +1,11 @@
+(
+    tasks: [
+        (id: "source", type: "Unused"),
+        (id: "current", type: "Unused"),
+        (id: "next", type: "Unused"),
+    ],
+    cnx: [
+        (src: "source", dst: "current", msg: "[[[[u8; 32]; 32]; 32]; 32]"),
+        (src: "source", dst: "next", msg: "[[[[u8; 32]; 32]; 32]; 32]", delivery: next),
+    ],
+)

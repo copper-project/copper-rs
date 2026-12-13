@@ -7,6 +7,36 @@ use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
 #[test]
+fn connection_delivery_survives_mission_roundtrip() {
+    let config = CuConfig::deserialize_ron(
+        r#"(
+            missions: [(id: "short"), (id: "long")],
+            tasks: [(id: "src", type: "Source"), (id: "sink", type: "Sink")],
+            cnx: [
+                (src: "src", dst: "sink", msg: "u32", delivery: next, missions: ["short"]),
+                (src: "src", dst: "sink", msg: "u32", delivery: plus(4), missions: ["long"]),
+                (src: "src", dst: "sink", msg: "u64", delivery: future),
+                (src: "src", dst: "sink", msg: "u8", delivery: plus(0)),
+            ],
+        )"#,
+    )
+    .unwrap();
+    let restored = CuConfig::deserialize_ron(&config.serialize_ron().unwrap()).unwrap();
+    for (mission, offset) in [("short", 1), ("long", 4)] {
+        let graph = restored.get_graph(Some(mission)).unwrap();
+        let policies: Vec<_> = graph.edges().map(|edge| edge.delivery).collect();
+        assert_eq!(
+            policies,
+            [
+                ConnectionDelivery::Plus(offset),
+                ConnectionDelivery::Future,
+                ConnectionDelivery::Current
+            ]
+        );
+    }
+}
+
+#[test]
 fn test_plain_serialize() {
     let mut config = CuConfig::default();
     let graph = config.get_graph_mut(None).unwrap();
