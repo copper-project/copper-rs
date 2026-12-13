@@ -568,61 +568,40 @@ impl<T: Copy + Debug + Default + 'static, const N: usize> ConstTransformBufferSy
     ) -> Option<(StampedTransform<T>, StampedTransform<T>)> {
         let buffer = self.buffer.read().unwrap();
 
-        // Find the two closest transforms
         if buffer.count < 2 {
             return None;
         }
 
-        let mut best_pair: Option<(usize, usize)> = None;
-        // (distance to the target time, time span of the pair)
-        let mut best_key = (u64::MAX, u64::MAX);
-
-        // Compare all pairs of transforms to find the ones closest to the target time
-        let transforms = &buffer.transforms[..buffer.count.min(N)];
-        for (i, transform_slot) in transforms.iter().enumerate() {
-            if let Some(t1) = transform_slot {
-                for (j, transform_slot) in transforms.iter().enumerate().skip(i + 1) {
-                    if let Some(t2) = transform_slot {
-                        // Ensure t1 is before t2
-                        let (earlier, later) = if t1.stamp <= t2.stamp {
-                            (t1, t2)
-                        } else {
-                            (t2, t1)
-                        };
-
-                        // Calculate how well this pair brackets the target time
-                        let distance = if time <= earlier.stamp {
-                            // Time is before both transforms
-                            earlier.stamp.as_nanos() - time.as_nanos()
-                        } else if time >= later.stamp {
-                            // Time is after both transforms
-                            time.as_nanos() - later.stamp.as_nanos()
-                        } else {
-                            // Time is between transforms - this is ideal
-                            0
-                        };
-
-                        // Many pairs can tie on distance (every pair that brackets the
-                        // target is at distance 0), so prefer the tightest pair, which
-                        // is the adjacent one, like TransformBuffer does.
-                        let span = later.stamp.as_nanos() - earlier.stamp.as_nanos();
-                        let key = (distance, span);
-                        if key < best_key {
-                            best_key = key;
-                            best_pair = Some((i, j));
-                        }
-                    }
+        let mut before = [None, None];
+        let mut after = [None, None];
+        // Visit the oldest slot first to preserve insertion order for equal stamps.
+        let slots = &buffer.transforms[..buffer.count];
+        let (tail, head) = slots.split_at(buffer.head);
+        for sample in head.iter().chain(tail).flatten() {
+            let on_left = sample.stamp <= time;
+            let nearest = if on_left { &mut before } else { &mut after };
+            let precedes = |other: &StampedTransform<T>| {
+                if on_left {
+                    sample.stamp >= other.stamp
+                } else {
+                    sample.stamp < other.stamp
                 }
+            };
+            if nearest[0].is_none_or(precedes) {
+                nearest[1] = nearest[0];
+                nearest[0] = Some(sample);
+            } else if nearest[1].is_none_or(precedes) {
+                nearest[1] = Some(sample);
             }
         }
 
-        if let Some((i, j)) = best_pair {
-            let t1 = buffer.transforms[i].as_ref()?.clone();
-            let t2 = buffer.transforms[j].as_ref()?.clone();
-            Some(ordered_by_stamp(t1, t2))
-        } else {
-            None
-        }
+        let pair = match (before[0], after[0]) {
+            (Some(left), Some(right)) => (left, right),
+            (Some(last), None) => (before[1]?, last),
+            (None, Some(first)) => (first, after[1]?),
+            (None, None) => return None,
+        };
+        Some((pair.0.clone(), pair.1.clone()))
     }
 
     /// Compute velocity at the specified time by differentiating transforms
@@ -1367,11 +1346,10 @@ mod tests {
 
     #[test]
     fn test_const_transform_buffer_sync_transforms_around_uses_adjacent_pair() {
-        let buffer = ConstTransformBufferSync::<f32, 10>::new();
+        let buffer = ConstTransformBufferSync::<f32, 4>::new();
 
-        // The robot holds still at x=0 for two seconds, then moves 3 m in the
-        // last second.
-        for (secs, x) in [(0u64, 0.0f32), (1, 0.0), (2, 0.0), (3, 3.0)] {
+        // The delayed 3 s sample wraps the ring. Motion starts at 3 s.
+        for (secs, x) in [(0u64, 0.0f32), (1, 0.0), (2, 0.0), (4, 3.0), (3, 0.0)] {
             let mut transform = StampedTransform {
                 transform: Transform3D::<f32>::default(),
                 stamp: CuTime::from_nanos(secs * 1_000_000_000),
@@ -1389,26 +1367,32 @@ mod tests {
 
         // Between samples: the pair on either side of the requested time.
         let (t1, t2) = buffer
-            .get_transforms_around(CuTime::from_nanos(2_500_000_000))
+            .get_transforms_around(CuTime::from_nanos(3_500_000_000))
             .unwrap();
-        assert_eq!(t1.stamp.as_nanos(), 2_000_000_000);
-        assert_eq!(t2.stamp.as_nanos(), 3_000_000_000);
+        assert_eq!(t1.stamp.as_nanos(), 3_000_000_000);
+        assert_eq!(t2.stamp.as_nanos(), 4_000_000_000);
 
         // After the last sample: the last two samples.
         let (t1, t2) = buffer
-            .get_transforms_around(CuTime::from_nanos(4_000_000_000))
+            .get_transforms_around(CuTime::from_nanos(5_000_000_000))
             .unwrap();
-        assert_eq!(t1.stamp.as_nanos(), 2_000_000_000);
-        assert_eq!(t2.stamp.as_nanos(), 3_000_000_000);
+        assert_eq!(t1.stamp.as_nanos(), 3_000_000_000);
+        assert_eq!(t2.stamp.as_nanos(), 4_000_000_000);
 
         // Before the first sample: the first two samples.
         let (t1, t2) = buffer.get_transforms_around(CuTime::from_nanos(0)).unwrap();
-        assert_eq!(t1.stamp.as_nanos(), 0);
-        assert_eq!(t2.stamp.as_nanos(), 1_000_000_000);
+        assert_eq!(t1.stamp.as_nanos(), 1_000_000_000);
+        assert_eq!(t2.stamp.as_nanos(), 2_000_000_000);
+
+        // At the onset of motion, use the exact sample and its successor.
+        let vel = buffer
+            .compute_velocity_at_time(CuTime::from_nanos(3_000_000_000))
+            .unwrap();
+        assert_approx_eq(vel.linear[0], 3.0, 1e-5);
 
         // The velocity over the last second is 3 m/s, matching TransformBuffer.
         let vel = buffer
-            .compute_velocity_at_time(CuTime::from_nanos(2_500_000_000))
+            .compute_velocity_at_time(CuTime::from_nanos(3_500_000_000))
             .unwrap();
         assert_approx_eq(vel.linear[0], 3.0, 1e-5);
     }
