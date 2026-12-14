@@ -52,7 +52,7 @@ use bevy::prelude::EulerRot;
 use bevy::prelude::{
     App, AssetPlugin, AssetServer, Assets, ButtonInput, Camera, Camera3d, Color, Commands,
     Component, ComputedNode, DefaultPlugins, Dir3, DirectionalLight, Entity, EnvironmentMapLight,
-    FixedUpdate, FontSize, GlobalAmbientLight, GlobalTransform, GltfAssetLabel, Handle, Image,
+    FixedUpdate, FontSize, GlobalAmbientLight, GlobalTransform, GltfAssetLabel, Handle, Has, Image,
     ImageNode, IsDefaultUiCamera, KeyCode, MessageReader, MessageWriter, MinimalPlugins, Msaa,
     Name, Node, On, PerspectiveProjection, Pickable, PluginGroup, PositionType, PostUpdate,
     Projection, Quat, Query, Res, ResMut, Resource, Startup, Text, TextColor, TextFont,
@@ -2524,22 +2524,39 @@ fn reset_vehicle(
 }
 
 fn sync_vehicle_state(
-    query: Query<(&GlobalTransform, &LinearVelocity, &AngularVelocity), With<Multicopter>>,
+    query: Query<
+        (
+            &GlobalTransform,
+            &LinearVelocity,
+            &AngularVelocity,
+            Has<Sleeping>,
+        ),
+        With<Multicopter>,
+    >,
     gravity: Res<Gravity>,
     physics_time: Res<Time<Physics>>,
     mut state: ResMut<SimState>,
     mut kin: ResMut<SimKinematics>,
 ) {
-    let Ok((transform, linear_velocity, angular_velocity)) = query.single() else {
+    let Ok((transform, linear_velocity, angular_velocity, sleeping)) = query.single() else {
         return;
     };
 
     let dt = physics_time.delta_secs().max(1.0e-4);
-    let lv = linear_velocity.0;
+    // Avian retains residual velocities when it puts a body to sleep.
+    let lv = if sleeping {
+        Vec3::ZERO
+    } else {
+        linear_velocity.0
+    };
     let prev = kin.prev_linear_velocity.unwrap_or(lv);
     kin.prev_linear_velocity = Some(lv);
 
-    let accel_world = (lv - prev) / dt;
+    let accel_world = if sleeping {
+        Vec3::ZERO
+    } else {
+        (lv - prev) / dt
+    };
     // cu-ahrs expects accelerometer values in NED-style body axes where
     // level flight is approximately [0, 0, +9.81]. In Bevy world (Y up),
     // this corresponds to gravity minus linear acceleration.
@@ -2547,7 +2564,11 @@ fn sync_vehicle_state(
 
     let rotation = transform.rotation();
     let accel_body = rotation.inverse() * accel_measure_world;
-    let gyro_body = rotation.inverse() * angular_velocity.0;
+    let gyro_body = if sleeping {
+        Vec3::ZERO
+    } else {
+        rotation.inverse() * angular_velocity.0
+    };
 
     state.vehicle = SimVehicleState {
         position: transform.translation(),
