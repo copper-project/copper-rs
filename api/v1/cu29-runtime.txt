@@ -482,7 +482,13 @@ pub struct cu29_runtime::config::MonitorConfig
 impl cu29_runtime::config::MonitorConfig
 pub fn cu29_runtime::config::MonitorConfig::get_config(&self) -> core::option::Option<&cu29_runtime::config::Config<cu29_runtime::config::OwnedStorage>>
 pub fn cu29_runtime::config::MonitorConfig::get_type(&self) -> &str
+pub struct cu29_runtime::config::MultiCopperBus
+pub cu29_runtime::config::MultiCopperBus::id: alloc::string::String
+pub cu29_runtime::config::MultiCopperBus::msg: alloc::string::String
+pub cu29_runtime::config::MultiCopperBus::publishers: alloc::vec::Vec<alloc::string::String>
+pub cu29_runtime::config::MultiCopperBus::subscribers: alloc::vec::Vec<alloc::string::String>
 pub struct cu29_runtime::config::MultiCopperConfig
+pub cu29_runtime::config::MultiCopperConfig::buses: alloc::vec::Vec<cu29_runtime::config::MultiCopperBus>
 pub cu29_runtime::config::MultiCopperConfig::instance_overrides_root: core::option::Option<alloc::string::String>
 pub cu29_runtime::config::MultiCopperConfig::interconnects: alloc::vec::Vec<cu29_runtime::config::MultiCopperInterconnect>
 pub cu29_runtime::config::MultiCopperConfig::subsystems: alloc::vec::Vec<cu29_runtime::config::MultiCopperSubsystem>
@@ -509,10 +515,12 @@ pub struct cu29_runtime::config::MultiCopperSubsystem
 pub cu29_runtime::config::MultiCopperSubsystem::config: cu29_runtime::config::CuConfig
 pub cu29_runtime::config::MultiCopperSubsystem::config_path: alloc::string::String
 pub cu29_runtime::config::MultiCopperSubsystem::id: alloc::string::String
+pub cu29_runtime::config::MultiCopperSubsystem::instances: core::num::nonzero::NonZeroU32
 pub cu29_runtime::config::MultiCopperSubsystem::subsystem_code: u16
 pub struct cu29_runtime::config::MultiCopperSubsystemConfig
 pub cu29_runtime::config::MultiCopperSubsystemConfig::config: alloc::string::String
 pub cu29_runtime::config::MultiCopperSubsystemConfig::id: alloc::string::String
+pub cu29_runtime::config::MultiCopperSubsystemConfig::instances: core::num::nonzero::NonZeroU32
 pub struct cu29_runtime::config::Node
 impl cu29_runtime::config::Node
 pub fn cu29_runtime::config::Node::add_nc_output(&mut self, msg_type: &str, order: usize)
