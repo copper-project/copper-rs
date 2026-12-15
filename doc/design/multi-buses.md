@@ -20,8 +20,13 @@ for tools. The launcher still assigns runtime IDs and starts the applications.
 Older manifests with externally assigned IDs continue to work.
 
 Each entry names a subsystem, bridge and channel. Both lists must be nonempty.
-The loader checks direction, local wiring, message type and bridge type once per
-endpoint. Existing point-to-point `interconnects` can coexist with buses.
+Publishers need a local task connection. A subscriber wired to a task receives
+through the normal CopperList schedule. A subscriber with no outgoing local
+connection is configured from the bus message type for direct application
+polling, such as a Zenoh batch drain. It has no scheduled receive or CopperList
+slot. The application owns recording for those reads. The loader checks channel
+direction, payload consistency and bridge type. Existing point-to-point
+`interconnects` can coexist with buses.
 
 A bus describes potential communication. Bridge routes, session configuration
 and network reachability determine actual delivery. Replay needs the observed

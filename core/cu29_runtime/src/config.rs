@@ -4721,8 +4721,8 @@ fn resolve_relative_config_path(base_path: Option<&str>, referenced_path: &str) 
 }
 
 #[cfg(feature = "std")]
-#[allow(dead_code)]
-fn parse_multi_endpoint(endpoint: &str) -> CuResult<MultiCopperEndpoint> {
+#[doc(hidden)]
+pub fn parse_multi_endpoint(endpoint: &str) -> CuResult<MultiCopperEndpoint> {
     let mut parts = endpoint.split('/');
     let subsystem_id = parts.next().unwrap_or_default();
     let bridge_id = parts.next().unwrap_or_default();
@@ -4948,6 +4948,7 @@ fn validate_multi_config_representation(
         });
     }
 
+    let mut polled = std::collections::HashMap::new();
     let mut bus_ids = std::collections::HashSet::new();
     for bus in &representation.buses {
         if bus.id.trim().is_empty() || !bus_ids.insert(&bus.id) {
@@ -4990,7 +4991,15 @@ fn validate_multi_config_representation(
                         bus.id
                     )));
                 }
-                if contract.direction != direction || contract.msg.as_ref() != Some(&bus.msg) {
+                // A subscriber without a graph edge is drained by the application.
+                // Keep its type separate from wired point-to-point contracts.
+                let msg = match (&contract.msg, direction) {
+                    (None, MultiCopperChannelDirection::Rx) => {
+                        Some(*polled.entry(path).or_insert(&bus.msg))
+                    }
+                    (msg, _) => msg.as_ref(),
+                };
+                if contract.direction != direction || msg != Some(&bus.msg) {
                     return Err(CuError::from(format!(
                         "Bus '{}' expects '{path}' to be wired as {direction:?} with message '{}'",
                         bus.id, bus.msg
