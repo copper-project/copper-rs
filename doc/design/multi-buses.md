@@ -35,5 +35,5 @@ all possible pairs would lose that distinction.
 
 Run `just graph multi_copper.ron` from an application importing the viewer
 recipes. Each subsystem heading shows the instance count and ID range for
-repeated roles. Follow the arrows between bridge headers and the shared double
+repeated roles. Follow the arrows between bridge channel ports and the shared double
 lines to see which channels publish and subscribe.

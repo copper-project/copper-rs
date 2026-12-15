@@ -1459,6 +1459,8 @@ struct BusTap {
     publish: bool,
     port: Point,
     lane: f64,
+    turn: f64,
+    label_x: f64,
 }
 
 impl BusTap {
@@ -1481,48 +1483,61 @@ fn bus_taps(
                     continue;
                 }
                 let bridge = endpoint.bridge_id;
-                let handle = section
-                    .node_handles
-                    .get(&bridge)
-                    .ok_or_else(|| CuError::from(format!("Missing bus endpoint '{path}'")))?;
-                let pos = section.graph.element(*handle).position();
+                let (handle, port) =
+                    bridge_channel_anchor(section, &bridge, &endpoint.channel_id, publish)?;
+                let bottom_right = section.graph.element(handle).position().bbox(false).1;
+                let lane = if publish {
+                    bottom_right.y + BUS_LANE
+                } else if section.edges.iter().any(|edge| {
+                    edge.src == handle
+                        && edge.src_port.as_ref()
+                            == section.port_lookups[&bridge]
+                                .outputs
+                                .get(&endpoint.channel_id)
+                }) {
+                    port.y - BUS_LANE
+                } else {
+                    port.y
+                };
                 taps.push(BusTap {
                     bus,
                     bridge,
                     channel: endpoint.channel_id,
                     publish,
-                    port: Point::new(pos.bbox(false).1.x, pos.bbox(false).0.y),
-                    lane: 0.0,
+                    port,
+                    lane,
+                    turn: 0.0,
+                    label_x: bottom_right.x + SECTION_SPACING,
                 });
             }
         }
     }
-    // Keep external ports on the header, clear of the local task ports.
-    taps.sort_by(|a, b| a.bridge.cmp(&b.bridge));
-    for group in taps.chunk_by_mut(|a, b| a.bridge == b.bridge) {
-        let height = (FONT_SIZE + TYPE_FONT_SIZE) as f64;
-        let step = height / group.len() as f64;
-        let center = (group.len() - 1) as f64 / 2.0;
-        for (i, tap) in group.iter_mut().enumerate() {
-            let middle = tap.port.y + CELL_PADDING + height / 2.0;
-            tap.port.y = middle + step * (i as f64 - center);
-            tap.lane = middle + CELL_PADDING + BUS_LANE * (i as f64 - center);
-        }
-    }
-
-    // Route directly to the bus unless an intervening node occupies the lane.
+    // Tx ports are on the left. Wrap below the bridge, nesting the lower
+    // rows inside the upper rows. Rx ports face the bus directly.
     taps.sort_by(|a, b| b.port.y.total_cmp(&a.port.y));
-    let mut next_lane = f64::INFINITY;
+    let mut occupied = Vec::<f64>::new();
     for tap in &mut taps {
-        let mut y = tap.lane.min(next_lane);
-        while let Some(node) = nodes
-            .iter()
-            .find(|n| n.right > tap.port.x && n.top - CELL_PADDING <= y && y <= n.bottom + BUS_LANE)
-        {
-            y = node.top - BUS_LANE;
+        let mut y = tap.lane;
+        loop {
+            if let Some(node) = nodes.iter().find(|n| {
+                n.right > tap.port.x && n.top - CELL_PADDING <= y && y <= n.bottom + CELL_PADDING
+            }) {
+                y = if tap.publish {
+                    node.bottom + BUS_LANE
+                } else {
+                    node.top - BUS_LANE
+                };
+            } else if occupied.iter().any(|other| (y - other).abs() < BUS_LANE) {
+                y += if tap.publish { BUS_LANE } else { -BUS_LANE };
+            } else {
+                break;
+            }
+        }
+        if tap.publish {
+            tap.turn = BUS_LANE + (y - tap.lane).min(SECTION_SPACING);
         }
         tap.lane = y;
-        next_lane = y - BUS_LANE;
+        occupied.push(y);
     }
     Ok(taps)
 }
@@ -1541,23 +1556,39 @@ fn draw_buses(
     // Leave space for the curved approach and channel name on short graphs.
     let mut x = taps.iter().fold(right + SECTION_SPACING, |x, tap| {
         let label = tap.label(&buses[tap.bus]);
-        x.max(tap.port.x + 2.0 * SECTION_SPACING + get_size_for_str(&label, PORT_VALUE_FONT_SIZE).x)
+        x.max(tap.label_x + SECTION_SPACING + get_size_for_str(&label, PORT_VALUE_FONT_SIZE).x)
     });
     for (index, bus) in buses.iter().enumerate() {
         let color = EDGE_COLOR_PALETTE[EDGE_COLOR_ORDER[index % EDGE_COLOR_ORDER.len()]];
         let title = format!("Bus {}", bus.id);
         for tap in taps.iter().filter(|tap| tap.bus == index) {
-            let start = tap
-                .port
-                .add(Point::new(PORT_LINE_GAP + PORT_DOT_RADIUS, 0.0));
             let end = Point::new(x - 6.0, tap.lane);
-            let path = build_lane_path(start, end, tap.lane, 1.0, 1.0);
+            let path = if tap.publish {
+                // Leave diagonally so the incoming task arrow stays visible.
+                let start = tap.port.add(Point::new(PORT_LINE_GAP, PORT_DOT_RADIUS));
+                let bend = Point::new(start.x, tap.lane);
+                let turn = BezierSegment {
+                    start,
+                    c1: Point::new(start.x - tap.turn, start.y + tap.turn),
+                    c2: Point::new(start.x - tap.turn, bend.y),
+                    end: bend,
+                };
+                vec![turn, straight_segment(bend, end)]
+            } else {
+                let mut path = build_lane_path(tap.port, end, tap.lane, 1.0, 1.0);
+                // Approach a wired Rx above the outgoing local task edge.
+                if tap.lane < tap.port.y {
+                    path[0].start = tap.port.sub(Point::new(PORT_LINE_GAP, PORT_DOT_RADIUS));
+                    path[0].c1 = path[0].start.add(Point::new(BUS_LANE, -BUS_LANE));
+                }
+                path
+            };
             draw_inter_system_arrow(svg, &path, tap.publish, None);
             svg.draw_circle_overlay(Point::new(x, tap.lane), 4.0, color);
-            svg.draw_circle_overlay(tap.port, PORT_DOT_RADIUS, color);
+
             let label = tap.label(bus);
             svg.draw_text_overlay(
-                Point::new(path[1].start.x + CELL_PADDING, tap.lane - 6.0),
+                Point::new(tap.label_x, tap.lane - 6.0),
                 &label,
                 PORT_VALUE_FONT_SIZE,
                 color,
@@ -1760,6 +1791,7 @@ fn render_sections_to_svg(
 
         let local_taps = bus_taps(section, buses, &node_bounds)?;
         for tap in &local_taps {
+            expanded_bounds.0.x = expanded_bounds.0.x.min(tap.port.x - tap.turn);
             expanded_bounds.0.y = expanded_bounds.0.y.min(tap.lane - BUS_LANE);
             expanded_bounds.1.y = expanded_bounds.1.y.max(tap.lane);
         }
@@ -1782,6 +1814,7 @@ fn render_sections_to_svg(
         for mut tap in local_taps {
             tap.port = tap.port.add(content_offset);
             tap.lane += content_offset.y;
+            tap.label_x += content_offset.x;
             taps.push(tap);
         }
         let cluster_top_left = section_min.add(offset);
@@ -3844,22 +3877,22 @@ fn draw_interconnects(
     Ok(max_bounds)
 }
 
-fn resolve_interconnect_anchor(
-    section: &PlacedSection<'_>,
+fn bridge_channel_anchor(
+    section: &SectionLayout,
     bridge_id: &str,
     channel_id: &str,
     outgoing: bool,
-) -> CuResult<Point> {
-    let handle = section.layout.node_handles.get(bridge_id).ok_or_else(|| {
+) -> CuResult<(NodeHandle, Point)> {
+    let handle = section.node_handles.get(bridge_id).ok_or_else(|| {
         CuError::from(format!(
             "Bridge '{}' is missing from rendered subsystem '{}'",
-            bridge_id, section.layout.section_id
+            bridge_id, section.section_id
         ))
     })?;
-    let port_lookup = section.layout.port_lookups.get(bridge_id).ok_or_else(|| {
+    let port_lookup = section.port_lookups.get(bridge_id).ok_or_else(|| {
         CuError::from(format!(
             "Bridge '{}' has no port lookup in rendered subsystem '{}'",
-            bridge_id, section.layout.section_id
+            bridge_id, section.section_id
         ))
     })?;
     let port_id = if outgoing {
@@ -3871,22 +3904,32 @@ fn resolve_interconnect_anchor(
         let direction = if outgoing { "Tx" } else { "Rx" };
         CuError::from(format!(
             "Bridge channel '{}:{}' ({direction}) is missing from rendered subsystem '{}'",
-            bridge_id, channel_id, section.layout.section_id
+            bridge_id, channel_id, section.section_id
         ))
     })?;
     let port_anchor = section
-        .layout
         .port_anchors
         .get(handle)
         .and_then(|anchors| anchors.get(port_id))
         .ok_or_else(|| {
             CuError::from(format!(
                 "Rendered anchor missing for bridge channel '{}:{}' in subsystem '{}'",
-                bridge_id, channel_id, section.layout.section_id
+                bridge_id, channel_id, section.section_id
             ))
         })?;
 
-    let pos = section.layout.graph.element(*handle).position();
+    Ok((*handle, *port_anchor))
+}
+
+fn resolve_interconnect_anchor(
+    section: &PlacedSection<'_>,
+    bridge_id: &str,
+    channel_id: &str,
+    outgoing: bool,
+) -> CuResult<Point> {
+    let (handle, port_anchor) =
+        bridge_channel_anchor(section.layout, bridge_id, channel_id, outgoing)?;
+    let pos = section.layout.graph.element(handle).position();
     let center = pos.center();
     let size = pos.size(false);
     let port_offset = PORT_LINE_GAP + PORT_DOT_RADIUS;
@@ -5264,6 +5307,45 @@ mod tests {
         assert!(beta.contains("bridge: telemetry"));
         assert!(alpha.contains("unused"));
         assert!(beta.contains("unused"));
+    }
+
+    #[test]
+    fn bus_links_use_the_same_channel_ports_as_local_edges() {
+        let config = config::CuConfig::deserialize_ron(r#"(
+            tasks: [(id: "src", type: "Source"), (id: "sink", type: "Sink")],
+            bridges: [(id: "link", type: "Bridge", channels: [Tx(id: "other"), Tx(id: "send"), Rx(id: "receive")])],
+            cnx: [
+                (src: "src", dst: "link/send", msg: "u32"),
+                (src: "link/receive", dst: "sink", msg: "u32"),
+            ],
+        )"#).unwrap();
+        let section = SectionRef {
+            section_id: "robot".into(),
+            title: None,
+            mission_id: None,
+            graph: config.get_graph(None).unwrap(),
+        };
+        let layout = build_section_layout(&config, &section, &HashMap::new(), None).unwrap();
+        let bus = config::MultiCopperBus {
+            id: "data".into(),
+            publishers: vec!["robot/link/send".into()],
+            subscribers: vec!["robot/link/receive".into()],
+            msg: "u32".into(),
+        };
+        let nodes = collect_node_bounds(&layout.nodes, &layout.graph);
+        let taps = bus_taps(&layout, &[bus], &nodes).unwrap();
+        assert_eq!(taps.len(), 2);
+        let bridge = layout.node_handles["link"];
+        for tap in taps {
+            let local = if tap.publish {
+                let edge = layout.edges.iter().find(|edge| edge.dst == bridge).unwrap();
+                resolve_anchor(&layout, bridge, edge.dst_port.as_ref())
+            } else {
+                let edge = layout.edges.iter().find(|edge| edge.src == bridge).unwrap();
+                resolve_anchor(&layout, bridge, edge.src_port.as_ref())
+            };
+            assert!(local.distance_to(tap.port) < f64::EPSILON);
+        }
     }
 
     #[test]
