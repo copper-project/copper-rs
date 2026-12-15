@@ -185,3 +185,15 @@ publisher on `show/position/{instance_id}` in instance 42 publishes on
 A Multi-Copper bus describes the group in the deployment manifest. Configure
 peer connectivity separately through the Zenoh session configuration.
 The manifest neither establishes mesh links nor guarantees delivery.
+
+### Bounded drains
+
+For applications driving the bridge directly, call
+`bridge.receive_batch(&ctx, &Rx::DATA, &mut slots)?` with a reusable slice of
+`CuMsg<T>`. Iterate only the returned prefix. Every sample keeps its own ToV
+and origin, including metadata-only publications. No waiting occurs when the
+queue is empty. Size the queue for the expected burst independently of the
+slice length. A ring of one can still discard earlier samples before the poll.
+
+Generated graphs continue to call scalar `CuBridge::receive`. A host polling
+batches must record the observed prefix itself for replay.
