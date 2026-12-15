@@ -25,11 +25,15 @@ reflect = ["cu29/reflect"]
 
 [dependencies]
 cu-ahrs = { path = "../cu_ahrs", version = "~1.5.0-dev", default-features = false }
-cu-bdshot = { path = "../../bridges/cu_bdshot", version = "~1.5.0-dev", default-features = false, features = ["messages-only"] }
+cu-bdshot = { path = "../../bridges/cu_bdshot", version = "~1.5.0-dev", default-features = false, features = [
+  "messages-only",
+] }
 cu-pid = { path = "../cu_pid", version = "~1.5.0-dev", default-features = false }
 cu-sensor-payloads = { path = "../../payloads/cu_sensor_payloads", version = "~1.5.0-dev", default-features = false }
 spin = { workspace = true }
-cu29 = { path = "../../../core/cu29", version = "~1.5.0-dev", default-features = false, features = ["units"] }
+cu29 = { path = "../../../core/cu29", version = "~1.5.0-dev", default-features = false, features = [
+  "units",
+] }
 bincode = { workspace = true }
 serde = { workspace = true }
 
