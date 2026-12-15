@@ -273,7 +273,7 @@ fn render_config_svg_with_stats(
         eprintln!("Warning: logstats did not match any rendered mission");
     }
 
-    render_sections_to_svg(&layouts, &[])
+    render_sections_to_svg(&layouts, &[], None)
 }
 
 /// Render a resolved multi-Copper deployment, including subsystem interconnects.
@@ -341,7 +341,7 @@ pub fn render_multi_config_svg(
         })
         .collect::<Vec<_>>();
 
-    render_sections_to_svg(&layouts, &interconnects)
+    render_sections_to_svg(&layouts, &interconnects, Some(config))
 }
 
 /// Select one local graph for a subsystem while treating simple graphs as mission-agnostic.
@@ -1442,13 +1442,104 @@ fn reorder_input_rows(table: &mut TableNode, order: &HashMap<String, usize>) {
     *input_rows = new_rows;
 }
 
+/// Draw the deployment once above the shared task graphs.
+fn draw_deployment(svg: &mut SvgWriter, config: &config::MultiCopperConfig, mut y: f64) -> f64 {
+    let line = FONT_SIZE as f64 + 10.0;
+    for bus in &config.buses {
+        let title = format!("Bus {} · {}", bus.id, bus.msg);
+        let publishers = format!("{} → {}", bus.publishers.join(", "), bus.id);
+        let subscribers = format!("{} → {}", bus.id, bus.subscribers.join(", "));
+        let rows = [title, publishers, subscribers];
+        let width = rows
+            .iter()
+            .map(|row| get_size_for_str(row, FONT_SIZE).x)
+            .fold(0.0, f64::max);
+        svg.draw_rect(
+            Point::new(GRAPH_MARGIN, y),
+            Point::new(width + 4.0 * CELL_PADDING, line * 3.0),
+            Some(CLUSTER_COLOR),
+            1.0,
+            None,
+            10.0,
+        );
+        for (index, row) in rows.iter().enumerate() {
+            svg.draw_text(
+                Point::new(GRAPH_MARGIN + CELL_PADDING, y + line / 2.0),
+                row,
+                FONT_SIZE,
+                DIM_GRAY,
+                index == 0,
+                "start",
+                FontFamily::Mono,
+            );
+            y += line;
+        }
+        y += line;
+    }
+    for subsystem in &config.subsystems {
+        let count = subsystem.instances.get();
+        if count == 1 {
+            continue;
+        }
+        let title = format!("{} × {count}", subsystem.id);
+        svg.draw_text(
+            Point::new(GRAPH_MARGIN, y),
+            &title,
+            FONT_SIZE,
+            DIM_GRAY,
+            true,
+            "start",
+            FontFamily::Sans,
+        );
+        y += line;
+        // Bound the rendered size even for very large inventories.
+        if count > 1024 {
+            let range = format!("{}:0 … {}:{}", subsystem.id, subsystem.id, count - 1);
+            svg.draw_text(
+                Point::new(GRAPH_MARGIN, y),
+                &range,
+                FONT_SIZE,
+                DIM_GRAY,
+                false,
+                "start",
+                FontFamily::Mono,
+            );
+            y += line;
+        } else {
+            let width = get_size_for_str(&format!("{}:{count}  ", subsystem.id), FONT_SIZE).x;
+            for id in 0..count {
+                let label = format!("{}:{id}", subsystem.id);
+                svg.draw_text(
+                    Point::new(
+                        GRAPH_MARGIN + f64::from(id % 10) * width,
+                        y + f64::from(id / 10) * line,
+                    ),
+                    &label,
+                    FONT_SIZE,
+                    DIM_GRAY,
+                    false,
+                    "start",
+                    FontFamily::Mono,
+                );
+            }
+            y += f64::from(count.div_ceil(10)) * line;
+        }
+        y += line;
+    }
+    y
+}
+
 /// Render each section and merge them into a single SVG canvas.
 fn render_sections_to_svg(
     sections: &[SectionLayout],
     interconnects: &[InterconnectRender],
+    deployment: Option<&config::MultiCopperConfig>,
 ) -> CuResult<String> {
     let mut svg = SvgWriter::new();
     let mut cursor_y = GRAPH_MARGIN;
+    if let Some(config) = deployment {
+        cursor_y = draw_deployment(&mut svg, config, cursor_y);
+    }
     let mut last_section_bottom = GRAPH_MARGIN;
     let mut last_section_right = GRAPH_MARGIN;
     let mut placed_sections = Vec::with_capacity(sections.len());
@@ -5111,9 +5202,10 @@ mod tests {
             &network_path,
             r#"(
                 subsystems: [
-                    (id: "alpha", config: "alpha.ron"),
+                    (id: "alpha", config: "alpha.ron", instances: 200),
                     (id: "beta", config: "beta.ron"),
                 ],
+                buses: [(id: "broadcast", publishers: ["alpha/zenoh/ping"], subscribers: ["beta/zenoh/ping"], msg: "demo::Ping")],
                 interconnects: [
                     (from: "alpha/zenoh/ping", to: "beta/zenoh/ping", msg: "demo::Ping"),
                 ],
@@ -5131,6 +5223,9 @@ mod tests {
         let svg = render_multi_config_svg(&multi, None).expect("render svg");
 
         assert!(svg.contains("Subsystem: alpha"));
+        assert!(svg.contains("Bus broadcast"));
+        assert!(svg.contains("alpha:199"));
+        assert!(!svg.contains("alpha:200"));
         assert!(svg.contains("Subsystem: beta"));
         assert!(svg.contains("stroke-dasharray=\"5,5\""));
         assert!(svg.contains("demo::Ping"));

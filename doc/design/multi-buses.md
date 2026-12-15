@@ -32,3 +32,7 @@ A bus describes potential communication. Bridge routes, session configuration
 and network reachability determine actual delivery. Replay needs the observed
 receive order and sender provenance for each recipient. Expanding the bus into
 all possible pairs would lose that distinction.
+
+Run `just graph multi_copper.ron` from an application importing the viewer
+recipes. The SVG shows a card per bus and lists each repeated role's IDs above
+its shared task graph. Counts above 1024 use a compact range.
