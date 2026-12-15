@@ -17,6 +17,9 @@ kind = "bridge"
 domains = ["middleware/zenoh"]
 environments = ["host"]
 
+[features]
+membership = []
+
 [dependencies]
 cu29 = { workspace = true }
 serde = { workspace = true }

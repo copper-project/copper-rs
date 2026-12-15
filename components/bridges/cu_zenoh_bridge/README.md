@@ -23,7 +23,7 @@ Per-channel config (inside `channels`):
 
 ### Choosing a queue mode
 
-The bridge consumes **at most one sample per `receive` call**, i.e. one per graph iteration. So a
+An ordinary data channel consumes **at most one sample per `receive` call**, i.e. one per graph iteration. So a
 channel whose publisher is faster than the consuming graph's rate falls behind, and under the
 `fifo` handler it falls behind *losslessly and without bound*: the consumer keeps reading
 ever-older samples, in order, with nothing dropped and no error on either side.
@@ -197,3 +197,82 @@ slice length. A ring of one can still discard earlier samples before the poll.
 
 Generated graphs continue to call scalar `CuBridge::receive`. A host polling
 batches must record the observed prefix itself for replay.
+
+### Instance liveliness
+
+Enable the optional `membership` Cargo feature on `cu-zenoh-bridge` and
+declare a typed Rx channel in your bridge's channel set.
+
+```rust
+rx_channels! {
+    members => cu29::payload::CuMembership,
+}
+```
+
+Use a concrete group prefix as the route. Connect the channel to any tasks
+that need to observe changes.
+
+```ron
+// In the bridge's channels
+Rx(id: "members", route: "fleet/live", config: {"membership": "participant"}),
+
+// In cnx
+(src: "zenoh/members", dst: "peers", msg: "cu29::payload::CuMembership"),
+```
+
+A `participant` advertises `fleet/live/{instance_id}` from bridge start to stop.
+An `observer` only watches. Both see a local snapshot of the group, including
+their own token if present. A partition can make a participant disappear.
+Use a unique decimal ID under each prefix. The default 32-byte bitmap covers
+IDs 0 through 255. The bridge rejects an out-of-range local participant at
+startup and ignores remote tokens outside the configured range.
+
+Zenoh reports existing tokens as well as new ones. Discovery can span several
+iterations, so the first snapshot may be partial or empty. After that the
+bridge publishes a snapshot only when the visible set changes. An absent
+payload means keep the previous view. An empty bitmap means nobody is visible.
+Changes that cancel between observations produce no update. With task logging
+enabled, replay receives the recorded snapshots on the same iterations.
+
+For example, a task can keep `members: CuLatchedState<CuMembership>` and
+inspect departures only when it gets a new snapshot.
+
+```rust
+if let Some(current) = input.payload() {
+    if let Some(previous) = self.members.get() {
+        for id in current.left_since(previous) {
+            // Discard observations from this participant.
+        }
+    }
+    self.members.set(*current);
+}
+```
+
+Use `contains(id)`, `count()`, or `members()` to query the current view.
+`joined_since(previous)` and `left_since(previous)` iterate in ascending ID order.
+Include the latched view in the task's keyframe if it affects future outputs.
+
+To size the bitmap by participant count, use the same type alias in the
+Rx channel and graph connection. Let the bridge derive its byte count from
+the alias. For example, 1,024 IDs use 128 bytes.
+
+```rust
+type Members = cu29::cu_membership!(1024);
+type Bridge = ZenohBridge<Tx, Rx, { 16 * 1024 * 1024 }, { size_of::<Members>() }>;
+```
+
+The third parameter sets the decode limit. Membership channels do not use
+data queues or wire formats.
+
+### Shared sessions
+
+For co-located simulations, call `bridge.set_shared_sessions(&tx, &rx)?`
+before startup to share caller-owned sessions across bridge instances.
+Each bridge retains its own channels and membership. This overrides the
+bridge session configuration. Stopping a bridge leaves shared sessions open.
+
+Before starting the bridge, a host that models packet loss can move
+unscheduled Rx channels into a separately driven bridge with
+`bridge.split_rx(&[Rx::POSITION.id, Rx::MOTION.id])?`. Start that bridge
+with the same instance context and use `receive_batch` for those channels.
+Leave all channels connected to graph tasks on the original bridge.

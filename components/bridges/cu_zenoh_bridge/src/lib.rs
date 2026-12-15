@@ -10,6 +10,9 @@ use zenoh::bytes::ZBytes;
 use zenoh::key_expr::KeyExpr;
 use zenoh::{Config, Error as ZenohError};
 
+#[cfg(feature = "membership")]
+mod membership;
+
 fn instance_route(route: &str, instance_id: u32) -> String {
     if route.contains("{instance_id}") {
         route.replace("{instance_id}", &instance_id.to_string())
@@ -72,7 +75,11 @@ impl WireFormat {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RxQueueConfig {
     Fifo,
-    Ring { size: usize },
+    Ring {
+        size: usize,
+    },
+    #[cfg(feature = "membership")]
+    Membership(membership::Role),
 }
 
 impl RxQueueConfig {
@@ -82,6 +89,16 @@ impl RxQueueConfig {
         let Some(cfg) = config else {
             return Ok(Self::DEFAULT);
         };
+        #[cfg(feature = "membership")]
+        if let Some(role) = cfg.get_value::<membership::Role>("membership")? {
+            if cfg
+                .keys()
+                .any(|key| matches!(key, "capacity" | "queue_mode" | "ring_size" | "wire_format"))
+            {
+                return Err("ZenohBridge: membership size is set by the bitmap type, data queue and wire settings do not apply".into());
+            }
+            return Ok(Self::Membership(role));
+        }
         match cfg.get::<String>("queue_mode")?.as_deref() {
             Some("ring") | None => {
                 // Zero would be rejected by `RingChannel::new` at declare time, which is a
@@ -111,9 +128,10 @@ struct ZenohChannelConfig<Id: Copy> {
     queue: RxQueueConfig,
 }
 
-/// A subscriber under either handler. The two are distinct types, so the choice cannot be made
-/// behind a `dyn` and the enum is what carries it to `receive`.
-enum ZenohSubscriber {
+/// One subscriber per configured Rx channel.
+enum ZenohSubscriber<const BYTES: usize> {
+    #[cfg(feature = "membership")]
+    Membership(Box<membership::Membership<BYTES>>),
     Fifo(zenoh::pubsub::Subscriber<zenoh::handlers::FifoChannelHandler<zenoh::sample::Sample>>),
     Ring(zenoh::pubsub::Subscriber<zenoh::handlers::RingChannelHandler<zenoh::sample::Sample>>),
 }
@@ -124,18 +142,18 @@ struct ZenohTxChannel<Id: Copy> {
     wire_format: WireFormat,
 }
 
-struct ZenohRxChannel<Id: Copy> {
+struct ZenohRxChannel<Id: Copy, const BYTES: usize> {
     id: Id,
-    subscriber: ZenohSubscriber,
+    subscriber: ZenohSubscriber<BYTES>,
     wire_format: WireFormat,
 }
 
-struct ZenohContext<TxId: Copy, RxId: Copy> {
-    session: zenoh::Session,
+struct ZenohContext<TxId: Copy, RxId: Copy, const BYTES: usize> {
+    session: Option<zenoh::Session>,
     local_subsystem_code: u16,
     local_instance_id: u32,
     tx_channels: Vec<ZenohTxChannel<TxId>>,
-    rx_channels: Vec<ZenohRxChannel<RxId>>,
+    rx_channels: Vec<ZenohRxChannel<RxId, BYTES>>,
 }
 
 /// Copper metadata shipped out of band in the Zenoh attachment, next to a sample body that holds
@@ -155,10 +173,16 @@ struct CopperBridgeAttachment {
 
 /// Typed Zenoh bridge with a bincode receive budget of `DECODE_LIMIT` bytes
 /// per payload or Copper metadata attachment. The default is 16 MiB.
+/// With the `membership` feature, all presence channels carry
+/// `CuMembership<MEMBERSHIP_BYTES>` (32 bytes for 256 IDs by default).
 #[derive(Reflect)]
 #[reflect(from_reflect = false, no_field_bounds, type_path = false)]
-pub struct ZenohBridge<Tx, Rx, const DECODE_LIMIT: usize = DEFAULT_DECODE_LIMIT>
-where
+pub struct ZenohBridge<
+    Tx,
+    Rx,
+    const DECODE_LIMIT: usize = DEFAULT_DECODE_LIMIT,
+    const MEMBERSHIP_BYTES: usize = 32,
+> where
     Tx: BridgeChannelSet + 'static,
     Rx: BridgeChannelSet + 'static,
     Tx::Id: Send + Sync + 'static,
@@ -167,14 +191,17 @@ where
     #[reflect(ignore)]
     session_config: Config,
     #[reflect(ignore)]
+    shared_sessions: Option<(zenoh::Session, zenoh::Session)>,
+    #[reflect(ignore)]
     tx_channels: Vec<ZenohChannelConfig<Tx::Id>>,
     #[reflect(ignore)]
     rx_channels: Vec<ZenohChannelConfig<Rx::Id>>,
     #[reflect(ignore)]
-    ctx: Option<ZenohContext<Tx::Id, Rx::Id>>,
+    ctx: Option<ZenohContext<Tx::Id, Rx::Id, MEMBERSHIP_BYTES>>,
 }
 
-impl<Tx, Rx, const DECODE_LIMIT: usize> Freezable for ZenohBridge<Tx, Rx, DECODE_LIMIT>
+impl<Tx, Rx, const DECODE_LIMIT: usize, const MEMBERSHIP_BYTES: usize> Freezable
+    for ZenohBridge<Tx, Rx, DECODE_LIMIT, MEMBERSHIP_BYTES>
 where
     Tx: BridgeChannelSet + 'static,
     Rx: BridgeChannelSet + 'static,
@@ -183,8 +210,8 @@ where
 {
 }
 
-impl<Tx, Rx, const DECODE_LIMIT: usize> cu29::reflect::TypePath
-    for ZenohBridge<Tx, Rx, DECODE_LIMIT>
+impl<Tx, Rx, const DECODE_LIMIT: usize, const MEMBERSHIP_BYTES: usize> cu29::reflect::TypePath
+    for ZenohBridge<Tx, Rx, DECODE_LIMIT, MEMBERSHIP_BYTES>
 where
     Tx: BridgeChannelSet + 'static,
     Rx: BridgeChannelSet + 'static,
@@ -212,13 +239,53 @@ where
     }
 }
 
-impl<Tx, Rx, const DECODE_LIMIT: usize> ZenohBridge<Tx, Rx, DECODE_LIMIT>
+impl<Tx, Rx, const DECODE_LIMIT: usize, const MEMBERSHIP_BYTES: usize>
+    ZenohBridge<Tx, Rx, DECODE_LIMIT, MEMBERSHIP_BYTES>
 where
     Tx: BridgeChannelSet + 'static,
     Rx: BridgeChannelSet + 'static,
     Tx::Id: Send + Sync + 'static,
     Rx::Id: Send + Sync + 'static,
 {
+    /// Use caller-owned publisher and subscriber sessions on the next start.
+    /// Pass the same session twice for local delivery. Stop leaves both sessions open.
+    pub fn set_shared_sessions(
+        &mut self,
+        tx: &zenoh::Session,
+        rx: &zenoh::Session,
+    ) -> CuResult<()> {
+        if self.ctx.is_some() {
+            return Err(CuError::from(
+                "ZenohBridge: set shared sessions before start",
+            ));
+        }
+        self.shared_sessions = Some((tx.clone(), rx.clone()));
+        Ok(())
+    }
+
+    /// Move unscheduled Rx channels into a separately driven bridge before startup.
+    /// Shared sessions are retained so the host and graph use the same transport.
+    pub fn split_rx(&mut self, ids: &[Rx::Id]) -> CuResult<Self> {
+        if self.ctx.is_some()
+            || ids
+                .iter()
+                .any(|id| !self.rx_channels.iter().any(|ch| ch.id == *id))
+        {
+            return Err("ZenohBridge: split configured Rx channels before startup".into());
+        }
+        let rx_channels = self
+            .rx_channels
+            .extract_if(.., |ch| ids.contains(&ch.id))
+            .collect();
+        Ok(Self {
+            session_config: self.session_config.clone(),
+            shared_sessions: self.shared_sessions.clone(),
+            tx_channels: Vec::new(),
+            rx_channels,
+            ctx: None,
+        })
+    }
+
     fn parse_session_config(config: Option<&ComponentConfig>) -> CuResult<Config> {
         if let Some(config) = config {
             if let Some(path) = config.get::<String>("zenoh_config_file")? {
@@ -283,11 +350,11 @@ where
         channels.iter_mut().find(|channel| channel.id == id)
     }
 
-    fn find_rx_channel_mut(
-        channels: &mut [ZenohRxChannel<Rx::Id>],
+    fn find_rx_channel(
+        channels: &[ZenohRxChannel<Rx::Id, MEMBERSHIP_BYTES>],
         id: Rx::Id,
-    ) -> Option<&mut ZenohRxChannel<Rx::Id>> {
-        channels.iter_mut().find(|channel| channel.id == id)
+    ) -> Option<&ZenohRxChannel<Rx::Id, MEMBERSHIP_BYTES>> {
+        channels.iter().find(|channel| channel.id == id)
     }
 
     /// Decode contiguous buffers directly and fragmented buffers through Zenoh's borrowed reader.
@@ -338,7 +405,7 @@ where
     /// including metadata-only samples. An error consumes the offending sample
     /// and any preceding samples. Remaining samples stay in the subscriber queue.
     pub fn receive_batch<'a, P: CuMsgPayload>(
-        &mut self,
+        &self,
         ctx: &CuContext,
         channel: &'static BridgeChannel<Rx::Id, P>,
         slots: &'a mut [CuMsg<P>],
@@ -357,26 +424,32 @@ where
         Ok(&slots[..count])
     }
 
-    fn receiver(&mut self, ctx: &CuContext, id: Rx::Id) -> CuResult<&mut ZenohRxChannel<Rx::Id>>
+    fn receiver(
+        &self,
+        ctx: &CuContext,
+        id: Rx::Id,
+    ) -> CuResult<&ZenohRxChannel<Rx::Id, MEMBERSHIP_BYTES>>
     where
         Rx::Id: core::fmt::Debug,
     {
         let runtime_ctx = self
             .ctx
-            .as_mut()
+            .as_ref()
             .ok_or_else(|| CuError::from("ZenohBridge: Context not initialized"))?;
         debug_assert_eq!(runtime_ctx.local_subsystem_code, ctx.subsystem_code());
         debug_assert_eq!(runtime_ctx.local_instance_id, ctx.instance_id());
-        Self::find_rx_channel_mut(&mut runtime_ctx.rx_channels, id)
+        Self::find_rx_channel(&runtime_ctx.rx_channels, id)
             .ok_or_else(|| CuError::from(format!("ZenohBridge: Unknown Rx channel {:?}", id)))
     }
 
     fn read_one<P: CuMsgPayload>(
-        rx_channel: &ZenohRxChannel<Rx::Id>,
+        rx_channel: &ZenohRxChannel<Rx::Id, MEMBERSHIP_BYTES>,
         ctx: &CuContext,
         msg: &mut CuMsg<P>,
     ) -> CuResult<bool> {
         let sample = match &rx_channel.subscriber {
+            #[cfg(feature = "membership")]
+            ZenohSubscriber::Membership(m) => return m.receive(ctx, msg),
             ZenohSubscriber::Fifo(s) => s.try_recv(),
             ZenohSubscriber::Ring(s) => s.try_recv(),
         }
@@ -444,7 +517,8 @@ where
     }
 }
 
-impl<Tx, Rx, const DECODE_LIMIT: usize> CuBridge for ZenohBridge<Tx, Rx, DECODE_LIMIT>
+impl<Tx, Rx, const DECODE_LIMIT: usize, const MEMBERSHIP_BYTES: usize> CuBridge
+    for ZenohBridge<Tx, Rx, DECODE_LIMIT, MEMBERSHIP_BYTES>
 where
     Tx: BridgeChannelSet + 'static,
     Rx: BridgeChannelSet + 'static,
@@ -471,6 +545,14 @@ where
         for channel in tx_channels {
             let route = Self::channel_route(channel)?;
             let wire_format = Self::channel_wire_format(channel, default_wire_format)?;
+            #[cfg(feature = "membership")]
+            if channel
+                .config
+                .as_ref()
+                .is_some_and(|cfg| cfg.keys().any(|key| key == "membership"))
+            {
+                return Err("ZenohBridge: membership is an Rx-only setting".into());
+            }
             // REFUSED on Tx rather than ignored: `queue_mode` on the sending side reads like it
             // bounds the publisher and does nothing at all, which is the kind of config that
             // looks applied for months.
@@ -495,6 +577,12 @@ where
             let route = Self::channel_route(channel)?;
             let wire_format = Self::channel_wire_format(channel, default_wire_format)?;
             let queue = RxQueueConfig::from_config(channel.config.as_ref())?;
+            #[cfg(feature = "membership")]
+            if matches!(queue, RxQueueConfig::Membership(_))
+                && (route.is_empty() || route.contains('*') || route.contains("{instance_id}"))
+            {
+                return Err("ZenohBridge: membership requires a concrete group prefix".into());
+            }
             rx_cfgs.push(ZenohChannelConfig {
                 id: channel.channel.id,
                 route,
@@ -505,6 +593,7 @@ where
 
         Ok(Self {
             session_config,
+            shared_sessions: None,
             tx_channels: tx_cfgs,
             rx_channels: rx_cfgs,
             ctx: None,
@@ -512,15 +601,26 @@ where
     }
 
     fn start(&mut self, ctx: &CuContext) -> CuResult<()> {
-        let session = zenoh::Wait::wait(zenoh::open(self.session_config.clone()))
-            .map_err(cu_error_map("ZenohBridge: Failed to open session"))?;
+        let owned = if self.shared_sessions.is_none() {
+            Some(
+                zenoh::Wait::wait(zenoh::open(self.session_config.clone()))
+                    .map_err(cu_error_map("ZenohBridge: Failed to open session"))?,
+            )
+        } else {
+            None
+        };
+        let (tx, rx) = match (&self.shared_sessions, &owned) {
+            (Some((tx, rx)), _) => (tx, rx),
+            (None, Some(session)) => (session, session),
+            _ => return Err(CuError::from("ZenohBridge: missing session")),
+        };
 
         let mut tx_channels = Vec::with_capacity(self.tx_channels.len());
         for channel in &self.tx_channels {
             let key_expr =
                 KeyExpr::<'static>::new(instance_route(&channel.route, ctx.instance_id()))
                     .map_err(cu_error_map("ZenohBridge: Invalid Tx key expression"))?;
-            let publisher = zenoh::Wait::wait(session.declare_publisher(key_expr))
+            let publisher = zenoh::Wait::wait(tx.declare_publisher(key_expr))
                 .map_err(cu_error_map("ZenohBridge: Failed to declare publisher"))?;
             tx_channels.push(ZenohTxChannel {
                 id: channel.id,
@@ -535,14 +635,23 @@ where
                 KeyExpr::<'static>::new(instance_route(&channel.route, ctx.instance_id()))
                     .map_err(cu_error_map("ZenohBridge: Invalid Rx key expression"))?;
             let subscriber = match channel.queue {
+                #[cfg(feature = "membership")]
+                RxQueueConfig::Membership(role) => {
+                    ZenohSubscriber::Membership(Box::new(membership::Membership::start(
+                        tx,
+                        rx,
+                        key_expr.as_str(),
+                        ctx.instance_id(),
+                        role,
+                    )?))
+                }
                 RxQueueConfig::Fifo => ZenohSubscriber::Fifo(
-                    zenoh::Wait::wait(session.declare_subscriber(key_expr))
+                    zenoh::Wait::wait(rx.declare_subscriber(key_expr))
                         .map_err(cu_error_map("ZenohBridge: Failed to declare subscriber"))?,
                 ),
                 RxQueueConfig::Ring { size } => ZenohSubscriber::Ring(
                     zenoh::Wait::wait(
-                        session
-                            .declare_subscriber(key_expr)
+                        rx.declare_subscriber(key_expr)
                             .with(zenoh::handlers::RingChannel::new(size)),
                     )
                     .map_err(cu_error_map("ZenohBridge: Failed to declare subscriber"))?,
@@ -556,7 +665,7 @@ where
         }
 
         self.ctx = Some(ZenohContext {
-            session,
+            session: owned,
             local_subsystem_code: ctx.subsystem_code(),
             local_instance_id: ctx.instance_id(),
             tx_channels,
@@ -636,14 +745,18 @@ where
             }
             for channel in rx_channels {
                 match channel.subscriber {
+                    #[cfg(feature = "membership")]
+                    ZenohSubscriber::Membership(m) => m.stop()?,
                     ZenohSubscriber::Fifo(s) => zenoh::Wait::wait(s.undeclare())
                         .map_err(cu_error_map("ZenohBridge: Failed to undeclare subscriber"))?,
                     ZenohSubscriber::Ring(s) => zenoh::Wait::wait(s.undeclare())
                         .map_err(cu_error_map("ZenohBridge: Failed to undeclare subscriber"))?,
                 }
             }
-            zenoh::Wait::wait(session.close())
-                .map_err(cu_error_map("ZenohBridge: Failed to close session"))?;
+            if let Some(session) = session {
+                zenoh::Wait::wait(session.close())
+                    .map_err(cu_error_map("ZenohBridge: Failed to close session"))?;
+            }
         }
         Ok(())
     }
