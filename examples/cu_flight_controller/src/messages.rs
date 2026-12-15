@@ -4,44 +4,11 @@ use cu_ahrs::AhrsPose;
 use cu_gnss_payloads::GeodeticPosition;
 use cu29::bincode::{Decode, Encode};
 use cu29::prelude::*;
-use cu29::units::si::f32::{Angle, AngularVelocity, ElectricPotential, Length, Ratio, Velocity};
+use cu29::units::si::f32::{Angle, ElectricPotential, Length, Velocity};
 use serde::{Deserialize, Serialize};
 
-#[derive(
-    Debug, Default, Clone, Copy, Encode, Decode, Serialize, Deserialize, PartialEq, Eq, Reflect,
-)]
-#[repr(u8)]
-pub enum FlightMode {
-    #[default]
-    Angle = 0,
-    Acro = 1,
-    PositionHold = 2,
-}
-
-#[derive(Debug, Default, Clone, Copy, Encode, Decode, Serialize, Deserialize, Reflect)]
-pub struct ControlInputs {
-    pub roll: Ratio,
-    pub pitch: Ratio,
-    pub yaw: Ratio,
-    pub throttle: Ratio,
-    pub armed: bool,
-    pub mode: FlightMode,
-    pub auto: bool,
-}
-
-#[derive(Debug, Default, Clone, Encode, Decode, Serialize, Deserialize, Reflect)]
-pub struct BodyRateSetpoint {
-    pub roll: AngularVelocity,
-    pub pitch: AngularVelocity,
-    pub yaw: AngularVelocity,
-}
-
-#[derive(Debug, Default, Clone, Encode, Decode, Serialize, Deserialize, Reflect)]
-pub struct BodyCommand {
-    pub roll: Ratio,
-    pub pitch: Ratio,
-    pub yaw: Ratio,
-}
+#[allow(unused_imports)] // Each generated graph uses a subset of these message types.
+pub use cu_flight_control::{BodyCommand, BodyRateSetpoint, ControlInputs, FlightMode};
 
 #[derive(Debug, Default, Clone, Copy, Encode, Decode, Serialize, Deserialize, Reflect)]
 pub struct BatteryVoltage {
