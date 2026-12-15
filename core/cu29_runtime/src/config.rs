@@ -2577,8 +2577,26 @@ pub struct IncludesConfig {
 #[allow(dead_code)]
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct MultiCopperSubsystemConfig {
+    /// Number of zero-based instances in the deployment inventory.
+    #[serde(default = "single_instance")]
+    pub instances: core::num::NonZeroU32,
     pub id: String,
     pub config: String,
+}
+
+#[cfg(feature = "std")]
+fn single_instance() -> core::num::NonZeroU32 {
+    core::num::NonZeroU32::MIN
+}
+
+/// A logical publication domain shared by all instances of the listed endpoints.
+#[cfg(feature = "std")]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct MultiCopperBus {
+    pub id: String,
+    pub publishers: Vec<String>,
+    pub subscribers: Vec<String>,
+    pub msg: String,
 }
 
 /// One explicit interconnect between two subsystem bridge channels.
@@ -2628,6 +2646,8 @@ impl Display for MultiCopperEndpoint {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct MultiCopperSubsystem {
+    /// Declared inventory size. Runtime IDs are still supplied by the launcher.
+    pub instances: core::num::NonZeroU32,
     pub id: String,
     pub subsystem_code: u16,
     pub config_path: String,
@@ -2650,6 +2670,7 @@ pub struct MultiCopperInterconnect {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct MultiCopperConfig {
+    pub buses: Vec<MultiCopperBus>,
     pub subsystems: Vec<MultiCopperSubsystem>,
     pub interconnects: Vec<MultiCopperInterconnect>,
     pub instance_overrides_root: Option<String>,
@@ -2697,6 +2718,9 @@ impl MultiCopperConfig {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 struct MultiCopperConfigRepresentation {
     subsystems: Vec<MultiCopperSubsystemConfig>,
+    #[serde(default)]
+    buses: Vec<MultiCopperBus>,
+    #[serde(default)]
     interconnects: Vec<MultiCopperInterconnectConfig>,
     instance_overrides_root: Option<String>,
 }
@@ -4914,6 +4938,7 @@ fn validate_multi_config_representation(
         })?;
         subsystem_contracts.insert(subsystem.id.clone(), contracts);
         subsystems.push(MultiCopperSubsystem {
+            instances: subsystem.instances,
             subsystem_code: *subsystem_code_map
                 .get(&subsystem.id)
                 .expect("subsystem code map must contain every subsystem"),
@@ -4921,6 +4946,67 @@ fn validate_multi_config_representation(
             config_path: resolved_config_path,
             config,
         });
+    }
+
+    let mut bus_ids = std::collections::HashSet::new();
+    for bus in &representation.buses {
+        if bus.id.trim().is_empty() || !bus_ids.insert(&bus.id) {
+            return Err(CuError::from(format!(
+                "Empty or duplicate bus id '{}'",
+                bus.id
+            )));
+        }
+        let mut bridge_type = None;
+        for (endpoints, direction) in [
+            (&bus.publishers, MultiCopperChannelDirection::Tx),
+            (&bus.subscribers, MultiCopperChannelDirection::Rx),
+        ] {
+            if endpoints.is_empty() {
+                return Err(CuError::from(format!(
+                    "Bus '{}' requires at least one {direction:?} endpoint",
+                    bus.id
+                )));
+            }
+            let mut seen = std::collections::HashSet::new();
+            for path in endpoints {
+                let endpoint = parse_multi_endpoint(path)?;
+                let contract = subsystem_contracts
+                    .get(&endpoint.subsystem_id)
+                    .and_then(|channels| {
+                        channels.get(&multi_channel_key(
+                            &endpoint.bridge_id,
+                            &endpoint.channel_id,
+                        ))
+                    })
+                    .ok_or_else(|| {
+                        CuError::from(format!(
+                            "Bus '{}' references unknown endpoint '{path}'",
+                            bus.id
+                        ))
+                    })?;
+                if !seen.insert(endpoint) {
+                    return Err(CuError::from(format!(
+                        "Bus '{}' repeats endpoint '{path}'",
+                        bus.id
+                    )));
+                }
+                if contract.direction != direction || contract.msg.as_ref() != Some(&bus.msg) {
+                    return Err(CuError::from(format!(
+                        "Bus '{}' expects '{path}' to be wired as {direction:?} with message '{}'",
+                        bus.id, bus.msg
+                    )));
+                }
+                if bridge_type
+                    .replace(&contract.bridge_type)
+                    .is_some_and(|previous| previous != &contract.bridge_type)
+                {
+                    return Err(CuError::from(format!(
+                        "Bus '{}' mixes bridge types at '{path}'",
+                        bus.id
+                    )));
+                }
+            }
+        }
     }
 
     let mut interconnects = Vec::with_capacity(representation.interconnects.len());
@@ -5036,6 +5122,7 @@ fn validate_multi_config_representation(
         .map(|root| resolve_relative_config_path(file_path, root));
 
     Ok(MultiCopperConfig {
+        buses: representation.buses,
         subsystems,
         interconnects,
         instance_overrides_root,

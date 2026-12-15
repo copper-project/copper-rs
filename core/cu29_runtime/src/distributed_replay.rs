@@ -1978,6 +1978,7 @@ mod tests {
         DistributedReplayPlan {
             multi_config_path: PathBuf::from("fake_multi.ron"),
             multi_config: MultiCopperConfig {
+                buses: Vec::new(),
                 subsystems: Vec::new(),
                 interconnects: Vec::new(),
                 instance_overrides_root: None,
