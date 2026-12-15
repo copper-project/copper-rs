@@ -173,3 +173,15 @@ config: {
 ```
 
 The bridge uses a single Zenoh session and declares one publisher/subscriber per configured channel.
+
+### Per-instance routes
+
+At bridge startup each Tx and Rx route expands the reserved literal
+`{instance_id}` to the local Copper instance ID in decimal. For example, a
+publisher on `show/position/{instance_id}` in instance 42 publishes on
+`show/position/42`. All peers can subscribe to `show/position/*`. Use
+`show/commands/{instance_id}` for a private command subscription.
+
+A Multi-Copper bus describes the group in the deployment manifest. Configure
+peer connectivity separately through the Zenoh session configuration.
+The manifest neither establishes mesh links nor guarantees delivery.
