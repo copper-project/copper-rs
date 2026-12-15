@@ -304,7 +304,16 @@ pub fn render_multi_config_svg(
             })?;
         let section = SectionRef {
             section_id: subsystem.id.clone(),
-            title: Some(format!("Subsystem: {}", subsystem.id)),
+            title: Some(match subsystem.instances.get() {
+                1 => format!("Subsystem: {}", subsystem.id),
+                n => format!(
+                    "Subsystem: {} × {n}  ·  {}:0 … {}:{}",
+                    subsystem.id,
+                    subsystem.id,
+                    subsystem.id,
+                    n - 1
+                ),
+            }),
             mission_id: selected_mission,
             graph,
         };
@@ -1442,91 +1451,129 @@ fn reorder_input_rows(table: &mut TableNode, order: &HashMap<String, usize>) {
     *input_rows = new_rows;
 }
 
-/// Draw the deployment once above the shared task graphs.
-fn draw_deployment(svg: &mut SvgWriter, config: &config::MultiCopperConfig, mut y: f64) -> f64 {
-    let line = FONT_SIZE as f64 + 10.0;
-    for bus in &config.buses {
-        let title = format!("Bus {} · {}", bus.id, bus.msg);
-        let publishers = format!("{} → {}", bus.publishers.join(", "), bus.id);
-        let subscribers = format!("{} → {}", bus.id, bus.subscribers.join(", "));
-        let rows = [title, publishers, subscribers];
-        let width = rows
-            .iter()
-            .map(|row| get_size_for_str(row, FONT_SIZE).x)
-            .fold(0.0, f64::max);
-        svg.draw_rect(
-            Point::new(GRAPH_MARGIN, y),
-            Point::new(width + 4.0 * CELL_PADDING, line * 3.0),
-            Some(CLUSTER_COLOR),
-            1.0,
-            None,
-            10.0,
-        );
-        for (index, row) in rows.iter().enumerate() {
-            svg.draw_text(
-                Point::new(GRAPH_MARGIN + CELL_PADDING, y + line / 2.0),
-                row,
-                FONT_SIZE,
-                DIM_GRAY,
-                index == 0,
+/// Allocate one vertical drop per declared channel, independent of fleet size.
+struct BusTap {
+    bus: usize,
+    bridge: String,
+    channel: String,
+    publish: bool,
+    x: f64,
+    top: f64,
+}
+
+fn bus_taps(section: &SectionLayout, buses: &[config::MultiCopperBus]) -> CuResult<Vec<BusTap>> {
+    let mut taps = Vec::new();
+    for (bus, domain) in buses.iter().enumerate() {
+        for (paths, publish) in [(&domain.publishers, true), (&domain.subscribers, false)] {
+            for path in paths {
+                let endpoint = config::parse_multi_endpoint(path)?;
+                if endpoint.subsystem_id != section.section_id {
+                    continue;
+                }
+                let bridge = endpoint.bridge_id;
+                let handle = section
+                    .node_handles
+                    .get(&bridge)
+                    .ok_or_else(|| CuError::from(format!("Missing bus endpoint '{path}'")))?;
+                let pos = section.graph.element(*handle).position();
+                taps.push(BusTap {
+                    bus,
+                    bridge,
+                    channel: endpoint.channel_id,
+                    publish,
+                    x: pos.center().x,
+                    top: pos.bbox(false).0.y,
+                });
+            }
+        }
+    }
+    // Spread the drops across each bridge header. The leftmost drop takes
+    // the highest lane so parallel taps never cross one another.
+    taps.sort_by(|a, b| a.bridge.cmp(&b.bridge));
+    for group in taps.chunk_by_mut(|a, b| a.bridge == b.bridge) {
+        let handle = section.node_handles[&group[0].bridge];
+        let width = section.graph.element(handle).position().size(false).x;
+        let step = width / (group.len() + 1) as f64;
+        for (i, tap) in group.iter_mut().enumerate() {
+            tap.x += step * (i + 1) as f64 - width / 2.0;
+        }
+    }
+    taps.sort_by(|a, b| a.x.total_cmp(&b.x));
+    Ok(taps)
+}
+
+const BUS_LANE: f64 = 22.0;
+
+fn draw_buses(
+    svg: &mut SvgWriter,
+    buses: &[config::MultiCopperBus],
+    taps: &[(BusTap, f64)],
+    right: f64,
+) {
+    let mut x = right + SECTION_SPACING;
+    for (index, bus) in buses.iter().enumerate() {
+        let color = EDGE_COLOR_PALETTE[EDGE_COLOR_ORDER[index % EDGE_COLOR_ORDER.len()]];
+        let style = StyleAttr::new(Color::fast(color), 1, None, 0, EDGE_FONT_SIZE);
+        let title = format!("Bus {}", bus.id);
+        let mut top = f64::INFINITY;
+        let mut bottom = 0.0_f64;
+        for (tap, y) in taps.iter().filter(|(tap, _)| tap.bus == index) {
+            top = top.min(*y);
+            bottom = bottom.max(*y);
+            let port = Point::new(tap.x, tap.top - PORT_LINE_GAP);
+            let bend = Point::new(tap.x, *y);
+            let end = Point::new(x - 6.0, *y);
+            let path = [straight_segment(port, bend), straight_segment(bend, end)];
+            svg.draw_arrow(&path, None, (!tap.publish, tap.publish), &style, None, None);
+            svg.draw_circle_overlay(Point::new(x, *y), 4.0, color);
+            if tap.publish {
+                svg.draw_circle_overlay(Point::new(tap.x, tap.top), PORT_DOT_RADIUS, color);
+            }
+            let label = format!("{}/{} · {}", tap.bridge, tap.channel, bus.id);
+            svg.draw_text_overlay(
+                Point::new(tap.x + CELL_PADDING, *y - 7.0),
+                &label,
+                PORT_VALUE_FONT_SIZE,
+                color,
+                true,
                 "start",
                 FontFamily::Mono,
             );
-            y += line;
         }
-        y += line;
-    }
-    for subsystem in &config.subsystems {
-        let count = subsystem.instances.get();
-        if count == 1 {
+        if !top.is_finite() {
             continue;
         }
-        let title = format!("{} × {count}", subsystem.id);
+        for dx in [-2.5, 2.5] {
+            svg.draw_line(
+                Point::new(x + dx, top - 14.0),
+                Point::new(x + dx, bottom + 14.0),
+                color,
+                1.6,
+            );
+        }
         svg.draw_text(
-            Point::new(GRAPH_MARGIN, y),
+            Point::new(x + 10.0, top - 26.0),
             &title,
             FONT_SIZE,
-            DIM_GRAY,
+            color,
             true,
             "start",
             FontFamily::Sans,
         );
-        y += line;
-        // Bound the rendered size even for very large inventories.
-        if count > 1024 {
-            let range = format!("{}:0 … {}:{}", subsystem.id, subsystem.id, count - 1);
-            svg.draw_text(
-                Point::new(GRAPH_MARGIN, y),
-                &range,
-                FONT_SIZE,
-                DIM_GRAY,
-                false,
-                "start",
-                FontFamily::Mono,
-            );
-            y += line;
-        } else {
-            let width = get_size_for_str(&format!("{}:{count}  ", subsystem.id), FONT_SIZE).x;
-            for id in 0..count {
-                let label = format!("{}:{id}", subsystem.id);
-                svg.draw_text(
-                    Point::new(
-                        GRAPH_MARGIN + f64::from(id % 10) * width,
-                        y + f64::from(id / 10) * line,
-                    ),
-                    &label,
-                    FONT_SIZE,
-                    DIM_GRAY,
-                    false,
-                    "start",
-                    FontFamily::Mono,
-                );
-            }
-            y += f64::from(count.div_ceil(10)) * line;
-        }
-        y += line;
+        svg.draw_text(
+            Point::new(x + 10.0, top - 11.0),
+            &bus.msg,
+            TYPE_FONT_SIZE,
+            DIM_GRAY,
+            false,
+            "start",
+            FontFamily::Mono,
+        );
+        x += GRAPH_MARGIN * 2.0
+            + get_size_for_str(&title, FONT_SIZE)
+                .x
+                .max(get_size_for_str(&bus.msg, TYPE_FONT_SIZE).x);
     }
-    y
 }
 
 /// Render each section and merge them into a single SVG canvas.
@@ -1537,9 +1584,12 @@ fn render_sections_to_svg(
 ) -> CuResult<String> {
     let mut svg = SvgWriter::new();
     let mut cursor_y = GRAPH_MARGIN;
-    if let Some(config) = deployment {
-        cursor_y = draw_deployment(&mut svg, config, cursor_y);
-    }
+    let buses = deployment.map_or(&[][..], |config| config.buses.as_slice());
+    let mut taps = Vec::new();
+    let widest = sections
+        .iter()
+        .map(|s| s.bounds.1.x - s.bounds.0.x)
+        .fold(0.0, f64::max);
     let mut last_section_bottom = GRAPH_MARGIN;
     let mut last_section_right = GRAPH_MARGIN;
     let mut placed_sections = Vec::with_capacity(sections.len());
@@ -1685,6 +1735,14 @@ fn render_sections_to_svg(
                 .max(content_left + max_table_width + lanes_width);
         }
 
+        let local_taps = bus_taps(section, buses)?;
+        // Reserve space for the subsystem title to the left of the first drop.
+        if let (Some(tap), Some(title)) = (local_taps.first(), section.title.as_deref()) {
+            expanded_bounds.0.x = expanded_bounds
+                .0
+                .x
+                .min(tap.x - get_size_for_str(title, FONT_SIZE).x - CELL_PADDING);
+        }
         let section_min = Point::new(
             expanded_bounds.0.x - cluster_margin,
             expanded_bounds.0.y - cluster_margin,
@@ -1693,8 +1751,23 @@ fn render_sections_to_svg(
             expanded_bounds.1.x + cluster_margin,
             expanded_bounds.1.y + cluster_margin + label_padding,
         );
-        let offset = Point::new(GRAPH_MARGIN - section_min.x, cursor_y - section_min.y);
+        let left = if local_taps.is_empty() {
+            GRAPH_MARGIN
+        } else {
+            // Align short subsystems with the bus side of the widest graph.
+            GRAPH_MARGIN + (widest - (expanded_bounds.1.x - expanded_bounds.0.x)).max(0.0)
+        };
+        let lane_top = cursor_y + BUS_LANE;
+        if !local_taps.is_empty() {
+            cursor_y += (local_taps.len() + 1) as f64 * BUS_LANE;
+        }
+        let offset = Point::new(left - section_min.x, cursor_y - section_min.y);
         let content_offset = offset.add(Point::new(0.0, label_padding));
+        for (index, mut tap) in local_taps.into_iter().enumerate() {
+            tap.x += content_offset.x;
+            tap.top += content_offset.y;
+            taps.push((tap, lane_top + index as f64 * BUS_LANE));
+        }
         let cluster_top_left = section_min.add(offset);
         let cluster_bottom_right = section_max.add(offset);
         last_section_bottom = last_section_bottom.max(cluster_bottom_right.y);
@@ -1937,6 +2010,7 @@ fn render_sections_to_svg(
     last_section_bottom = last_section_bottom.max(interconnect_bounds.y);
     last_section_right = last_section_right.max(interconnect_bounds.x);
 
+    draw_buses(&mut svg, buses, &taps, last_section_right);
     let legend_top = last_section_bottom + GRAPH_MARGIN;
     let has_delays = sections
         .iter()
@@ -5224,7 +5298,10 @@ mod tests {
 
         assert!(svg.contains("Subsystem: alpha"));
         assert!(svg.contains("Bus broadcast"));
-        assert!(svg.contains("alpha:199"));
+        assert!(svg.contains("alpha × 200"));
+        assert!(svg.contains("alpha:0 … alpha:199"));
+        assert!(!svg.contains("alpha:100"));
+        assert_eq!(svg.matches("zenoh/ping · broadcast").count(), 2);
         assert!(!svg.contains("alpha:200"));
         assert!(svg.contains("Subsystem: beta"));
         assert!(svg.contains("stroke-dasharray=\"5,5\""));
