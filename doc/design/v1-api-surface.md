@@ -126,7 +126,13 @@ uses allocation-free `SyncError`; runtime adapters return `CuError`.
 
 ## Experimental
 
-- `cu29::payload::CuMembership` represents an observer's participant bitmap.
+- Multi-Copper `BusDelivery`, `MultiCopperBus::delivery` and `batch_rx` select
+  addressed publication and bounded graph receives. `CuTxBatch` stores
+  `CuAddressed` values with `CuRecipients::All`, `One` or `Many` within a
+  destination subsystem. `members(instance_count)` expands `All` against
+  the deployment inventory. `CuRxBatch` preserves each received envelope.
+
+- `cu29::payload::CuMembership` aliases `CuInstanceSet` and represents an observer's participant bitmap.
   The byte capacity is a const generic. The default covers 256 IDs.
   `cu29::cu_membership!(COUNT)` sizes the type by participant count, rounded
   up to a whole byte.

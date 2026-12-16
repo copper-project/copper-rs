@@ -204,6 +204,7 @@ impl CopperRuntimeArgs {
 
 #[derive(Debug)]
 struct ResolvedRuntimeConfig {
+    bus_channels: HashMap<BridgeChannelKey, BusChannel>,
     bus_receivers: HashMap<BridgeChannelKey, String>,
     local_config: CuConfig,
     bundled_local_config_content: String,
@@ -597,7 +598,7 @@ fn gen_culist_support(
     #[cfg(feature = "macro_debug")]
     eprintln!("[build erasedcumsgs]");
 
-    let erasedmsg_trait_impl = build_culist_erasedcumsgs(&output_packs, distributed);
+    let erasedmsg_trait_impl = build_culist_erasedcumsgs(&output_packs, distributed, bridge_specs);
 
     let metadata_accessors: Vec<proc_macro2::TokenStream> = culist_indices_in_plan_order
         .iter()
@@ -1195,12 +1196,13 @@ fn gen_sim_support(
                     let channel = &bridge_spec.rx_channels[*channel_index];
                     let enum_entry_name = config_id_to_enum(&format!("{}_rx_{}", bridge_spec.id, channel.id));
                     let enum_ident = Ident::new(&enum_entry_name, Span::call_site());
-                    let channel_type: Type = parse_str::<Type>(channel.msg_type_name.as_str()).unwrap();
+                    let channel_type = &channel.msg_type;
+                    let wire_type = channel.wire_type(true, bridge_spec.run_in_sim);
                     let bridge_type = runtime_bridge_type_for_spec(bridge_spec, true);
                     let _const_ident = &channel.const_ident;
                     quote! {
                         #enum_ident {
-                            channel: &'static cu29::cubridge::BridgeChannel<< <#bridge_type as cu29::cubridge::CuBridge>::Rx as cu29::cubridge::BridgeChannelSet >::Id, #channel_type>,
+                            channel: &'static cu29::cubridge::BridgeChannel<< <#bridge_type as cu29::cubridge::CuBridge>::Rx as cu29::cubridge::BridgeChannelSet >::Id, #wire_type>,
                             msg: &'a mut CuMsg<#channel_type>,
                         }
                     }
@@ -1210,7 +1212,8 @@ fn gen_sim_support(
                     let channel = &bridge_spec.tx_channels[*channel_index];
                     let enum_entry_name = config_id_to_enum(&format!("{}_tx_{}", bridge_spec.id, channel.id));
                     let enum_ident = Ident::new(&enum_entry_name, Span::call_site());
-                    let channel_type: Type = parse_str::<Type>(channel.msg_type_name.as_str()).unwrap();
+                    let channel_type = &channel.msg_type;
+                    let wire_type = channel.wire_type(true, bridge_spec.run_in_sim);
                     let output_pack = step
                         .output_msg_pack
                         .as_ref()
@@ -1229,7 +1232,7 @@ fn gen_sim_support(
                     let _const_ident = &channel.const_ident;
                     quote! {
                         #enum_ident {
-                            channel: &'static cu29::cubridge::BridgeChannel<< <#bridge_type as cu29::cubridge::CuBridge>::Tx as cu29::cubridge::BridgeChannelSet >::Id, #channel_type>,
+                            channel: &'static cu29::cubridge::BridgeChannel<< <#bridge_type as cu29::cubridge::CuBridge>::Tx as cu29::cubridge::BridgeChannelSet >::Id, #wire_type>,
                             msg: &'a CuMsg<#channel_type>,
                             output: &'a mut #output_type,
                         }
@@ -1244,6 +1247,21 @@ fn gen_sim_support(
 
     // bridge lifecycle variants (one per bridge)
     let mut variants = plan_enum;
+
+    // A simulator can delay or drop complete samples after a real bounded drain.
+    // Recorded overrides skip the receive and this hook together.
+    for bridge in bridge_specs {
+        for channel in bridge
+            .rx_channels
+            .iter()
+            .filter(|ch| ch.batch_rx() && ch.culist_index.is_some())
+        {
+            let name = config_id_to_enum(&format!("{}_rx_{}_received", bridge.id, channel.id));
+            let ident = Ident::new(&name, Span::call_site());
+            let ty = &channel.msg_type;
+            variants.push(quote! { #ident(&'a mut CuMsg<#ty>) });
+        }
+    }
 
     // add bridge lifecycle variants
     for bridge_spec in bridge_specs {
@@ -1584,22 +1602,50 @@ fn resolve_runtime_config_with_root_and_features(
             })?;
 
         let mut bus_receivers = HashMap::new();
+        let mut bus_channels = HashMap::new();
         for bus in &multi_config.buses {
-            for path in &bus.subscribers {
-                let endpoint = cu29_runtime::config::parse_multi_endpoint(path)?;
-                if endpoint.subsystem_id == subsystem_id {
-                    bus_receivers.insert(
-                        BridgeChannelKey {
-                            bridge_id: endpoint.bridge_id,
-                            channel_id: endpoint.channel_id,
-                            direction: BridgeChannelDirection::Rx,
+            let mut targets = BTreeMap::new();
+            if bus.delivery == cu29_runtime::config::BusDelivery::Addressed {
+                for path in &bus.subscribers {
+                    let endpoint = cu29_runtime::config::parse_multi_endpoint(path)?;
+                    let target = multi_config
+                        .subsystem(&endpoint.subsystem_id)
+                        .expect("validated subscriber");
+                    targets.insert(target.subsystem_code, target.instances.get());
+                }
+            }
+            for (paths, direction) in [
+                (&bus.publishers, BridgeChannelDirection::Tx),
+                (&bus.subscribers, BridgeChannelDirection::Rx),
+            ] {
+                for path in paths {
+                    let endpoint = cu29_runtime::config::parse_multi_endpoint(path)?;
+                    if endpoint.subsystem_id != subsystem_id {
+                        continue;
+                    }
+                    let key = BridgeChannelKey {
+                        bridge_id: endpoint.bridge_id,
+                        channel_id: endpoint.channel_id,
+                        direction,
+                    };
+                    if direction == BridgeChannelDirection::Rx {
+                        bus_receivers.insert(key.clone(), bus.msg.clone());
+                    }
+                    bus_channels.insert(
+                        key,
+                        BusChannel {
+                            wire_type: parse_str(&bus.msg).map_err(|e| {
+                                CuError::from(format!("Invalid type for bus '{}': {e}", bus.id))
+                            })?,
+                            targets: targets.iter().map(|(&id, &count)| (id, count)).collect(),
+                            batch_rx: bus.batch_rx && direction == BridgeChannelDirection::Rx,
                         },
-                        bus.msg.clone(),
                     );
                 }
             }
         }
         Ok(ResolvedRuntimeConfig {
+            bus_channels,
             bus_receivers,
             local_config,
             bundled_local_config_content,
@@ -1614,6 +1660,7 @@ fn resolve_runtime_config_with_root_and_features(
         let (local_config, bundled_local_config_content) =
             read_configuration_with_resolved_ron_and_features(filename.as_str(), active_features)?;
         Ok(ResolvedRuntimeConfig {
+            bus_channels: HashMap::new(),
             bus_receivers: HashMap::new(),
             local_config,
             bundled_local_config_content,
@@ -3357,7 +3404,36 @@ fn build_culist_tuple_decode(
     }
 }
 
-fn build_culist_erasedcumsgs(output_packs: &[OutputPack], distributed: bool) -> ItemImpl {
+fn build_culist_erasedcumsgs(
+    output_packs: &[OutputPack],
+    distributed: bool,
+    bridges: &[BridgeSpec],
+) -> ItemImpl {
+    let batches = bridges
+        .iter()
+        .flat_map(|bridge| &bridge.rx_channels)
+        .filter(|channel| channel.batch_rx())
+        .filter_map(|channel| {
+            let idx = channel.culist_index?;
+            let pack = &output_packs[idx];
+            let field = dataset_field(pack, syn::Index::from(idx), distributed);
+            let port = pack.is_multi().then(|| {
+                let port = syn::Index::from(
+                    pack.msg_type_names
+                        .iter()
+                        .position(|ty| ty == &channel.msg_type_name)
+                        .expect("bridge output port"),
+                );
+                quote!(.#port)
+            });
+            Some(quote! {
+                if let Some(batch) = (#field) #port.payload() {
+                    for sample in &batch.0 {
+                        if let Some(origin) = &sample.metadata.origin { visit(origin); }
+                    }
+                }
+            })
+        });
     let mut casted_fields: Vec<proc_macro2::TokenStream> = Vec::new();
     for (idx, pack) in output_packs.iter().enumerate() {
         let slot_index = syn::Index::from(idx);
@@ -3380,6 +3456,9 @@ fn build_culist_erasedcumsgs(output_packs: &[OutputPack], distributed: bool) -> 
     }
     parse_quote! {
         impl ErasedCuStampedDataSet for CuStampedDataSet {
+            fn visit_batch_origins(&self, visit: &mut dyn FnMut(&cu29::CuMsgOrigin)) {
+                #(#batches)*
+            }
             fn cumsgs(&self) -> Vec<&dyn ErasedCuStampedData> {
                 vec![
                     #(#casted_fields),*
@@ -3564,6 +3643,7 @@ fn build_bridge_specs(
                         let const_ident =
                             Ident::new(&config_id_to_bridge_const(id.as_str()), Span::call_site());
                         rx_channels.push(BridgeChannelSpec {
+                            bus: None,
                             id: id.clone(),
                             const_ident,
                             msg_type,
@@ -3592,6 +3672,7 @@ fn build_bridge_specs(
                         let const_ident =
                             Ident::new(&config_id_to_bridge_const(id.as_str()), Span::call_site());
                         tx_channels.push(BridgeChannelSpec {
+                            bus: None,
                             id: id.clone(),
                             const_ident,
                             msg_type,
@@ -6012,6 +6093,11 @@ fn generate_bridge_rx_execution_tokens(
     let rt_guard = rtsan_guard_tokens();
     let abort_process_step = abort_process_step_tokens(wrap_process_step);
     let channel = &bridge_spec.rx_channels[channel_index];
+    let receive = if channel.batch_rx() && (!sim_mode || bridge_spec.run_in_sim) {
+        quote!(receive_batched)
+    } else {
+        quote!(receive)
+    };
     let output_pack = step
         .output_msg_pack
         .as_ref()
@@ -6055,6 +6141,18 @@ fn generate_bridge_rx_execution_tokens(
         Span::call_site(),
     );
 
+    let received = (sim_mode && channel.batch_rx()).then(|| {
+        let name = config_id_to_enum(&format!("{}_rx_{}_received", bridge_spec.id, channel.id));
+        let ident = Ident::new(&name, Span::call_site());
+        quote! {
+            let maybe_error = maybe_error.and_then(|()| {
+                match sim_callback(SimStep::#ident(cumsg_output)) {
+                    SimOverride::Errored(reason) => Err(CuError::from(reason)),
+                    _ => Ok(()),
+                }
+            });
+        }
+    });
     let call_sim_callback = if sim_mode {
         quote! {
             let doit = {
@@ -6115,7 +6213,7 @@ fn generate_bridge_rx_execution_tokens(
                         #rt_guard
                         ctx.set_current_component(#monitor_index);
                         ctx.clear_current_task();
-                        bridge.receive(
+                        bridge.#receive(
                             &ctx,
                             &<#bridge_type as cu29::cubridge::CuBridge>::Rx::#const_ident,
                             cumsg_output,
@@ -6123,6 +6221,7 @@ fn generate_bridge_rx_execution_tokens(
                     };
                     cumsg_output.metadata.process_time.end = cu29::curuntime::perf_now(clock).into();
                     #alloc_close
+                    #received
                     if let Err(error) = maybe_error {
                         let decision = monitor.process_error(cu29::monitoring::ComponentId::new(#monitor_index), CuComponentState::Process, &error);
                         match decision {
@@ -6168,6 +6267,16 @@ fn generate_bridge_tx_execution_tokens(
     let rt_guard = rtsan_guard_tokens();
     let abort_process_step = abort_process_step_tokens(wrap_process_step);
     let channel = &bridge_spec.tx_channels[channel_index];
+    let send = if channel
+        .bus
+        .as_ref()
+        .is_some_and(|bus| !bus.targets.is_empty())
+        && (!sim_mode || bridge_spec.run_in_sim)
+    {
+        quote!(send_addressed)
+    } else {
+        quote!(send)
+    };
     let monitor_index = syn::Index::from(
         channel
             .monitor_index
@@ -6286,7 +6395,7 @@ fn generate_bridge_tx_execution_tokens(
                             #rt_guard
                             ctx.set_current_component(#monitor_index);
                             ctx.clear_current_task();
-                            bridge.send(
+                            bridge.#send(
                                 &ctx,
                                 bridge_channel,
                                 &*cumsg_input,
@@ -6335,7 +6444,26 @@ struct BridgeChannelKey {
 }
 
 #[derive(Clone)]
+struct BusChannel {
+    wire_type: Type,
+    targets: Vec<(u16, u32)>,
+    batch_rx: bool,
+}
+
+impl core::fmt::Debug for BusChannel {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let ty = &self.wire_type;
+        f.debug_struct("BusChannel")
+            .field("wire_type", &quote!(#ty).to_string())
+            .field("targets", &self.targets)
+            .field("batch_rx", &self.batch_rx)
+            .finish()
+    }
+}
+
+#[derive(Clone)]
 struct BridgeChannelSpec {
+    bus: Option<BusChannel>,
     id: String,
     const_ident: Ident,
     #[allow(dead_code)]
@@ -6345,6 +6473,19 @@ struct BridgeChannelSpec {
     plan_node_id: Option<NodeId>,
     culist_index: Option<usize>,
     monitor_index: Option<usize>,
+}
+
+impl BridgeChannelSpec {
+    fn wire_type(&self, sim_mode: bool, run_in_sim: bool) -> &Type {
+        self.bus
+            .as_ref()
+            .filter(|_| !sim_mode || run_in_sim)
+            .map_or(&self.msg_type, |bus| &bus.wire_type)
+    }
+
+    fn batch_rx(&self) -> bool {
+        self.bus.as_ref().is_some_and(|bus| bus.batch_rx)
+    }
 }
 
 #[derive(Clone)]

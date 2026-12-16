@@ -10,8 +10,10 @@ use zenoh::bytes::ZBytes;
 use zenoh::key_expr::KeyExpr;
 use zenoh::{Config, Error as ZenohError};
 
+mod addressed;
 #[cfg(feature = "membership")]
 mod membership;
+use addressed::{Addressing, Publisher};
 
 fn instance_route(route: &str, instance_id: u32) -> String {
     if route.contains("{instance_id}") {
@@ -121,6 +123,7 @@ impl RxQueueConfig {
 
 #[derive(Debug, Clone)]
 struct ZenohChannelConfig<Id: Copy> {
+    addressing: Addressing,
     id: Id,
     route: String,
     wire_format: WireFormat,
@@ -128,7 +131,7 @@ struct ZenohChannelConfig<Id: Copy> {
     queue: RxQueueConfig,
 }
 
-/// One subscriber per configured Rx channel.
+/// One receive queue per configured Rx channel.
 enum ZenohSubscriber<const BYTES: usize> {
     #[cfg(feature = "membership")]
     Membership(Box<membership::Membership<BYTES>>),
@@ -136,9 +139,33 @@ enum ZenohSubscriber<const BYTES: usize> {
     Ring(zenoh::pubsub::Subscriber<zenoh::handlers::RingChannelHandler<zenoh::sample::Sample>>),
 }
 
+// Addressed channels feed both subscriptions into the same Zenoh queue. This
+// preserves arrival order and applies ring capacity once across all deliveries.
+fn subscribe<H: zenoh::handlers::IntoHandler<zenoh::sample::Sample>>(
+    rx: &zenoh::Session,
+    key: KeyExpr<'static>,
+    group: Option<KeyExpr<'static>>,
+    queue: H,
+    groups: &mut Vec<zenoh::pubsub::Subscriber<()>>,
+) -> CuResult<zenoh::pubsub::Subscriber<H::Handler>>
+where
+    H::Handler: Send,
+{
+    let (callback, handler) = queue.into_handler();
+    if let Some(group) = group {
+        groups.push(
+            zenoh::Wait::wait(rx.declare_subscriber(group).with(callback.clone())).map_err(
+                cu_error_map("ZenohBridge: Failed to declare group subscriber"),
+            )?,
+        );
+    }
+    zenoh::Wait::wait(rx.declare_subscriber(key).with((callback, handler)))
+        .map_err(cu_error_map("ZenohBridge: Failed to declare subscriber"))
+}
+
 struct ZenohTxChannel<Id: Copy> {
     id: Id,
-    publisher: zenoh::pubsub::Publisher<'static>,
+    publisher: Publisher,
     wire_format: WireFormat,
 }
 
@@ -154,6 +181,7 @@ struct ZenohContext<TxId: Copy, RxId: Copy, const BYTES: usize> {
     local_instance_id: u32,
     tx_channels: Vec<ZenohTxChannel<TxId>>,
     rx_channels: Vec<ZenohRxChannel<RxId, BYTES>>,
+    groups: Vec<zenoh::pubsub::Subscriber<()>>,
 }
 
 /// Copper metadata shipped out of band in the Zenoh attachment, next to a sample body that holds
@@ -565,6 +593,7 @@ where
                 ));
             }
             tx_cfgs.push(ZenohChannelConfig {
+                addressing: Addressing::Broadcast,
                 id: channel.channel.id,
                 route,
                 wire_format,
@@ -584,6 +613,7 @@ where
                 return Err("ZenohBridge: membership requires a concrete group prefix".into());
             }
             rx_cfgs.push(ZenohChannelConfig {
+                addressing: Addressing::Broadcast,
                 id: channel.channel.id,
                 route,
                 wire_format,
@@ -617,11 +647,7 @@ where
 
         let mut tx_channels = Vec::with_capacity(self.tx_channels.len());
         for channel in &self.tx_channels {
-            let key_expr =
-                KeyExpr::<'static>::new(instance_route(&channel.route, ctx.instance_id()))
-                    .map_err(cu_error_map("ZenohBridge: Invalid Tx key expression"))?;
-            let publisher = zenoh::Wait::wait(tx.declare_publisher(key_expr))
-                .map_err(cu_error_map("ZenohBridge: Failed to declare publisher"))?;
+            let publisher = Publisher::start(tx, channel, ctx.instance_id())?;
             tx_channels.push(ZenohTxChannel {
                 id: channel.id,
                 publisher,
@@ -630,10 +656,9 @@ where
         }
 
         let mut rx_channels = Vec::with_capacity(self.rx_channels.len());
+        let mut groups = Vec::new();
         for channel in &self.rx_channels {
-            let key_expr =
-                KeyExpr::<'static>::new(instance_route(&channel.route, ctx.instance_id()))
-                    .map_err(cu_error_map("ZenohBridge: Invalid Rx key expression"))?;
+            let (key_expr, group) = channel.addressing.rx_routes(&channel.route, ctx)?;
             let subscriber = match channel.queue {
                 #[cfg(feature = "membership")]
                 RxQueueConfig::Membership(role) => {
@@ -645,17 +670,20 @@ where
                         role,
                     )?))
                 }
-                RxQueueConfig::Fifo => ZenohSubscriber::Fifo(
-                    zenoh::Wait::wait(rx.declare_subscriber(key_expr))
-                        .map_err(cu_error_map("ZenohBridge: Failed to declare subscriber"))?,
-                ),
-                RxQueueConfig::Ring { size } => ZenohSubscriber::Ring(
-                    zenoh::Wait::wait(
-                        rx.declare_subscriber(key_expr)
-                            .with(zenoh::handlers::RingChannel::new(size)),
-                    )
-                    .map_err(cu_error_map("ZenohBridge: Failed to declare subscriber"))?,
-                ),
+                RxQueueConfig::Fifo => ZenohSubscriber::Fifo(subscribe(
+                    rx,
+                    key_expr,
+                    group,
+                    zenoh::handlers::DefaultHandler::default(),
+                    &mut groups,
+                )?),
+                RxQueueConfig::Ring { size } => ZenohSubscriber::Ring(subscribe(
+                    rx,
+                    key_expr,
+                    group,
+                    zenoh::handlers::RingChannel::new(size),
+                    &mut groups,
+                )?),
             };
             rx_channels.push(ZenohRxChannel {
                 id: channel.id,
@@ -670,6 +698,7 @@ where
             local_instance_id: ctx.instance_id(),
             tx_channels,
             rx_channels,
+            groups,
         });
         Ok(())
     }
@@ -697,14 +726,16 @@ where
                 ))
             })?;
 
+        let Publisher::Broadcast(publisher) = &tx_channel.publisher else {
+            return Err("ZenohBridge: addressed channel requires a transmit batch".into());
+        };
         let encoded = match msg.payload() {
             Some(payload) => encode_payload(tx_channel.wire_format, payload)?,
             None => Vec::new(),
         };
         let attachment = encode_attachment(ctx, msg)?;
         zenoh::Wait::wait(
-            tx_channel
-                .publisher
+            publisher
                 .put(encoded)
                 .encoding(tx_channel.wire_format.encoding())
                 .attachment(attachment),
@@ -736,12 +767,20 @@ where
             session,
             tx_channels,
             rx_channels,
+            groups,
             ..
         }) = self.ctx.take()
         {
             for channel in tx_channels {
-                zenoh::Wait::wait(channel.publisher.undeclare())
-                    .map_err(cu_error_map("ZenohBridge: Failed to undeclare publisher"))?;
+                if let Publisher::Broadcast(publisher) = channel.publisher {
+                    zenoh::Wait::wait(publisher.undeclare())
+                        .map_err(cu_error_map("ZenohBridge: Failed to undeclare publisher"))?;
+                }
+            }
+            for group in groups {
+                zenoh::Wait::wait(group.undeclare()).map_err(cu_error_map(
+                    "ZenohBridge: Failed to undeclare group subscriber",
+                ))?;
             }
             for channel in rx_channels {
                 match channel.subscriber {

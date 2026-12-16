@@ -2589,10 +2589,27 @@ fn single_instance() -> core::num::NonZeroU32 {
     core::num::NonZeroU32::MIN
 }
 
+/// How a Multi-Copper bus selects subscribers.
+#[cfg(feature = "std")]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BusDelivery {
+    /// Use the channel route as configured.
+    #[default]
+    Broadcast,
+    /// Select destination instances separately for each publication.
+    Addressed,
+}
+
 /// A logical publication domain shared by all instances of the listed endpoints.
 #[cfg(feature = "std")]
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct MultiCopperBus {
+    #[serde(default)]
+    pub delivery: BusDelivery,
+    /// Drain received samples into a bounded CuRxBatch each iteration.
+    #[serde(default)]
+    pub batch_rx: bool,
     pub id: String,
     pub publishers: Vec<String>,
     pub subscribers: Vec<String>,
@@ -4950,6 +4967,7 @@ fn validate_multi_config_representation(
 
     let mut polled = std::collections::HashMap::new();
     let mut bus_ids = std::collections::HashSet::new();
+    let mut bus_channels = std::collections::HashMap::new();
     for bus in &representation.buses {
         if bus.id.trim().is_empty() || !bus_ids.insert(&bus.id) {
             return Err(CuError::from(format!(
@@ -4991,6 +5009,23 @@ fn validate_multi_config_representation(
                         bus.id
                     )));
                 }
+                let addressed = bus.delivery == BusDelivery::Addressed;
+                let wrapped = match direction {
+                    MultiCopperChannelDirection::Tx => addressed,
+                    MultiCopperChannelDirection::Rx => bus.batch_rx,
+                };
+                if let Some(previous) = bus_channels.insert(path, (&bus.msg, addressed, wrapped))
+                    && (addressed || previous != (&bus.msg, addressed, wrapped))
+                {
+                    return Err(CuError::from(format!(
+                        "Conflicting bus declarations for '{path}'"
+                    )));
+                }
+                if wrapped && contract.msg.is_none() {
+                    return Err(CuError::from(format!(
+                        "Batched endpoint '{path}' needs a graph connection"
+                    )));
+                }
                 // A subscriber without a graph edge is drained by the application.
                 // Keep its type separate from wired point-to-point contracts.
                 let msg = match (&contract.msg, direction) {
@@ -4999,7 +5034,9 @@ fn validate_multi_config_representation(
                     }
                     (msg, _) => msg.as_ref(),
                 };
-                if contract.direction != direction || msg != Some(&bus.msg) {
+                // For a wrapped graph edge the generated call checks the inner wire
+                // type against the channel declaration and the graph batch type.
+                if contract.direction != direction || (!wrapped && msg != Some(&bus.msg)) {
                     return Err(CuError::from(format!(
                         "Bus '{}' expects '{path}' to be wired as {direction:?} with message '{}'",
                         bus.id, bus.msg

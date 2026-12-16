@@ -1,0 +1,18 @@
+(
+    tasks: [(id: "peer", type: "crate::Peer")],
+    bridges: [
+        (
+            id: "link",
+            type: "crate::Bridge",
+            channels: [
+                Tx(id: "updates_tx", route: "test/updates"),
+                Rx(id: "updates_rx", route: "test/updates", config: {"ring_size": 8}),
+            ],
+        ),
+    ],
+    cnx: [
+        (src: "link/updates_rx", dst: "peer", msg: "crate::Incoming"),
+        (src: "peer", dst: "link/updates_tx", msg: "crate::Outgoing"),
+    ],
+    logging: (enable_task_logging: false),
+)

@@ -1,0 +1,13 @@
+(
+    subsystems: [(id: "robot", config: "robot.ron", instances: 3)],
+    buses: [
+        (
+            id: "updates",
+            publishers: ["robot/link/updates_tx"],
+            subscribers: ["robot/link/updates_rx"],
+            msg: "u32",
+            delivery: addressed,
+            batch_rx: true,
+        ),
+    ],
+)

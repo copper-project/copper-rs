@@ -1265,15 +1265,21 @@ fn replay_output_log_size_bytes(
 fn copperlist_origins<P: CopperListTuple>(
     copperlist: &CopperList<P>,
 ) -> BTreeSet<DistributedReplayOriginKey> {
-    <CopperList<P> as ErasedCuStampedDataSet>::cumsgs(copperlist)
-        .into_iter()
-        .filter_map(|msg| msg.metadata().origin())
-        .map(|origin| DistributedReplayOriginKey {
+    let mut origins = BTreeSet::new();
+    let mut record = |origin: &cu29_traits::CuMsgOrigin| {
+        origins.insert(DistributedReplayOriginKey {
             instance_id: origin.instance_id,
             subsystem_code: origin.subsystem_code,
             cl_id: origin.cl_id,
-        })
-        .collect()
+        });
+    };
+    copperlist
+        .cumsgs()
+        .into_iter()
+        .filter_map(|msg| msg.metadata().origin())
+        .for_each(&mut record);
+    copperlist.visit_batch_origins(&mut record);
+    origins
 }
 
 #[derive(Default)]

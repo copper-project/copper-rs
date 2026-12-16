@@ -516,6 +516,10 @@ pub trait ErasedCuStampedData {
 /// Trait to get a vector of type-erased CuStampedDataSet
 /// This is used for generic serialization of the copperlists
 pub trait ErasedCuStampedDataSet {
+    /// Visit remote origins contained within batched bridge slots during replay.
+    #[doc(hidden)]
+    fn visit_batch_origins(&self, _visit: &mut dyn FnMut(&CuMsgOrigin)) {}
+
     fn cumsgs(&self) -> Vec<&dyn ErasedCuStampedData>;
 }
 
