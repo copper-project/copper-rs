@@ -122,6 +122,7 @@ members = [
   "examples/cu_udp_telemetry",
   "examples/cu_teleops_deadman",
   "examples/cu_distributed_resim_demo",
+  "examples/cu_drone_show",
   "examples/cu_elrs_bdshot_demo",
   "examples/cu_feetech_demo",
   "examples/cu_feature_gated_camera",

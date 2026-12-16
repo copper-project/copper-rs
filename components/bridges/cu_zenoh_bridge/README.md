@@ -211,7 +211,8 @@ In simulation, a successful batched receive calls
 `SimStep::<Bridge>Rx<Channel>Received(&mut CuMsg<CuRxBatch<T, N>>)` even
 when the queue is empty. A simulator can delay or drop whole samples here
 before downstream tasks run. A pre-receive override that supplies recorded
-data skips both the bridge receive and this callback.
+data skips both the bridge receive and this callback. See the
+[drone radio simulation](../../../examples/cu_drone_show/src/sim.rs).
 
 ### Addressed buses
 

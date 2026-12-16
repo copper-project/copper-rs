@@ -1,0 +1,680 @@
+//! Host preview. Each drone has a Copper runtime and a simulated airframe.
+//! Only this module supplies sensor truth and reads actuator commands.
+pub mod sources;
+
+use crate::flight::{
+    DT, GRAVITY, HOVER_DRIVE, HZ, LAT, LON, Light, NORTH_SCALE, Track, east_scale,
+};
+use crate::traffic::Observation;
+use crate::{Cue, formation::COUNT, wind::Gust};
+use crate::{epoch::Position, planning::Control};
+use cu_gnss_payloads::{GeodeticPosition, GnssFixSolution, GnssFixType};
+use cu_sensor_payloads::{BarometerPayload, MagnetometerPayload};
+use cu29::prelude::*;
+use cu29::units::si::{f32::Velocity, length::meter, velocity::meter_per_second};
+use fc::ImuPayload;
+use glam::{Quat, Vec3};
+use rayon::prelude::*;
+use zenoh::Wait;
+
+const HOVER_RPM: f32 = 5850.;
+// Radians/s² per unit of differential thrust relative to hover.
+const ANGULAR_ACCELERATION: f32 = 900.;
+pub type Command = [f32; 4];
+
+#[copper_runtime(
+    config = "multi_copper.ron",
+    subsystem = "drone",
+    sim_mode = true,
+    ignore_resources = true
+)]
+struct Controller {}
+
+pub fn drone_code() -> u16 {
+    Controller::subsystem().code()
+}
+
+fn lifecycle(_: default::SimStep<'_>) -> SimOverride {
+    SimOverride::ExecuteByRuntime
+}
+
+type RunningController =
+    cu29::app::CuSimAppLifecycle<NoopSectionStorage, NoopLogger, Controller, cu29::app::Running>;
+
+pub struct DroneRuntime {
+    app: RunningController,
+    ctx: CuContext,
+    token: Option<zenoh::liveliness::LivelinessToken>,
+    pending_motion: Vec<(u64, CuMsg<Observation>)>,
+    delayed: Vec<(u64, CuMsg<Position>)>,
+    #[cfg(test)]
+    received: Vec<CuMsg<Position>>,
+    #[cfg(test)]
+    pub drop_next_commit: bool,
+    cycle: u64,
+    seed: u64,
+    landed: bool,
+    #[cfg(test)]
+    initial: Option<Track>,
+}
+
+impl DroneRuntime {
+    #[cfg(test)]
+    pub fn received(&self) -> &[CuMsg<Position>] {
+        &self.received
+    }
+
+    fn active(&self) -> Option<Track> {
+        self.app.inner().tasks().0.active
+    }
+}
+
+// Simulation boundary only. Move whole envelopes through the delay queue so that
+// delivered batches retain their original CopperList dependencies and timestamps.
+fn radio_delay<T: CuMsgPayload, const N: usize>(
+    msg: &mut CuMsg<CuRxBatch<T, N>>,
+    queue: &mut Vec<(u64, CuMsg<T>)>,
+    now: u64,
+    due: impl Fn(usize, &T) -> Option<u64>,
+) {
+    if let Some(batch) = msg.payload_mut() {
+        for sample in batch.0.drain(..) {
+            if let (Some(origin), Some(payload)) = (&sample.metadata.origin, sample.payload())
+                && let Some(at) = due(origin.instance_id as usize, payload)
+            {
+                queue.push((at, sample));
+            }
+        }
+    }
+    for (_, sample) in queue.extract_if(.., |(at, _)| *at <= now).take(N) {
+        msg.payload_mut().get_or_insert_default().0.push(sample);
+    }
+    if msg.payload().is_some_and(CuArrayVec::is_empty) {
+        msg.clear_payload();
+    }
+}
+
+fn controller(
+    id: usize,
+    seed: u64,
+    config: CuConfig,
+    clock: RobotClock,
+    session: &zenoh::Session,
+) -> CuResult<DroneRuntime> {
+    let mut app = Controller::builder()
+        .with_clock(clock.clone())
+        .with_config(config)
+        .with_instance_id(id as u32)
+        .with_sim_callback(&mut lifecycle)
+        .build()?
+        .into_inner();
+    let runtime = app.copper_runtime_mut();
+    runtime.bridges.0.set_shared_sessions(session, session)?;
+    let ctx = CuContext::from_runtime_metadata(clock, 0, id as u32, runtime.subsystem_code(), &[]);
+    let app = cu29::app::CuSimAppLifecycle::new(app).start(&mut lifecycle)?;
+    // A simulated failure withdraws presence while the lamp and telemetry keep running.
+    let token = session
+        .liveliness()
+        .declare_token(format!("{}/{id}", crate::link::LIVE))
+        .wait()
+        .map_err(|e| CuError::from(e.to_string()))?;
+    Ok(DroneRuntime {
+        app,
+        ctx,
+        token: Some(token),
+        pending_motion: Vec::new(),
+        #[cfg(test)]
+        received: Vec::new(),
+        #[cfg(test)]
+        drop_next_commit: false,
+        delayed: Vec::new(),
+        cycle: 0,
+        seed,
+        landed: false,
+        #[cfg(test)]
+        initial: None,
+    })
+}
+
+struct Sample {
+    body: Body,
+    time: CuTime,
+}
+
+impl Sample {
+    fn fix(&self) -> GnssFixSolution {
+        let body = self.body;
+        let p = body.position;
+        let v = body.velocity;
+        GnssFixSolution {
+            fix_type: GnssFixType::Fix3D,
+            gnss_fix_ok: true,
+            position: GeodeticPosition::from_degrees(
+                LAT - f64::from(p.z) / NORTH_SCALE,
+                LON + f64::from(p.x) / east_scale(),
+            ),
+            velocity_east: Velocity::new::<meter_per_second>(v.x),
+            velocity_north: Velocity::new::<meter_per_second>(-v.z),
+            velocity_down: Velocity::new::<meter_per_second>(-v.y),
+            ..Default::default()
+        }
+    }
+
+    fn barometer(&self) -> BarometerPayload {
+        let pressure = 101_325. * (1. - f64::from(self.body.position.y) / 44_330.).powf(5.255);
+        BarometerPayload::from_raw(pressure as f32, 25.)
+    }
+
+    fn imu(&self) -> ImuPayload {
+        let body = self.body;
+        let accel = body.rotation.inverse() * (-GRAVITY * Vec3::Y - body.acceleration);
+        ImuPayload::from_raw([-accel.z, accel.x, -accel.y], body.rates.to_array(), 29.)
+    }
+
+    fn magnetometer(&self) -> MagnetometerPayload {
+        // Forward, right, down. CuAhrs expects mirrored magnetic Y.
+        let mag = self.body.rotation.inverse() * Vec3::new(0., -45., -20.);
+        MagnetometerPayload::from_raw([-mag.z, -mag.x, -mag.y])
+    }
+}
+
+// Each controller gets its own callback over one frozen drone sample.
+// Only simulated inputs and outputs are overridden during flight.
+fn run_drone_iteration(
+    drone: &mut DroneRuntime,
+    track: Option<Track>,
+    sample: Option<Sample>,
+    flight: bool,
+) -> CuResult<(Option<Command>, Light)> {
+    use CuTaskCallbackState::Process;
+    let mut light = None;
+    let mut throttle = [None; 4];
+
+    #[cfg(test)]
+    if drone.drop_next_commit {
+        drone
+            .app
+            .inner()
+            .tasks()
+            .1
+            .drop_next_commit
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        drone.drop_next_commit = false;
+    }
+    let own = drone.ctx.instance_id() as usize;
+    let now = crate::epoch::flight_tick(&drone.ctx);
+    let seed = drone.seed;
+    drone.cycle += 1;
+    let cycle = drone.cycle;
+    let control = Control {
+        disabled: track.is_none(),
+        advance: flight,
+        landed: std::mem::take(&mut drone.landed),
+        #[cfg(test)]
+        initial: drone.initial.take(),
+    };
+    let app = &mut drone.app;
+    app.run_one_iteration(&mut |step| match (&sample, step) {
+        (_, default::SimStep::ZenohTxMotionTx { msg, .. }) if msg.payload().is_none() => {
+            SimOverride::ExecutedBySim
+        }
+        (_, default::SimStep::ZenohTxPositionTx { msg, .. }) => {
+            if msg.payload().is_some() {
+                SimOverride::ExecuteByRuntime
+            } else {
+                SimOverride::ExecutedBySim
+            }
+        }
+        (_, default::SimStep::ZenohTxColorTx { msg, .. }) => {
+            if msg.payload().is_some() {
+                SimOverride::ExecuteByRuntime
+            } else {
+                SimOverride::ExecutedBySim
+            }
+        }
+        (_, default::SimStep::Control(Process(_, out))) => {
+            out.set_payload(control);
+            out.tov = Tov::Time(drone.ctx.now());
+            SimOverride::ExecutedBySim
+        }
+        (
+            Some(_),
+            default::SimStep::ZenohRxPositionRx { .. } | default::SimStep::ZenohRxMotionRx { .. },
+        ) => SimOverride::ExecuteByRuntime,
+        (_, default::SimStep::ZenohRxPositionRxReceived(msg)) => {
+            #[cfg(test)]
+            {
+                drone.received.clear();
+                if let Some(batch) = msg.payload() {
+                    drone.received.extend_from_slice(&batch.0);
+                }
+            }
+            radio_delay(msg, &mut drone.delayed, cycle, |sender, p| {
+                crate::epoch::delay(seed, p.epoch, p.attempt, sender, own).map(|d| cycle + d)
+            });
+            SimOverride::ExecutedBySim
+        }
+        (_, default::SimStep::ZenohRxMotionRxReceived(msg)) => {
+            radio_delay(msg, &mut drone.pending_motion, now, |sender, obs| {
+                if sender == own || obs.tick > now {
+                    return None;
+                }
+                crate::epoch::delay(seed, obs.tick, 0, sender, own).map(|d| obs.tick + d)
+            });
+            SimOverride::ExecutedBySim
+        }
+        (
+            _,
+            default::SimStep::Raft(_)
+            | default::SimStep::ZenohRxRaftRx { .. }
+            | default::SimStep::ZenohTxRaftTx { .. }
+            | default::SimStep::ZenohRxVoteRx { .. }
+            | default::SimStep::ZenohTxVoteTx { .. },
+        ) if !flight || track.is_none() => SimOverride::ExecutedBySim,
+        (Some(_), default::SimStep::ZenohRxMembership { .. }) => SimOverride::ExecuteByRuntime,
+        (_, default::SimStep::Commit(_) | default::SimStep::Consensus(_))
+        | (Some(_), default::SimStep::Peers(_) | default::SimStep::Assignment(_)) => {
+            SimOverride::ExecuteByRuntime
+        }
+        (_, default::SimStep::Lamp(Process(input, _))) => {
+            light = input.payload().copied();
+            SimOverride::ExecuteByRuntime
+        }
+        // Startup and failed drones run lighting and telemetry without flight.
+        (_, default::SimStep::Lighting(_) | default::SimStep::Color(_)) => {
+            SimOverride::ExecuteByRuntime
+        }
+        (_, default::SimStep::Arming(Process(_, out))) => {
+            out.set_payload(track.is_some_and(Track::armed));
+            out.tov = Tov::Time(drone.ctx.now());
+            SimOverride::ExecutedBySim
+        }
+        (Some(sample), default::SimStep::Dps310(Process(_, out))) => {
+            out.set_payload(sample.barometer());
+            out.tov = Tov::Time(sample.time);
+            SimOverride::ExecutedBySim
+        }
+        (Some(sample), default::SimStep::GnssUblox(Process(_, out))) => {
+            out.1.set_payload(sample.fix());
+            out.1.tov = Tov::Time(sample.time);
+            SimOverride::ExecutedBySim
+        }
+        (Some(_), default::SimStep::Position(_) | default::SimStep::ZenohRxCommandIn { .. }) => {
+            SimOverride::ExecuteByRuntime
+        }
+        // Apply departures on refresh ticks too, even when flight is paused.
+        (Some(_), default::SimStep::Traffic(Process((_, _, _, membership), _)))
+            if membership.payload().is_some() =>
+        {
+            SimOverride::ExecuteByRuntime
+        }
+        (_, _) if !flight => SimOverride::ExecutedBySim,
+        (None, _) => SimOverride::ExecutedBySim,
+        (Some(sample), default::SimStep::Bmi088(Process(_, out))) => {
+            out.set_payload(sample.imu());
+            out.tov = Tov::Time(sample.time);
+            SimOverride::ExecutedBySim
+        }
+        (Some(sample), default::SimStep::Ist8310(Process(_, out))) => {
+            out.set_payload(sample.magnetometer());
+            out.tov = Tov::Time(sample.time);
+            SimOverride::ExecutedBySim
+        }
+        (_, default::SimStep::BdshotTxEsc0Tx { msg, .. }) => {
+            throttle[0] = msg.payload().map(|esc| esc.throttle);
+            SimOverride::ExecuteByRuntime
+        }
+        (_, default::SimStep::BdshotTxEsc1Tx { msg, .. }) => {
+            throttle[1] = msg.payload().map(|esc| esc.throttle);
+            SimOverride::ExecuteByRuntime
+        }
+        (_, default::SimStep::BdshotTxEsc2Tx { msg, .. }) => {
+            throttle[2] = msg.payload().map(|esc| esc.throttle);
+            SimOverride::ExecuteByRuntime
+        }
+        (_, default::SimStep::BdshotTxEsc3Tx { msg, .. }) => {
+            throttle[3] = msg.payload().map(|esc| esc.throttle);
+            SimOverride::ExecuteByRuntime
+        }
+        (_, other) => lifecycle(other),
+    })?;
+    Ok((
+        rotor_rpm(throttle),
+        light.ok_or_else(|| CuError::from("No lamp command"))?,
+    ))
+}
+
+fn rotor_rpm(throttle: [Option<u16>; 4]) -> Option<Command> {
+    // QuadX sends rear right, front right, rear left, front left.
+    // HUBS uses the reverse order. Require all four channels from this tick.
+    let [Some(rr), Some(fr), Some(rl), Some(fl)] = throttle else {
+        return None;
+    };
+    Some([fl, rl, fr, rr].map(|raw| {
+        let drive = f32::from(raw) / 2047.;
+        HOVER_RPM * (drive / HOVER_DRIVE).sqrt()
+    }))
+}
+
+#[derive(Clone, Copy)]
+pub struct Body {
+    pub position: Vec3,
+    pub velocity: Vec3,
+    pub rotation: Quat,
+    pub rpm: Command,
+    acceleration: Vec3,
+    rates: Vec3,
+}
+
+impl Body {
+    fn integrate(&mut self, rpm: Command, gust: Option<Gust>) {
+        self.rpm = rpm;
+        let mut collective = 0.;
+        let mut torque = Vec3::ZERO;
+        for (hub, speed) in super::rotors::HUBS.into_iter().zip(rpm) {
+            let force = 0.25 * (speed / HOVER_RPM).powi(2);
+            collective += force;
+            // Props-out QuadX couples diagonal motor pairs to yaw.
+            let x = hub.x.signum();
+            let z = hub.z.signum();
+            torque += Vec3::new(-x, -z, x * z) * force;
+        }
+        // Rotor reaction torque is weaker than differential thrust.
+        let mut angular = torque * Vec3::new(ANGULAR_ACCELERATION, ANGULAR_ACCELERATION, 100.);
+        self.acceleration = Vec3::ZERO;
+        if let Some(gust) = gust {
+            let acceleration = gust.acceleration(self.position);
+            self.acceleration = acceleration;
+            // Body-frame moment per kg. Approximate I/m in m² for this frame.
+            let moment = gust.offset.cross(self.rotation.inverse() * acceleration);
+            // Controller roll, pitch and yaw correspond to Bevy -Z, X and -Y.
+            angular += Vec3::new(-moment.z, moment.x, -moment.y) / Vec3::new(0.01, 0.01, 0.02);
+        }
+        self.rates += angular * DT;
+        let omega = Vec3::new(self.rates.y, -self.rates.z, -self.rates.x);
+        self.rotation = (self.rotation * Quat::from_scaled_axis(omega * DT)).normalize();
+        self.acceleration += (self.rotation * Vec3::Y * collective - Vec3::Y) * GRAVITY;
+        self.velocity += self.acceleration * DT;
+        self.position += self.velocity * DT;
+    }
+
+    pub fn target(cue: Cue, slot: usize, tick: u64, count: usize) -> Self {
+        let motion = Track {
+            epoch: 0,
+            launch_inhibited: false,
+            cue,
+            slot,
+            tick,
+            count,
+        }
+        .target();
+        Self {
+            position: motion.metres(),
+            velocity: motion.metres_per_second(),
+            rotation: Quat::IDENTITY,
+            rpm: if cue == Cue::Parked {
+                [0.; 4]
+            } else {
+                [HOVER_RPM; 4]
+            },
+            acceleration: Vec3::ZERO,
+            rates: Vec3::ZERO,
+        }
+    }
+}
+
+pub struct Fleet {
+    /// Readback for physics and display. PlanCommit owns each running track.
+    pub tracks: [Option<Track>; COUNT],
+    pub bodies: [Body; COUNT],
+    pub lights: [Light; COUNT],
+    pub controllers: Vec<DroneRuntime>,
+    clock: RobotClockMock,
+    pub tick: u64,
+}
+
+impl Fleet {
+    pub fn new(
+        clock: RobotClock,
+        mock: RobotClockMock,
+        session: &zenoh::Session,
+        seed: u64,
+    ) -> CuResult<Self> {
+        let config = read_configuration_str(include_str!("../copperconfig.ron").to_owned(), None)?;
+        let fleet = Self {
+            lights: [Light::default(); COUNT],
+            clock: mock,
+            tick: 0,
+            tracks: std::array::from_fn(|id| Some(Track::opening(id))),
+            bodies: std::array::from_fn(|id| Body::target(Cue::default(), id, 0, COUNT)),
+            controllers: (0..COUNT)
+                .map(|id| controller(id, seed, config.clone(), clock.clone(), session))
+                .collect::<CuResult<_>>()?,
+        };
+        Ok(fleet)
+    }
+
+    #[cfg(test)]
+    pub fn load_test_tracks(&mut self) {
+        for (drone, track) in self.controllers.iter_mut().zip(self.tracks) {
+            drone.initial = track;
+        }
+    }
+
+    pub fn inject_failure(&mut self, mask: crate::radio::Mask, show: &mut crate::Show) {
+        for (id, drone) in self.controllers.iter_mut().enumerate() {
+            if crate::radio::contains(&mask, id) && drone.token.take().is_some() {
+                self.tracks[id] = None;
+                show.live -= 1;
+            }
+        }
+    }
+
+    pub fn roster_ready(&self) -> bool {
+        self.controllers
+            .iter()
+            .all(|drone| drone.app.inner().tasks().1.roster_ready())
+    }
+
+    pub fn refresh_lights(&mut self) -> CuResult<()> {
+        let time = self.clock.now();
+        self.controllers
+            .par_iter_mut()
+            .zip(&mut self.lights)
+            .enumerate()
+            .try_for_each(|(id, (controller, light))| -> CuResult<()> {
+                let track = self.tracks[id];
+                if track.is_some() || *light != Light::FAILURE {
+                    *light = run_drone_iteration(
+                        controller,
+                        track,
+                        track.map(|_| Sample {
+                            body: self.bodies[id],
+                            time,
+                        }),
+                        false,
+                    )?
+                    .1;
+                }
+                Ok(())
+            })
+    }
+
+    pub fn step(&mut self, gust: Option<Gust>) -> CuResult<f32> {
+        // Copper time continues across cue restarts.
+        self.tick += 1;
+        self.clock
+            .set_value(self.tick * 1_000_000_000 / u64::from(HZ));
+        let time = self.clock.now();
+        self.controllers
+            .par_iter_mut()
+            .zip(&mut self.bodies)
+            .zip(&mut self.lights)
+            .zip(&mut self.tracks)
+            .enumerate()
+            .map(
+                |(id, (((controller, body), light), mirror))| -> CuResult<f32> {
+                    let Some(track) = *mirror else {
+                        if *light != Light::FAILURE || crate::epoch::report_due(self.tick, id) {
+                            *light = run_drone_iteration(controller, None, None, false)?.1;
+                        }
+                        return Ok(0.);
+                    };
+                    let next_position = track.cue.sample(track.slot, track.tick + 1, track.count);
+
+                    let (rpm, lamp) = run_drone_iteration(
+                        controller,
+                        Some(track),
+                        Some(Sample { body: *body, time }),
+                        true,
+                    )?;
+                    *light = lamp;
+                    *mirror = controller.active();
+                    if !track.armed() {
+                        body.rpm = [0.; 4];
+                        if track.cue == Cue::Cube {
+                            return Ok(f32::INFINITY);
+                        }
+                        return Ok(0.);
+                    }
+                    body.integrate(rpm.ok_or_else(|| CuError::from("No motor command"))?, gust);
+                    if body.position.y < crate::formation::PAD_Y {
+                        body.position.y = crate::formation::PAD_Y;
+                        body.velocity.y = body.velocity.y.max(0.);
+                    }
+                    let error = crate::formation::point(body.position)
+                        .distance(next_position)
+                        .get::<meter>();
+                    if track.cue == Cue::Landing && error < 0.08 && body.velocity.length() < 0.2 {
+                        // Ground contact ends this drone's flight independently of its peers.
+                        controller.landed = true;
+                        mirror.as_mut().unwrap().cue = Cue::Parked;
+                        let heading = body.rotation.to_euler(glam::EulerRot::YXZ).0;
+                        *body = Body::target(Cue::Parked, track.slot, 0, track.count);
+                        body.rotation = Quat::from_rotation_y(heading);
+                    }
+                    Ok(error)
+                },
+            )
+            .try_reduce(|| 0., |a, b| Ok(a.max(b)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::flight::navigation;
+
+    #[test]
+    fn bdshot_requires_a_complete_frame_and_maps_each_esc_to_its_hub() {
+        let mut frame = [100, 200, 300, 400].map(Some);
+        let [fl, rl, fr, rr] = rotor_rpm(frame).unwrap();
+        assert!(fl > rl && rl > fr && fr > rr);
+        frame[2] = None;
+        assert!(rotor_rpm(frame).is_none());
+    }
+
+    #[test]
+    fn delayed_radio_preserves_provenance_on_a_quiet_tick() {
+        let mut batch = CuRxBatch::<u32, 2>::default();
+        let mut sample = CuMsg::new(Some(7));
+        let origin = CuMsgOrigin {
+            subsystem_code: 3,
+            instance_id: 5,
+            cl_id: 123,
+        };
+        sample.metadata.set_origin(origin.clone());
+        let tov = Tov::Time(CuTime::from_nanos(777));
+        sample.tov = tov;
+        batch.0.push(sample);
+        let mut dropped = CuMsg::new(Some(8));
+        dropped.metadata.set_origin(origin.clone());
+        batch.0.push(dropped);
+        let mut msg = CuMsg::new(Some(batch));
+        let mut queue = Vec::new();
+        radio_delay(&mut msg, &mut queue, 10, |sender, value| {
+            assert_eq!(sender, 5);
+            (*value == 7).then_some(12)
+        });
+        assert!(msg.payload().is_none());
+        radio_delay(&mut msg, &mut queue, 12, |_, _| unreachable!());
+        let samples = &msg.payload().unwrap().0;
+        assert_eq!(samples.len(), 1);
+        assert_eq!(samples[0].metadata.origin, Some(origin));
+        assert_eq!(samples[0].tov, tov);
+        assert_eq!(samples[0].payload(), Some(&7));
+        assert!(queue.is_empty());
+    }
+
+    #[test]
+    fn first_motion_broadcast_uses_navigation_and_independent_link_delay() {
+        let mut fleet = crate::tests::test_fleet();
+        let start = fleet.bodies[0];
+        fleet.step(None).unwrap();
+        fleet.refresh_lights().unwrap();
+        let mut delivered = 0;
+        for (id, drone) in fleet.controllers.iter_mut().enumerate() {
+            let received = drone.pending_motion.iter().find_map(|(due, msg)| {
+                let obs = msg.payload()?;
+                (msg.metadata.origin.as_ref()?.instance_id == 0).then_some((due, obs))
+            });
+            if id != 0
+                && let Some(delay) = crate::epoch::delay(42, 1, 0, 0, id)
+            {
+                let (due, obs) = received.unwrap();
+                assert_eq!((*due, obs.tick), (1 + delay, 1));
+                assert!(start.position.distance(obs.motion.metres()) < 0.001);
+                assert_eq!(start.velocity, obs.motion.metres_per_second());
+                delivered += 1;
+            } else {
+                assert!(received.is_none());
+            }
+        }
+        assert!((1..COUNT - 1).contains(&delivered));
+    }
+
+    #[test]
+    fn sim_sensors_preserve_position_velocity_and_body_axes() {
+        let mut body = Body::target(Cue::Helix, 0, 0, COUNT);
+        body.position = Vec3::new(-22., 8., 4.);
+        body.velocity = Vec3::new(2., -1., 3.);
+        body.rotation = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
+        body.rates = Vec3::new(0.1, -0.2, 0.3);
+        let sample = Sample {
+            body,
+            time: CuTime::from(123_u64),
+        };
+        let motion = navigation(sample.fix(), sample.barometer());
+        assert!(body.position.distance(motion.metres()) < 0.001);
+        assert_eq!(motion.metres_per_second(), body.velocity);
+        let imu = sample.imu();
+        assert_eq!(imu.gyro_z.value, body.rates.z);
+        assert!((imu.accel_z.value - GRAVITY).abs() < 1e-5);
+        let mag = sample.magnetometer();
+        assert!(mag.mag_x.value.abs() < 1e-10);
+        assert!((mag.mag_y.value + 20e-6).abs() < 1e-10);
+    }
+
+    #[test]
+    fn gyro_feedback_opposes_roll_after_a_lamp_refresh() {
+        let mut fleet = crate::tests::test_fleet();
+
+        // Use the constant-radius helix so the reference drone has negligible roll.
+        for (id, track) in fleet.tracks.iter_mut().enumerate() {
+            track.as_mut().unwrap().cue = Cue::Helix;
+            fleet.bodies[id] = Body::target(Cue::Helix, id, 0, COUNT);
+        }
+
+        fleet.load_test_tracks();
+        // Prime both PID stages, then disturb one drone without changing its pose.
+        fleet.step(None).unwrap();
+        fleet.bodies[0].rates.x = 1.;
+        fleet.refresh_lights().unwrap();
+        fleet.step(None).unwrap();
+        let body = fleet.bodies[0];
+        let [fl, rl, fr, rr] = body.rpm;
+        assert!(fr > fl && rr > rl);
+        assert!(body.rates.x.abs() < 0.25);
+        assert!(fleet.bodies[1].rates.x.abs() < 0.01);
+    }
+}

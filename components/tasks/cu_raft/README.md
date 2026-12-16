@@ -20,7 +20,7 @@ pub type Applied = cu_raft::Committed<Decision>;
 ```
 
 Declare the wire type `cu_raft::RaftMessage` in both channel macros and
-in the Multi-Copper bus.
+in the [Multi-Copper bus](../../../examples/cu_drone_show/multi_copper.ron).
 
 ```ron
 (
@@ -34,7 +34,7 @@ in the Multi-Copper bus.
 ```
 
 Use the same route prefix on both Zenoh channels. Add these entries to
-the robot graph.
+the [robot graph](../../../examples/cu_drone_show/copperconfig.ron).
 
 ```ron
 // tasks
@@ -95,3 +95,6 @@ This `std` task uses raft-rs, protobuf and an in-memory log. It allocates and
 retains the full log for the session. Copper keyframes capture replica state
 for replay with the same configuration. There is no durable restart protocol
 or log compaction. Start a fresh group after losing replica state.
+
+See the [drone show](../../../examples/cu_drone_show) for formation votes,
+voter removal and leader failover.

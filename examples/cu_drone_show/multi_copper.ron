@@ -1,0 +1,50 @@
+(
+    subsystems: [
+        (id: "drone", config: "copperconfig.ron", instances: 200),
+        (id: "ground", config: "ground.ron"),
+    ],
+    buses: [
+        (
+            id: "raft",
+            publishers: ["drone/zenoh/raft_tx"],
+            subscribers: ["drone/zenoh/raft_rx"],
+            msg: "cu_raft::RaftMessage",
+            delivery: addressed,
+            batch_rx: true,
+        ),
+        (
+            id: "votes",
+            publishers: ["drone/zenoh/vote_tx"],
+            subscribers: ["drone/zenoh/vote_rx"],
+            msg: "crate::consensus::PlanVote",
+            delivery: addressed,
+            batch_rx: true,
+        ),
+        (
+            id: "commands",
+            publishers: ["ground/zenoh/command_out"],
+            subscribers: ["drone/zenoh/command_in"],
+            msg: "crate::epoch::Command",
+        ),
+        (
+            id: "motion",
+            batch_rx: true,
+            publishers: ["drone/zenoh/motion_tx"],
+            subscribers: ["drone/zenoh/motion_rx"],
+            msg: "crate::traffic::Observation",
+        ),
+        (
+            id: "positions",
+            batch_rx: true,
+            publishers: ["drone/zenoh/position_tx"],
+            subscribers: ["drone/zenoh/position_rx"],
+            msg: "crate::epoch::Position",
+        ),
+        (
+            id: "colors",
+            publishers: ["drone/zenoh/color_tx"],
+            subscribers: ["ground/zenoh/color_rx"],
+            msg: "crate::epoch::Report",
+        ),
+    ],
+)
