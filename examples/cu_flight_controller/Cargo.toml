@@ -55,7 +55,7 @@ cu-gnss-payloads = { path = "../../components/payloads/cu_gnss_payloads", versio
 cu-gnss-ublox = { path = "../../components/sources/cu_gnss_ublox", version = "~1.5.0-dev", default-features = false, optional = true }
 
 ### Algos
-cu-pid = { path = "../../components/tasks/cu_pid", version = "~1.5.0-dev", default-features = false }
+cu-flight-control = { path = "../../components/tasks/cu_flight_control", version = "~1.5.0-dev", default-features = false, optional = true }
 cu-sensor-payloads = { path = "../../components/payloads/cu_sensor_payloads", version = "~1.5.0-dev", default-features = false }
 bincode = { workspace = true }
 serde = { workspace = true }
@@ -195,6 +195,7 @@ sim_core = [
   "cu29/sysclock-perf",
   "dep:cu-zed",
   "dep:cu-ahrs",
+  "cu-flight-control/std",
   "dep:cu-crsf",
   "dep:cu-msp-bridge",
   "dep:cu-bdshot",
@@ -205,6 +206,7 @@ sim_core = [
 ]
 textlogs = [
   "cu29/textlogs",
+  "cu-flight-control?/textlogs",
   "cu-msp-bridge/textlogs",
   "cu-msp-bridge/log-level-info",
   "cu-logmon?/textlogs",
@@ -242,6 +244,7 @@ firmware = [
   "cu-bdshot/defmt",
   "cu-micoairh743/defmt",
   "dep:cu-ahrs",
+  "dep:cu-flight-control",
   "dep:cu-bmi088",
   "dep:cu-dps310",
   "dep:cu-ist8310",
@@ -266,6 +269,7 @@ end2end = [
   "cu29/sysclock-perf",
   "dep:cu-zed",
   "dep:cu-ahrs",
+  "cu-flight-control/std",
   "dep:cu-gnss-payloads",
   "dep:cu-vitfly",
   "dep:cu-zenoh-bridge",
@@ -283,6 +287,7 @@ logreader = [
   "dep:cu-msp-bridge",
   "dep:cu-bdshot",
   "dep:cu-ahrs",
+  "cu-flight-control/std",
   "dep:cu-gnss-payloads",
   "cu-bdshot/messages-only",
 ]
@@ -298,6 +303,7 @@ python-bindings = [
   "dep:cu-msp-bridge",
   "dep:cu-bdshot",
   "dep:cu-ahrs",
+  "cu-flight-control/std",
   "dep:cu-gnss-payloads",
   "cu-bdshot/messages-only",
   "cu29-export/python",

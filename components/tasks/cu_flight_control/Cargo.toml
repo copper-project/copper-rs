@@ -1,0 +1,41 @@
+[package]
+name = "cu-flight-control"
+description = "Attitude and rate controllers and a Quad X mixer for Copper."
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+keywords.workspace = true
+categories.workspace = true
+homepage.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/cu-flight-control"
+
+[package.metadata.copper]
+kind = "task"
+domains = ["algorithm/control"]
+environments = ["host", "embedded"]
+
+[features]
+default = ["std"]
+std = ["cu29/std", "bincode/std", "serde/std"]
+textlogs = ["cu29/textlogs"]
+reflect = ["cu29/reflect"]
+
+[dependencies]
+cu-ahrs = { path = "../cu_ahrs", version = "~1.5.0-dev", default-features = false }
+cu-bdshot = { path = "../../bridges/cu_bdshot", version = "~1.5.0-dev", default-features = false, features = [
+  "messages-only",
+] }
+cu-pid = { path = "../cu_pid", version = "~1.5.0-dev", default-features = false }
+cu-sensor-payloads = { path = "../../payloads/cu_sensor_payloads", version = "~1.5.0-dev", default-features = false }
+spin = { workspace = true }
+cu29 = { path = "../../../core/cu29", version = "~1.5.0-dev", default-features = false, features = [
+  "units",
+] }
+bincode = { workspace = true }
+serde = { workspace = true }
+
+[build-dependencies]
+cu29-build = { workspace = true }
