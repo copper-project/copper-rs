@@ -1,0 +1,61 @@
+[package]
+name = "cu-drone-show"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+fc = { package = "cu-flight-control", path = "../../components/tasks/cu_flight_control" }
+cu-bdshot = { path = "../../components/bridges/cu_bdshot", default-features = false, features = [
+  "messages-only",
+] }
+cu-ahrs = { path = "../../components/tasks/cu_ahrs", default-features = false }
+cu-gnss-payloads = { path = "../../components/payloads/cu_gnss_payloads", default-features = false }
+cu-sensor-payloads = { path = "../../components/payloads/cu_sensor_payloads", default-features = false }
+cu29 = { path = "../../core/cu29", features = ["teleops"] }
+cu-zenoh-bridge = { path = "../../components/bridges/cu_zenoh_bridge", features = [
+  "membership",
+] }
+crossterm = "0.29"
+ratatui = { version = "0.30", default-features = false, features = [
+  "crossterm",
+] }
+dodgy_3d = "0.5.2"
+glam = "0.33"
+cu-spatial-payloads = { path = "../../components/payloads/cu_spatial_payloads" }
+serde = "1"
+spin = "0.12"
+zenoh = { version = "1.10.2", default-features = false, features = [
+  "transport_tcp",
+  "unstable",
+] }
+cu-raft = { path = "../../components/tasks/cu_raft" }
+rand = { version = "0.10", default-features = false, features = ["sys_rng"] }
+rayon = "1"
+pathfinding = "=4.17.0"
+bevy = { version = "0.20.1", default-features = false, features = [
+  "default_app",
+  "bevy_winit",
+  "multi_threaded",
+  "wayland",
+  "x11",
+  "3d_api",
+  "bevy_pbr",
+  "bevy_post_process",
+  "bevy_core_pipeline",
+  "bevy_render",
+  "bevy_audio",
+  "bevy_ui",
+  "bevy_ui_render",
+  "default_font",
+] }
+
+[target.'cfg(target_os = "none")'.dependencies]
+cu-bmi088 = { path = "../../components/sources/cu_bmi088", default-features = false }
+cu-dps310 = { path = "../../components/sources/cu_dps310", default-features = false }
+cu-gnss-ublox = { path = "../../components/sources/cu_gnss_ublox", default-features = false }
+cu-ist8310 = { path = "../../components/sources/cu_ist8310", default-features = false }
+cu-micoairh743 = { path = "../../components/res/cu_micoairh743", default-features = false }
+
+[build-dependencies]
+cu29-build = { path = "../../core/cu29_build" }

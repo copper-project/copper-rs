@@ -1,0 +1,69 @@
+# Copper Drone Show
+
+This example simulates a fully autonomous, self-healing swarm of 200 drones.
+Try disabling the leader while the drones are flying a double helix.
+You can watch the gap close as the helix keeps spinning.
+
+![200 simulated drones flying a violet and green double helix above a mountain valley](doc/helix.png)
+
+```sh
+cargo run -r
+```
+
+## How the swarm flies itself
+
+The ground station sends a single cue like “helix.”
+Each drone runs [its own Copper graph](copperconfig.ron) at 120 Hz, reading
+its sensors, [dodging its neighbors](src/traffic.rs) and [driving four motors](src/sim.rs).
+
+**Every drone solves the entire formation.** They exchange
+positions over Zenoh, then each independently [matches every drone to a slot](src/assignment.rs)
+to minimize the sum of squared flight distances. Each keeps its own slot
+and sends the leader a fingerprint of the whole plan.
+
+The graph connects `zenoh/membership` to consensus, peer tracking and collision
+avoidance. The `cu_membership!(COUNT)` type uses 25 bytes for 200 drones.
+These tasks keep the latest snapshot until the visible roster changes.
+The show waits for every controller to see all 200 participants before
+accepting commands. The simulator owns the presence tokens so it can
+withdraw one while a failed drone still reports its lamp status.
+
+Now take out the leader. The other 199 keep flying while they [elect a new
+leader using Raft](../../components/tasks/cu_raft) and calculate a 199-light helix. Once
+all 199 fingerprints match, the new leader proposes the exact tick to
+[switch formations](src/planning.rs). The drones close the gaps without
+restarting the rotation, even if you disconnect the ground station.
+
+## Follow a decision through the graph
+
+```text
+zenoh/raft_rx → raft → zenoh/raft_tx
+                 ↓ applied decisions and leadership
+zenoh/vote_rx → consensus → zenoh/vote_tx
+                 └─ proposal → raft (next cycle)
+
+zenoh/position_rx → peers
+zenoh/motion_rx   → traffic
+```
+
+[Raft](../../components/tasks/cu_raft) handles elections, log replication
+and voter changes. The [show policy](src/consensus.rs) collects matching
+plan fingerprints on a separate addressed bus. Only a committed plan or
+switch can change the show. A departure triggers a proposal to change
+voters, which still needs a quorum.
+
+All drones use the same route for each topic. Position, motion and color
+broadcasts use plain payloads. Receivers read the sender's subsystem and
+instance from Copper metadata. Raft and plan votes use addressed batches
+to select recipients on their respective routes.
+
+```ron
+Tx(id: "position_tx", route: "show/position"),
+Rx(id: "position_rx", route: "show/position", config: {"ring_size": 800}),
+```
+
+The [Zenoh bridge](src/link.rs) receives batches directly into graph slots.
+Each sample carries its own Copper origin and time of validity. The
+[simulator](src/sim.rs) applies loss and delay to whole position and motion
+samples before the graph consumes them. The preview runs with task logging
+disabled by default.
