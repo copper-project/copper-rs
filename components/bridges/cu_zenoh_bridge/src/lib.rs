@@ -10,6 +10,14 @@ use zenoh::bytes::ZBytes;
 use zenoh::key_expr::KeyExpr;
 use zenoh::{Config, Error as ZenohError};
 
+fn instance_route(route: &str, instance_id: u32) -> String {
+    if route.contains("{instance_id}") {
+        route.replace("{instance_id}", &instance_id.to_string())
+    } else {
+        route.to_owned()
+    }
+}
+
 const DEFAULT_DECODE_LIMIT: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -443,8 +451,9 @@ where
 
         let mut tx_channels = Vec::with_capacity(self.tx_channels.len());
         for channel in &self.tx_channels {
-            let key_expr = KeyExpr::<'static>::new(channel.route.clone())
-                .map_err(cu_error_map("ZenohBridge: Invalid Tx key expression"))?;
+            let key_expr =
+                KeyExpr::<'static>::new(instance_route(&channel.route, ctx.instance_id()))
+                    .map_err(cu_error_map("ZenohBridge: Invalid Tx key expression"))?;
             let publisher = zenoh::Wait::wait(session.declare_publisher(key_expr))
                 .map_err(cu_error_map("ZenohBridge: Failed to declare publisher"))?;
             tx_channels.push(ZenohTxChannel {
@@ -456,8 +465,9 @@ where
 
         let mut rx_channels = Vec::with_capacity(self.rx_channels.len());
         for channel in &self.rx_channels {
-            let key_expr = KeyExpr::<'static>::new(channel.route.clone())
-                .map_err(cu_error_map("ZenohBridge: Invalid Rx key expression"))?;
+            let key_expr =
+                KeyExpr::<'static>::new(instance_route(&channel.route, ctx.instance_id()))
+                    .map_err(cu_error_map("ZenohBridge: Invalid Rx key expression"))?;
             let subscriber = match channel.queue {
                 RxQueueConfig::Fifo => ZenohSubscriber::Fifo(
                     zenoh::Wait::wait(session.declare_subscriber(key_expr))
@@ -645,6 +655,20 @@ fn cu_error_map(msg: &str) -> impl FnOnce(ZenohError) -> CuError + '_ {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn routes_resolve_the_local_instance_and_preserve_wildcards() {
+        assert_eq!(instance_route("show/{instance_id}/cmd", 0), "show/0/cmd");
+        assert_eq!(
+            instance_route("position/{instance_id}", 199),
+            "position/199"
+        );
+        assert_eq!(instance_route("position/*", 42), "position/*");
+        assert_eq!(
+            instance_route("a/{instance_id}/{instance_id}", u32::MAX),
+            "a/4294967295/4294967295"
+        );
+    }
 
     type TestBridge = ZenohBridge<CuNoBridgeChannels, CuNoBridgeChannels>;
 
