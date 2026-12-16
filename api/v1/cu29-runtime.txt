@@ -2709,6 +2709,7 @@ pub fn cu29_runtime::simulation::recorded_copperlist_timestamp<P: cu29_traits::C
 pub mod cu29_runtime::thread_pool
 pub fn cu29_runtime::thread_pool::apply_current_thread_scheduling(spec: &cu29_runtime::config::ThreadPoolConfig, _index: usize) -> cu29_traits::CuResult<()>
 pub fn cu29_runtime::thread_pool::build_pool(spec: &cu29_runtime::config::ThreadPoolConfig) -> cu29_traits::CuResult<rayon_core::thread_pool::ThreadPool>
+pub macro cu29_runtime::cu_membership!
 pub macro cu29_runtime::input_msg!
 pub macro cu29_runtime::output_msg!
 pub macro cu29_runtime::rx_channels!

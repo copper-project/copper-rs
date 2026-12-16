@@ -128,6 +128,8 @@ uses allocation-free `SyncError`; runtime adapters return `CuError`.
 
 - `cu29::payload::CuMembership` represents an observer's participant bitmap.
   The byte capacity is a const generic. The default covers 256 IDs.
+  `cu29::cu_membership!(COUNT)` sizes the type by participant count, rounded
+  up to a whole byte.
 
 - `cu29_graph_view::{render_config_svg, render_multi_config_svg}`: host-side,
   in-memory SVG rendering. The SVG markup and layout are presentation output, not

@@ -91,6 +91,7 @@ pub use cu29_runtime::continuity;
 pub use cu29_runtime::copperlist;
 #[doc(hidden)]
 pub use cu29_runtime::copperlist_codec;
+pub use cu29_runtime::cu_membership;
 #[cfg(feature = "std")]
 pub use cu29_runtime::cuasynctask;
 pub use cu29_runtime::cubridge;
@@ -351,6 +352,7 @@ pub mod prelude {
     pub use cu29_runtime::config::*;
     pub use cu29_runtime::context::*;
     pub use cu29_runtime::copperlist::*;
+    pub use cu29_runtime::cu_membership;
     pub use cu29_runtime::cubridge::*;
     pub use cu29_runtime::curuntime::{
         CuRuntime, KeyFrame, RuntimeLifecycleConfigSource, RuntimeLifecycleEvent,

@@ -6,6 +6,22 @@ mod tests {
     };
 
     #[test]
+    fn membership_macro_rounds_up_to_whole_bytes() {
+        use cu29_runtime::cu_membership;
+
+        const COUNT: usize = 200;
+        type Fleet = cu_membership!(COUNT);
+        type Larger = cu_membership!(COUNT + 1,);
+        assert_eq!(size_of::<cu_membership!(0)>(), 0);
+        assert_eq!(size_of::<cu_membership!(1)>(), 1);
+        assert_eq!(size_of::<Fleet>(), 25);
+        assert_eq!(size_of::<Larger>(), 26);
+        let mut view: CuMembership<26> = Larger::default();
+        assert!(view.set(200, true));
+        assert_eq!(Larger::CAPACITY, 208);
+    }
+
+    #[test]
     fn membership_diffs_are_ordered_and_bounded() {
         let mut first = CuMembership::<32>::default();
         assert_eq!(core::mem::size_of_val(&first), 32);

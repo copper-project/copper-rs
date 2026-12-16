@@ -10,6 +10,7 @@ pub use cu29::config
 pub use cu29::context
 pub use cu29::continuity
 pub use cu29::copperlist
+pub use cu29::cu_membership
 pub use cu29::cuasynctask
 pub use cu29::cubridge
 pub use cu29::curuntime
@@ -113,6 +114,7 @@ pub use cu29::prelude::app
 pub use cu29::prelude::begin_observed_encode
 pub use cu29::prelude::bevy_reflect
 pub use cu29::prelude::ctrlc
+pub use cu29::prelude::cu_membership
 pub use cu29::prelude::dump_type_registry_schema
 pub use cu29::prelude::finish_observed_encode
 pub use cu29::prelude::input_msg

@@ -212,9 +212,30 @@ where
     }
 }
 
+/// Size a [`CuMembership`] by the number of participant IDs it must cover.
+///
+/// The argument is a constant `usize` expression. Storage rounds up to whole
+/// bytes, so `cu_membership!(9)` can represent IDs 0 through 15.
+///
+/// ```
+/// use cu29_runtime::cu_membership;
+///
+/// const COUNT: usize = 200;
+/// type Fleet = cu_membership!(COUNT);
+/// assert_eq!(size_of::<Fleet>(), 25);
+/// assert_eq!(Fleet::CAPACITY, 200);
+/// ```
+#[macro_export]
+macro_rules! cu_membership {
+    ($capacity:expr $(,)?) => {
+        $crate::payload::CuMembership<{ ::core::primitive::usize::div_ceil($capacity, 8) }>
+    };
+}
+
 /// A local view of the currently visible participants, with one bit per numeric ID.
 ///
 /// The const parameter is storage in bytes. The default covers IDs 0 through 255.
+/// Use [`cu_membership!`](crate::cu_membership) to specify a participant count instead.
 /// A source can send a full snapshot initially and on changes only. Consumers
 /// retain the last snapshot in a [`CuLatchedState`] when the message has no
 /// payload. A present but empty snapshot means nobody is visible.
