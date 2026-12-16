@@ -4644,6 +4644,12 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 #new_with_resources_compat_fn
                 #build_with_resources_fn
 
+                /// Inspect task state between iterations without taking over the lifecycle.
+                #[inline]
+                pub fn tasks(&self) -> &#mission_mod::#tasks_type {
+                    &self.copper_runtime.tasks
+                }
+
                 /// Mutable access to the underlying runtime (used by tools such as deterministic re-sim).
                 #[inline]
                 pub fn copper_runtime_mut(&mut self) -> &mut CuRuntime<#mission_mod::#tasks_type, #mission_mod::CuBridges, #mission_mod::CuStampedDataSet, #monitor_type, #copperlist_count_tokens> {
