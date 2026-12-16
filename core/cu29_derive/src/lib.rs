@@ -204,6 +204,7 @@ impl CopperRuntimeArgs {
 
 #[derive(Debug)]
 struct ResolvedRuntimeConfig {
+    bus_receivers: HashMap<BridgeChannelKey, String>,
     local_config: CuConfig,
     bundled_local_config_content: String,
     active_features: Vec<String>,
@@ -1582,7 +1583,24 @@ fn resolve_runtime_config_with_root_and_features(
                 .add_cause(e.to_string().as_str())
             })?;
 
+        let mut bus_receivers = HashMap::new();
+        for bus in &multi_config.buses {
+            for path in &bus.subscribers {
+                let endpoint = cu29_runtime::config::parse_multi_endpoint(path)?;
+                if endpoint.subsystem_id == subsystem_id {
+                    bus_receivers.insert(
+                        BridgeChannelKey {
+                            bridge_id: endpoint.bridge_id,
+                            channel_id: endpoint.channel_id,
+                            direction: BridgeChannelDirection::Rx,
+                        },
+                        bus.msg.clone(),
+                    );
+                }
+            }
+        }
         Ok(ResolvedRuntimeConfig {
+            bus_receivers,
             local_config,
             bundled_local_config_content,
             active_features: active_features
@@ -1596,6 +1614,7 @@ fn resolve_runtime_config_with_root_and_features(
         let (local_config, bundled_local_config_content) =
             read_configuration_with_resolved_ron_and_features(filename.as_str(), active_features)?;
         Ok(ResolvedRuntimeConfig {
+            bus_receivers: HashMap::new(),
             local_config,
             bundled_local_config_content,
             active_features: active_features

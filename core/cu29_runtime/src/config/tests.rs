@@ -2823,3 +2823,65 @@ fn static_structured_values_deserialize_directly() {
         }
     );
 }
+
+#[cfg(feature = "std")]
+#[test]
+fn multi_configuration_validates_bus_inventory() {
+    let dir = multi_config_test_dir("bus_inventory");
+    write_multi_config_file(&dir, "alpha.ron", alpha_subsystem_config());
+    write_multi_config_file(&dir, "beta.ron", beta_subsystem_config());
+    let manifest = r#"(
+        subsystems: [(id: "alpha", config: "alpha.ron", instances: 200),
+                     (id: "beta", config: "beta.ron")],
+        buses: [(id: "ping", publishers: ["alpha/zenoh/ping"],
+                 subscribers: ["beta/zenoh/ping"], msg: "demo::Ping")],
+    )"#;
+    let load = |text: &str| {
+        let path = write_multi_config_file(&dir, "network.ron", text);
+        read_multi_configuration(path.to_str().unwrap())
+    };
+    let config = load(manifest).unwrap();
+    assert_eq!(config.subsystem("alpha").unwrap().instances.get(), 200);
+    assert_eq!(config.subsystem("beta").unwrap().instances.get(), 1);
+    assert_eq!(config.buses.len(), 1);
+    assert!(config.interconnects.is_empty());
+    for (from, to) in [
+        ("200", "0"),
+        ("demo::Ping", "demo::Pong"),
+        ("alpha/zenoh/ping", "beta/zenoh/ping"),
+        ("beta/zenoh/ping", "missing/zenoh/ping"),
+        (r#""alpha/zenoh/ping""#, ""),
+        (
+            r#""beta/zenoh/ping""#,
+            r#""beta/zenoh/ping","beta/zenoh/ping""#,
+        ),
+    ] {
+        assert!(load(&manifest.replace(from, to)).is_err(), "{to}");
+    }
+}
+
+#[cfg(feature = "std")]
+#[test]
+fn polled_bus_receiver_requires_one_consistent_payload_type() {
+    let dir = multi_config_test_dir("polled_bus");
+    write_multi_config_file(&dir, "alpha.ron", alpha_subsystem_config());
+    write_multi_config_file(&dir, "beta.ron", beta_subsystem_config());
+    write_multi_config_file(
+        &dir,
+        "listener.ron",
+        r#"(
+        bridges: [(id: "zenoh", type: "demo::ZenohBridge", channels: [Rx(id: "in")])],
+    )"#,
+    );
+    let manifest = r#"(
+        subsystems: [(id: "alpha", config: "alpha.ron"), (id: "beta", config: "beta.ron"),
+                     (id: "listener", config: "listener.ron")],
+        buses: [
+            (id: "ping", publishers: ["alpha/zenoh/ping"], subscribers: ["listener/zenoh/in"], msg: "demo::Ping"),
+            (id: "pong", publishers: ["beta/zenoh/pong"], subscribers: ["listener/zenoh/in"], msg: "demo::Pong"),
+        ],
+    )"#;
+    let path = write_multi_config_file(&dir, "network.ron", manifest);
+    let error = read_multi_configuration(path.to_str().unwrap()).unwrap_err();
+    assert!(error.to_string().contains("listener/zenoh/in"), "{error}");
+}

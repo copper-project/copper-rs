@@ -326,7 +326,10 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
             Err(e) => return return_error(e.to_string()),
         };
 
-        let culist_channel_usage = collect_bridge_channel_usage(graph);
+        // Configure bus subscriptions even when the application polls them
+        // directly. Only graph edges schedule receives into the CopperList.
+        let mut culist_channel_usage = resolved_runtime_config.bus_receivers.clone();
+        culist_channel_usage.extend(collect_bridge_channel_usage(graph));
         let mut culist_bridge_specs =
             build_bridge_specs(&copper_config, graph, &culist_channel_usage);
         let (culist_plan, culist_exec_entities, culist_plan_to_original, culist_schedule) =
@@ -899,6 +902,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                     .map(|channel| {
                         let const_ident = &channel.const_ident;
                         let channel_name = channel.id.clone();
+                        let payload = &channel.msg_type;
                         let channel_config_index = syn::Index::from(channel.config_index);
                         if cfg!(feature = "static-config") {
                             let BridgeChannelConfigRepresentation::Rx { route, config, .. } =
@@ -907,7 +911,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                             let route = route.as_ref().map_or_else(|| quote!(None), |v| quote!(Some(#v.into())));
                             let params = static_config::component(config.as_ref());
                             return quote! {
-                                cu29::cubridge::BridgeChannelConfig::from_static(
+                                cu29::cubridge::BridgeChannelConfig::from_static::<cu29::cubridge::BridgeChannel<_, #payload>>(
                                     &<#bridge_type as cu29::cubridge::CuBridge>::Rx::#const_ident,
                                     #route, #params,
                                 )
@@ -925,7 +929,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                         #channel_name
                                     ),
                                 };
-                                cu29::cubridge::BridgeChannelConfig::from_static(
+                                cu29::cubridge::BridgeChannelConfig::from_static::<cu29::cubridge::BridgeChannel<_, #payload>>(
                                     &<#bridge_type as cu29::cubridge::CuBridge>::Rx::#const_ident,
                                     channel_route,
                                     channel_config,

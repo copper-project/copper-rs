@@ -381,6 +381,46 @@ fn resolve_runtime_config_from_multi_config_selects_local_subsystem() {
 }
 
 #[test]
+fn bus_subscription_without_a_task_configures_rx_without_a_receive_step() {
+    use super::*;
+    let root = unique_test_dir("polled_bus");
+    write_file(
+        &root.join("local.ron"),
+        r#"(
+        tasks: [(id: "src", type: "Source")],
+        bridges: [(id: "link", type: "Bridge", channels: [Tx(id: "tx"), Rx(id: "rx"), Rx(id: "unused")])],
+        cnx: [(src: "src", dst: "link/tx", msg: "u32")],
+    )"#,
+    );
+    write_file(
+        &root.join("multi.ron"),
+        r#"(
+        subsystems: [(id: "robot", config: "local.ron", instances: 200)],
+        buses: [(id: "data", publishers: ["robot/link/tx"], subscribers: ["robot/link/rx"], msg: "u32")],
+    )"#,
+    );
+    let args = CopperRuntimeArgs {
+        config_path: "multi.ron".into(),
+        subsystem_id: Some("robot".into()),
+        sim_mode: false,
+        ignore_resources: false,
+    };
+    let resolved = resolve_runtime_config_with_root(&args, &root).unwrap();
+    let config = &resolved.local_config;
+    let graph = config.get_graph(None).unwrap();
+    let mut usage = resolved.bus_receivers;
+    usage.extend(collect_bridge_channel_usage(graph));
+    let mut specs = build_bridge_specs(config, graph, &usage);
+    build_execution_plan_with_schedule(config, graph, "default", &mut specs).unwrap();
+    let rx = &specs[0].rx_channels;
+    assert_eq!(rx.len(), 1);
+    assert_eq!(rx[0].id, "rx");
+    assert_eq!(rx[0].msg_type_name, "u32");
+    assert!(rx[0].plan_node_id.is_none());
+    assert!(specs[0].tx_channels[0].plan_node_id.is_some());
+}
+
+#[test]
 fn resolve_runtime_config_bundles_resolved_single_config() {
     use super::*;
 
