@@ -1,0 +1,97 @@
+# cu-raft
+
+Run one in-memory Raft replica per Copper instance. The task consumes a batch
+of peer messages and an optional local proposal. It emits addressed messages,
+applied decisions and a leadership snapshot. The application owns the policy
+for proposing decisions and changing voters.
+
+## Wire a three-robot group
+
+Use one subsystem with three instances. Choose an application payload that
+implements `CuMsgPayload`. Here a decision is a waypoint ID.
+
+```rust
+pub type Decision = u32;
+pub type Replica = cu_raft::Raft<Decision, 16>;
+pub type Incoming = cu_raft::RaftInbox<16>;
+pub type Outgoing = cu_raft::RaftBatch<16>;
+pub type Request = cu_raft::Proposal<Decision>;
+pub type Applied = cu_raft::Committed<Decision>;
+```
+
+Declare the wire type `cu_raft::RaftMessage` in both channel macros and
+in the Multi-Copper bus.
+
+```ron
+(
+    id: "raft",
+    publishers: ["robot/zenoh/raft_tx"],
+    subscribers: ["robot/zenoh/raft_rx"],
+    msg: "cu_raft::RaftMessage",
+    delivery: addressed,
+    batch_rx: true,
+)
+```
+
+Use the same route prefix on both Zenoh channels. Add these entries to
+the robot graph.
+
+```ron
+// tasks
+(id: "raft", type: "crate::Replica", config: {"voters": 3}),
+
+// zenoh channels
+Tx(id: "raft_tx", route: "fleet/raft"),
+Rx(id: "raft_rx", route: "fleet/raft", config: {"ring_size": 64}),
+
+// cnx
+(src: "zenoh/raft_rx", dst: "raft", msg: "crate::Incoming"),
+(src: "raft", dst: "zenoh/raft_tx", msg: "crate::Outgoing"),
+(src: "raft", dst: "policy", msg: "crate::Applied"),
+(src: "raft", dst: "policy", msg: "cu_raft::Leadership"),
+(src: "policy", dst: "raft", msg: "crate::Request", delivery: next),
+```
+
+## Propose and apply
+
+```rust
+request.clear_payload();
+if leadership.ready && let Some(waypoint) = pending {
+    request.set_payload(cu_raft::Proposal::Append {
+        term: leadership.term,
+        decision: waypoint,
+    });
+}
+if let Some(entries) = applied.payload() {
+    for entry in &entries.0 {
+        apply(entry.index, entry.decision);
+    }
+}
+```
+
+Only applied decisions authorize action. The feedback edge delivers a
+proposal on the next cycle. A leader accepts one at a time after applying
+its current-term barrier. Followers and busy leaders ignore requests, as
+does any replica whose term changed. Use application IDs to deduplicate
+retries. Internal Raft entries can create gaps in the reported indices.
+
+* `voters` sets the initial inventory of 1–256 instances, numbered from zero.
+  `Proposal::SetVoters { term, voters }` takes a nonempty `CuInstanceSet`
+  within that inventory. Multiple changes use joint consensus. Liveliness
+  alone never changes quorum.
+* One process call advances one tick. Defaults are `heartbeat_ticks: 8`,
+  `election_ticks: 32`, `pre_vote: true` and `check_quorum: true`. Election
+  timeouts add two ticks per instance ID for deterministic staggering.
+* Size the batch for bursts in both directions. It must fit at least the
+  initial voter count. A full transmit batch returns an error. The task
+  applies up to four log entries per cycle and retains the rest for catch-up.
+* The bus connects one trusted subsystem. The task checks the Copper origin,
+  frame sender, destination and protocol header. These checks assume trusted
+  peers and do not authenticate traffic.
+
+## Lifetime
+
+This `std` task uses raft-rs, protobuf and an in-memory log. It allocates and
+retains the full log for the session. Copper keyframes capture replica state
+for replay with the same configuration. There is no durable restart protocol
+or log compaction. Start a fresh group after losing replica state.

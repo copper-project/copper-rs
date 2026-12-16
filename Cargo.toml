@@ -98,6 +98,7 @@ members = [
   "components/tasks/cu_pid",
   "components/tasks/cu_python_task",
   "components/tasks/cu_ratelimit",
+  "components/tasks/cu_raft",
   "components/tasks/cu_rrt_star",
   "components/testing/cu_udp_inject",
   "benchmarks/cu_async_cl_io_bench",
