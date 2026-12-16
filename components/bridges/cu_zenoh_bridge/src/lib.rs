@@ -333,6 +333,72 @@ where
         }
     }
 
+    /// Drain at most `slots.len()` samples in subscriber order without waiting.
+    /// Only the returned prefix is valid. Each slot retains its own origin and ToV,
+    /// including metadata-only samples. An error consumes the offending sample
+    /// and any preceding samples. Remaining samples stay in the subscriber queue.
+    pub fn receive_batch<'a, P: CuMsgPayload>(
+        &mut self,
+        ctx: &CuContext,
+        channel: &'static BridgeChannel<Rx::Id, P>,
+        slots: &'a mut [CuMsg<P>],
+    ) -> CuResult<&'a [CuMsg<P>]>
+    where
+        Rx::Id: core::fmt::Debug,
+    {
+        let rx = self.receiver(ctx, channel.id())?;
+        let mut count = 0;
+        for slot in slots.iter_mut() {
+            if !Self::read_one(rx, ctx, slot)? {
+                break;
+            }
+            count += 1;
+        }
+        Ok(&slots[..count])
+    }
+
+    fn receiver(&mut self, ctx: &CuContext, id: Rx::Id) -> CuResult<&mut ZenohRxChannel<Rx::Id>>
+    where
+        Rx::Id: core::fmt::Debug,
+    {
+        let runtime_ctx = self
+            .ctx
+            .as_mut()
+            .ok_or_else(|| CuError::from("ZenohBridge: Context not initialized"))?;
+        debug_assert_eq!(runtime_ctx.local_subsystem_code, ctx.subsystem_code());
+        debug_assert_eq!(runtime_ctx.local_instance_id, ctx.instance_id());
+        Self::find_rx_channel_mut(&mut runtime_ctx.rx_channels, id)
+            .ok_or_else(|| CuError::from(format!("ZenohBridge: Unknown Rx channel {:?}", id)))
+    }
+
+    fn read_one<P: CuMsgPayload>(
+        rx_channel: &ZenohRxChannel<Rx::Id>,
+        ctx: &CuContext,
+        msg: &mut CuMsg<P>,
+    ) -> CuResult<bool> {
+        let sample = match &rx_channel.subscriber {
+            ZenohSubscriber::Fifo(s) => s.try_recv(),
+            ZenohSubscriber::Ring(s) => s.try_recv(),
+        }
+        .map_err(|e| CuError::from(format!("ZenohBridge: receive failed: {e}")))?;
+        if let Some(sample) = sample {
+            let attachment = sample
+                .attachment()
+                .map(Self::decode_attachment)
+                .transpose()?;
+            Self::apply_sample(
+                msg,
+                rx_channel.wire_format,
+                sample.payload(),
+                attachment,
+                ctx.now(),
+            )?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
     /// Decodes metadata directly from the sample's buffers, without allocation or flattening.
     fn decode_attachment(bytes: &ZBytes) -> CuResult<CopperBridgeAttachment> {
         Self::decode_bincode(
@@ -547,38 +613,8 @@ where
     where
         Payload: CuMsgPayload + 'a,
     {
-        let runtime_ctx = self
-            .ctx
-            .as_mut()
-            .ok_or_else(|| CuError::from("ZenohBridge: Context not initialized"))?;
-        debug_assert_eq!(runtime_ctx.local_subsystem_code, ctx.subsystem_code());
-        debug_assert_eq!(runtime_ctx.local_instance_id, ctx.instance_id());
-        let rx_channel = Self::find_rx_channel_mut(&mut runtime_ctx.rx_channels, channel.id())
-            .ok_or_else(|| {
-                CuError::from(format!(
-                    "ZenohBridge: Unknown Rx channel {:?}",
-                    channel.id()
-                ))
-            })?;
-
-        let sample = match &rx_channel.subscriber {
-            ZenohSubscriber::Fifo(s) => s.try_recv(),
-            ZenohSubscriber::Ring(s) => s.try_recv(),
-        }
-        .map_err(|e| CuError::from(format!("ZenohBridge: receive failed: {e}")))?;
-        if let Some(sample) = sample {
-            let attachment = sample
-                .attachment()
-                .map(Self::decode_attachment)
-                .transpose()?;
-            Self::apply_sample(
-                msg,
-                rx_channel.wire_format,
-                sample.payload(),
-                attachment,
-                ctx.now(),
-            )?;
-        } else {
+        let rx = self.receiver(ctx, channel.id())?;
+        if !Self::read_one(rx, ctx, msg)? {
             msg.tov = Tov::Time(ctx.now());
             msg.clear_payload();
             msg.metadata.clear_origin();
@@ -668,6 +704,73 @@ mod tests {
             instance_route("a/{instance_id}/{instance_id}", u32::MAX),
             "a/4294967295/4294967295"
         );
+    }
+
+    tx_channels! { struct BatchTx : BatchTxId { data => u32 = "batch/data", } }
+    rx_channels! { struct BatchRx : BatchRxId { data => u32 = "batch/*", } }
+
+    #[test]
+    fn batch_preserves_order_empty_messages_origins_and_backlog() {
+        let ctx = CuContext::builder(RobotClock::new())
+            .instance_id(42)
+            .cl_id(7)
+            .build();
+        let mut config = ComponentConfig::default();
+        config.set(
+            "zenoh_config_json",
+            r#"{scouting:{multicast:{enabled:false}},listen:{endpoints:["tcp/127.0.0.1:0"]}}"#
+                .to_string(),
+        );
+        let mut queue = ComponentConfig::default();
+        queue.set("ring_size", 4u32);
+        let mut bridge = ZenohBridge::<BatchTx, BatchRx>::new(
+            Some(&config),
+            &[BridgeChannelConfig::from_static(&BatchTx::DATA, None, None)],
+            &[BridgeChannelConfig::from_static(
+                &BatchRx::DATA,
+                None,
+                Some(queue),
+            )],
+            (),
+        )
+        .unwrap();
+        bridge.start(&ctx).unwrap();
+        let mut slots = [CuMsg::<u32>::default(), CuMsg::<u32>::default()];
+        for payload in [Some(1), None, Some(3)] {
+            let mut msg = CuMsg::default();
+            if let Some(value) = payload {
+                msg.set_payload(value);
+            }
+            bridge.send(&ctx, &BatchTx::DATA, &msg).unwrap();
+        }
+        assert!(
+            bridge
+                .receive_batch(&ctx, &BatchRx::DATA, &mut [])
+                .unwrap()
+                .is_empty()
+        );
+        let batch = bridge
+            .receive_batch(&ctx, &BatchRx::DATA, &mut slots)
+            .unwrap();
+        assert_eq!(batch.len(), 2);
+        assert_eq!(batch[0].payload(), Some(&1));
+        assert!(batch[1].payload().is_none());
+        for msg in batch {
+            let origin = msg.metadata.origin.as_ref().unwrap();
+            assert_eq!((origin.instance_id, origin.cl_id), (42, 7));
+        }
+        let batch = bridge
+            .receive_batch(&ctx, &BatchRx::DATA, &mut slots)
+            .unwrap();
+        assert_eq!(batch.len(), 1);
+        assert_eq!(batch[0].payload(), Some(&3));
+        assert!(
+            bridge
+                .receive_batch(&ctx, &BatchRx::DATA, &mut slots)
+                .unwrap()
+                .is_empty()
+        );
+        bridge.stop(&ctx).unwrap();
     }
 
     type TestBridge = ZenohBridge<CuNoBridgeChannels, CuNoBridgeChannels>;
