@@ -1,7 +1,65 @@
 #[cfg(test)]
 mod tests {
     use bincode::{Decode, Encode, config};
-    use cu29_runtime::payload::{CuArray, CuArrayVec, CuLatchedState, CuLatchedStateUpdate};
+    use cu29_runtime::payload::{
+        CuArray, CuArrayVec, CuLatchedState, CuLatchedStateUpdate, CuMembership,
+    };
+
+    #[test]
+    fn membership_macro_rounds_up_to_whole_bytes() {
+        use cu29_runtime::cu_membership;
+
+        const COUNT: usize = 200;
+        type Fleet = cu_membership!(COUNT);
+        type Larger = cu_membership!(COUNT + 1,);
+        assert_eq!(size_of::<cu_membership!(0)>(), 0);
+        assert_eq!(size_of::<cu_membership!(1)>(), 1);
+        assert_eq!(size_of::<Fleet>(), 25);
+        assert_eq!(size_of::<Larger>(), 26);
+        let mut view: CuMembership<26> = Larger::default();
+        assert!(view.set(200, true));
+        assert_eq!(Larger::CAPACITY, 208);
+    }
+
+    #[test]
+    fn membership_diffs_are_ordered_and_bounded() {
+        let mut first = CuMembership::<32>::default();
+        assert_eq!(core::mem::size_of_val(&first), 32);
+        assert_eq!(first.count(), 0);
+        for id in [255, 0, 7, 8, 63, 64] {
+            assert!(first.set(id, true));
+            assert!(!first.set(id, true));
+        }
+        assert!(!first.set(256, true));
+        assert!(!first.contains(u32::MAX));
+        assert_eq!(first.count(), 6);
+        assert!(first.members().eq([0, 7, 8, 63, 64, 255]));
+        let mut next = first;
+        assert!(next.set(0, false));
+        assert!(next.set(64, false));
+        assert!(next.set(42, true));
+        assert!(next.set(2, true));
+        assert!(next.joined_since(&first).eq([2, 42]));
+        assert!(next.left_since(&first).eq([0, 64]));
+        assert!(first.left_since(&first).next().is_none());
+        assert!(CuMembership::<0>::default().members().next().is_none());
+    }
+
+    #[test]
+    fn membership_round_trips_independently_of_transport() {
+        type Fleet = CuMembership<128>;
+        let mut fleet = Fleet::default();
+        fleet.set(1023, true);
+        let bytes = bincode::encode_to_vec(fleet, config::standard()).unwrap();
+        assert_eq!(bytes.len(), 128);
+        let (decoded, _): (Fleet, _) =
+            bincode::decode_from_slice(&bytes, config::standard()).unwrap();
+        assert_eq!(decoded, fleet);
+        let json = serde_json::to_string(&fleet).unwrap();
+        assert_eq!(serde_json::from_str::<Fleet>(&json).unwrap(), fleet);
+        assert!(serde_json::from_str::<Fleet>("[1]").is_err());
+        assert!(serde_json::from_str::<CuMembership<1>>("[0,1]").is_err());
+    }
 
     // Test default initialization
     #[test]

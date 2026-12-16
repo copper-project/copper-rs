@@ -212,6 +212,162 @@ where
     }
 }
 
+/// Size a [`CuMembership`] by the number of participant IDs it must cover.
+///
+/// The argument is a constant `usize` expression. Storage rounds up to whole
+/// bytes, so `cu_membership!(9)` can represent IDs 0 through 15.
+///
+/// ```
+/// use cu29_runtime::cu_membership;
+///
+/// const COUNT: usize = 200;
+/// type Fleet = cu_membership!(COUNT);
+/// assert_eq!(size_of::<Fleet>(), 25);
+/// assert_eq!(Fleet::CAPACITY, 200);
+/// ```
+#[macro_export]
+macro_rules! cu_membership {
+    ($capacity:expr $(,)?) => {
+        $crate::payload::CuMembership<{ ::core::primitive::usize::div_ceil($capacity, 8) }>
+    };
+}
+
+/// A local view of the currently visible participants, with one bit per numeric ID.
+///
+/// The const parameter is storage in bytes. The default covers IDs 0 through 255.
+/// Use [`cu_membership!`](crate::cu_membership) to specify a participant count instead.
+/// A source can send a full snapshot initially and on changes only. Consumers
+/// retain the last snapshot in a [`CuLatchedState`] when the message has no
+/// payload. A present but empty snapshot means nobody is visible.
+///
+/// ```
+/// use cu29_runtime::payload::CuMembership;
+///
+/// let mut previous = CuMembership::<32>::default();
+/// previous.set(7, true);
+/// let mut current = previous;
+/// current.set(7, false);
+/// current.set(42, true);
+/// assert!(current.joined_since(&previous).eq([42]));
+/// assert!(current.left_since(&previous).eq([7]));
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+#[reflect(opaque, from_reflect = false)]
+pub struct CuMembership<const BYTES: usize = 32>([u8; BYTES]);
+
+impl<const BYTES: usize> Default for CuMembership<BYTES> {
+    fn default() -> Self {
+        Self([0; BYTES])
+    }
+}
+
+impl<const BYTES: usize> CuMembership<BYTES> {
+    /// Number of representable IDs, starting at zero.
+    pub const CAPACITY: usize = BYTES * 8;
+
+    /// Set presence and return whether a bit changed. Out-of-range IDs are ignored.
+    pub fn set(&mut self, id: u32, present: bool) -> bool {
+        let Some(byte) = self.0.get_mut((id / 8) as usize) else {
+            return false;
+        };
+        let bit = 1 << (id % 8);
+        let old = *byte;
+        if present {
+            *byte |= bit;
+        } else {
+            *byte &= !bit;
+        }
+        old != *byte
+    }
+
+    /// Is this participant visible? Out-of-range IDs are absent.
+    pub fn contains(&self, id: u32) -> bool {
+        self.0
+            .get((id / 8) as usize)
+            .is_some_and(|byte| byte & (1 << (id % 8)) != 0)
+    }
+
+    /// Number of visible participants.
+    pub fn count(&self) -> usize {
+        self.0.iter().map(|byte| byte.count_ones() as usize).sum()
+    }
+
+    /// Visible IDs in ascending order.
+    pub fn members(&self) -> impl Iterator<Item = u32> + '_ {
+        Self::ids(self.0.iter().copied())
+    }
+
+    /// IDs visible now but absent in the previous snapshot, in ascending order.
+    pub fn joined_since<'a>(&'a self, previous: &'a Self) -> impl Iterator<Item = u32> + 'a {
+        Self::ids(
+            self.0
+                .iter()
+                .zip(&previous.0)
+                .map(|(&now, &old)| now & !old),
+        )
+    }
+
+    /// IDs absent now but visible in the previous snapshot, in ascending order.
+    pub fn left_since<'a>(&'a self, previous: &'a Self) -> impl Iterator<Item = u32> + 'a {
+        previous.joined_since(self)
+    }
+
+    fn ids(bytes: impl Iterator<Item = u8>) -> impl Iterator<Item = u32> {
+        bytes.enumerate().flat_map(|(index, mut bits)| {
+            core::iter::from_fn(move || {
+                if bits == 0 {
+                    return None;
+                }
+                let bit = bits.trailing_zeros();
+                bits &= bits - 1;
+                Some(index as u32 * 8 + bit)
+            })
+        })
+    }
+}
+
+// Serde's array implementations stop at 32 elements. Keep larger rosters bounded too.
+impl<const BYTES: usize> serde::Serialize for CuMembership<BYTES> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.as_slice().serialize(serializer)
+    }
+}
+
+impl<'de, const BYTES: usize> serde::Deserialize<'de> for CuMembership<BYTES> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let bytes = ArrayVec::<u8, BYTES>::deserialize(deserializer)?;
+        bytes
+            .into_inner()
+            .map(Self)
+            .map_err(|_| serde::de::Error::custom("incorrect membership bitmap length"))
+    }
+}
+
+// Encode the fixed array directly, without a length prefix.
+impl<const BYTES: usize> Encode for CuMembership<BYTES> {
+    fn encode<E: Encoder>(&self, encoder: &mut E) -> Result<(), EncodeError> {
+        self.0.encode(encoder)
+    }
+}
+
+impl<Context, const BYTES: usize> Decode<Context> for CuMembership<BYTES> {
+    fn decode<D: Decoder<Context = Context>>(decoder: &mut D) -> Result<Self, DecodeError> {
+        Decode::decode(decoder).map(Self)
+    }
+}
+
+impl<'de, Context, const BYTES: usize> BorrowDecode<'de, Context> for CuMembership<BYTES> {
+    fn borrow_decode<D: BorrowDecoder<'de, Context = Context>>(
+        decoder: &mut D,
+    ) -> Result<Self, DecodeError> {
+        Self::decode(decoder)
+    }
+}
+
+impl<const BYTES: usize> bincode::ValueDecode for CuMembership<BYTES> {
+    const DECODE: &'static bincode::ValueDecodeSpec = <[u8; BYTES] as bincode::ValueDecode>::DECODE;
+}
+
 /// Producer-side update for a stateful value cached by downstream consumers.
 ///
 /// Use this when a value is logically "sticky" across cycles, but you still want its
