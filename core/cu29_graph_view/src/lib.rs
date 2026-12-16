@@ -5327,6 +5327,8 @@ mod tests {
         };
         let layout = build_section_layout(&config, &section, &HashMap::new(), None).unwrap();
         let bus = config::MultiCopperBus {
+            delivery: Default::default(),
+            batch_rx: false,
             id: "data".into(),
             publishers: vec!["robot/link/send".into()],
             subscribers: vec!["robot/link/receive".into()],

@@ -172,15 +172,20 @@ config: {
 }
 ```
 
-The bridge uses a single Zenoh session and declares one publisher/subscriber per configured channel.
+### Broadcast routes
 
-### Per-instance routes
+Use the same route at both ends. Copper carries the sender's subsystem,
+instance and CopperList ID in the attachment. A plain payload broadcasts
+once to all subscribers.
 
-At bridge startup each Tx and Rx route expands the reserved literal
-`{instance_id}` to the local Copper instance ID in decimal. For example, a
-publisher on `show/position/{instance_id}` in instance 42 publishes on
-`show/position/42`. All peers can subscribe to `show/position/*`. Use
-`show/commands/{instance_id}` for a private command subscription.
+```ron
+Tx(id: "position_tx", route: "show/position"),
+Rx(id: "position_rx", route: "show/position", config: {"ring_size": 800}),
+```
+
+For interoperability with an existing key layout, ordinary routes still
+expand `{instance_id}` to the local instance ID at startup and accept Zenoh
+wildcards on receive.
 
 A Multi-Copper bus describes the group in the deployment manifest. Configure
 peer connectivity separately through the Zenoh session configuration.
@@ -195,8 +200,63 @@ and origin, including metadata-only publications. No waiting occurs when the
 queue is empty. Size the queue for the expected burst independently of the
 slice length. A ring of one can still discard earlier samples before the poll.
 
-Generated graphs continue to call scalar `CuBridge::receive`. A host polling
-batches must record the observed prefix itself for replay.
+A host polling batches directly must record the observed prefix itself for replay.
+Generated graphs use scalar receives by default. Set `batch_rx: true` on the
+Multi-Copper bus to drain a bounded batch directly into the CopperList.
+The graph edge then carries `CuRxBatch<T, N>`. Each entry keeps its own
+origin and ToV for distributed replay. Empty queues produce an absent batch.
+Excess samples remain queued subject to the configured queue policy.
+
+In simulation, a successful batched receive calls
+`SimStep::<Bridge>Rx<Channel>Received(&mut CuMsg<CuRxBatch<T, N>>)` even
+when the queue is empty. A simulator can delay or drop whole samples here
+before downstream tasks run. A pre-receive override that supplies recorded
+data skips both the bridge receive and this callback.
+
+### Addressed buses
+
+Use the same plain route prefix on both channels, for example `fleet/updates`.
+Declare the inner wire type in both channel macros and in the deployment manifest.
+
+```ron
+buses: [(
+    id: "updates",
+    publishers: ["robot/link/updates_tx"],
+    subscribers: ["robot/link/updates_rx"],
+    msg: "u32",
+    delivery: addressed,
+    batch_rx: true,
+)],
+```
+
+A `CuTxBatch<T, N, BYTES>` can mix all three delivery modes on one channel.
+The destination selector stays local. Each publication carries the same
+inner payload and Copper attachment as a plain broadcast.
+
+```rust
+type Outgoing = CuTxBatch<u32, 8, 25>;
+type Incoming = CuRxBatch<u32, 64>;
+
+let batch = output.payload_mut().get_or_insert_default();
+batch.0.clear();
+batch.send_to(CuRecipients::All, 10)?;
+batch.send_to(CuRecipients::One(17), 20)?;
+batch.send_to(CuRecipients::Many(selected_instances), 30)?;
+```
+
+`All` publishes once to the destination subsystem, including the sender
+if subscribed. `One` publishes to one instance. `Many` encodes the payload
+once and publishes to each selected instance. On a bus with several
+subscriber subsystems use `send_to_subsystem(code, recipients, value)`.
+
+The bridge resolves the group key and instance keys at startup. Both
+subscriptions feed one FIFO or ring per addressed channel. Use `batch_rx`
+independently on addressed and ordinary broadcast buses.
+
+A full transmit batch returns an error. An empty set sends nothing. An unknown
+destination or an instance outside the declared inventory rejects the batch before
+publication. Delivery is best effort and congestion can drop publications.
+See the [three-instance example](../../../examples/cu_zenoh_bridge_demo/tests/addressed.rs).
 
 ### Instance liveliness
 

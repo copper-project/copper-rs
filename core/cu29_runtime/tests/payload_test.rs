@@ -2,8 +2,23 @@
 mod tests {
     use bincode::{Decode, Encode, config};
     use cu29_runtime::payload::{
-        CuArray, CuArrayVec, CuLatchedState, CuLatchedStateUpdate, CuMembership,
+        CuArray, CuArrayVec, CuLatchedState, CuLatchedStateUpdate, CuMembership, CuRecipients,
     };
+
+    #[test]
+    fn all_recipients_follow_inventory_instead_of_bitmap_capacity() {
+        let all = CuRecipients::<1>::All;
+        assert!(all.members(0).next().is_none());
+        assert!(all.members(12).eq(0..12));
+        let bytes = bincode::encode_to_vec(all, config::standard()).unwrap();
+        let (decoded, _) =
+            bincode::decode_from_slice::<CuRecipients<1>, _>(&bytes, config::standard()).unwrap();
+        assert_eq!(decoded, all);
+        let mut set = CuMembership::<1>::default();
+        set.set(7, true);
+        assert!(CuRecipients::Many(set).members(3).eq([7]));
+        assert!(CuRecipients::<1>::One(9).members(3).eq([9]));
+    }
 
     #[test]
     fn membership_macro_rounds_up_to_whole_bytes() {

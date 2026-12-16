@@ -210,6 +210,9 @@ pub cu29_runtime::config::BridgeChannelConfigRepresentation::Tx::route: core::op
 impl cu29_runtime::config::BridgeChannelConfigRepresentation
 pub fn cu29_runtime::config::BridgeChannelConfigRepresentation::id(&self) -> &str
 pub fn cu29_runtime::config::BridgeChannelConfigRepresentation::route(&self) -> core::option::Option<&str>
+pub enum cu29_runtime::config::BusDelivery
+pub cu29_runtime::config::BusDelivery::Addressed
+pub cu29_runtime::config::BusDelivery::Broadcast
 pub enum cu29_runtime::config::ConfigGraphs
 pub cu29_runtime::config::ConfigGraphs::Missions(hashbrown::map::HashMap<alloc::string::String, cu29_runtime::config::CuGraph>)
 pub cu29_runtime::config::ConfigGraphs::Simple(cu29_runtime::config::CuGraph)
@@ -483,6 +486,8 @@ impl cu29_runtime::config::MonitorConfig
 pub fn cu29_runtime::config::MonitorConfig::get_config(&self) -> core::option::Option<&cu29_runtime::config::Config<cu29_runtime::config::OwnedStorage>>
 pub fn cu29_runtime::config::MonitorConfig::get_type(&self) -> &str
 pub struct cu29_runtime::config::MultiCopperBus
+pub cu29_runtime::config::MultiCopperBus::batch_rx: bool
+pub cu29_runtime::config::MultiCopperBus::delivery: cu29_runtime::config::BusDelivery
 pub cu29_runtime::config::MultiCopperBus::id: alloc::string::String
 pub cu29_runtime::config::MultiCopperBus::msg: alloc::string::String
 pub cu29_runtime::config::MultiCopperBus::publishers: alloc::vec::Vec<alloc::string::String>
@@ -1936,6 +1941,44 @@ pub fn cu29_runtime::payload::CuLatchedStateUpdate<T>::type_ident() -> core::opt
 pub fn cu29_runtime::payload::CuLatchedStateUpdate<T>::type_path() -> &'static str
 impl<T> cu_bincode::enc::Encode for cu29_runtime::payload::CuLatchedStateUpdate<T> where T: cu_bincode::enc::Encode + core::clone::Clone
 pub fn cu29_runtime::payload::CuLatchedStateUpdate<T>::encode<__E: cu_bincode::enc::Encoder>(&self, encoder: &mut __E) -> core::result::Result<(), cu_bincode::error::EncodeError>
+pub enum cu29_runtime::payload::CuRecipients<const BYTES: usize>
+pub cu29_runtime::payload::CuRecipients::All
+pub cu29_runtime::payload::CuRecipients::Many(cu29_runtime::payload::CuInstanceSet<BYTES>)
+pub cu29_runtime::payload::CuRecipients::One(u32)
+impl<const BYTES: usize> cu29_runtime::payload::CuRecipients<BYTES>
+pub fn cu29_runtime::payload::CuRecipients<BYTES>::members(&self, instance_count: u32) -> impl core::iter::traits::iterator::Iterator<Item = u32> + '_
+impl<'__de, const BYTES: usize, __Context> cu_bincode::de::BorrowDecode<'__de, __Context> for cu29_runtime::payload::CuRecipients<BYTES>
+pub fn cu29_runtime::payload::CuRecipients<BYTES>::borrow_decode<__D: cu_bincode::de::BorrowDecoder<'__de, Context = __Context>>(decoder: &mut __D) -> core::result::Result<Self, cu_bincode::error::DecodeError>
+impl<const BYTES: usize, __Context> cu_bincode::de::Decode<__Context> for cu29_runtime::payload::CuRecipients<BYTES>
+pub fn cu29_runtime::payload::CuRecipients<BYTES>::decode<__D: cu_bincode::de::Decoder<Context = __Context>>(decoder: &mut __D) -> core::result::Result<Self, cu_bincode::error::DecodeError>
+impl<const BYTES: usize> core::convert::From<&cu29_runtime::payload::CuInstanceSet<BYTES>> for cu29_runtime::payload::CuRecipients<BYTES>
+pub fn cu29_runtime::payload::CuRecipients<BYTES>::from(set: &cu29_runtime::payload::CuInstanceSet<BYTES>) -> Self
+impl<const BYTES: usize> core::convert::From<u32> for cu29_runtime::payload::CuRecipients<BYTES>
+pub fn cu29_runtime::payload::CuRecipients<BYTES>::from(id: u32) -> Self
+impl<const BYTES: usize> cu29_runtime::reflect::TypePath for cu29_runtime::payload::CuRecipients<BYTES>
+pub fn cu29_runtime::payload::CuRecipients<BYTES>::crate_name() -> core::option::Option<&'static str>
+pub fn cu29_runtime::payload::CuRecipients<BYTES>::module_path() -> core::option::Option<&'static str>
+pub fn cu29_runtime::payload::CuRecipients<BYTES>::short_type_path() -> &'static str
+pub fn cu29_runtime::payload::CuRecipients<BYTES>::type_ident() -> core::option::Option<&'static str>
+pub fn cu29_runtime::payload::CuRecipients<BYTES>::type_path() -> &'static str
+impl<const BYTES: usize> cu_bincode::enc::Encode for cu29_runtime::payload::CuRecipients<BYTES>
+pub fn cu29_runtime::payload::CuRecipients<BYTES>::encode<__E: cu_bincode::enc::Encoder>(&self, encoder: &mut __E) -> core::result::Result<(), cu_bincode::error::EncodeError>
+pub struct cu29_runtime::payload::CuAddressed<T: core::clone::Clone, const BYTES: usize>
+pub cu29_runtime::payload::CuAddressed::payload: T
+pub cu29_runtime::payload::CuAddressed::subsystem: core::option::Option<u16>
+pub cu29_runtime::payload::CuAddressed::to: cu29_runtime::payload::CuRecipients<BYTES>
+impl<'__de, T, const BYTES: usize, __Context> cu_bincode::de::BorrowDecode<'__de, __Context> for cu29_runtime::payload::CuAddressed<T, BYTES> where T: cu_bincode::de::BorrowDecode<'__de, __Context> + core::clone::Clone
+pub fn cu29_runtime::payload::CuAddressed<T, BYTES>::borrow_decode<__D: cu_bincode::de::BorrowDecoder<'__de, Context = __Context>>(decoder: &mut __D) -> core::result::Result<Self, cu_bincode::error::DecodeError>
+impl<T, const BYTES: usize, __Context> cu_bincode::de::Decode<__Context> for cu29_runtime::payload::CuAddressed<T, BYTES> where T: cu_bincode::de::Decode<__Context> + core::clone::Clone
+pub fn cu29_runtime::payload::CuAddressed<T, BYTES>::decode<__D: cu_bincode::de::Decoder<Context = __Context>>(decoder: &mut __D) -> core::result::Result<Self, cu_bincode::error::DecodeError>
+impl<T, const BYTES: usize> cu_bincode::enc::Encode for cu29_runtime::payload::CuAddressed<T, BYTES> where T: cu_bincode::enc::Encode + core::clone::Clone
+pub fn cu29_runtime::payload::CuAddressed<T, BYTES>::encode<__E: cu_bincode::enc::Encoder>(&self, encoder: &mut __E) -> core::result::Result<(), cu_bincode::error::EncodeError>
+impl<T: core::clone::Clone, const BYTES: usize> cu29_runtime::reflect::TypePath for cu29_runtime::payload::CuAddressed<T, BYTES>
+pub fn cu29_runtime::payload::CuAddressed<T, BYTES>::crate_name() -> core::option::Option<&'static str>
+pub fn cu29_runtime::payload::CuAddressed<T, BYTES>::module_path() -> core::option::Option<&'static str>
+pub fn cu29_runtime::payload::CuAddressed<T, BYTES>::short_type_path() -> &'static str
+pub fn cu29_runtime::payload::CuAddressed<T, BYTES>::type_ident() -> core::option::Option<&'static str>
+pub fn cu29_runtime::payload::CuAddressed<T, BYTES>::type_path() -> &'static str
 pub struct cu29_runtime::payload::CuArray<T: core::clone::Clone, const N: usize>
 impl<T: core::clone::Clone, const N: usize> cu29_runtime::payload::CuArray<T, N>
 pub fn cu29_runtime::payload::CuArray<T, N>::as_slice(&self) -> &[T]
@@ -1959,6 +2002,9 @@ pub fn cu29_runtime::payload::CuArray<T, N>::short_type_path() -> &'static str
 pub fn cu29_runtime::payload::CuArray<T, N>::type_ident() -> core::option::Option<&'static str>
 pub fn cu29_runtime::payload::CuArray<T, N>::type_path() -> &'static str
 pub struct cu29_runtime::payload::CuArrayVec<T: core::clone::Clone, const N: usize>(pub arrayvec::arrayvec::ArrayVec<T, N>)
+impl<T: core::clone::Clone, const N: usize, const BYTES: usize> cu29_runtime::payload::CuArrayVec<cu29_runtime::payload::CuAddressed<T, BYTES>, N>
+pub fn cu29_runtime::payload::CuArrayVec<cu29_runtime::payload::CuAddressed<T, BYTES>, N>::send_to(&mut self, to: impl core::convert::Into<cu29_runtime::payload::CuRecipients<BYTES>>, payload: T) -> cu29_traits::CuResult<()>
+pub fn cu29_runtime::payload::CuArrayVec<cu29_runtime::payload::CuAddressed<T, BYTES>, N>::send_to_subsystem(&mut self, subsystem: u16, to: impl core::convert::Into<cu29_runtime::payload::CuRecipients<BYTES>>, payload: T) -> cu29_traits::CuResult<()>
 impl<T: core::clone::Clone, const N: usize> cu29_runtime::payload::CuArrayVec<T, N>
 pub fn cu29_runtime::payload::CuArrayVec<T, N>::is_empty(&self) -> bool
 pub fn cu29_runtime::payload::CuArrayVec<T, N>::len(&self) -> usize
@@ -1978,35 +2024,40 @@ pub fn cu29_runtime::payload::CuArrayVec<T, N>::module_path() -> core::option::O
 pub fn cu29_runtime::payload::CuArrayVec<T, N>::short_type_path() -> &'static str
 pub fn cu29_runtime::payload::CuArrayVec<T, N>::type_ident() -> core::option::Option<&'static str>
 pub fn cu29_runtime::payload::CuArrayVec<T, N>::type_path() -> &'static str
-pub struct cu29_runtime::payload::CuMembership<const BYTES: usize>(_)
-impl<const BYTES: usize> cu29_runtime::payload::CuMembership<BYTES>
-pub const cu29_runtime::payload::CuMembership<BYTES>::CAPACITY: usize
-pub fn cu29_runtime::payload::CuMembership<BYTES>::contains(&self, id: u32) -> bool
-pub fn cu29_runtime::payload::CuMembership<BYTES>::count(&self) -> usize
-pub fn cu29_runtime::payload::CuMembership<BYTES>::joined_since<'a>(&'a self, previous: &'a Self) -> impl core::iter::traits::iterator::Iterator<Item = u32> + 'a
-pub fn cu29_runtime::payload::CuMembership<BYTES>::left_since<'a>(&'a self, previous: &'a Self) -> impl core::iter::traits::iterator::Iterator<Item = u32> + 'a
-pub fn cu29_runtime::payload::CuMembership<BYTES>::members(&self) -> impl core::iter::traits::iterator::Iterator<Item = u32> + '_
-pub fn cu29_runtime::payload::CuMembership<BYTES>::set(&mut self, id: u32, present: bool) -> bool
-impl<'de, Context, const BYTES: usize> cu_bincode::de::BorrowDecode<'de, Context> for cu29_runtime::payload::CuMembership<BYTES>
-pub fn cu29_runtime::payload::CuMembership<BYTES>::borrow_decode<D: cu_bincode::de::BorrowDecoder<'de, Context = Context>>(decoder: &mut D) -> core::result::Result<Self, cu_bincode::error::DecodeError>
-impl<'de, const BYTES: usize> serde_core::de::Deserialize<'de> for cu29_runtime::payload::CuMembership<BYTES>
-pub fn cu29_runtime::payload::CuMembership<BYTES>::deserialize<D: serde_core::de::Deserializer<'de>>(deserializer: D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
-impl<Context, const BYTES: usize> cu_bincode::de::Decode<Context> for cu29_runtime::payload::CuMembership<BYTES>
-pub fn cu29_runtime::payload::CuMembership<BYTES>::decode<D: cu_bincode::de::Decoder<Context = Context>>(decoder: &mut D) -> core::result::Result<Self, cu_bincode::error::DecodeError>
-impl<const BYTES: usize> core::default::Default for cu29_runtime::payload::CuMembership<BYTES>
-pub fn cu29_runtime::payload::CuMembership<BYTES>::default() -> Self
-impl<const BYTES: usize> cu29_runtime::reflect::TypePath for cu29_runtime::payload::CuMembership<BYTES>
-pub fn cu29_runtime::payload::CuMembership<BYTES>::crate_name() -> core::option::Option<&'static str>
-pub fn cu29_runtime::payload::CuMembership<BYTES>::module_path() -> core::option::Option<&'static str>
-pub fn cu29_runtime::payload::CuMembership<BYTES>::short_type_path() -> &'static str
-pub fn cu29_runtime::payload::CuMembership<BYTES>::type_ident() -> core::option::Option<&'static str>
-pub fn cu29_runtime::payload::CuMembership<BYTES>::type_path() -> &'static str
-impl<const BYTES: usize> cu_bincode::enc::Encode for cu29_runtime::payload::CuMembership<BYTES>
-pub fn cu29_runtime::payload::CuMembership<BYTES>::encode<E: cu_bincode::enc::Encoder>(&self, encoder: &mut E) -> core::result::Result<(), cu_bincode::error::EncodeError>
-impl<const BYTES: usize> cu_bincode::value_decode::ValueDecode for cu29_runtime::payload::CuMembership<BYTES>
-pub const cu29_runtime::payload::CuMembership<BYTES>::DECODE: &'static cu_bincode::value_decode::ValueDecodeSpec
-impl<const BYTES: usize> serde_core::ser::Serialize for cu29_runtime::payload::CuMembership<BYTES>
-pub fn cu29_runtime::payload::CuMembership<BYTES>::serialize<S: serde_core::ser::Serializer>(&self, serializer: S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
+pub struct cu29_runtime::payload::CuInstanceSet<const BYTES: usize>(_)
+impl<const BYTES: usize> cu29_runtime::payload::CuInstanceSet<BYTES>
+pub const cu29_runtime::payload::CuInstanceSet<BYTES>::CAPACITY: usize
+pub fn cu29_runtime::payload::CuInstanceSet<BYTES>::contains(&self, id: u32) -> bool
+pub fn cu29_runtime::payload::CuInstanceSet<BYTES>::count(&self) -> usize
+pub fn cu29_runtime::payload::CuInstanceSet<BYTES>::joined_since<'a>(&'a self, previous: &'a Self) -> impl core::iter::traits::iterator::Iterator<Item = u32> + 'a
+pub fn cu29_runtime::payload::CuInstanceSet<BYTES>::left_since<'a>(&'a self, previous: &'a Self) -> impl core::iter::traits::iterator::Iterator<Item = u32> + 'a
+pub fn cu29_runtime::payload::CuInstanceSet<BYTES>::members(&self) -> impl core::iter::traits::iterator::Iterator<Item = u32> + '_
+pub fn cu29_runtime::payload::CuInstanceSet<BYTES>::set(&mut self, id: u32, present: bool) -> bool
+impl<'de, Context, const BYTES: usize> cu_bincode::de::BorrowDecode<'de, Context> for cu29_runtime::payload::CuInstanceSet<BYTES>
+pub fn cu29_runtime::payload::CuInstanceSet<BYTES>::borrow_decode<D: cu_bincode::de::BorrowDecoder<'de, Context = Context>>(decoder: &mut D) -> core::result::Result<Self, cu_bincode::error::DecodeError>
+impl<'de, const BYTES: usize> serde_core::de::Deserialize<'de> for cu29_runtime::payload::CuInstanceSet<BYTES>
+pub fn cu29_runtime::payload::CuInstanceSet<BYTES>::deserialize<D: serde_core::de::Deserializer<'de>>(deserializer: D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
+impl<Context, const BYTES: usize> cu_bincode::de::Decode<Context> for cu29_runtime::payload::CuInstanceSet<BYTES>
+pub fn cu29_runtime::payload::CuInstanceSet<BYTES>::decode<D: cu_bincode::de::Decoder<Context = Context>>(decoder: &mut D) -> core::result::Result<Self, cu_bincode::error::DecodeError>
+impl<const BYTES: usize> core::convert::From<&cu29_runtime::payload::CuInstanceSet<BYTES>> for cu29_runtime::payload::CuRecipients<BYTES>
+pub fn cu29_runtime::payload::CuRecipients<BYTES>::from(set: &cu29_runtime::payload::CuInstanceSet<BYTES>) -> Self
+impl<const BYTES: usize> core::default::Default for cu29_runtime::payload::CuInstanceSet<BYTES>
+pub fn cu29_runtime::payload::CuInstanceSet<BYTES>::default() -> Self
+impl<const BYTES: usize> cu29_runtime::reflect::TypePath for cu29_runtime::payload::CuInstanceSet<BYTES>
+pub fn cu29_runtime::payload::CuInstanceSet<BYTES>::crate_name() -> core::option::Option<&'static str>
+pub fn cu29_runtime::payload::CuInstanceSet<BYTES>::module_path() -> core::option::Option<&'static str>
+pub fn cu29_runtime::payload::CuInstanceSet<BYTES>::short_type_path() -> &'static str
+pub fn cu29_runtime::payload::CuInstanceSet<BYTES>::type_ident() -> core::option::Option<&'static str>
+pub fn cu29_runtime::payload::CuInstanceSet<BYTES>::type_path() -> &'static str
+impl<const BYTES: usize> cu_bincode::enc::Encode for cu29_runtime::payload::CuInstanceSet<BYTES>
+pub fn cu29_runtime::payload::CuInstanceSet<BYTES>::encode<E: cu_bincode::enc::Encoder>(&self, encoder: &mut E) -> core::result::Result<(), cu_bincode::error::EncodeError>
+impl<const BYTES: usize> cu_bincode::value_decode::ValueDecode for cu29_runtime::payload::CuInstanceSet<BYTES>
+pub const cu29_runtime::payload::CuInstanceSet<BYTES>::DECODE: &'static cu_bincode::value_decode::ValueDecodeSpec
+impl<const BYTES: usize> serde_core::ser::Serialize for cu29_runtime::payload::CuInstanceSet<BYTES>
+pub fn cu29_runtime::payload::CuInstanceSet<BYTES>::serialize<S: serde_core::ser::Serializer>(&self, serializer: S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
+pub type cu29_runtime::payload::CuMembership<const BYTES: usize> = cu29_runtime::payload::CuInstanceSet<BYTES>
+pub type cu29_runtime::payload::CuRxBatch<T, const N: usize> = cu29_runtime::payload::CuArrayVec<cu29_runtime::cutask::CuMsg<T>, N>
+pub type cu29_runtime::payload::CuTxBatch<T, const N: usize, const BYTES: usize> = cu29_runtime::payload::CuArrayVec<cu29_runtime::payload::CuAddressed<T, BYTES>, N>
 pub mod cu29_runtime::planner
 pub enum cu29_runtime::planner::CuPlanBackgroundResult
 pub cu29_runtime::planner::CuPlanBackgroundResult::Lag
@@ -2453,6 +2504,12 @@ pub fn cu29_runtime::simulation::CuSimSrcTask<T>::module_path() -> core::option:
 pub fn cu29_runtime::simulation::CuSimSrcTask<T>::short_type_path() -> &'static str
 pub fn cu29_runtime::simulation::CuSimSrcTask<T>::type_ident() -> core::option::Option<&'static str>
 pub fn cu29_runtime::simulation::CuSimSrcTask<T>::type_path() -> &'static str
+impl<T: core::clone::Clone, const BYTES: usize> cu29_runtime::reflect::TypePath for cu29_runtime::payload::CuAddressed<T, BYTES>
+pub fn cu29_runtime::payload::CuAddressed<T, BYTES>::crate_name() -> core::option::Option<&'static str>
+pub fn cu29_runtime::payload::CuAddressed<T, BYTES>::module_path() -> core::option::Option<&'static str>
+pub fn cu29_runtime::payload::CuAddressed<T, BYTES>::short_type_path() -> &'static str
+pub fn cu29_runtime::payload::CuAddressed<T, BYTES>::type_ident() -> core::option::Option<&'static str>
+pub fn cu29_runtime::payload::CuAddressed<T, BYTES>::type_path() -> &'static str
 impl<T: core::clone::Clone, const N: usize> cu29_runtime::reflect::TypePath for cu29_runtime::payload::CuArray<T, N>
 pub fn cu29_runtime::payload::CuArray<T, N>::crate_name() -> core::option::Option<&'static str>
 pub fn cu29_runtime::payload::CuArray<T, N>::module_path() -> core::option::Option<&'static str>
@@ -2483,12 +2540,18 @@ pub fn cu29_runtime::simulation::CuSimBridge<Tx, Rx>::module_path() -> core::opt
 pub fn cu29_runtime::simulation::CuSimBridge<Tx, Rx>::short_type_path() -> &'static str
 pub fn cu29_runtime::simulation::CuSimBridge<Tx, Rx>::type_ident() -> core::option::Option<&'static str>
 pub fn cu29_runtime::simulation::CuSimBridge<Tx, Rx>::type_path() -> &'static str
-impl<const BYTES: usize> cu29_runtime::reflect::TypePath for cu29_runtime::payload::CuMembership<BYTES>
-pub fn cu29_runtime::payload::CuMembership<BYTES>::crate_name() -> core::option::Option<&'static str>
-pub fn cu29_runtime::payload::CuMembership<BYTES>::module_path() -> core::option::Option<&'static str>
-pub fn cu29_runtime::payload::CuMembership<BYTES>::short_type_path() -> &'static str
-pub fn cu29_runtime::payload::CuMembership<BYTES>::type_ident() -> core::option::Option<&'static str>
-pub fn cu29_runtime::payload::CuMembership<BYTES>::type_path() -> &'static str
+impl<const BYTES: usize> cu29_runtime::reflect::TypePath for cu29_runtime::payload::CuInstanceSet<BYTES>
+pub fn cu29_runtime::payload::CuInstanceSet<BYTES>::crate_name() -> core::option::Option<&'static str>
+pub fn cu29_runtime::payload::CuInstanceSet<BYTES>::module_path() -> core::option::Option<&'static str>
+pub fn cu29_runtime::payload::CuInstanceSet<BYTES>::short_type_path() -> &'static str
+pub fn cu29_runtime::payload::CuInstanceSet<BYTES>::type_ident() -> core::option::Option<&'static str>
+pub fn cu29_runtime::payload::CuInstanceSet<BYTES>::type_path() -> &'static str
+impl<const BYTES: usize> cu29_runtime::reflect::TypePath for cu29_runtime::payload::CuRecipients<BYTES>
+pub fn cu29_runtime::payload::CuRecipients<BYTES>::crate_name() -> core::option::Option<&'static str>
+pub fn cu29_runtime::payload::CuRecipients<BYTES>::module_path() -> core::option::Option<&'static str>
+pub fn cu29_runtime::payload::CuRecipients<BYTES>::short_type_path() -> &'static str
+pub fn cu29_runtime::payload::CuRecipients<BYTES>::type_ident() -> core::option::Option<&'static str>
+pub fn cu29_runtime::payload::CuRecipients<BYTES>::type_path() -> &'static str
 pub fn cu29_runtime::reflect::dump_type_registry_schema(_registry: &cu29_runtime::reflect::TypeRegistry) -> alloc::string::String
 pub mod cu29_runtime::replay
 pub struct cu29_runtime::replay::ReplayArgs

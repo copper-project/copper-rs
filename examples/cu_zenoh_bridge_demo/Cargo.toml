@@ -44,3 +44,6 @@ path = "src/bin/inspect_pong_provenance.rs"
 
 [build-dependencies]
 cu29-build = { workspace = true }
+
+[dev-dependencies]
+zenoh = { workspace = true, default-features = false }

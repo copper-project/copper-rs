@@ -232,7 +232,10 @@ macro_rules! cu_membership {
     };
 }
 
-/// A local view of the currently visible participants, with one bit per numeric ID.
+/// Snapshot of participants currently visible to this instance.
+pub type CuMembership<const BYTES: usize = 32> = CuInstanceSet<BYTES>;
+
+/// A bounded set with one bit per numeric instance ID.
 ///
 /// The const parameter is storage in bytes. The default covers IDs 0 through 255.
 /// Use [`cu_membership!`](crate::cu_membership) to specify a participant count instead.
@@ -241,9 +244,9 @@ macro_rules! cu_membership {
 /// payload. A present but empty snapshot means nobody is visible.
 ///
 /// ```
-/// use cu29_runtime::payload::CuMembership;
+/// use cu29_runtime::payload::CuInstanceSet;
 ///
-/// let mut previous = CuMembership::<32>::default();
+/// let mut previous = CuInstanceSet::<32>::default();
 /// previous.set(7, true);
 /// let mut current = previous;
 /// current.set(7, false);
@@ -253,15 +256,15 @@ macro_rules! cu_membership {
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
 #[reflect(opaque, from_reflect = false)]
-pub struct CuMembership<const BYTES: usize = 32>([u8; BYTES]);
+pub struct CuInstanceSet<const BYTES: usize = 32>([u8; BYTES]);
 
-impl<const BYTES: usize> Default for CuMembership<BYTES> {
+impl<const BYTES: usize> Default for CuInstanceSet<BYTES> {
     fn default() -> Self {
         Self([0; BYTES])
     }
 }
 
-impl<const BYTES: usize> CuMembership<BYTES> {
+impl<const BYTES: usize> CuInstanceSet<BYTES> {
     /// Number of representable IDs, starting at zero.
     pub const CAPACITY: usize = BYTES * 8;
 
@@ -327,36 +330,36 @@ impl<const BYTES: usize> CuMembership<BYTES> {
 }
 
 // Serde's array implementations stop at 32 elements. Keep larger rosters bounded too.
-impl<const BYTES: usize> serde::Serialize for CuMembership<BYTES> {
+impl<const BYTES: usize> serde::Serialize for CuInstanceSet<BYTES> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.0.as_slice().serialize(serializer)
     }
 }
 
-impl<'de, const BYTES: usize> serde::Deserialize<'de> for CuMembership<BYTES> {
+impl<'de, const BYTES: usize> serde::Deserialize<'de> for CuInstanceSet<BYTES> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let bytes = ArrayVec::<u8, BYTES>::deserialize(deserializer)?;
         bytes
             .into_inner()
             .map(Self)
-            .map_err(|_| serde::de::Error::custom("incorrect membership bitmap length"))
+            .map_err(|_| serde::de::Error::custom("incorrect instance bitmap length"))
     }
 }
 
 // Encode the fixed array directly, without a length prefix.
-impl<const BYTES: usize> Encode for CuMembership<BYTES> {
+impl<const BYTES: usize> Encode for CuInstanceSet<BYTES> {
     fn encode<E: Encoder>(&self, encoder: &mut E) -> Result<(), EncodeError> {
         self.0.encode(encoder)
     }
 }
 
-impl<Context, const BYTES: usize> Decode<Context> for CuMembership<BYTES> {
+impl<Context, const BYTES: usize> Decode<Context> for CuInstanceSet<BYTES> {
     fn decode<D: Decoder<Context = Context>>(decoder: &mut D) -> Result<Self, DecodeError> {
         Decode::decode(decoder).map(Self)
     }
 }
 
-impl<'de, Context, const BYTES: usize> BorrowDecode<'de, Context> for CuMembership<BYTES> {
+impl<'de, Context, const BYTES: usize> BorrowDecode<'de, Context> for CuInstanceSet<BYTES> {
     fn borrow_decode<D: BorrowDecoder<'de, Context = Context>>(
         decoder: &mut D,
     ) -> Result<Self, DecodeError> {
@@ -364,8 +367,100 @@ impl<'de, Context, const BYTES: usize> BorrowDecode<'de, Context> for CuMembersh
     }
 }
 
-impl<const BYTES: usize> bincode::ValueDecode for CuMembership<BYTES> {
+impl<const BYTES: usize> bincode::ValueDecode for CuInstanceSet<BYTES> {
     const DECODE: &'static bincode::ValueDecodeSpec = <[u8; BYTES] as bincode::ValueDecode>::DECODE;
+}
+
+/// Destination instances within one subsystem.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode, Serialize, Deserialize, Reflect)]
+#[reflect(opaque, from_reflect = false, no_field_bounds)]
+pub enum CuRecipients<const BYTES: usize> {
+    /// One zero-based instance ID.
+    One(u32),
+    /// Fan out the same value to the set bits, in ascending order.
+    Many(CuInstanceSet<BYTES>),
+    /// Broadcast once to every instance in the destination subsystem, including self.
+    All,
+}
+
+impl<const BYTES: usize> From<u32> for CuRecipients<BYTES> {
+    fn from(id: u32) -> Self {
+        Self::One(id)
+    }
+}
+
+impl<const BYTES: usize> From<&CuInstanceSet<BYTES>> for CuRecipients<BYTES> {
+    fn from(set: &CuInstanceSet<BYTES>) -> Self {
+        Self::Many(*set)
+    }
+}
+
+impl<const BYTES: usize> CuRecipients<BYTES> {
+    /// Expand `All` using the destination inventory. Explicit IDs are never truncated,
+    /// so transports can reject out-of-range destinations before sending.
+    pub fn members(&self, instance_count: u32) -> impl Iterator<Item = u32> + '_ {
+        let (one, many, count) = match self {
+            Self::One(id) => (Some(*id), None, 0),
+            Self::Many(set) => (None, Some(set), 0),
+            Self::All => (None, None, instance_count),
+        };
+        one.into_iter()
+            .chain(many.into_iter().flat_map(CuInstanceSet::members))
+            .chain(0..count)
+    }
+}
+
+/// Outgoing message with routing information local to the sending bridge.
+#[derive(Clone, Debug, Encode, Decode, Serialize, Deserialize, Reflect)]
+#[reflect(opaque, from_reflect = false, no_field_bounds)]
+pub struct CuAddressed<T: Clone, const BYTES: usize> {
+    /// Inferred when the bus has a single subscriber subsystem.
+    pub subsystem: Option<u16>,
+    pub to: CuRecipients<BYTES>,
+    pub payload: T,
+}
+
+/// Ordered publications for an addressed bus. Each entry may target a different set.
+pub type CuTxBatch<T, const N: usize, const BYTES: usize = 32> =
+    CuArrayVec<CuAddressed<T, BYTES>, N>;
+
+/// Ordered samples received in one graph iteration, with independent metadata.
+pub type CuRxBatch<T, const N: usize> = CuArrayVec<crate::cutask::CuMsg<T>, N>;
+
+impl<T: Clone, const N: usize, const BYTES: usize> CuTxBatch<T, N, BYTES> {
+    /// Queue one publication on a single-subsystem bus. A full batch is unchanged.
+    pub fn send_to(
+        &mut self,
+        to: impl Into<CuRecipients<BYTES>>,
+        payload: T,
+    ) -> cu29_traits::CuResult<()> {
+        self.push_addressed(None, to.into(), payload)
+    }
+
+    /// Select the subscriber subsystem explicitly on a multi-subsystem bus.
+    pub fn send_to_subsystem(
+        &mut self,
+        subsystem: u16,
+        to: impl Into<CuRecipients<BYTES>>,
+        payload: T,
+    ) -> cu29_traits::CuResult<()> {
+        self.push_addressed(Some(subsystem), to.into(), payload)
+    }
+
+    fn push_addressed(
+        &mut self,
+        subsystem: Option<u16>,
+        to: CuRecipients<BYTES>,
+        payload: T,
+    ) -> cu29_traits::CuResult<()> {
+        self.0
+            .try_push(CuAddressed {
+                subsystem,
+                to,
+                payload,
+            })
+            .map_err(|_| cu29_traits::CuError::from("Addressed transmit batch full"))
+    }
 }
 
 /// Producer-side update for a stateful value cached by downstream consumers.

@@ -332,6 +332,18 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
         culist_channel_usage.extend(collect_bridge_channel_usage(graph));
         let mut culist_bridge_specs =
             build_bridge_specs(&copper_config, graph, &culist_channel_usage);
+        for bridge in &mut culist_bridge_specs {
+            for (channels, direction) in [
+                (&mut bridge.tx_channels, BridgeChannelDirection::Tx),
+                (&mut bridge.rx_channels, BridgeChannelDirection::Rx),
+            ] {
+                for channel in channels {
+                    channel.bus = resolved_runtime_config.bus_channels.get(&BridgeChannelKey {
+                        bridge_id: bridge.id.clone(), channel_id: channel.id.clone(), direction,
+                    }).cloned();
+                }
+            }
+        }
         let (culist_plan, culist_exec_entities, culist_plan_to_original, culist_schedule) =
             match build_execution_plan_with_schedule(
                 &copper_config,
@@ -855,6 +867,31 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 } else {
                     quote!(bridge_cfg.config.as_ref())
                 };
+                let mut addressing = Vec::new();
+                if !sim_mode || spec.run_in_sim {
+                    for channel in &spec.tx_channels {
+                        let Some(bus) = &channel.bus else { continue };
+                        if bus.targets.is_empty() { continue; }
+                        let id = &channel.const_ident;
+                        let wire = &bus.wire_type;
+                        let targets = bus.targets.iter().map(|(code,count)| quote!((#code,#count)));
+                        addressing.push(quote! {
+                            bridge.configure_addressed_tx::<#wire>(&<#bridge_type as cu29::cubridge::CuBridge>::Tx::#id, &[#(#targets),*])?;
+                        });
+                    }
+                    for channel in &spec.rx_channels {
+                        if let Some(bus) = &channel.bus
+                            && let Some((_, count)) = bus.targets.iter()
+                                .find(|(code, _)| *code == resolved_runtime_config.subsystem_code)
+                        {
+                            let id = &channel.const_ident;
+                            addressing.push(quote! {
+                                bridge.configure_addressed_rx(&<#bridge_type as cu29::cubridge::CuBridge>::Rx::#id, #count)?;
+                            });
+                        }
+                    }
+                }
+                let mutable = (!addressing.is_empty()).then(|| quote!(mut));
                 let tx_configs: Vec<proc_macro2::TokenStream> = spec
                     .tx_channels
                     .iter()
@@ -902,7 +939,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                     .map(|channel| {
                         let const_ident = &channel.const_ident;
                         let channel_name = channel.id.clone();
-                        let payload = &channel.msg_type;
+                        let payload = channel.wire_type(sim_mode, spec.run_in_sim);
                         let channel_config_index = syn::Index::from(channel.config_index);
                         if cfg!(feature = "static-config") {
                             let BridgeChannelConfigRepresentation::Rx { route, config, .. } =
@@ -956,12 +993,14 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                         let rx_channels: &[cu29::cubridge::BridgeChannelConfig<
                             <<#bridge_type as cu29::cubridge::CuBridge>::Rx as cu29::cubridge::BridgeChannelSet>::Id,
                         >] = &[#(#rx_configs),*];
-                        <#bridge_type as cu29::cubridge::CuBridge>::new(
+                        let #mutable bridge = <#bridge_type as cu29::cubridge::CuBridge>::new(
                             #bridge_params,
                             tx_channels,
                             rx_channels,
                             bridge_resources,
-                        )?
+                        )?;
+                        #(#addressing)*
+                        bridge
                     };
                 }
             })
