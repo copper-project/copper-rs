@@ -273,7 +273,7 @@ fn render_config_svg_with_stats(
         eprintln!("Warning: logstats did not match any rendered mission");
     }
 
-    render_sections_to_svg(&layouts, &[])
+    render_sections_to_svg(&layouts, &[], None)
 }
 
 /// Render a resolved multi-Copper deployment, including subsystem interconnects.
@@ -304,7 +304,16 @@ pub fn render_multi_config_svg(
             })?;
         let section = SectionRef {
             section_id: subsystem.id.clone(),
-            title: Some(format!("Subsystem: {}", subsystem.id)),
+            title: Some(match subsystem.instances.get() {
+                1 => format!("Subsystem: {}", subsystem.id),
+                n => format!(
+                    "Subsystem: {} × {n}  ·  {}:0 … {}:{}",
+                    subsystem.id,
+                    subsystem.id,
+                    subsystem.id,
+                    n - 1
+                ),
+            }),
             mission_id: selected_mission,
             graph,
         };
@@ -341,7 +350,7 @@ pub fn render_multi_config_svg(
         })
         .collect::<Vec<_>>();
 
-    render_sections_to_svg(&layouts, &interconnects)
+    render_sections_to_svg(&layouts, &interconnects, Some(config))
 }
 
 /// Select one local graph for a subsystem while treating simple graphs as mission-agnostic.
@@ -1442,13 +1451,199 @@ fn reorder_input_rows(table: &mut TableNode, order: &HashMap<String, usize>) {
     *input_rows = new_rows;
 }
 
+/// One external connection per declared channel, independent of fleet size.
+struct BusTap {
+    bus: usize,
+    bridge: String,
+    channel: String,
+    publish: bool,
+    port: Point,
+    lane: f64,
+    turn: f64,
+    label_x: f64,
+}
+
+impl BusTap {
+    fn label(&self, bus: &config::MultiCopperBus) -> String {
+        format!("{}/{} · {}", self.bridge, self.channel, bus.id)
+    }
+}
+
+fn bus_taps(
+    section: &SectionLayout,
+    buses: &[config::MultiCopperBus],
+    nodes: &[NodeBounds],
+) -> CuResult<Vec<BusTap>> {
+    let mut taps = Vec::new();
+    for (bus, domain) in buses.iter().enumerate() {
+        for (paths, publish) in [(&domain.publishers, true), (&domain.subscribers, false)] {
+            for path in paths {
+                let endpoint = config::parse_multi_endpoint(path)?;
+                if endpoint.subsystem_id != section.section_id {
+                    continue;
+                }
+                let bridge = endpoint.bridge_id;
+                let (handle, port) =
+                    bridge_channel_anchor(section, &bridge, &endpoint.channel_id, publish)?;
+                let bottom_right = section.graph.element(handle).position().bbox(false).1;
+                let lane = if publish {
+                    bottom_right.y + BUS_LANE
+                } else if section.edges.iter().any(|edge| {
+                    edge.src == handle
+                        && edge.src_port.as_ref()
+                            == section.port_lookups[&bridge]
+                                .outputs
+                                .get(&endpoint.channel_id)
+                }) {
+                    port.y - BUS_LANE
+                } else {
+                    port.y
+                };
+                taps.push(BusTap {
+                    bus,
+                    bridge,
+                    channel: endpoint.channel_id,
+                    publish,
+                    port,
+                    lane,
+                    turn: 0.0,
+                    label_x: bottom_right.x + SECTION_SPACING,
+                });
+            }
+        }
+    }
+    // Tx ports are on the left. Wrap below the bridge, nesting the lower
+    // rows inside the upper rows. Rx ports face the bus directly.
+    taps.sort_by(|a, b| b.port.y.total_cmp(&a.port.y));
+    let mut occupied = Vec::<f64>::new();
+    for tap in &mut taps {
+        let mut y = tap.lane;
+        loop {
+            if let Some(node) = nodes.iter().find(|n| {
+                n.right > tap.port.x && n.top - CELL_PADDING <= y && y <= n.bottom + CELL_PADDING
+            }) {
+                y = if tap.publish {
+                    node.bottom + BUS_LANE
+                } else {
+                    node.top - BUS_LANE
+                };
+            } else if occupied.iter().any(|other| (y - other).abs() < BUS_LANE) {
+                y += if tap.publish { BUS_LANE } else { -BUS_LANE };
+            } else {
+                break;
+            }
+        }
+        if tap.publish {
+            tap.turn = BUS_LANE + (y - tap.lane).min(SECTION_SPACING);
+        }
+        tap.lane = y;
+        occupied.push(y);
+    }
+    Ok(taps)
+}
+
+const BUS_LANE: f64 = 18.0;
+const BUS_HEADER: f64 = 36.0;
+
+fn draw_buses(
+    svg: &mut SvgWriter,
+    buses: &[config::MultiCopperBus],
+    taps: &[BusTap],
+    right: f64,
+    bottom: f64,
+) {
+    let top = GRAPH_MARGIN + BUS_HEADER;
+    // Leave space for the curved approach and channel name on short graphs.
+    let mut x = taps.iter().fold(right + SECTION_SPACING, |x, tap| {
+        let label = tap.label(&buses[tap.bus]);
+        x.max(tap.label_x + SECTION_SPACING + get_size_for_str(&label, PORT_VALUE_FONT_SIZE).x)
+    });
+    for (index, bus) in buses.iter().enumerate() {
+        let color = EDGE_COLOR_PALETTE[EDGE_COLOR_ORDER[index % EDGE_COLOR_ORDER.len()]];
+        let title = format!("Bus {}", bus.id);
+        for tap in taps.iter().filter(|tap| tap.bus == index) {
+            let end = Point::new(x - 6.0, tap.lane);
+            let path = if tap.publish {
+                // Leave diagonally so the incoming task arrow stays visible.
+                let start = tap.port.add(Point::new(PORT_LINE_GAP, PORT_DOT_RADIUS));
+                let bend = Point::new(start.x, tap.lane);
+                let turn = BezierSegment {
+                    start,
+                    c1: Point::new(start.x - tap.turn, start.y + tap.turn),
+                    c2: Point::new(start.x - tap.turn, bend.y),
+                    end: bend,
+                };
+                vec![turn, straight_segment(bend, end)]
+            } else {
+                let mut path = build_lane_path(tap.port, end, tap.lane, 1.0, 1.0);
+                // Approach a wired Rx above the outgoing local task edge.
+                if tap.lane < tap.port.y {
+                    path[0].start = tap.port.sub(Point::new(PORT_LINE_GAP, PORT_DOT_RADIUS));
+                    path[0].c1 = path[0].start.add(Point::new(BUS_LANE, -BUS_LANE));
+                }
+                path
+            };
+            draw_inter_system_arrow(svg, &path, tap.publish, None);
+            svg.draw_circle_overlay(Point::new(x, tap.lane), 4.0, color);
+
+            let label = tap.label(bus);
+            svg.draw_text_overlay(
+                Point::new(tap.label_x, tap.lane - 6.0),
+                &label,
+                PORT_VALUE_FONT_SIZE,
+                color,
+                true,
+                "start",
+                FontFamily::Mono,
+            );
+        }
+        for dx in [-2.5, 2.5] {
+            svg.draw_line(
+                Point::new(x + dx, top),
+                Point::new(x + dx, bottom),
+                color,
+                1.6,
+            );
+        }
+        svg.draw_text(
+            Point::new(x - 2.5, top - 26.0),
+            &title,
+            FONT_SIZE,
+            color,
+            true,
+            "start",
+            FontFamily::Sans,
+        );
+        svg.draw_text(
+            Point::new(x - 2.5, top - 11.0),
+            &bus.msg,
+            TYPE_FONT_SIZE,
+            DIM_GRAY,
+            false,
+            "start",
+            FontFamily::Mono,
+        );
+        x += GRAPH_MARGIN * 2.0
+            + get_size_for_str(&title, FONT_SIZE)
+                .x
+                .max(get_size_for_str(&bus.msg, TYPE_FONT_SIZE).x);
+    }
+}
+
 /// Render each section and merge them into a single SVG canvas.
 fn render_sections_to_svg(
     sections: &[SectionLayout],
     interconnects: &[InterconnectRender],
+    deployment: Option<&config::MultiCopperConfig>,
 ) -> CuResult<String> {
     let mut svg = SvgWriter::new();
-    let mut cursor_y = GRAPH_MARGIN;
+    let buses = deployment.map_or(&[][..], |config| config.buses.as_slice());
+    let mut cursor_y = GRAPH_MARGIN + if buses.is_empty() { 0.0 } else { BUS_HEADER };
+    let mut taps = Vec::new();
+    let widest = sections
+        .iter()
+        .map(|s| s.bounds.1.x - s.bounds.0.x)
+        .fold(0.0, f64::max);
     let mut last_section_bottom = GRAPH_MARGIN;
     let mut last_section_right = GRAPH_MARGIN;
     let mut placed_sections = Vec::with_capacity(sections.len());
@@ -1594,6 +1789,12 @@ fn render_sections_to_svg(
                 .max(content_left + max_table_width + lanes_width);
         }
 
+        let local_taps = bus_taps(section, buses, &node_bounds)?;
+        for tap in &local_taps {
+            expanded_bounds.0.x = expanded_bounds.0.x.min(tap.port.x - tap.turn);
+            expanded_bounds.0.y = expanded_bounds.0.y.min(tap.lane - BUS_LANE);
+            expanded_bounds.1.y = expanded_bounds.1.y.max(tap.lane);
+        }
         let section_min = Point::new(
             expanded_bounds.0.x - cluster_margin,
             expanded_bounds.0.y - cluster_margin,
@@ -1602,8 +1803,20 @@ fn render_sections_to_svg(
             expanded_bounds.1.x + cluster_margin,
             expanded_bounds.1.y + cluster_margin + label_padding,
         );
-        let offset = Point::new(GRAPH_MARGIN - section_min.x, cursor_y - section_min.y);
+        let left = if local_taps.is_empty() {
+            GRAPH_MARGIN
+        } else {
+            // Align short subsystems with the bus side of the widest graph.
+            GRAPH_MARGIN + (widest - (expanded_bounds.1.x - expanded_bounds.0.x)).max(0.0)
+        };
+        let offset = Point::new(left - section_min.x, cursor_y - section_min.y);
         let content_offset = offset.add(Point::new(0.0, label_padding));
+        for mut tap in local_taps {
+            tap.port = tap.port.add(content_offset);
+            tap.lane += content_offset.y;
+            tap.label_x += content_offset.x;
+            taps.push(tap);
+        }
         let cluster_top_left = section_min.add(offset);
         let cluster_bottom_right = section_max.add(offset);
         last_section_bottom = last_section_bottom.max(cluster_bottom_right.y);
@@ -1846,6 +2059,13 @@ fn render_sections_to_svg(
     last_section_bottom = last_section_bottom.max(interconnect_bounds.y);
     last_section_right = last_section_right.max(interconnect_bounds.x);
 
+    draw_buses(
+        &mut svg,
+        buses,
+        &taps,
+        last_section_right,
+        last_section_bottom,
+    );
     let legend_top = last_section_bottom + GRAPH_MARGIN;
     let has_delays = sections
         .iter()
@@ -3544,6 +3764,29 @@ fn resolve_anchor(section: &SectionLayout, node: NodeHandle, port: Option<&Strin
     section.graph.element(node).position().center()
 }
 
+fn draw_inter_system_arrow(
+    svg: &mut SvgWriter,
+    path: &[BezierSegment],
+    forward: bool,
+    label: Option<&ArrowLabel>,
+) {
+    let edge_look = StyleAttr::new(
+        Color::fast(INTERCONNECT_EDGE_COLOR),
+        1,
+        None,
+        0,
+        EDGE_FONT_SIZE,
+    );
+    svg.draw_arrow(
+        path,
+        Some(INTERSYSTEM_STROKE),
+        (!forward, forward),
+        &edge_look,
+        label,
+        None,
+    );
+}
+
 fn draw_interconnects(
     svg: &mut SvgWriter,
     placed_sections: &[PlacedSection<'_>],
@@ -3558,13 +3801,6 @@ fn draw_interconnects(
         sections_by_id.insert(section.layout.section_id.as_str(), section);
     }
 
-    let edge_look = StyleAttr::new(
-        Color::fast(INTERCONNECT_EDGE_COLOR),
-        1,
-        None,
-        0,
-        EDGE_FONT_SIZE,
-    );
     let mut max_bounds = Point::new(0.0, 0.0);
 
     for interconnect in interconnects {
@@ -3635,35 +3871,28 @@ fn draw_interconnects(
             )
         };
 
-        svg.draw_arrow(
-            &path,
-            Some(INTERSYSTEM_STROKE),
-            (false, true),
-            &edge_look,
-            label.as_ref(),
-            None,
-        );
+        draw_inter_system_arrow(svg, &path, true, label.as_ref());
     }
 
     Ok(max_bounds)
 }
 
-fn resolve_interconnect_anchor(
-    section: &PlacedSection<'_>,
+fn bridge_channel_anchor(
+    section: &SectionLayout,
     bridge_id: &str,
     channel_id: &str,
     outgoing: bool,
-) -> CuResult<Point> {
-    let handle = section.layout.node_handles.get(bridge_id).ok_or_else(|| {
+) -> CuResult<(NodeHandle, Point)> {
+    let handle = section.node_handles.get(bridge_id).ok_or_else(|| {
         CuError::from(format!(
             "Bridge '{}' is missing from rendered subsystem '{}'",
-            bridge_id, section.layout.section_id
+            bridge_id, section.section_id
         ))
     })?;
-    let port_lookup = section.layout.port_lookups.get(bridge_id).ok_or_else(|| {
+    let port_lookup = section.port_lookups.get(bridge_id).ok_or_else(|| {
         CuError::from(format!(
             "Bridge '{}' has no port lookup in rendered subsystem '{}'",
-            bridge_id, section.layout.section_id
+            bridge_id, section.section_id
         ))
     })?;
     let port_id = if outgoing {
@@ -3675,22 +3904,32 @@ fn resolve_interconnect_anchor(
         let direction = if outgoing { "Tx" } else { "Rx" };
         CuError::from(format!(
             "Bridge channel '{}:{}' ({direction}) is missing from rendered subsystem '{}'",
-            bridge_id, channel_id, section.layout.section_id
+            bridge_id, channel_id, section.section_id
         ))
     })?;
     let port_anchor = section
-        .layout
         .port_anchors
         .get(handle)
         .and_then(|anchors| anchors.get(port_id))
         .ok_or_else(|| {
             CuError::from(format!(
                 "Rendered anchor missing for bridge channel '{}:{}' in subsystem '{}'",
-                bridge_id, channel_id, section.layout.section_id
+                bridge_id, channel_id, section.section_id
             ))
         })?;
 
-    let pos = section.layout.graph.element(*handle).position();
+    Ok((*handle, *port_anchor))
+}
+
+fn resolve_interconnect_anchor(
+    section: &PlacedSection<'_>,
+    bridge_id: &str,
+    channel_id: &str,
+    outgoing: bool,
+) -> CuResult<Point> {
+    let (handle, port_anchor) =
+        bridge_channel_anchor(section.layout, bridge_id, channel_id, outgoing)?;
+    let pos = section.layout.graph.element(handle).position();
     let center = pos.center();
     let size = pos.size(false);
     let port_offset = PORT_LINE_GAP + PORT_DOT_RADIUS;
@@ -5071,6 +5310,45 @@ mod tests {
     }
 
     #[test]
+    fn bus_links_use_the_same_channel_ports_as_local_edges() {
+        let config = config::CuConfig::deserialize_ron(r#"(
+            tasks: [(id: "src", type: "Source"), (id: "sink", type: "Sink")],
+            bridges: [(id: "link", type: "Bridge", channels: [Tx(id: "other"), Tx(id: "send"), Rx(id: "receive")])],
+            cnx: [
+                (src: "src", dst: "link/send", msg: "u32"),
+                (src: "link/receive", dst: "sink", msg: "u32"),
+            ],
+        )"#).unwrap();
+        let section = SectionRef {
+            section_id: "robot".into(),
+            title: None,
+            mission_id: None,
+            graph: config.get_graph(None).unwrap(),
+        };
+        let layout = build_section_layout(&config, &section, &HashMap::new(), None).unwrap();
+        let bus = config::MultiCopperBus {
+            id: "data".into(),
+            publishers: vec!["robot/link/send".into()],
+            subscribers: vec!["robot/link/receive".into()],
+            msg: "u32".into(),
+        };
+        let nodes = collect_node_bounds(&layout.nodes, &layout.graph);
+        let taps = bus_taps(&layout, &[bus], &nodes).unwrap();
+        assert_eq!(taps.len(), 2);
+        let bridge = layout.node_handles["link"];
+        for tap in taps {
+            let local = if tap.publish {
+                let edge = layout.edges.iter().find(|edge| edge.dst == bridge).unwrap();
+                resolve_anchor(&layout, bridge, edge.dst_port.as_ref())
+            } else {
+                let edge = layout.edges.iter().find(|edge| edge.src == bridge).unwrap();
+                resolve_anchor(&layout, bridge, edge.src_port.as_ref())
+            };
+            assert!(local.distance_to(tap.port) < f64::EPSILON);
+        }
+    }
+
+    #[test]
     fn multi_copper_render_outputs_subsystems_and_dashed_interconnects() {
         let dir = tempdir().expect("temp dir");
         let alpha_path = dir.path().join("alpha.ron");
@@ -5085,7 +5363,7 @@ mod tests {
                     (
                         id: "zenoh",
                         type: "demo::ZenohBridge",
-                        channels: [Tx(id: "ping")],
+                        channels: [Tx(id: "ping"), Rx(id: "echo")],
                     ),
                 ],
                 cnx: [(src: "src", dst: "zenoh/ping", msg: "demo::Ping")],
@@ -5111,8 +5389,12 @@ mod tests {
             &network_path,
             r#"(
                 subsystems: [
-                    (id: "alpha", config: "alpha.ron"),
+                    (id: "alpha", config: "alpha.ron", instances: 200),
                     (id: "beta", config: "beta.ron"),
+                ],
+                buses: [
+                    (id: "broadcast", publishers: ["alpha/zenoh/ping"], subscribers: ["beta/zenoh/ping"], msg: "demo::Ping"),
+                    (id: "local", publishers: ["alpha/zenoh/ping"], subscribers: ["alpha/zenoh/echo"], msg: "demo::Ping"),
                 ],
                 interconnects: [
                     (from: "alpha/zenoh/ping", to: "beta/zenoh/ping", msg: "demo::Ping"),
@@ -5131,8 +5413,33 @@ mod tests {
         let svg = render_multi_config_svg(&multi, None).expect("render svg");
 
         assert!(svg.contains("Subsystem: alpha"));
+        assert!(svg.contains("Bus broadcast"));
+        assert!(svg.contains("alpha × 200"));
+        assert!(svg.contains("alpha:0 … alpha:199"));
+        assert!(!svg.contains("alpha:100"));
+        assert_eq!(svg.matches("zenoh/ping · broadcast").count(), 2);
+        assert!(!svg.contains("alpha:200"));
         assert!(svg.contains("Subsystem: beta"));
-        assert!(svg.contains("stroke-dasharray=\"5,5\""));
+        // Four bus connections and one direct interconnect share the dash pattern.
+        let links: Vec<_> = svg
+            .lines()
+            .filter(|line| line.starts_with("<path ") && line.contains(r#"stroke-dasharray="5,5""#))
+            .collect();
+        assert_eq!(links.len(), 5);
+        assert_eq!(
+            links
+                .iter()
+                .filter(|line| line.contains("marker-start"))
+                .count(),
+            2
+        );
+        let rails: Vec<_> = svg
+            .lines()
+            .filter(|line| line.starts_with("<line ") && line.contains(r#"stroke-width="1.6""#))
+            .collect();
+        assert_eq!(rails.len(), 4);
+        let span = rails[0].split_once(" y1=").unwrap().1;
+        assert!(rails.iter().all(|line| line.ends_with(span)));
         assert!(svg.contains("demo::Ping"));
     }
 

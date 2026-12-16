@@ -32,3 +32,8 @@ A bus describes potential communication. Bridge routes, session configuration
 and network reachability determine actual delivery. Replay needs the observed
 receive order and sender provenance for each recipient. Expanding the bus into
 all possible pairs would lose that distinction.
+
+Run `just graph multi_copper.ron` from an application importing the viewer
+recipes. Each subsystem heading shows the instance count and ID range for
+repeated roles. Follow the arrows between bridge channel ports and the shared double
+lines to see which channels publish and subscribe.
