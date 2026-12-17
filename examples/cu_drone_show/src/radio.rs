@@ -249,7 +249,13 @@ mod tests {
         }
         assert_eq!(fleet.lights[0], Light::VIOLET);
         fleet.tracks.swap(0, 1);
-        fleet.tracks[199] = None;
+        let mut mask = Mask::default();
+        mask[24] = 128;
+        let mut show = Show::default();
+        fleet.inject_failure(mask, &mut show);
+        fleet.inject_failure(mask, &mut show);
+        assert_eq!(show.live, COUNT - 1);
+        assert!(fleet.controllers[199].is_none());
         fleet.load_test_tracks();
         for _ in 0..HZ / 2 {
             fleet.refresh_lights().unwrap();
@@ -261,7 +267,10 @@ mod tests {
         for _ in 1..100 {
             fleet.step(None).unwrap();
             std::thread::sleep(std::time::Duration::from_millis(2));
-            if net.receive_status().lights.rgb == fleet.lights.map(Light::srgb) {
+            let status = net.receive_status();
+            if contains(&status.disabled(), 199)
+                && status.lights.rgb[..199] == fleet.lights.map(Light::srgb)[..199]
+            {
                 break;
             }
         }
@@ -283,7 +292,7 @@ mod tests {
         assert_eq!(status.disabled()[24], 128);
         assert_eq!(status.lights.armed[0], 255);
         assert_eq!(status.lights.armed[24], 127);
-        for (id, &light) in fleet.lights.iter().enumerate() {
+        for (id, &light) in fleet.lights[..199].iter().enumerate() {
             assert_eq!(status.light(id), light.srgb());
         }
     }

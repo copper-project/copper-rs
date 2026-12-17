@@ -139,7 +139,6 @@ pub struct Report {
     tick: u64,
     rgb: [u8; 3],
     armed: bool,
-    failed: bool,
     leadership: crate::consensus::Leadership,
     epoch: u64,
     cue: Cue,
@@ -219,7 +218,6 @@ impl CuTask for Telemetry {
                 epoch: track.map_or(0, |t| t.epoch),
                 changed: self.changed,
                 settled: self.settled >= crate::flight::HZ / 2,
-                failed: active_track.payload().is_some_and(Option::is_none),
             });
             out.tov = Tov::Time(ctx.now());
         } else {
@@ -249,7 +247,7 @@ impl Freezable for Console {}
 impl CuTask for Console {
     type Output<'m> = output_msg!(Command);
     type Resources<'r> = ();
-    type Input<'m> = input_msg!(Report);
+    type Input<'m> = input_msg!('m, Report, crate::link::Membership);
 
     fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
         Ok(Self {
@@ -267,7 +265,7 @@ impl CuTask for Console {
     fn process(
         &mut self,
         ctx: &CuContext,
-        msg: &Self::Input<'_>,
+        (msg, membership): &Self::Input<'_>,
         out: &mut Self::Output<'_>,
     ) -> CuResult<()> {
         if let Some(command) = self.command.lock().take() {
@@ -278,6 +276,15 @@ impl CuTask for Console {
         }
         let now = flight_tick(ctx);
         self.received = msg.payload().is_some();
+        if let Some(view) = membership.payload() {
+            // Ground waits for the initial full view before accepting requests.
+            // A departure is permanent for this show, even if old reports arrive.
+            for id in 0..COUNT {
+                if !view.contains(id as u32) {
+                    self.status.lights.disabled[id / 8] |= 1 << (id % 8);
+                }
+            }
+        }
         if let Some((id, &report)) = crate::link::drone_sample(crate::sim::drone_code(), msg)
             && let Some(ticks) = delay(self.seed, report.tick, 0, id, COUNT)
         {
@@ -300,6 +307,9 @@ impl CuTask for Console {
         self.reports.retain(|&(due, id, report)| {
             if due > now {
                 return true;
+            }
+            if radio::contains(&self.status.lights.disabled, id) {
+                return false;
             }
             if report.tick > self.last_report[id] {
                 self.last_report[id] = report.tick;
@@ -337,9 +347,6 @@ impl CuTask for Console {
                 } else {
                     *armed &= !bit;
                 }
-                if report.failed {
-                    self.status.lights.disabled[id / 8] |= 1 << (id % 8);
-                }
             }
             false
         });
@@ -350,7 +357,11 @@ impl CuTask for Console {
         }) {
             s.leader = None;
         }
-        let live = self.latest.iter().enumerate().filter(|(_, r)| !r.failed);
+        let live = self
+            .latest
+            .iter()
+            .enumerate()
+            .filter(|(id, _)| !radio::contains(&s.lights.disabled, *id));
         s.changed = live
             .clone()
             .filter(|(_, r)| r.epoch == s.epoch && r.changed)
@@ -461,7 +472,6 @@ mod tests {
             tick,
             rgb: [1, 2, 3],
             armed: false,
-            failed: true,
             leadership: Default::default(),
             ..Default::default()
         }));
@@ -471,24 +481,69 @@ mod tests {
             cl_id: 0,
         };
         msg.metadata.set_origin(origin(COUNT as u32));
-        console.process(&ctx, &msg, &mut CuMsg::default()).unwrap();
+        console
+            .process(&ctx, &(&msg, &CuMsg::default()), &mut CuMsg::default())
+            .unwrap();
         assert!(console.reports.is_empty());
         msg.metadata.set_origin(origin(3));
-        console.process(&ctx, &msg, &mut CuMsg::default()).unwrap();
+        console
+            .process(&ctx, &(&msg, &CuMsg::default()), &mut CuMsg::default())
+            .unwrap();
         assert_eq!(console.status.lights.rgb[3], [0; 3]);
         mock.set_value(200_000_000);
         console
-            .process(&ctx, &CuMsg::default(), &mut CuMsg::default())
+            .process(
+                &ctx,
+                &(&CuMsg::default(), &CuMsg::default()),
+                &mut CuMsg::default(),
+            )
             .unwrap();
         assert!(!console.received);
         assert_eq!(console.status.lights.rgb[3], [1, 2, 3]);
-        assert_eq!(console.status.lights.disabled[0], 1 << 3);
+        assert_eq!(console.status.lights.disabled[0], 0);
         assert!(!radio::contains(&console.status.lights.stale, 3));
         mock.set_value(1_000_000_000);
         console
-            .process(&ctx, &CuMsg::default(), &mut CuMsg::default())
+            .process(
+                &ctx,
+                &(&CuMsg::default(), &CuMsg::default()),
+                &mut CuMsg::default(),
+            )
             .unwrap();
         assert!(radio::contains(&console.status.lights.stale, 3));
+    }
+
+    #[test]
+    fn departure_without_a_final_report_supersedes_queued_telemetry() {
+        let (clock, mock) = RobotClock::mock();
+        let ctx = CuContext::from_runtime_metadata(clock, 0, 0, 0, &[]);
+        let mut console = Console::new(None, ()).unwrap();
+        let mut view = crate::link::Membership::default();
+        for id in 0..COUNT {
+            view.set(id as u32, id != 3);
+        }
+        console.status.leader = Some(3);
+        console.reports.push((
+            1,
+            3,
+            Report {
+                tick: 1,
+                epoch: 42,
+                ..Report::default()
+            },
+        ));
+        mock.set_value(200_000_000);
+        console
+            .process(
+                &ctx,
+                &(&CuMsg::default(), &CuMsg::new(Some(view))),
+                &mut CuMsg::default(),
+            )
+            .unwrap();
+        assert_eq!(console.status.leader, None);
+        assert_eq!(console.status.epoch, 0);
+        assert_eq!(console.status.lights.disabled[0], 1 << 3);
+        assert!(console.reports.is_empty());
     }
 
     #[test]
@@ -575,7 +630,7 @@ mod tests {
                 .unwrap();
             for _ in 0..500 {
                 fleet.step(None).unwrap();
-                let batch = fleet.controllers[7].received();
+                let batch = fleet.controllers[7].as_ref().unwrap().received();
                 for msg in batch {
                     let p = msg.payload().unwrap();
                     let origin = msg.metadata.origin.as_ref().unwrap();

@@ -3,6 +3,7 @@ use crate::epoch::{Command, Position, Report};
 use crate::traffic::Observation;
 use cu_zenoh_bridge::ZenohBridge;
 use cu29::prelude::*;
+use std::time::{Duration, Instant};
 use zenoh::Session;
 
 pub type Positions = CuRxBatch<Position, { crate::COUNT * 4 }>;
@@ -75,9 +76,27 @@ impl Ground {
         runtime.bridges.0.set_shared_sessions(session, session)?;
         runtime.tasks.0.seed = seed;
 
-        Ok(Self {
-            app: cu29::app::CuSimAppLifecycle::new(app).start(&mut cycle)?,
-        })
+        let mut app = cu29::app::CuSimAppLifecycle::new(app).start(&mut cycle)?;
+        // Discovery can arrive in pieces. Establish a baseline before the
+        // operator can fail a drone, including on the very first tick.
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut ready = false;
+        while !ready {
+            app.run_one_iteration(&mut |step| match step {
+                default::SimStep::Console(CuTaskCallbackState::Process((_, view), _)) => {
+                    ready = view.payload().is_some_and(crate::consensus::full_roster);
+                    SimOverride::ExecutedBySim
+                }
+                other => cycle(other),
+            })?;
+            if !ready {
+                if Instant::now() >= deadline {
+                    return Err("Ground station membership discovery timed out".into());
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        Ok(Self { app })
     }
 
     pub fn broadcast(&mut self, command: Command) -> CuResult<()> {

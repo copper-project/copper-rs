@@ -6,6 +6,7 @@
             type: "crate::link::Bridge",
             channels: [
                 Tx(id: "command_out", route: "show/command"),
+                Rx(id: "membership", config: {"membership": "observer"}),
                 Rx(id: "color_rx", route: "show/color", config: {"ring_size": 800}),
             ],
         ),
@@ -13,6 +14,7 @@
     cnx: [
         (src: "console", dst: "zenoh/command_out", msg: "crate::epoch::Command"),
         (src: "zenoh/color_rx", dst: "console", msg: "crate::epoch::Report"),
+        (src: "zenoh/membership", dst: "console", msg: "crate::link::Membership"),
     ],
     logging: (enable_task_logging: false, copperlist_count: 2),
 )

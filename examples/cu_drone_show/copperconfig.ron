@@ -81,7 +81,7 @@
                 Rx(id: "motion_rx", route: "show/motion", config: {"ring_size": 400}),
                 Tx(id: "position_tx", route: "show/position"),
                 Tx(id: "color_tx", route: "show/color"),
-                Rx(id: "membership", config: {"membership": "observer"}),
+                Rx(id: "membership", config: {"membership": "participant"}),
                 Rx(id: "command_in", route: "show/command", config: {"ring_size": 8}),
                 Rx(id: "position_rx", route: "show/position", config: {"ring_size": 800}),
             ],

@@ -16,7 +16,6 @@ use fc::ImuPayload;
 use glam::{Quat, Vec3};
 use rayon::prelude::*;
 use std::time::{Duration, Instant};
-use zenoh::Wait;
 
 const HOVER_RPM: f32 = 5850.;
 // Radians/s² per unit of differential thrust relative to hover.
@@ -45,7 +44,6 @@ type RunningController =
 pub struct DroneRuntime {
     app: RunningController,
     ctx: CuContext,
-    token: Option<zenoh::liveliness::LivelinessToken>,
     pending_motion: Vec<(u64, CuMsg<Observation>)>,
     delayed: Vec<(u64, CuMsg<Position>)>,
     #[cfg(test)]
@@ -68,11 +66,8 @@ impl DroneRuntime {
     fn discover_roster(&mut self, body: Body, time: CuTime, deadline: Instant) -> CuResult<Light> {
         let mut ready = false;
         loop {
-            let (_, light) = run_drone_iteration(
-                self,
-                Some(Sample { body, time }),
-                Iteration::Startup(&mut ready),
-            )?;
+            let (_, light) =
+                run_drone_iteration(self, Sample { body, time }, Iteration::Startup(&mut ready))?;
             if ready {
                 return Ok(light);
             }
@@ -134,16 +129,9 @@ fn controller(
     runtime.bridges.0.set_shared_sessions(session, session)?;
     let ctx = CuContext::from_runtime_metadata(clock, 0, id as u32, runtime.subsystem_code(), &[]);
     let app = cu29::app::CuSimAppLifecycle::new(app).start(&mut lifecycle)?;
-    // A simulated failure withdraws presence while the lamp and telemetry keep running.
-    let token = session
-        .liveliness()
-        .declare_token(format!("{}/{id}", crate::link::LIVE))
-        .wait()
-        .map_err(|e| CuError::from(e.to_string()))?;
     Ok(DroneRuntime {
         app,
         ctx,
-        token: Some(token),
         pending_motion: Vec::new(),
         #[cfg(test)]
         received: Vec::new(),
@@ -201,7 +189,7 @@ impl Sample {
 }
 
 // A refresh consumes membership and updates the lamps without advancing Raft
-// or the flight controllers. A failed drone only maintains its status outputs.
+// or the flight controllers.
 // Base these choices on Copper inputs so a debugger can repeat the same tick.
 fn runs(control: &Control, step: &default::SimStep<'_>) -> bool {
     use default::SimStep::*;
@@ -216,7 +204,6 @@ fn runs(control: &Control, step: &default::SimStep<'_>) -> bool {
         | Lamp(_)
         | Color(_)
         | ZenohTxColorTx { .. } => true,
-        _ if control.disabled => false,
         Peers(_)
         | Assignment(_)
         | Position(_)
@@ -253,6 +240,7 @@ pub fn replay_step(step: default::SimStep<'_>, cl: &default::CuList) -> SimOverr
 
 enum Iteration<'a> {
     Startup(&'a mut bool),
+    #[cfg(test)]
     Refresh,
     Flight,
 }
@@ -261,7 +249,7 @@ enum Iteration<'a> {
 // Only simulated inputs and outputs are overridden during flight.
 fn run_drone_iteration(
     drone: &mut DroneRuntime,
-    sample: Option<Sample>,
+    sample: Sample,
     mut iteration: Iteration<'_>,
 ) -> CuResult<(Option<Command>, Light)> {
     use CuTaskCallbackState::Process;
@@ -275,7 +263,6 @@ fn run_drone_iteration(
     drone.cycle += 1;
     let cycle = drone.cycle;
     let control = Control {
-        disabled: sample.is_none(),
         advance: matches!(iteration, Iteration::Flight),
         #[cfg(test)]
         initial: drone.initial.take(),
@@ -283,31 +270,31 @@ fn run_drone_iteration(
         drop_next_commit: std::mem::take(&mut drone.drop_next_commit),
     };
     let app = &mut drone.app;
-    app.run_one_iteration(&mut |step| match (&sample, step) {
-        (_, ref step) if !runs(&control, step) => SimOverride::ExecutedBySim,
-        (_, default::SimStep::ZenohTxMotionTx { msg, .. }) if msg.payload().is_none() => {
+    app.run_one_iteration(&mut |step| match step {
+        ref step if !runs(&control, step) => SimOverride::ExecutedBySim,
+        default::SimStep::ZenohTxMotionTx { msg, .. } if msg.payload().is_none() => {
             SimOverride::ExecutedBySim
         }
-        (_, default::SimStep::ZenohTxPositionTx { msg, .. }) => {
+        default::SimStep::ZenohTxPositionTx { msg, .. } => {
             if msg.payload().is_some() {
                 SimOverride::ExecuteByRuntime
             } else {
                 SimOverride::ExecutedBySim
             }
         }
-        (_, default::SimStep::ZenohTxColorTx { msg, .. }) => {
+        default::SimStep::ZenohTxColorTx { msg, .. } => {
             if msg.payload().is_some() {
                 SimOverride::ExecuteByRuntime
             } else {
                 SimOverride::ExecutedBySim
             }
         }
-        (_, default::SimStep::Control(Process(_, out))) => {
+        default::SimStep::Control(Process(_, out)) => {
             out.set_payload(control);
             out.tov = Tov::Time(drone.ctx.now());
             SimOverride::ExecutedBySim
         }
-        (_, default::SimStep::ZenohRxPositionRxReceived(msg)) => {
+        default::SimStep::ZenohRxPositionRxReceived(msg) => {
             #[cfg(test)]
             {
                 drone.received.clear();
@@ -320,7 +307,7 @@ fn run_drone_iteration(
             });
             SimOverride::ExecutedBySim
         }
-        (_, default::SimStep::ZenohRxMotionRxReceived(msg)) => {
+        default::SimStep::ZenohRxMotionRxReceived(msg) => {
             radio_delay(msg, &mut drone.pending_motion, now, |sender, obs| {
                 if sender == own || obs.tick > now {
                     return None;
@@ -329,7 +316,7 @@ fn run_drone_iteration(
             });
             SimOverride::ExecutedBySim
         }
-        (_, default::SimStep::Consensus(Process((membership, ..), _))) => {
+        default::SimStep::Consensus(Process((membership, ..), _)) => {
             if let Iteration::Startup(ready) = &mut iteration {
                 **ready = membership
                     .payload()
@@ -337,56 +324,56 @@ fn run_drone_iteration(
             }
             SimOverride::ExecuteByRuntime
         }
-        (_, default::SimStep::Lamp(Process(input, _))) => {
+        default::SimStep::Lamp(Process(input, _)) => {
             light = input.payload().copied();
             SimOverride::ExecuteByRuntime
         }
-        (_, default::SimStep::Permission(Process(_, out))) => {
-            out.set_payload(drone.permission && !control.disabled);
+        default::SimStep::Permission(Process(_, out)) => {
+            out.set_payload(drone.permission);
             out.tov = Tov::Time(drone.ctx.now());
             SimOverride::ExecutedBySim
         }
-        (_, default::SimStep::Guidance(Process((_, _, _, _, arming, _), _))) => {
+        default::SimStep::Guidance(Process((_, _, _, _, arming, _), _)) => {
             armed = arming.payload() == Some(&true);
             SimOverride::ExecuteByRuntime
         }
-        (Some(sample), default::SimStep::Dps310(Process(_, out))) => {
+        default::SimStep::Dps310(Process(_, out)) => {
             out.set_payload(sample.barometer());
             out.tov = Tov::Time(sample.time);
             SimOverride::ExecutedBySim
         }
-        (Some(sample), default::SimStep::GnssUblox(Process(_, out))) => {
+        default::SimStep::GnssUblox(Process(_, out)) => {
             out.1.set_payload(sample.fix());
             out.1.tov = Tov::Time(sample.time);
             SimOverride::ExecutedBySim
         }
-        (Some(sample), default::SimStep::Bmi088(Process(_, out))) => {
+        default::SimStep::Bmi088(Process(_, out)) => {
             out.set_payload(sample.imu());
             out.tov = Tov::Time(sample.time);
             SimOverride::ExecutedBySim
         }
-        (Some(sample), default::SimStep::Ist8310(Process(_, out))) => {
+        default::SimStep::Ist8310(Process(_, out)) => {
             out.set_payload(sample.magnetometer());
             out.tov = Tov::Time(sample.time);
             SimOverride::ExecutedBySim
         }
-        (_, default::SimStep::BdshotTxEsc0Tx { msg, .. }) => {
+        default::SimStep::BdshotTxEsc0Tx { msg, .. } => {
             throttle[0] = msg.payload().map(|esc| esc.throttle);
             SimOverride::ExecuteByRuntime
         }
-        (_, default::SimStep::BdshotTxEsc1Tx { msg, .. }) => {
+        default::SimStep::BdshotTxEsc1Tx { msg, .. } => {
             throttle[1] = msg.payload().map(|esc| esc.throttle);
             SimOverride::ExecuteByRuntime
         }
-        (_, default::SimStep::BdshotTxEsc2Tx { msg, .. }) => {
+        default::SimStep::BdshotTxEsc2Tx { msg, .. } => {
             throttle[2] = msg.payload().map(|esc| esc.throttle);
             SimOverride::ExecuteByRuntime
         }
-        (_, default::SimStep::BdshotTxEsc3Tx { msg, .. }) => {
+        default::SimStep::BdshotTxEsc3Tx { msg, .. } => {
             throttle[3] = msg.payload().map(|esc| esc.throttle);
             SimOverride::ExecuteByRuntime
         }
-        (_, other) => lifecycle(other),
+        other => lifecycle(other),
     })?;
     Ok((
         if armed {
@@ -483,7 +470,7 @@ pub struct Fleet {
     pub tracks: [Option<Track>; COUNT],
     pub bodies: [Body; COUNT],
     pub lights: [Light; COUNT],
-    pub controllers: Vec<DroneRuntime>,
+    pub controllers: Vec<Option<DroneRuntime>>,
     clock: RobotClockMock,
     pub tick: u64,
 }
@@ -503,10 +490,10 @@ impl Fleet {
             tracks: std::array::from_fn(|id| Some(Track::opening(id))),
             bodies: std::array::from_fn(|id| Body::target(Cue::default(), id, 0, COUNT)),
             controllers: (0..COUNT)
-                .map(|id| controller(id, seed, config.clone(), clock.clone(), session))
+                .map(|id| controller(id, seed, config.clone(), clock.clone(), session).map(Some))
                 .collect::<CuResult<_>>()?,
         };
-        // Declare every token before waiting so even a single worker can start
+        // Start all participants before waiting so even a single worker can start
         // the fleet. Each controller needs a baseline to see first-tick losses.
         let deadline = Instant::now() + Duration::from_secs(3);
         let time = fleet.clock.now();
@@ -516,36 +503,42 @@ impl Fleet {
             .zip(&fleet.bodies)
             .zip(&mut fleet.lights)
             .try_for_each(|((drone, &body), light)| -> CuResult<()> {
-                *light = drone.discover_roster(body, time, deadline)?;
+                *light = drone
+                    .as_mut()
+                    .expect("new controller")
+                    .discover_roster(body, time, deadline)?;
                 Ok(())
             })?;
         Ok(fleet)
     }
 
     pub fn permit_launch(&mut self) {
-        for drone in &mut self.controllers {
-            drone.permission = drone.token.is_some();
+        for drone in self.controllers.iter_mut().flatten() {
+            drone.permission = true;
         }
     }
 
     #[cfg(test)]
     pub fn launch_permitted(&self) -> bool {
-        self.controllers
-            .iter()
-            .all(|d| d.token.is_none() || d.permission)
+        self.controllers.iter().flatten().all(|d| d.permission)
     }
 
     #[cfg(test)]
     pub fn load_test_tracks(&mut self) {
         for (drone, track) in self.controllers.iter_mut().zip(self.tracks) {
-            drone.initial = track;
+            if let Some(drone) = drone {
+                drone.initial = track;
+            }
         }
     }
 
     pub fn inject_failure(&mut self, mask: crate::radio::Mask, show: &mut crate::Show) {
         for (id, drone) in self.controllers.iter_mut().enumerate() {
-            if crate::radio::contains(&mask, id) && drone.token.take().is_some() {
-                drone.permission = false;
+            if crate::radio::contains(&mask, id) && drone.take().is_some() {
+                // The controller and its bridge are gone. Mark the falling
+                // airframe in red only in the preview.
+                self.lights[id] = Light::FAILURE;
+                self.bodies[id].rpm = [0.; 4];
                 self.tracks[id] = None;
                 show.live -= 1;
             }
@@ -560,14 +553,13 @@ impl Fleet {
             .zip(&mut self.lights)
             .enumerate()
             .try_for_each(|(id, (controller, light))| -> CuResult<()> {
-                let track = self.tracks[id];
-                if track.is_some() || *light != Light::FAILURE {
+                if let Some(controller) = controller {
                     *light = run_drone_iteration(
                         controller,
-                        track.map(|_| Sample {
+                        Sample {
                             body: self.bodies[id],
                             time,
-                        }),
+                        },
                         Iteration::Refresh,
                     )?
                     .1;
@@ -587,54 +579,49 @@ impl Fleet {
             .zip(&mut self.bodies)
             .zip(&mut self.lights)
             .zip(&mut self.tracks)
-            .enumerate()
-            .map(
-                |(id, (((controller, body), light), mirror))| -> CuResult<f32> {
-                    let Some(track) = *mirror else {
-                        if *light != Light::FAILURE || crate::epoch::report_due(self.tick, id) {
-                            *light = run_drone_iteration(controller, None, Iteration::Refresh)?.1;
-                        }
-                        return Ok(0.);
-                    };
-                    let next_position = track.cue.sample(track.slot, track.tick + 1, track.count);
+            .map(|(((controller, body), light), mirror)| -> CuResult<f32> {
+                let Some(controller) = controller else {
+                    return Ok(0.);
+                };
+                let track = mirror.ok_or_else(|| CuError::from("Missing live drone track"))?;
+                let next_position = track.cue.sample(track.slot, track.tick + 1, track.count);
 
-                    let (rpm, lamp) = run_drone_iteration(
-                        controller,
-                        Some(Sample { body: *body, time }),
-                        Iteration::Flight,
-                    )?;
-                    *light = lamp;
-                    *mirror = controller.active();
-                    if track.cue != Cue::Parked && mirror.is_some_and(|t| t.cue == Cue::Parked) {
-                        controller.permission = false;
+                let (rpm, lamp) = run_drone_iteration(
+                    controller,
+                    Sample { body: *body, time },
+                    Iteration::Flight,
+                )?;
+                *light = lamp;
+                *mirror = controller.active();
+                if track.cue != Cue::Parked && mirror.is_some_and(|t| t.cue == Cue::Parked) {
+                    controller.permission = false;
+                }
+                // An unpowered airframe still falls until it reaches the floor.
+                if rpm.is_some() || body.position.y > crate::formation::PAD_Y {
+                    body.integrate(rpm.unwrap_or_default(), gust);
+                    if body.position.y < crate::formation::PAD_Y {
+                        body.position.y = crate::formation::PAD_Y;
+                        body.velocity.y = body.velocity.y.max(0.);
                     }
-                    // An unpowered airframe still falls until it reaches the floor.
-                    if rpm.is_some() || body.position.y > crate::formation::PAD_Y {
-                        body.integrate(rpm.unwrap_or_default(), gust);
-                        if body.position.y < crate::formation::PAD_Y {
-                            body.position.y = crate::formation::PAD_Y;
-                            body.velocity.y = body.velocity.y.max(0.);
-                        }
+                }
+                if rpm.is_none() {
+                    body.rpm = [0.; 4];
+                    // Static ground support preserves the actual contact pose.
+                    if body.position.y <= crate::formation::PAD_Y {
+                        body.velocity = Vec3::ZERO;
+                        body.acceleration = Vec3::ZERO;
+                        body.rates = Vec3::ZERO;
                     }
-                    if rpm.is_none() {
-                        body.rpm = [0.; 4];
-                        // Static ground support preserves the actual contact pose.
-                        if body.position.y <= crate::formation::PAD_Y {
-                            body.velocity = Vec3::ZERO;
-                            body.acceleration = Vec3::ZERO;
-                            body.rates = Vec3::ZERO;
-                        }
-                        if track.cue == Cue::Cube {
-                            return Ok(f32::INFINITY);
-                        }
-                        return Ok(0.);
+                    if track.cue == Cue::Cube {
+                        return Ok(f32::INFINITY);
                     }
-                    let error = crate::formation::point(body.position)
-                        .distance(next_position)
-                        .get::<meter>();
-                    Ok(error)
-                },
-            )
+                    return Ok(0.);
+                }
+                let error = crate::formation::point(body.position)
+                    .distance(next_position)
+                    .get::<meter>();
+                Ok(error)
+            })
             .try_reduce(|| 0., |a, b| Ok(a.max(b)))
     }
 }
@@ -749,13 +736,13 @@ mod tests {
         assert_eq!(fleet.bodies[0].rpm, [0.; 4]);
         assert_eq!(fleet.bodies[0].position, body.position);
         assert_eq!(fleet.bodies[0].rotation, body.rotation);
-        assert!(!fleet.controllers[0].permission);
+        assert!(!fleet.controllers[0].as_ref().unwrap().permission);
     }
 
     #[test]
     fn an_enabled_drone_without_permission_keeps_its_motors_off() {
         let mut fleet = crate::tests::test_fleet();
-        fleet.controllers[0].permission = false;
+        fleet.controllers[0].as_mut().unwrap().permission = false;
         fleet.step(None).unwrap();
         assert_eq!(fleet.bodies[0].rpm, [0.; 4]);
         assert_ne!(fleet.bodies[1].rpm, [0.; 4]);
@@ -769,10 +756,15 @@ mod tests {
         fleet.refresh_lights().unwrap();
         let mut delivered = 0;
         for (id, drone) in fleet.controllers.iter_mut().enumerate() {
-            let received = drone.pending_motion.iter().find_map(|(due, msg)| {
-                let obs = msg.payload()?;
-                (msg.metadata.origin.as_ref()?.instance_id == 0).then_some((due, obs))
-            });
+            let received = drone
+                .as_ref()
+                .unwrap()
+                .pending_motion
+                .iter()
+                .find_map(|(due, msg)| {
+                    let obs = msg.payload()?;
+                    (msg.metadata.origin.as_ref()?.instance_id == 0).then_some((due, obs))
+                });
             if id != 0
                 && let Some(delay) = crate::epoch::delay(42, 1, 0, 0, id)
             {

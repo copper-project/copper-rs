@@ -538,7 +538,7 @@ impl Console {
             for col in 0..COLS {
                 let id = base + col;
                 let failed = radio::contains(&self.status.lights.disabled, id);
-                let stale = !linked || radio::contains(&self.status.lights.stale, id);
+                let stale = !linked || (!failed && radio::contains(&self.status.lights.stale, id));
                 let armed = radio::contains(&self.status.lights.armed, id);
                 let marked = !failed
                     && (radio::contains(&self.pending.disable, id)
