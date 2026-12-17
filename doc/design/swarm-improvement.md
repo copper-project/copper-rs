@@ -105,7 +105,7 @@ session.seek_time(t)?;
 | --- | --- |
 | [DistributedReplayCatalog and builder](../../core/cu29_runtime/src/distributed_replay.rs) discover log families, read lifecycle identity and register typed apps. The builder resolves discovered, declared or explicit participants. | Use the selection to open a debug session with partial coverage. |
 | [DistributedReplayEngine](../../core/cu29_runtime/src/distributed_replay.rs) orders local CLs and recorded origins, including batches. `goto` resets and rebuilds the graph. | Keep strict causal execution for verification. Add indexed time navigation for interactive use. |
-| [CuDebugSession](../../core/cu29_runtime/src/debug.rs) reads recorded CLs, restores keyframes and replays ranges. Initial seeks and rewinds require an earlier or matching keyframe. | Share recovery logic across participants and expose partial availability. |
+| [CuDebugSession](../../core/cu29_runtime/src/debug.rs) reads recorded CLs, restores keyframes and replays ranges. It shares local recovery with distributed replay. | Expose partial availability in the distributed session. |
 | [Remote debug](../../core/cu29_runtime/src/remote_debug.rs) opens one log per session. TimeTraveler's `src/app/launcher.rs` picks one catalog entry and `src/debugger.rs` indexes one session by CL. | Open a group through one endpoint. Route inspection to the focused participant. |
 | [Representations](../../core/cu29_runtime/src/remote_debug/representations.rs) encode messages and task states. [cu-rerun](../../components/libs/cu_rerun/src/lib.rs) supports composites and overlays. | Let the resim application combine samples from several participants into one snapshot. |
 
@@ -309,9 +309,11 @@ Close readers and release cached apps on session close.
   with `--features record -- --record NEW_DIR`. The [headless tests](../../examples/cu_drone_show/src/sim/recording.rs)
   discover all 201 participants and compare a drone and station against
   uninterrupted execution across startup, flight, refresh and failure.
-- [ ] **Local recovery** — Share seek planning between `debug.rs` and
-  `distributed_replay.rs`. Test staggered keyframes, complete history without
-  keyframes, truncation and recovery after a gap.
+- [x] **Local recovery** — [Debug](../../core/cu29_runtime/src/debug.rs) and
+  [distributed replay](../../core/cu29_runtime/src/distributed_replay.rs) share
+  seek planning. Tests cover staggered keyframes, complete history from CL 0,
+  truncation and recovery after gaps. Rewinding before the first keyframe
+  requires a fresh participant session.
 - [ ] **Distributed navigation** — Add `DistributedDebugSession` and test tied
   timestamps, clock uncertainty, reverse steps and following one delayed batch
   sample to its exact sender CL. Verify focus preserves the frontier. Test the
