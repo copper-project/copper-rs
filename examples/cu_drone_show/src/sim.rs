@@ -91,18 +91,21 @@ struct Interlock {
 }
 
 impl Interlock {
-    fn request(&mut self, epoch: u64) {
-        if self.parked == Some(epoch) {
+    fn observe(&mut self, track: Option<&Track>) {
+        // Simulate local consent only on a new committed staged launch.
+        // No drone needs a separate copy of the operator's packet.
+        if let (Some(epoch), Some(t)) = (self.parked, track)
+            && t.epoch > epoch
+            && t.cue == Cue::Cube
+            && t.staged
+            && !t.launch_inhibited
+        {
             self.permitted = true;
         }
-    }
-
-    fn observe(&mut self, track: Option<&Track>) {
-        let parked = track.filter(|t| t.cue == Cue::Parked).map(|t| t.epoch);
-        if track.is_none() || (parked.is_some() && parked != self.parked) {
+        self.parked = track.filter(|t| t.cue == Cue::Parked).map(|t| t.epoch);
+        if track.is_none() || self.parked.is_some() {
             self.permitted = false;
         }
-        self.parked = parked;
     }
 }
 
@@ -566,12 +569,6 @@ impl Fleet {
         Ok(fleet)
     }
 
-    pub fn request_launch(&mut self, epoch: u64) {
-        for drone in self.controllers.iter_mut().flatten() {
-            drone.interlock.request(epoch);
-        }
-    }
-
     #[cfg(test)]
     pub fn launch_permitted(&self) -> bool {
         self.controllers
@@ -584,6 +581,7 @@ impl Fleet {
     pub fn load_test_tracks(&mut self) {
         for (drone, track) in self.controllers.iter_mut().zip(self.tracks) {
             if let Some(drone) = drone {
+                drone.interlock.permitted = track.is_some_and(Track::armed);
                 drone.test_commit = Some(crate::planning::PlanCommit::starting_at(track));
             }
         }
@@ -724,6 +722,29 @@ mod tests {
         assert_eq!(samples[0].tov, tov);
         assert_eq!(samples[0].payload(), Some(&7));
         assert!(queue.is_empty());
+    }
+
+    #[test]
+    fn simulated_permission_requires_a_new_staged_launch_from_parked() {
+        let mut gate = Interlock::default();
+        let mut track = Track {
+            epoch: 2,
+            ..Track::opening(0)
+        };
+        gate.observe(Some(&track));
+        let launch = Track {
+            cue: Cue::Cube,
+            staged: true,
+            ..track
+        };
+        gate.observe(Some(&launch));
+        assert!(!gate.permitted);
+        gate.observe(Some(&track));
+        gate.observe(Some(&Track { epoch: 3, ..launch }));
+        assert!(gate.permitted);
+        track.epoch = 4;
+        gate.observe(Some(&track));
+        assert!(!gate.permitted);
     }
 
     #[test]

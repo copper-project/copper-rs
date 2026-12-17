@@ -158,9 +158,6 @@ impl Request {
         if self.disable != Mask::default() {
             fleet.inject_failure(self.disable, show);
         }
-        if let Some((Cue::Cube, epoch)) = self.cue {
-            fleet.request_launch(epoch);
-        }
         network.request(self.cue);
     }
 }
@@ -202,7 +199,9 @@ pub fn publish(
 ) {
     let tick = fleet.tick;
     let period = u64::from(HZ / 10);
-    let status = network.receive_status();
+    let Some(status) = network.receive_status() else {
+        return;
+    };
     show.conflict = status.conflict;
     show.matching = usize::from(status.matching);
     if tick.is_multiple_of(period) {
@@ -265,7 +264,7 @@ mod tests {
         for _ in 1..100 {
             fleet.step(None).unwrap();
             std::thread::sleep(std::time::Duration::from_millis(2));
-            let status = net.receive_status();
+            let status = net.receive_status().unwrap();
             if contains(&status.disabled(), 199)
                 && status.lights.rgb[..199] == fleet.lights.map(Light::srgb)[..199]
             {
@@ -278,7 +277,7 @@ mod tests {
                 term: u64::MAX,
                 epoch: u64::MAX,
                 leader: Some(42),
-                ..*net.receive_status()
+                ..*net.receive_status().unwrap()
             },
         );
         let mut bytes = [0; STATUS_MTU + 1];

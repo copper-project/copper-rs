@@ -33,7 +33,6 @@ fn trajectory(run: fn((Fleet, epoch::Network))) {
 }
 
 fn cheetah((mut fleet, net): (Fleet, epoch::Network)) -> (Fleet, epoch::Network) {
-    fleet.request_launch(0);
     for (id, track) in fleet.tracks.iter_mut().enumerate() {
         track.as_mut().unwrap().cue = Cue::Cheetah;
         fleet.bodies[id] = Body::target(Cue::Cheetah, id, 0, COUNT);
@@ -70,7 +69,7 @@ fn fleet_elects_and_repairs_without_ground_down_to_three_voters() {
     let mut leader = None;
     for _ in 0..500 {
         show.fly(&mut fleet);
-        leader = net.receive_status().leader;
+        leader = net.receive_status().unwrap().leader;
         if leader.is_some() {
             break;
         }
@@ -320,12 +319,12 @@ fn cube_voters_flash_and_transfer_the_leader_light() {
         show.fly(&mut fleet);
         assert!(!fleet.lights.contains(&Light::LAUNCH_VOTE));
         voted |= fleet.lights.contains(&Light::ELECTION);
-        if net.receive_status().leader.is_some() {
+        if net.receive_status().unwrap().leader.is_some() {
             break;
         }
     }
     assert!(voted);
-    let first = net.receive_status().leader.unwrap() as usize;
+    let first = net.receive_status().unwrap().leader.unwrap() as usize;
     assert_eq!(fleet.lights[first], Light::LEADER);
     apply(
         &mut net,
@@ -350,6 +349,7 @@ fn cube_voters_flash_and_transfer_the_leader_light() {
         voted |= fleet.lights.contains(&Light::ELECTION);
         if net
             .receive_status()
+            .unwrap()
             .leader
             .is_some_and(|id| id as usize != first)
         {
@@ -357,7 +357,7 @@ fn cube_voters_flash_and_transfer_the_leader_light() {
         }
     }
     assert!(voted);
-    let next = net.receive_status().leader.unwrap() as usize;
+    let next = net.receive_status().unwrap().leader.unwrap() as usize;
     assert_ne!(first, next);
     assert_eq!(fleet.lights[next], Light::LEADER);
     // The preview marks the missing airframe throughout the fall.
@@ -379,22 +379,36 @@ fn cube_voters_flash_and_transfer_the_leader_light() {
 }
 
 #[test]
-fn launch_uses_each_drones_published_epoch_even_when_the_preview_is_stale() {
+fn one_cue_survives_ground_loss_before_the_switch() {
     let (mut fleet, mut net) = parked_network();
-    let mut show = Show::default();
-    fleet.tracks[0].as_mut().unwrap().epoch = 1;
-    fleet.load_test_tracks();
-    fleet.step(None).unwrap();
-    // Pretend the preview still shows epoch zero for everyone.
-    fleet.tracks[0] = Some(flight::Track::opening(0));
-    for epoch in [0, 1] {
-        let request = radio::Request {
-            cue: Some((Cue::Cube, epoch)),
-            ..default()
-        };
-        submit(&mut net, request, &mut show, &mut fleet);
-        assert_eq!(fleet.launch_permitted(), epoch == 1);
+    net.request(Some((Cue::Cube, 0)));
+    for _ in 0..500 {
+        fleet.step(None).unwrap();
+        if fleet.lights.contains(&flight::Light::LAUNCH_VOTE) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
+    assert!(fleet.lights.contains(&flight::Light::LAUNCH_VOTE));
+    assert!(fleet.tracks.iter().flatten().all(|t| t.cue == Cue::Parked));
+    assert!(!fleet.launch_permitted());
+    drop(net);
+    // Stale preview data cannot grant or block local launch permission.
+    fleet.tracks[0].as_mut().unwrap().epoch = 42;
+    for _ in 0..500 {
+        fleet.step(None).unwrap();
+        if fleet.tracks.iter().flatten().all(|t| t.cue == Cue::Cube) {
+            break;
+        }
+    }
+    assert!(fleet.launch_permitted());
+    assert!(
+        fleet
+            .tracks
+            .iter()
+            .flatten()
+            .all(|t| t.cue == Cue::Cube && t.epoch == 1)
+    );
 }
 
 #[test]

@@ -232,19 +232,14 @@ pub fn run_with_preview() -> io::Result<()> {
         .stdout(log.try_clone()?)
         .stderr(log)
         .spawn()?;
-    let result = run(|| match child.try_wait()? {
+    run(|| match child.try_wait()? {
         None => Ok(true),
         Some(status) if status.success() => Ok(false),
         Some(status) => Err(io::Error::other(format!(
             "preview exited with {status}, see {}",
             path.display()
         ))),
-    });
-    if child.try_wait()?.is_none() {
-        child.kill()?;
-        child.wait()?;
-    }
-    result
+    })
 }
 
 pub fn run(mut running: impl FnMut() -> io::Result<bool>) -> io::Result<()> {
