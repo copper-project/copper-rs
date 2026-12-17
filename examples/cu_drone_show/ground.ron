@@ -1,5 +1,11 @@
 (
-    tasks: [(id: "console", type: "crate::epoch::Console")],
+    tasks: [
+        (id: "operator", type: "cu29::simulation::CuSimSrcTask<crate::epoch::Command>"),
+        (
+            id: "display",
+            type: "cu29::simulation::CuSimSinkTask<(crate::epoch::Report, crate::link::Membership)>",
+        ),
+    ],
     bridges: [
         (
             id: "zenoh",
@@ -12,9 +18,9 @@
         ),
     ],
     cnx: [
-        (src: "console", dst: "zenoh/command_out", msg: "crate::epoch::Command"),
-        (src: "zenoh/color_rx", dst: "console", msg: "crate::epoch::Report"),
-        (src: "zenoh/membership", dst: "console", msg: "crate::link::Membership"),
+        (src: "operator", dst: "zenoh/command_out", msg: "crate::epoch::Command"),
+        (src: "zenoh/color_rx", dst: "display", msg: "crate::epoch::Report"),
+        (src: "zenoh/membership", dst: "display", msg: "crate::link::Membership"),
     ],
     logging: (enable_task_logging: false, copperlist_count: 2),
 )
