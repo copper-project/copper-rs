@@ -33,7 +33,7 @@ fn trajectory(run: fn((Fleet, epoch::Network))) {
 }
 
 fn cheetah((mut fleet, net): (Fleet, epoch::Network)) -> (Fleet, epoch::Network) {
-    fleet.permit_launch();
+    fleet.request_launch(0);
     for (id, track) in fleet.tracks.iter_mut().enumerate() {
         track.as_mut().unwrap().cue = Cue::Cheetah;
         fleet.bodies[id] = Body::target(Cue::Cheetah, id, 0, COUNT);
@@ -102,7 +102,7 @@ fn fleet_elects_and_repairs_without_ground_down_to_three_voters() {
                 .tracks
                 .iter()
                 .flatten()
-                .all(|t| t.count == remaining && t.epoch == epoch && t.tick == fleet.tick)
+                .all(|t| t.count == remaining && t.epoch == epoch && t.tick + 1 == fleet.tick)
         );
     }
 }
@@ -127,7 +127,7 @@ fn losing_a_majority_cannot_authorize_a_new_plan() {
             .tracks
             .iter()
             .flatten()
-            .all(|t| t.epoch == 0 && t.tick == 400)
+            .all(|t| t.epoch == 0 && t.tick + 1 == 400)
     );
 }
 
@@ -160,7 +160,7 @@ fn retrying_a_combined_request_does_not_restart_the_cue_twice() {
                 .tracks
                 .iter()
                 .flatten()
-                .all(|t| t.cue == Cue::Cheetah && t.tick == fleet.tick)
+                .all(|t| t.cue == Cue::Cheetah && t.tick + 1 == fleet.tick)
         );
         show.fly(&mut fleet);
         std::thread::sleep(std::time::Duration::from_millis(1));
@@ -375,6 +375,25 @@ fn cube_voters_flash_and_transfer_the_leader_light() {
                 Light::WHITE
             }
         );
+    }
+}
+
+#[test]
+fn launch_uses_each_drones_published_epoch_even_when_the_preview_is_stale() {
+    let (mut fleet, mut net) = parked_network();
+    let mut show = Show::default();
+    fleet.tracks[0].as_mut().unwrap().epoch = 1;
+    fleet.load_test_tracks();
+    fleet.step(None).unwrap();
+    // Pretend the preview still shows epoch zero for everyone.
+    fleet.tracks[0] = Some(flight::Track::opening(0));
+    for epoch in [0, 1] {
+        let request = radio::Request {
+            cue: Some((Cue::Cube, epoch)),
+            ..default()
+        };
+        submit(&mut net, request, &mut show, &mut fleet);
+        assert_eq!(fleet.launch_permitted(), epoch == 1);
     }
 }
 
