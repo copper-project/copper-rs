@@ -145,9 +145,7 @@ impl Console {
             self.message = "No live telemetry";
             return;
         }
-        if !self.status.cue.accepts(cue)
-            || (self.status.cue == Cue::Cube && !self.status.healed && cue != Cue::Landing)
-        {
+        if !self.status.cue.accepts(cue) || (self.status.launching() && cue != Cue::Landing) {
             self.message = "Wait for setup or landing";
             return;
         }

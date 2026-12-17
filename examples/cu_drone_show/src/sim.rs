@@ -178,43 +178,86 @@ impl Sample {
     }
 }
 
+// A refresh consumes membership and updates the lamps without advancing Raft
+// or the flight controllers. A failed drone only maintains its status outputs.
+// Base these choices on Copper inputs so a debugger can repeat the same tick.
+fn runs(control: &Control, step: &default::SimStep<'_>) -> bool {
+    use default::SimStep::*;
+    match step {
+        DelayedInputs(_)
+        | Commit(_)
+        | Consensus(_)
+        | Control(_)
+        | Permission(_)
+        | Arming(_)
+        | Lighting(_)
+        | Lamp(_)
+        | Color(_)
+        | ZenohTxColorTx { .. } => true,
+        _ if control.disabled => false,
+        Peers(_)
+        | Assignment(_)
+        | Position(_)
+        | Dps310(_)
+        | GnssUblox(_)
+        | ZenohRxMembership { .. }
+        | ZenohRxCommandIn { .. }
+        | ZenohRxPositionRx { .. }
+        | ZenohRxMotionRx { .. }
+        | ZenohRxPositionRxReceived(_)
+        | ZenohRxMotionRxReceived(_)
+        | ZenohTxPositionTx { .. } => true,
+        Traffic(CuTaskCallbackState::Process((_, _, _, membership), _))
+            if membership.payload().is_some() =>
+        {
+            true
+        }
+        _ => control.advance,
+    }
+}
+
+/// Use this callback for debugger state replay. The generated callback handles
+/// recorded sources and bridge traffic, while `runs` preserves paused tasks.
+#[allow(dead_code)]
+pub fn replay_step(step: default::SimStep<'_>, cl: &default::CuList) -> SimOverride {
+    let Some(control) = cl.msgs.get_control_output().payload() else {
+        return SimOverride::Errored("Missing recorded drone control".into());
+    };
+    if !runs(control, &step) {
+        return SimOverride::ExecutedBySim;
+    }
+    default::recorded_debug_replay_step(step, cl)
+}
+
 // Each controller gets its own callback over one frozen drone sample.
 // Only simulated inputs and outputs are overridden during flight.
 fn run_drone_iteration(
     drone: &mut DroneRuntime,
-    track: Option<Track>,
     sample: Option<Sample>,
     flight: bool,
 ) -> CuResult<(Option<Command>, Light)> {
     use CuTaskCallbackState::Process;
     let mut light = None;
     let mut throttle = [None; 4];
+    let mut armed = false;
 
-    #[cfg(test)]
-    if drone.drop_next_commit {
-        drone
-            .app
-            .inner()
-            .tasks()
-            .1
-            .drop_next_commit
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-        drone.drop_next_commit = false;
-    }
     let own = drone.ctx.instance_id() as usize;
     let now = crate::epoch::flight_tick(&drone.ctx);
     let seed = drone.seed;
     drone.cycle += 1;
     let cycle = drone.cycle;
     let control = Control {
-        disabled: track.is_none(),
+        disabled: sample.is_none(),
         advance: flight,
         landed: std::mem::take(&mut drone.landed),
         #[cfg(test)]
         initial: drone.initial.take(),
+        #[cfg(test)]
+        drop_next_commit: std::mem::take(&mut drone.drop_next_commit),
     };
     let app = &mut drone.app;
     app.run_one_iteration(&mut |step| match (&sample, step) {
+        (_, ref step) if !runs(&control, step) => SimOverride::ExecutedBySim,
         (_, default::SimStep::ZenohTxMotionTx { msg, .. }) if msg.payload().is_none() => {
             SimOverride::ExecutedBySim
         }
@@ -237,10 +280,6 @@ fn run_drone_iteration(
             out.tov = Tov::Time(drone.ctx.now());
             SimOverride::ExecutedBySim
         }
-        (
-            Some(_),
-            default::SimStep::ZenohRxPositionRx { .. } | default::SimStep::ZenohRxMotionRx { .. },
-        ) => SimOverride::ExecuteByRuntime,
         (_, default::SimStep::ZenohRxPositionRxReceived(msg)) => {
             #[cfg(test)]
             {
@@ -263,31 +302,18 @@ fn run_drone_iteration(
             });
             SimOverride::ExecutedBySim
         }
-        (
-            _,
-            default::SimStep::Raft(_)
-            | default::SimStep::ZenohRxRaftRx { .. }
-            | default::SimStep::ZenohTxRaftTx { .. }
-            | default::SimStep::ZenohRxVoteRx { .. }
-            | default::SimStep::ZenohTxVoteTx { .. },
-        ) if !flight || track.is_none() => SimOverride::ExecutedBySim,
-        (Some(_), default::SimStep::ZenohRxMembership { .. }) => SimOverride::ExecuteByRuntime,
-        (_, default::SimStep::Commit(_) | default::SimStep::Consensus(_))
-        | (Some(_), default::SimStep::Peers(_) | default::SimStep::Assignment(_)) => {
-            SimOverride::ExecuteByRuntime
-        }
         (_, default::SimStep::Lamp(Process(input, _))) => {
             light = input.payload().copied();
             SimOverride::ExecuteByRuntime
         }
-        // Startup and failed drones run lighting and telemetry without flight.
-        (_, default::SimStep::Lighting(_) | default::SimStep::Color(_)) => {
-            SimOverride::ExecuteByRuntime
-        }
-        (_, default::SimStep::Arming(Process(_, out))) => {
-            out.set_payload(track.is_some_and(Track::armed));
+        (_, default::SimStep::Permission(Process(_, out))) => {
+            out.set_payload(!control.disabled);
             out.tov = Tov::Time(drone.ctx.now());
             SimOverride::ExecutedBySim
+        }
+        (_, default::SimStep::Guidance(Process((_, _, _, _, arming, _), _))) => {
+            armed = arming.payload() == Some(&true);
+            SimOverride::ExecuteByRuntime
         }
         (Some(sample), default::SimStep::Dps310(Process(_, out))) => {
             out.set_payload(sample.barometer());
@@ -299,17 +325,6 @@ fn run_drone_iteration(
             out.1.tov = Tov::Time(sample.time);
             SimOverride::ExecutedBySim
         }
-        (Some(_), default::SimStep::Position(_) | default::SimStep::ZenohRxCommandIn { .. }) => {
-            SimOverride::ExecuteByRuntime
-        }
-        // Apply departures on refresh ticks too, even when flight is paused.
-        (Some(_), default::SimStep::Traffic(Process((_, _, _, membership), _)))
-            if membership.payload().is_some() =>
-        {
-            SimOverride::ExecuteByRuntime
-        }
-        (_, _) if !flight => SimOverride::ExecutedBySim,
-        (None, _) => SimOverride::ExecutedBySim,
         (Some(sample), default::SimStep::Bmi088(Process(_, out))) => {
             out.set_payload(sample.imu());
             out.tov = Tov::Time(sample.time);
@@ -339,7 +354,11 @@ fn run_drone_iteration(
         (_, other) => lifecycle(other),
     })?;
     Ok((
-        rotor_rpm(throttle),
+        if armed {
+            Some(rotor_rpm(throttle).ok_or_else(|| CuError::from("No motor command"))?)
+        } else {
+            None
+        },
         light.ok_or_else(|| CuError::from("No lamp command"))?,
     ))
 }
@@ -401,6 +420,7 @@ impl Body {
     pub fn target(cue: Cue, slot: usize, tick: u64, count: usize) -> Self {
         let motion = Track {
             epoch: 0,
+            staged: false,
             launch_inhibited: false,
             cue,
             slot,
@@ -487,7 +507,6 @@ impl Fleet {
                 if track.is_some() || *light != Light::FAILURE {
                     *light = run_drone_iteration(
                         controller,
-                        track,
                         track.map(|_| Sample {
                             body: self.bodies[id],
                             time,
@@ -516,28 +535,24 @@ impl Fleet {
                 |(id, (((controller, body), light), mirror))| -> CuResult<f32> {
                     let Some(track) = *mirror else {
                         if *light != Light::FAILURE || crate::epoch::report_due(self.tick, id) {
-                            *light = run_drone_iteration(controller, None, None, false)?.1;
+                            *light = run_drone_iteration(controller, None, false)?.1;
                         }
                         return Ok(0.);
                     };
                     let next_position = track.cue.sample(track.slot, track.tick + 1, track.count);
 
-                    let (rpm, lamp) = run_drone_iteration(
-                        controller,
-                        Some(track),
-                        Some(Sample { body: *body, time }),
-                        true,
-                    )?;
+                    let (rpm, lamp) =
+                        run_drone_iteration(controller, Some(Sample { body: *body, time }), true)?;
                     *light = lamp;
                     *mirror = controller.active();
-                    if !track.armed() {
+                    let Some(rpm) = rpm else {
                         body.rpm = [0.; 4];
                         if track.cue == Cue::Cube {
                             return Ok(f32::INFINITY);
                         }
                         return Ok(0.);
-                    }
-                    body.integrate(rpm.ok_or_else(|| CuError::from("No motor command"))?, gust);
+                    };
+                    body.integrate(rpm, gust);
                     if body.position.y < crate::formation::PAD_Y {
                         body.position.y = crate::formation::PAD_Y;
                         body.velocity.y = body.velocity.y.max(0.);
@@ -548,7 +563,6 @@ impl Fleet {
                     if track.cue == Cue::Landing && error < 0.08 && body.velocity.length() < 0.2 {
                         // Ground contact ends this drone's flight independently of its peers.
                         controller.landed = true;
-                        mirror.as_mut().unwrap().cue = Cue::Parked;
                         let heading = body.rotation.to_euler(glam::EulerRot::YXZ).0;
                         *body = Body::target(Cue::Parked, track.slot, 0, track.count);
                         body.rotation = Quat::from_rotation_y(heading);

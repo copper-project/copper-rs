@@ -145,7 +145,7 @@ impl Targets {
         action: Action,
     ) {
         let start = line.width() as u16 + 1;
-        if area.width < 56 && matches!(action, Action::Playback(_)) {
+        if area.width < 68 && matches!(action, Action::Playback(_)) {
             line.push_span(format!(" {key} {label}").bg(fill).fg(FG));
         } else {
             pill(line, key, label, fill);
@@ -195,11 +195,11 @@ impl Console {
                 top,
                 &mut tabs,
                 "A",
-                "Start",
+                "Cube",
                 tab(true),
                 Action::Playback(Cue::Cube),
             );
-            tabs.push_span("  White cube · 5 layers".fg(FG));
+            tabs.push_span("  Launch · 5 layers".fg(FG));
         } else if s.cue == Cue::Landing {
             tabs.push_span("  Landing · automatic disarm".fg(YELLOW));
         } else {
@@ -211,10 +211,11 @@ impl Console {
                 tab(false),
                 Action::Playback(Cue::Landing),
             );
-            if s.cue == Cue::Cube && !s.healed {
+            if s.launching() {
                 tabs.push_span("  Building white cube".fg(FG));
             } else {
                 for (key, label, cue) in [
+                    ("A", "Cube", Cue::Cube),
                     ("S", "Sphere", Cue::Sphere),
                     ("H", "Helix", Cue::Helix),
                     ("R", "Cheetah", Cue::Cheetah),
@@ -347,7 +348,7 @@ impl Console {
             ("DISARMED", FG)
         } else if s.cue == Cue::Landing {
             ("LANDING", YELLOW)
-        } else if s.cue == Cue::Cube && !s.healed {
+        } else if s.launching() {
             ("STARTING", CYAN)
         } else if s.healed {
             ("IN FORMATION", GREEN)
@@ -667,7 +668,7 @@ mod tests {
     }
 
     #[test]
-    fn start_button_arms_the_whole_show() {
+    fn cube_launches_from_the_pad_and_can_be_recalled_in_flight() {
         let mut console = Console {
             received: Some(std::time::Instant::now()),
             ..Default::default()
@@ -678,6 +679,15 @@ mod tests {
         assert_eq!(console.pending.cue, Some((Cue::Cube, 0)));
         console.playback('s');
         assert_eq!(console.pending.cue, Some((Cue::Cube, 0)));
+        console.status.cue = Cue::Sphere;
+        console.status.epoch = 4;
+        console.status.lights.armed.fill(255);
+        terminal.draw(|frame| console.draw(frame)).unwrap();
+        console.click(15, 0);
+        assert_eq!(console.pending.cue, Some((Cue::Cube, 4)));
+        console.status.cue = Cue::Cube;
+        console.playback('h');
+        assert_eq!(console.pending.cue, Some((Cue::Helix, 4)));
     }
 
     #[test]
@@ -759,6 +769,7 @@ mod tests {
                 "199/200 live",
                 "199/199 armed",
                 "Land",
+                "Cube",
                 "2 selected",
                 "Enter",
                 "Quit",
