@@ -114,9 +114,7 @@ pub struct Consensus {
     last_ballot: Option<(u64, u32)>,
     status: Leadership,
     #[cfg(test)]
-    #[reflect(ignore)]
-    #[bincode(skip)]
-    pub drop_next_commit: std::sync::atomic::AtomicBool,
+    drop_next_commit: bool,
 }
 
 impl Consensus {
@@ -188,7 +186,7 @@ impl Consensus {
             .intent
             .filter(|i| i.epoch == track.epoch)
             .and_then(|i| i.restart)
-            .filter(|&c| track.cue.accepts(c));
+            .filter(|&c| track.cue.accepts(c) && (!track.launching() || c == Cue::Landing));
         let repair = self.departed != self.roster && track.cue != Cue::Landing;
         let decision = if repair || cue.is_some() && (!planning || cue != self.command.restart) {
             let restart = cue.or_else(|| planning.then_some(self.command.restart).flatten());
@@ -259,6 +257,10 @@ impl CuTask for Consensus {
         out.3.clear_payload();
         out.4.clear_payload();
         out.5.clear_payload();
+        #[cfg(test)]
+        {
+            self.drop_next_commit |= control.payload().is_some_and(|c| c.drop_next_commit);
+        }
         if let Some(view) = membership.payload() {
             if let Some(previous) = self.membership.get() {
                 // Only Raft can change the voter set. Failed airframes stay out for this show.
@@ -348,7 +350,8 @@ impl CuTask for Consensus {
         let ballot = leader.voted_for.map(|id| (leader.term, id));
         let election_vote = ballot.is_some() && ballot != self.last_ballot;
         self.last_ballot = ballot;
-        let cube_vote = leader.leader.is_some()
+        let cube_vote = track.cue == Cue::Parked
+            && leader.leader.is_some()
             && self.command.restart == Some(Cue::Cube)
             && vote.is_some_and(|v| v.epoch == self.command.epoch);
         if election_vote {
@@ -361,10 +364,7 @@ impl CuTask for Consensus {
             out.1.set_payload(self.command);
             if let Some(commit) = self.commit {
                 #[cfg(test)]
-                if self
-                    .drop_next_commit
-                    .swap(false, std::sync::atomic::Ordering::Relaxed)
-                {
+                if std::mem::take(&mut self.drop_next_commit) {
                     return Ok(());
                 }
                 out.0.set_payload(commit);

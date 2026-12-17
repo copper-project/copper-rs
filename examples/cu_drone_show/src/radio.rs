@@ -67,6 +67,12 @@ pub struct Status {
 }
 
 impl Status {
+    pub fn launching(&self) -> bool {
+        self.cue == Cue::Cube
+            && (0..COUNT)
+                .any(|id| !contains(&self.lights.disabled, id) && !contains(&self.lights.armed, id))
+    }
+
     pub fn light(&self, id: usize) -> [u8; 3] {
         self.lights.rgb[id]
     }

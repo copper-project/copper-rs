@@ -425,13 +425,13 @@ fn check_staged_flight((mut fleet, mut net): (Fleet, epoch::Network)) {
     }
     fly_and_check_clearance(&mut show, &mut fleet, 1000);
     assert!(show.healed());
-    for cue in [Cue::Sphere, Cue::Helix, Cue::Cheetah] {
+    for cue in [Cue::Sphere, Cue::Cube, Cue::Helix, Cue::Cheetah] {
         let epoch = show.epoch;
         apply(&mut net, &mut show, &mut fleet, request(cue, epoch));
         fly_and_check_clearance(&mut show, &mut fleet, 1100);
         assert!(show.healed(), "{cue:?} did not settle");
     }
-    apply(&mut net, &mut show, &mut fleet, request(Cue::Landing, 4));
+    apply(&mut net, &mut show, &mut fleet, request(Cue::Landing, 5));
     let mut blink = Vec::new();
     for _ in 0..11 {
         fly_and_check_clearance(&mut show, &mut fleet, 100);
@@ -441,14 +441,14 @@ fn check_staged_flight((mut fleet, mut net): (Fleet, epoch::Network)) {
     assert_eq!(blink.last(), Some(&flight::Light::default()));
     assert_eq!(show.cue, Cue::Parked);
     assert!(fleet.bodies.iter().all(|b| b.rpm == [0.; 4]));
-    apply(&mut net, &mut show, &mut fleet, request(Cue::Cube, 5));
+    apply(&mut net, &mut show, &mut fleet, request(Cue::Cube, 6));
     assert_eq!(show.cue, Cue::Cube);
     fly_and_check_clearance(&mut show, &mut fleet, 180);
     // Landing from the cheetah reassigns pads, so layer membership follows slots.
     let armed = |fleet: &Fleet| fleet.tracks.map(|t| t.unwrap().armed());
     let before = armed(&fleet);
     assert_eq!(before.iter().filter(|&&a| a).count(), formation::LAYER);
-    apply(&mut net, &mut show, &mut fleet, request(Cue::Landing, 6));
+    apply(&mut net, &mut show, &mut fleet, request(Cue::Landing, 7));
     assert_eq!(armed(&fleet), before);
     // The first layer continued climbing during the landing vote.
     fly_and_check_clearance(&mut show, &mut fleet, 6 * flight::HZ as usize);

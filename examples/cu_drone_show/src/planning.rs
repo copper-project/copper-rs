@@ -63,6 +63,8 @@ pub struct Control {
     pub landed: bool,
     #[cfg(test)]
     pub initial: Option<Track>,
+    #[cfg(test)]
+    pub drop_next_commit: bool,
 }
 
 #[derive(
@@ -83,6 +85,7 @@ pub struct Proposal {
     slot: usize,
     count: usize,
     restart: bool,
+    staged: bool,
     hold_pad: bool,
 }
 
@@ -116,9 +119,10 @@ impl CuTask for Assignment {
         } else {
             current.tick
         };
-        let hold_pad = current.cue == Cue::Cube
-            && cue == Cue::Landing
-            && current.tick <= crate::formation::LAYERS as u64 * u64::from(crate::flight::HZ);
+        // Preserve pad columns during departure and aborted launches. In flight,
+        // solve Cube with the same assignment and vote as the other formations.
+        let staged = cue == Cue::Cube && (current.cue == Cue::Parked || current.launching());
+        let hold_pad = current.launching() && cue == Cue::Landing;
         let mut proposal = Proposal {
             vote: Vote {
                 epoch: cmd.epoch,
@@ -128,9 +132,10 @@ impl CuTask for Assignment {
             slot: current.slot,
             count: COUNT,
             restart: cmd.restart.is_some(),
+            staged,
             hold_pad,
         };
-        if !hold_pad && !matches!(cue, Cue::Cube | Cue::Parked) {
+        if !hold_pad && !staged && cue != Cue::Parked {
             let count = snapshot.members.len();
             let targets = (0..count)
                 .map(|slot| {
@@ -255,6 +260,7 @@ impl CuTask for PlanCommit {
         {
             *track = Track {
                 epoch: p.vote.epoch,
+                staged: p.staged,
                 launch_inhibited: false,
                 cue: if p.hold_pad && !track.armed() {
                     Cue::Parked
@@ -389,6 +395,7 @@ mod tests {
             slot: 5,
             count: COUNT,
             restart: true,
+            staged: false,
             hold_pad: false,
         };
         let mut cycle = |p, authorize: Option<Vote>| {
