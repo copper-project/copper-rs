@@ -60,7 +60,6 @@ pub struct Vote {
 pub struct Control {
     pub advance: bool,
     pub disabled: bool,
-    pub landed: bool,
     #[cfg(test)]
     pub initial: Option<Track>,
     #[cfg(test)]
@@ -192,7 +191,15 @@ impl Freezable for PlanCommit {
 }
 impl CuTask for PlanCommit {
     type Resources<'r> = ();
-    type Input<'m> = input_msg!('m, Control, Proposal, Commit, crate::epoch::Command);
+    type Input<'m> = input_msg!(
+        'm,
+        Control,
+        Proposal,
+        Commit,
+        crate::epoch::Command,
+        cu_sensor_payloads::BarometerPayload,
+        cu_gnss_payloads::GnssFixSolution
+    );
     type Output<'m> = output_msg!(ActiveTrack, Vote);
     fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
         Ok(Self::default())
@@ -200,7 +207,7 @@ impl CuTask for PlanCommit {
     fn process(
         &mut self,
         ctx: &CuContext,
-        (local_control, proposal, commit, command): &Self::Input<'_>,
+        (local_control, proposal, commit, command, barometer, gnss): &Self::Input<'_>,
         out: &mut Self::Output<'_>,
     ) -> CuResult<()> {
         let control = local_control
@@ -232,7 +239,15 @@ impl CuTask for PlanCommit {
         {
             track.launch_inhibited = true;
         }
-        if control.landed && track.cue == Cue::Landing {
+        if track.cue == Cue::Landing
+            && control.advance
+            && matches!(local_control.tov, Tov::Time(_))
+            && barometer.tov == local_control.tov
+            && gnss.tov == local_control.tov
+            && let Some((&baro, &fix)) = barometer.payload().zip(gnss.payload())
+            && fix.gnss_fix_ok
+            && track.at_rest_on_pad(crate::flight::navigation(fix, baro))
+        {
             track.cue = Cue::Parked;
         }
         if let Some(&p) = proposal.payload().filter(|p| {
@@ -314,7 +329,14 @@ mod tests {
         for tick in 0..=crate::epoch::RETRY {
             task.process(
                 &ctx,
-                &(&control, &proposal, &CuMsg::default(), &CuMsg::default()),
+                &(
+                    &control,
+                    &proposal,
+                    &CuMsg::default(),
+                    &CuMsg::default(),
+                    &CuMsg::default(),
+                    &CuMsg::default(),
+                ),
                 &mut out,
             )
             .unwrap();
@@ -327,7 +349,14 @@ mod tests {
         }
         task.process(
             &ctx,
-            &(&control, &proposal, &authorization, &CuMsg::default()),
+            &(
+                &control,
+                &proposal,
+                &authorization,
+                &CuMsg::default(),
+                &CuMsg::default(),
+                &CuMsg::default(),
+            ),
             &mut out,
         )
         .unwrap();
@@ -369,6 +398,8 @@ mod tests {
                         &CuMsg::new((tick == 1).then_some(proposal)),
                         &commit,
                         &CuMsg::default(),
+                        &CuMsg::default(),
+                        &CuMsg::default(),
                     ),
                     &mut (CuMsg::default(), CuMsg::default()),
                 )
@@ -409,7 +440,14 @@ mod tests {
             }));
             task.process(
                 &ctx,
-                &(&control, &CuMsg::new(p), &commit, &CuMsg::default()),
+                &(
+                    &control,
+                    &CuMsg::new(p),
+                    &commit,
+                    &CuMsg::default(),
+                    &CuMsg::default(),
+                    &CuMsg::default(),
+                ),
                 &mut out,
             )
             .unwrap();

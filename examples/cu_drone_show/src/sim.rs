@@ -55,7 +55,6 @@ pub struct DroneRuntime {
     cycle: u64,
     seed: u64,
     permission: bool,
-    landed: bool,
     #[cfg(test)]
     initial: Option<Track>,
 }
@@ -154,7 +153,6 @@ fn controller(
         cycle: 0,
         seed,
         permission: false,
-        landed: false,
         #[cfg(test)]
         initial: None,
     })
@@ -279,7 +277,6 @@ fn run_drone_iteration(
     let control = Control {
         disabled: sample.is_none(),
         advance: matches!(iteration, Iteration::Flight),
-        landed: std::mem::take(&mut drone.landed),
         #[cfg(test)]
         initial: drone.initial.take(),
         #[cfg(test)]
@@ -611,28 +608,30 @@ impl Fleet {
                     if track.cue != Cue::Parked && mirror.is_some_and(|t| t.cue == Cue::Parked) {
                         controller.permission = false;
                     }
-                    let Some(rpm) = rpm else {
+                    // An unpowered airframe still falls until it reaches the floor.
+                    if rpm.is_some() || body.position.y > crate::formation::PAD_Y {
+                        body.integrate(rpm.unwrap_or_default(), gust);
+                        if body.position.y < crate::formation::PAD_Y {
+                            body.position.y = crate::formation::PAD_Y;
+                            body.velocity.y = body.velocity.y.max(0.);
+                        }
+                    }
+                    if rpm.is_none() {
                         body.rpm = [0.; 4];
+                        // Static ground support preserves the actual contact pose.
+                        if body.position.y <= crate::formation::PAD_Y {
+                            body.velocity = Vec3::ZERO;
+                            body.acceleration = Vec3::ZERO;
+                            body.rates = Vec3::ZERO;
+                        }
                         if track.cue == Cue::Cube {
                             return Ok(f32::INFINITY);
                         }
                         return Ok(0.);
-                    };
-                    body.integrate(rpm, gust);
-                    if body.position.y < crate::formation::PAD_Y {
-                        body.position.y = crate::formation::PAD_Y;
-                        body.velocity.y = body.velocity.y.max(0.);
                     }
                     let error = crate::formation::point(body.position)
                         .distance(next_position)
                         .get::<meter>();
-                    if track.cue == Cue::Landing && error < 0.08 && body.velocity.length() < 0.2 {
-                        // Ground contact ends this drone's flight independently of its peers.
-                        controller.landed = true;
-                        let heading = body.rotation.to_euler(glam::EulerRot::YXZ).0;
-                        *body = Body::target(Cue::Parked, track.slot, 0, track.count);
-                        body.rotation = Quat::from_rotation_y(heading);
-                    }
                     Ok(error)
                 },
             )
@@ -684,6 +683,73 @@ mod tests {
         assert_eq!(samples[0].tov, tov);
         assert_eq!(samples[0].payload(), Some(&7));
         assert!(queue.is_empty());
+    }
+
+    #[test]
+    fn touchdown_requires_current_navigation_samples() {
+        let (clock, mock) = RobotClock::mock();
+        mock.set_value(10_000_000);
+        let ctx = CuContext::from_runtime_metadata(clock, 0, 0, 0, &[]);
+        let sample = Sample {
+            body: Body::target(Cue::Landing, 0, 0, COUNT),
+            time: ctx.now(),
+        };
+        let mut task = crate::planning::PlanCommit::default();
+        task.active = Some(Track {
+            cue: Cue::Landing,
+            ..Track::opening(0)
+        });
+        let mut control = CuMsg::new(Some(Control {
+            advance: true,
+            ..Control::default()
+        }));
+        let mut baro = CuMsg::new(Some(sample.barometer()));
+        let mut gnss = CuMsg::new(Some(sample.fix()));
+        let now = Tov::Time(sample.time);
+        let other = Tov::Time(CuTime::from_millis(1));
+        control.tov = now;
+        for (pressure_time, fix_time, valid, expected) in [
+            (other, now, true, Cue::Landing),
+            (now, other, true, Cue::Landing),
+            (now, now, false, Cue::Landing),
+            (now, now, true, Cue::Parked),
+        ] {
+            baro.tov = pressure_time;
+            gnss.tov = fix_time;
+            gnss.payload_mut().as_mut().unwrap().gnss_fix_ok = valid;
+            let mut out = (CuMsg::default(), CuMsg::default());
+            task.process(
+                &ctx,
+                &(
+                    &control,
+                    &CuMsg::default(),
+                    &CuMsg::default(),
+                    &CuMsg::default(),
+                    &baro,
+                    &gnss,
+                ),
+                &mut out,
+            )
+            .unwrap();
+            assert_eq!(out.0.payload().unwrap().unwrap().cue, expected);
+        }
+    }
+
+    #[test]
+    fn touchdown_preserves_the_measured_offset_and_attitude() {
+        let mut fleet = crate::tests::test_fleet();
+        fleet.tracks[0].as_mut().unwrap().cue = Cue::Landing;
+        fleet.load_test_tracks();
+        let mut body = Body::target(Cue::Landing, 0, 0, COUNT);
+        body.position.x += 0.04;
+        body.rotation = Quat::from_rotation_x(0.01);
+        fleet.bodies[0] = body;
+        fleet.step(None).unwrap();
+        assert_eq!(fleet.tracks[0].unwrap().cue, Cue::Parked);
+        assert_eq!(fleet.bodies[0].rpm, [0.; 4]);
+        assert_eq!(fleet.bodies[0].position, body.position);
+        assert_eq!(fleet.bodies[0].rotation, body.rotation);
+        assert!(!fleet.controllers[0].permission);
     }
 
     #[test]

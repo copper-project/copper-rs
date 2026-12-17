@@ -21,6 +21,10 @@ The ground station sends a single cue like “helix.”
 Each drone runs [its own Copper graph](copperconfig.ron) at 120 Hz, reading
 its sensors, [dodging its neighbors](src/traffic.rs) and [driving four motors](src/sim.rs).
 
+During landing, each drone checks its current barometer and GNSS samples for
+pad height, alignment and low speed before disarming. The preview keeps the
+actual touchdown pose. The height tolerance assumes the demo’s ideal sensors.
+
 **Every drone solves the entire formation.** They exchange
 positions over Zenoh, then each independently [matches every drone to a slot](src/assignment.rs)
 to minimize the sum of squared flight distances. Each keeps its own slot
