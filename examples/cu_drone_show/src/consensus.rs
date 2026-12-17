@@ -117,11 +117,11 @@ pub struct Consensus {
     drop_next_commit: bool,
 }
 
-impl Consensus {
-    pub fn roster_ready(&self) -> bool {
-        self.membership.is_set()
-    }
+pub fn full_roster(view: &Membership) -> bool {
+    (0..COUNT).all(|id| view.contains(id as u32))
+}
 
+impl Consensus {
     fn record(&mut self, id: usize, vote: Vote) {
         if self.commit.is_some() || vote.epoch != self.command.epoch || contains(&self.roster, id) {
             return;
@@ -270,7 +270,7 @@ impl CuTask for Consensus {
                 {
                     self.departed[id as usize / 8] |= 1 << (id % 8);
                 }
-            } else if !(0..COUNT).all(|id| view.contains(id as u32)) {
+            } else if !full_roster(view) {
                 // Discovery is incremental. A partial initial view is not a failure.
                 return Ok(());
             }
@@ -371,5 +371,20 @@ impl CuTask for Consensus {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn discovery_waits_for_every_drone_regardless_of_join_order() {
+        let mut view = Membership::default();
+        for id in (0..COUNT as u32).rev() {
+            assert!(!full_roster(&view));
+            view.set(id, true);
+        }
+        assert!(full_roster(&view));
     }
 }

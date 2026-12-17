@@ -423,20 +423,8 @@ impl Network {
         station: &zenoh::Session,
     ) -> zenoh::Result<(crate::Fleet, Self)> {
         let (clock, mock) = RobotClock::mock();
-        let mut fleet = crate::Fleet::new(clock.clone(), mock, drones, seed)?;
+        let fleet = crate::Fleet::new(clock.clone(), mock, drones, seed)?;
         let ground = Ground::new(clock, station, seed)?;
-        // Run the graph until every controller can observe a first-tick failure.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-        loop {
-            fleet.refresh_lights()?;
-            if fleet.roster_ready() {
-                break;
-            }
-            if std::time::Instant::now() >= deadline {
-                return Err(std::io::Error::other("Zenoh liveliness startup timed out").into());
-            }
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
         Ok((fleet, Self { ground }))
     }
 

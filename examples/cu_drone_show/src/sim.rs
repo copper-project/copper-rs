@@ -15,6 +15,7 @@ use cu29::units::si::{f32::Velocity, length::meter, velocity::meter_per_second};
 use fc::ImuPayload;
 use glam::{Quat, Vec3};
 use rayon::prelude::*;
+use std::time::{Duration, Instant};
 use zenoh::Wait;
 
 const HOVER_RPM: f32 = 5850.;
@@ -62,6 +63,27 @@ impl DroneRuntime {
     #[cfg(test)]
     pub fn received(&self) -> &[CuMsg<Position>] {
         &self.received
+    }
+
+    fn discover_roster(&mut self, body: Body, time: CuTime, deadline: Instant) -> CuResult<Light> {
+        let mut ready = false;
+        loop {
+            let (_, light) = run_drone_iteration(
+                self,
+                Some(Sample { body, time }),
+                Iteration::Startup(&mut ready),
+            )?;
+            if ready {
+                return Ok(light);
+            }
+            if Instant::now() >= deadline {
+                return Err(CuError::from(format!(
+                    "Zenoh liveliness startup timed out for drone {}",
+                    self.ctx.instance_id()
+                )));
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     fn active(&self) -> Option<Track> {
@@ -229,12 +251,18 @@ pub fn replay_step(step: default::SimStep<'_>, cl: &default::CuList) -> SimOverr
     default::recorded_debug_replay_step(step, cl)
 }
 
+enum Iteration<'a> {
+    Startup(&'a mut bool),
+    Refresh,
+    Flight,
+}
+
 // Each controller gets its own callback over one frozen drone sample.
 // Only simulated inputs and outputs are overridden during flight.
 fn run_drone_iteration(
     drone: &mut DroneRuntime,
     sample: Option<Sample>,
-    flight: bool,
+    mut iteration: Iteration<'_>,
 ) -> CuResult<(Option<Command>, Light)> {
     use CuTaskCallbackState::Process;
     let mut light = None;
@@ -248,7 +276,7 @@ fn run_drone_iteration(
     let cycle = drone.cycle;
     let control = Control {
         disabled: sample.is_none(),
-        advance: flight,
+        advance: matches!(iteration, Iteration::Flight),
         landed: std::mem::take(&mut drone.landed),
         #[cfg(test)]
         initial: drone.initial.take(),
@@ -301,6 +329,14 @@ fn run_drone_iteration(
                 crate::epoch::delay(seed, obs.tick, 0, sender, own).map(|d| obs.tick + d)
             });
             SimOverride::ExecutedBySim
+        }
+        (_, default::SimStep::Consensus(Process((membership, ..), _))) => {
+            if let Iteration::Startup(ready) = &mut iteration {
+                **ready = membership
+                    .payload()
+                    .is_some_and(crate::consensus::full_roster);
+            }
+            SimOverride::ExecuteByRuntime
         }
         (_, default::SimStep::Lamp(Process(input, _))) => {
             light = input.payload().copied();
@@ -461,7 +497,7 @@ impl Fleet {
         seed: u64,
     ) -> CuResult<Self> {
         let config = read_configuration_str(include_str!("../copperconfig.ron").to_owned(), None)?;
-        let fleet = Self {
+        let mut fleet = Self {
             lights: [Light::default(); COUNT],
             clock: mock,
             tick: 0,
@@ -471,6 +507,19 @@ impl Fleet {
                 .map(|id| controller(id, seed, config.clone(), clock.clone(), session))
                 .collect::<CuResult<_>>()?,
         };
+        // Declare every token before waiting so even a single worker can start
+        // the fleet. Each controller needs a baseline to see first-tick losses.
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let time = fleet.clock.now();
+        fleet
+            .controllers
+            .par_iter_mut()
+            .zip(&fleet.bodies)
+            .zip(&mut fleet.lights)
+            .try_for_each(|((drone, &body), light)| -> CuResult<()> {
+                *light = drone.discover_roster(body, time, deadline)?;
+                Ok(())
+            })?;
         Ok(fleet)
     }
 
@@ -490,12 +539,7 @@ impl Fleet {
         }
     }
 
-    pub fn roster_ready(&self) -> bool {
-        self.controllers
-            .iter()
-            .all(|drone| drone.app.inner().tasks().1.roster_ready())
-    }
-
+    #[cfg(test)]
     pub fn refresh_lights(&mut self) -> CuResult<()> {
         let time = self.clock.now();
         self.controllers
@@ -511,7 +555,7 @@ impl Fleet {
                             body: self.bodies[id],
                             time,
                         }),
-                        false,
+                        Iteration::Refresh,
                     )?
                     .1;
                 }
@@ -535,14 +579,17 @@ impl Fleet {
                 |(id, (((controller, body), light), mirror))| -> CuResult<f32> {
                     let Some(track) = *mirror else {
                         if *light != Light::FAILURE || crate::epoch::report_due(self.tick, id) {
-                            *light = run_drone_iteration(controller, None, false)?.1;
+                            *light = run_drone_iteration(controller, None, Iteration::Refresh)?.1;
                         }
                         return Ok(0.);
                     };
                     let next_position = track.cue.sample(track.slot, track.tick + 1, track.count);
 
-                    let (rpm, lamp) =
-                        run_drone_iteration(controller, Some(Sample { body: *body, time }), true)?;
+                    let (rpm, lamp) = run_drone_iteration(
+                        controller,
+                        Some(Sample { body: *body, time }),
+                        Iteration::Flight,
+                    )?;
                     *light = lamp;
                     *mirror = controller.active();
                     let Some(rpm) = rpm else {
