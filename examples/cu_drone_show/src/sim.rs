@@ -2,12 +2,12 @@
 //! Only this module supplies sensor truth and reads actuator commands.
 pub mod sources;
 
+use crate::epoch::Position;
 use crate::flight::{
     DT, GRAVITY, HOVER_DRIVE, HZ, LAT, LON, Light, NORTH_SCALE, Track, east_scale,
 };
 use crate::traffic::Observation;
 use crate::{Cue, formation::COUNT, wind::Gust};
-use crate::{epoch::Position, planning::Control};
 use cu_gnss_payloads::{GeodeticPosition, GnssFixSolution, GnssFixType};
 use cu_sensor_payloads::{BarometerPayload, MagnetometerPayload};
 use cu29::prelude::*;
@@ -54,7 +54,7 @@ pub struct DroneRuntime {
     seed: u64,
     interlock: Interlock,
     #[cfg(test)]
-    initial: Option<Track>,
+    test_commit: Option<crate::planning::PlanCommit>,
 }
 
 impl DroneRuntime {
@@ -162,7 +162,7 @@ fn controller(
         seed,
         interlock: Interlock::default(),
         #[cfg(test)]
-        initial: None,
+        test_commit: None,
     })
 }
 
@@ -211,13 +211,12 @@ impl Sample {
 // A refresh consumes membership and updates the lamps without advancing Raft
 // or the flight controllers.
 // Base these choices on Copper inputs so a debugger can repeat the same tick.
-fn runs(control: &Control, step: &default::SimStep<'_>) -> bool {
+fn runs(flight: bool, step: &default::SimStep<'_>) -> bool {
     use default::SimStep::*;
     match step {
         DelayedInputs(_)
         | Commit(_)
         | Consensus(_)
-        | Control(_)
         | Permission(_)
         | Arming(_)
         | Lighting(_)
@@ -241,7 +240,7 @@ fn runs(control: &Control, step: &default::SimStep<'_>) -> bool {
         {
             true
         }
-        _ => control.advance,
+        _ => flight,
     }
 }
 
@@ -249,10 +248,14 @@ fn runs(control: &Control, step: &default::SimStep<'_>) -> bool {
 /// recorded sources and bridge traffic, while `runs` preserves paused tasks.
 #[allow(dead_code)]
 pub fn replay_step(step: default::SimStep<'_>, cl: &default::CuList) -> SimOverride {
-    let Some(control) = cl.msgs.get_control_output().payload() else {
-        return SimOverride::Errored("Missing recorded drone control".into());
-    };
-    if !runs(control, &step) {
+    // Only flight iterations sample the IMU.
+    let flight = cl.msgs.get_bmi_088_output().payload().is_some();
+    if !flight && let default::SimStep::Commit(CuTaskCallbackState::Process(_, out)) = step {
+        out.0.clone_from(cl.msgs.get_commit_output_0());
+        out.1.clone_from(cl.msgs.get_commit_output_1());
+        return SimOverride::ExecutedBySim;
+    }
+    if !runs(flight, &step) {
         return SimOverride::ExecutedBySim;
     }
     default::recorded_debug_replay_step(step, cl)
@@ -261,7 +264,7 @@ pub fn replay_step(step: default::SimStep<'_>, cl: &default::CuList) -> SimOverr
 enum Iteration<'a> {
     Startup(&'a mut bool),
     #[cfg(test)]
-    Refresh,
+    Refresh(Option<Track>),
     Flight(&'a mut Option<Track>),
 }
 
@@ -282,16 +285,10 @@ fn run_drone_iteration(
     let seed = drone.seed;
     drone.cycle += 1;
     let cycle = drone.cycle;
-    let control = Control {
-        advance: matches!(iteration, Iteration::Flight(_)),
-        #[cfg(test)]
-        initial: drone.initial.take(),
-        #[cfg(test)]
-        drop_next_commit: std::mem::take(&mut drone.drop_next_commit),
-    };
+    let flight = matches!(iteration, Iteration::Flight(_));
     let app = &mut drone.app;
     app.run_one_iteration(&mut |step| match step {
-        ref step if !runs(&control, step) => SimOverride::ExecutedBySim,
+        ref step if !runs(flight, step) => SimOverride::ExecutedBySim,
         default::SimStep::ZenohTxMotionTx { msg, .. } if msg.payload().is_none() => {
             SimOverride::ExecutedBySim
         }
@@ -309,10 +306,38 @@ fn run_drone_iteration(
                 SimOverride::ExecutedBySim
             }
         }
-        default::SimStep::Control(Process(_, out)) => {
-            out.set_payload(control);
-            out.tov = Tov::Time(drone.ctx.now());
+        // Discovery and lamp refresh do not consume a flight interval.
+        default::SimStep::Commit(Process(_, out)) if !flight => {
+            let track = match iteration {
+                Iteration::Startup(_) => Some(Track::opening(own)),
+                #[cfg(test)]
+                Iteration::Refresh(track) => track,
+                Iteration::Flight(_) => unreachable!(),
+            };
+            out.0.set_payload(track);
+            out.0.tov = Tov::Time(sample.time);
+            out.1.clear_payload();
             SimOverride::ExecutedBySim
+        }
+        #[cfg(test)]
+        default::SimStep::Commit(Process((proposal, commit, command, baro, fix), out))
+            if drone.test_commit.is_some() =>
+        {
+            let missing = CuMsg::default();
+            let commit = if drone.drop_next_commit && commit.payload().is_some() {
+                drone.drop_next_commit = false;
+                &missing
+            } else {
+                commit
+            };
+            match drone.test_commit.as_mut().unwrap().process(
+                &drone.ctx,
+                &(proposal, commit, command, baro, fix),
+                out,
+            ) {
+                Ok(()) => SimOverride::ExecutedBySim,
+                Err(err) => SimOverride::Errored(err.to_string()),
+            }
         }
         default::SimStep::ZenohRxPositionRxReceived(msg) => {
             #[cfg(test)]
@@ -559,7 +584,7 @@ impl Fleet {
     pub fn load_test_tracks(&mut self) {
         for (drone, track) in self.controllers.iter_mut().zip(self.tracks) {
             if let Some(drone) = drone {
-                drone.initial = track;
+                drone.test_commit = Some(crate::planning::PlanCommit::starting_at(track));
             }
         }
     }
@@ -592,7 +617,7 @@ impl Fleet {
                             body: self.bodies[id],
                             time,
                         },
-                        Iteration::Refresh,
+                        Iteration::Refresh(self.tracks[id]),
                     )?
                     .1;
                 }
@@ -710,21 +735,17 @@ mod tests {
             body: Body::target(Cue::Landing, 0, 0, COUNT),
             time: ctx.now(),
         };
-        let mut task = crate::planning::PlanCommit::default();
+
         let initial = Some(Track {
             cue: Cue::Landing,
             ..Track::opening(0)
         });
-        let mut control = CuMsg::new(Some(Control {
-            advance: true,
-            initial,
-            ..Control::default()
-        }));
+        let mut task = crate::planning::PlanCommit::starting_at(initial);
         let mut baro = CuMsg::new(Some(sample.barometer()));
         let mut gnss = CuMsg::new(Some(sample.fix()));
         let now = Tov::Time(sample.time);
         let other = Tov::Time(CuTime::from_millis(1));
-        control.tov = now;
+
         for (pressure_time, fix_time, valid, expected) in [
             (other, now, true, Cue::Landing),
             (now, other, true, Cue::Landing),
@@ -738,7 +759,6 @@ mod tests {
             task.process(
                 &ctx,
                 &(
-                    &control,
                     &CuMsg::default(),
                     &CuMsg::default(),
                     &CuMsg::default(),

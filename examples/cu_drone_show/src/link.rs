@@ -48,8 +48,12 @@ pub type Bridge = ZenohBridge<Tx, Rx, { 16 * 1024 * 1024 }, { size_of::<Membersh
 #[copper_runtime(config = "multi_copper.ron", subsystem = "ground", sim_mode = true)]
 struct Station {}
 
-pub fn ground_code() -> u16 {
-    Station::subsystem().code()
+pub fn operator_cue(msg: &CuMsg<Command>) -> Option<Command> {
+    let origin = msg.metadata.origin.as_ref()?;
+    if origin.subsystem_code != Station::subsystem().code() || origin.instance_id != 0 {
+        return None;
+    }
+    msg.payload().copied()
 }
 
 fn idle(step: default::SimStep<'_>) -> SimOverride {

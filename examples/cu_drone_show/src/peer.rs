@@ -72,7 +72,7 @@ impl Freezable for PeerManager {
 
 impl CuTask for PeerManager {
     type Resources<'r> = ();
-    type Input<'m> = input_msg!('m, Position, Command, ActiveTrack, Positions, crate::planning::Control, Membership);
+    type Input<'m> = input_msg!('m, Position, Command, ActiveTrack, Positions, Membership);
     type Output<'m> = output_msg!(Snapshot);
     fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
         Ok(Self {
@@ -86,9 +86,7 @@ impl CuTask for PeerManager {
     fn process(
         &mut self,
         ctx: &CuContext,
-        (local_position, command, active_track, peer_positions, control, membership): &Self::Input<
-            '_,
-        >,
+        (local_position, command, active_track, peer_positions, membership): &Self::Input<'_>,
         out: &mut Self::Output<'_>,
     ) -> CuResult<()> {
         out.clear_payload();
@@ -107,8 +105,8 @@ impl CuTask for PeerManager {
             .filter(|cmd| cmd.epoch > self.command.epoch && cmd.epoch > track.epoch)
         {
             // All receivers solve at the trigger phase, even if commands arrive on different ticks.
-            let advancing = control.payload().is_some_and(|control| control.advance);
-            let sample_tick = crate::epoch::flight_tick(ctx).saturating_sub(u64::from(advancing));
+            // PlanCommit publishes the track at the start of this interval.
+            let sample_tick = crate::epoch::flight_tick(ctx).saturating_sub(1);
             track.tick = track
                 .tick
                 .saturating_sub(sample_tick.saturating_sub(cmd.start_tick));
@@ -165,7 +163,7 @@ impl CuTask for PeerManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{flight::Track, planning::Control};
+    use crate::flight::Track;
 
     #[test]
     fn peer_samples_require_a_drone_origin_in_the_inventory() {
@@ -192,7 +190,7 @@ mod tests {
             ..Default::default()
         }));
         let track = CuMsg::new(Some(Some(Track::opening(0))));
-        let control = CuMsg::new(Some(Control::default()));
+
         let position = |epoch, x| Position {
             epoch,
             xyz: [x, 0, 0],
@@ -227,7 +225,6 @@ mod tests {
                     &command,
                     &track,
                     &CuMsg::new(Some(inbox)),
-                    &control,
                     &CuMsg::new(Some(view)),
                 ),
                 &mut out,
@@ -240,7 +237,7 @@ mod tests {
         let inbox = received(&[(2, 4, 2), (1, 4, 1), (1, 4, 9)]);
         let packet = CuMsg::new(Some(inbox));
         let empty = CuMsg::default();
-        let inputs = (&empty, &command, &track, &packet, &control, &membership);
+        let inputs = (&empty, &command, &track, &packet, &membership);
         peers.process(&ctx, &inputs, &mut out).unwrap();
         assert_eq!(
             out.payload().unwrap().members,

@@ -23,5 +23,3 @@ pub type GnssSource = CuSimSrcTaskPack<
         GnssRawUbxFrame
     ),
 >;
-
-pub type Control = CuSimSrcTask<crate::planning::Control>;

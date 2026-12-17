@@ -6,7 +6,6 @@
     tasks: [
         (id: "commit", type: "crate::planning::PlanCommit"),
         (id: "consensus", type: "crate::consensus::Consensus"),
-        (id: "control", type: "crate::sim::sources::Control"),
         (
             id: "raft",
             type: "crate::consensus::Replica",
@@ -106,7 +105,6 @@
     cnx: [
         (src: "zenoh/membership", dst: "consensus", msg: "crate::link::Membership"),
         (src: "zenoh/command_in", dst: "consensus", msg: "crate::epoch::Command"),
-        (src: "control", dst: "commit", msg: "crate::planning::Control"),
         (src: "assignment", dst: "commit", msg: "crate::planning::Proposal", delivery: next),
         (src: "position", dst: "peers", msg: "crate::epoch::Position"),
         (src: "consensus", dst: "commit", msg: "crate::planning::Commit"),
@@ -114,14 +112,12 @@
         (src: "commit", dst: "peers", msg: "crate::flight::ActiveTrack"),
         (src: "commit", dst: "consensus", msg: "crate::planning::Vote", delivery: next),
         (src: "commit", dst: "consensus", msg: "crate::flight::ActiveTrack", delivery: next),
-        (src: "control", dst: "consensus", msg: "crate::planning::Control"),
         (src: "zenoh/position_rx", dst: "peers", msg: "crate::link::Positions"),
         (src: "zenoh/raft_rx", dst: "raft", msg: "crate::consensus::Incoming"),
         (src: "raft", dst: "zenoh/raft_tx", msg: "crate::consensus::Outgoing"),
         (src: "raft", dst: "consensus", msg: "crate::consensus::Applied"),
         (src: "raft", dst: "consensus", msg: "cu_raft::Leadership"),
         (src: "zenoh/vote_rx", dst: "consensus", msg: "crate::consensus::Votes"),
-        (src: "control", dst: "peers", msg: "crate::planning::Control"),
         (src: "zenoh/membership", dst: "peers", msg: "crate::link::Membership"),
         (src: "peers", dst: "assignment", msg: "crate::peer::Snapshot"),
         (src: "consensus", dst: "commit", msg: "crate::epoch::Command"),
