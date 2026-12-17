@@ -54,6 +54,7 @@ pub struct DroneRuntime {
     pub drop_next_commit: bool,
     cycle: u64,
     seed: u64,
+    permission: bool,
     landed: bool,
     #[cfg(test)]
     initial: Option<Track>,
@@ -152,6 +153,7 @@ fn controller(
         delayed: Vec::new(),
         cycle: 0,
         seed,
+        permission: false,
         landed: false,
         #[cfg(test)]
         initial: None,
@@ -343,7 +345,7 @@ fn run_drone_iteration(
             SimOverride::ExecuteByRuntime
         }
         (_, default::SimStep::Permission(Process(_, out))) => {
-            out.set_payload(!control.disabled);
+            out.set_payload(drone.permission && !control.disabled);
             out.tov = Tov::Time(drone.ctx.now());
             SimOverride::ExecutedBySim
         }
@@ -523,6 +525,19 @@ impl Fleet {
         Ok(fleet)
     }
 
+    pub fn permit_launch(&mut self) {
+        for drone in &mut self.controllers {
+            drone.permission = drone.token.is_some();
+        }
+    }
+
+    #[cfg(test)]
+    pub fn launch_permitted(&self) -> bool {
+        self.controllers
+            .iter()
+            .all(|d| d.token.is_none() || d.permission)
+    }
+
     #[cfg(test)]
     pub fn load_test_tracks(&mut self) {
         for (drone, track) in self.controllers.iter_mut().zip(self.tracks) {
@@ -533,6 +548,7 @@ impl Fleet {
     pub fn inject_failure(&mut self, mask: crate::radio::Mask, show: &mut crate::Show) {
         for (id, drone) in self.controllers.iter_mut().enumerate() {
             if crate::radio::contains(&mask, id) && drone.token.take().is_some() {
+                drone.permission = false;
                 self.tracks[id] = None;
                 show.live -= 1;
             }
@@ -592,6 +608,9 @@ impl Fleet {
                     )?;
                     *light = lamp;
                     *mirror = controller.active();
+                    if track.cue != Cue::Parked && mirror.is_some_and(|t| t.cue == Cue::Parked) {
+                        controller.permission = false;
+                    }
                     let Some(rpm) = rpm else {
                         body.rpm = [0.; 4];
                         if track.cue == Cue::Cube {
@@ -665,6 +684,15 @@ mod tests {
         assert_eq!(samples[0].tov, tov);
         assert_eq!(samples[0].payload(), Some(&7));
         assert!(queue.is_empty());
+    }
+
+    #[test]
+    fn an_enabled_drone_without_permission_keeps_its_motors_off() {
+        let mut fleet = crate::tests::test_fleet();
+        fleet.controllers[0].permission = false;
+        fleet.step(None).unwrap();
+        assert_eq!(fleet.bodies[0].rpm, [0.; 4]);
+        assert_ne!(fleet.bodies[1].rpm, [0.; 4]);
     }
 
     #[test]
