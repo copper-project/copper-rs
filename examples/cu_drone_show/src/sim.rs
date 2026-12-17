@@ -140,14 +140,21 @@ fn controller(
     config: CuConfig,
     clock: RobotClock,
     session: &zenoh::Session,
+    recording: Option<&std::path::Path>,
 ) -> CuResult<DroneRuntime> {
-    let mut app = Controller::builder()
+    let mut setup = lifecycle;
+    let builder = Controller::builder()
         .with_clock(clock.clone())
         .with_config(config)
         .with_instance_id(id as u32)
-        .with_sim_callback(&mut lifecycle)
-        .build()?
-        .into_inner();
+        .with_sim_callback(&mut setup);
+    let mut app = match recording {
+        Some(dir) => builder
+            .with_log_path(dir.join(format!("drone-{id}.copper")), None)?
+            .build()?
+            .into_inner(),
+        None => builder.build()?.into_inner(),
+    };
     let runtime = app.copper_runtime_mut();
     runtime.bridges.0.set_shared_sessions(session, session)?;
     let ctx = CuContext::from_runtime_metadata(clock, 0, id as u32, runtime.subsystem_code(), &[]);
@@ -217,6 +224,8 @@ impl Sample {
 fn runs(flight: bool, step: &default::SimStep<'_>) -> bool {
     use default::SimStep::*;
     match step {
+        // Copper checkpoints each bridge in postprocess, even on paused ticks.
+        ZenohBridge(_) | BdshotBridge(_) => true,
         DelayedInputs(_)
         | Commit(_)
         | Consensus(_)
@@ -259,6 +268,8 @@ pub fn replay_step(step: default::SimStep<'_>, cl: &default::CuList) -> SimOverr
         return SimOverride::ExecutedBySim;
     }
     if !runs(flight, &step) {
+        // Restore skipped slots on rewind.
+        let _ = default::recorded_replay_step(step, cl);
         return SimOverride::ExecutedBySim;
     }
     default::recorded_debug_replay_step(step, cl)
@@ -538,8 +549,9 @@ impl Fleet {
         mock: RobotClockMock,
         session: &zenoh::Session,
         seed: u64,
+        recording: Option<&std::path::Path>,
     ) -> CuResult<Self> {
-        let config = read_configuration_str(include_str!("../copperconfig.ron").to_owned(), None)?;
+        let config = read_configuration_str(Controller::original_config(), None)?;
         let mut fleet = Self {
             lights: [Light::default(); COUNT],
             clock: mock,
@@ -547,7 +559,10 @@ impl Fleet {
             tracks: std::array::from_fn(|id| Some(Track::opening(id))),
             bodies: std::array::from_fn(|id| Body::target(Cue::default(), id, 0, COUNT)),
             controllers: (0..COUNT)
-                .map(|id| controller(id, seed, config.clone(), clock.clone(), session).map(Some))
+                .map(|id| {
+                    controller(id, seed, config.clone(), clock.clone(), session, recording)
+                        .map(Some)
+                })
                 .collect::<CuResult<_>>()?,
         };
         // Start all participants before waiting so even a single worker can start
@@ -896,3 +911,6 @@ mod tests {
         assert!(fleet.bodies[1].rates.x.abs() < 0.01);
     }
 }
+
+#[cfg(all(test, feature = "record"))]
+mod recording;

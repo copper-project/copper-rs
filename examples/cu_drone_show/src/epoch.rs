@@ -159,13 +159,28 @@ pub fn report_due(tick: u64, id: usize) -> bool {
     tick > 0 && (tick - 1) % period == id as u64 % period
 }
 
-#[derive(Reflect)]
+#[derive(Reflect, bincode::Encode, bincode::Decode)]
+#[bincode(crate = "cu29::bincode")]
 pub struct Telemetry {
     track: crate::flight::ActiveTrack,
     settled: u32,
     changed: bool,
 }
-impl Freezable for Telemetry {}
+impl Freezable for Telemetry {
+    fn freeze<E: bincode::enc::Encoder>(
+        &self,
+        encoder: &mut E,
+    ) -> Result<(), bincode::error::EncodeError> {
+        bincode::Encode::encode(self, encoder)
+    }
+    fn thaw<D: bincode::de::Decoder>(
+        &mut self,
+        decoder: &mut D,
+    ) -> Result<(), bincode::error::DecodeError> {
+        *self = bincode::Decode::decode(decoder)?;
+        Ok(())
+    }
+}
 impl CuTask for Telemetry {
     type Resources<'r> = ();
     type Input<'m> = input_msg!('m, crate::flight::Light, bool, crate::flight::ActiveTrack,crate::consensus::Leadership,cu_sensor_payloads::BarometerPayload,cu_gnss_payloads::GnssFixSolution);
@@ -370,6 +385,7 @@ impl Display {
 
 #[derive(
     Default,
+    PartialEq,
     Debug,
     Clone,
     Copy,
@@ -390,7 +406,7 @@ pub struct Network {
     ground: Option<Ground>,
 }
 
-fn config() -> zenoh::Result<Config> {
+pub(crate) fn config() -> zenoh::Result<Config> {
     let mut cfg = Config::default();
     cfg.insert_json5("scouting/multicast/enabled", "false")?;
     cfg.insert_json5("listen/endpoints", r#"["tcp/127.0.0.1:0"]"#)?;
@@ -398,11 +414,19 @@ fn config() -> zenoh::Result<Config> {
 }
 
 impl Network {
+    #[cfg(test)]
     pub fn open(seed: u64) -> zenoh::Result<(crate::Fleet, Self)> {
+        Self::preview(seed, None)
+    }
+
+    pub fn preview(
+        seed: u64,
+        recording: Option<&std::path::Path>,
+    ) -> zenoh::Result<(crate::Fleet, Self)> {
         // Keep peer fan-out on the drone session. Only ground traffic crosses
         // TCP, so bursts of peer samples cannot starve the control channel.
         let drones = zenoh::open(config()?).wait()?;
-        Self::with_station(seed, &drones, |clock| {
+        Self::with_station(seed, &drones, recording, |clock| {
             let mut cfg = config()?;
             let address = drones
                 .info()
@@ -413,28 +437,33 @@ impl Network {
                 .ok_or("No drone endpoint")?;
             cfg.insert_json5("connect/endpoints", &format!(r#"["{address}"]"#))?;
             let station = zenoh::open(cfg).wait()?;
-            Ok(Ground::new(clock, &station, seed)?)
+            Ok(Ground::new(clock, &station, seed, recording)?)
         })
     }
 
     #[cfg(test)]
     pub fn local(seed: u64) -> zenoh::Result<(crate::Fleet, Self)> {
         let session = zenoh::open(config()?).wait()?;
-        Self::with_station(seed, &session, |clock| {
-            Ok(Ground::new(clock, &session, seed)?)
+        Self::with_station(seed, &session, None, |clock| {
+            Ok(Ground::new(clock, &session, seed, None)?)
         })
     }
 
     fn with_station(
         seed: u64,
         drones: &zenoh::Session,
+        recording: Option<&std::path::Path>,
         connect: impl FnOnce(RobotClock) -> zenoh::Result<Ground>,
     ) -> zenoh::Result<(crate::Fleet, Self)> {
         let (clock, mock) = RobotClock::mock();
-        let fleet = crate::Fleet::new(clock.clone(), mock, drones, seed)?;
-        let ground = connect(clock)
-            .inspect_err(|err| eprintln!("Ground station unavailable. {err}"))
-            .ok();
+        let fleet = crate::Fleet::new(clock.clone(), mock, drones, seed, recording)?;
+        let ground = if recording.is_some() {
+            Some(connect(clock)?)
+        } else {
+            connect(clock)
+                .inspect_err(|err| eprintln!("Ground station unavailable. {err}"))
+                .ok()
+        };
         Ok((fleet, Self { ground }))
     }
 

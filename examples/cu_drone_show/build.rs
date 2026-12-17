@@ -67,6 +67,14 @@ fn candidates(line: &str) -> Vec<Candidate> {
 
 fn main() {
     cu29_build::setup();
+    for config in [
+        "multi_copper.ron",
+        "copperconfig.ron",
+        "ground.ron",
+        "logging.ron.in",
+    ] {
+        println!("cargo:rerun-if-changed={config}");
+    }
     let file = "assets/cheetah/loop.svg";
     println!("cargo:rerun-if-changed={file}");
     // The first group carries the complete moving mesh. The second is a static logo flash.
