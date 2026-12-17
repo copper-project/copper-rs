@@ -1174,6 +1174,27 @@ impl From<CuDirection> for petgraph::Direction {
 pub struct CuGraph(pub StableDiGraph<Node, Cnx, NodeId>);
 
 impl CuGraph {
+    #[cfg(feature = "std")]
+    pub(crate) fn same_replay_layout(&self, other: &Self) -> bool {
+        fn nodes(graph: &CuGraph) -> impl Iterator<Item = (&str, Option<&str>, Option<TaskKind>)> {
+            graph
+                .0
+                .node_weights()
+                .map(|node| (node.id.as_str(), node.type_.as_deref(), node.kind))
+        }
+        nodes(self).eq(nodes(other))
+            && self.0.edge_count() == other.0.edge_count()
+            && self.edges().zip(other.edges()).all(|(a, b)| {
+                a.src == b.src
+                    && a.dst == b.dst
+                    && a.msg == b.msg
+                    && a.src_channel == b.src_channel
+                    && a.dst_channel == b.dst_channel
+                    && a.delivery == b.delivery
+                    && a.order == b.order
+            })
+    }
+
     #[allow(dead_code)]
     pub fn get_all_nodes(&self) -> Vec<(NodeId, &Node)> {
         self.0

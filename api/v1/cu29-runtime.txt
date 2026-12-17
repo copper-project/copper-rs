@@ -1433,6 +1433,13 @@ pub cu29_runtime::debug::SectionCacheStats::evictions: u64
 pub cu29_runtime::debug::SectionCacheStats::hits: u64
 pub cu29_runtime::debug::SectionCacheStats::misses: u64
 pub mod cu29_runtime::distributed_replay
+pub enum cu29_runtime::distributed_replay::Coverage
+pub cu29_runtime::distributed_replay::Coverage::AllowPartial
+pub cu29_runtime::distributed_replay::Coverage::Strict
+pub enum cu29_runtime::distributed_replay::Inventory
+pub cu29_runtime::distributed_replay::Inventory::Declared
+pub cu29_runtime::distributed_replay::Inventory::Discovered
+pub cu29_runtime::distributed_replay::Inventory::Explicit(alloc::vec::Vec<cu29_runtime::distributed_replay::Participant>)
 pub struct cu29_runtime::distributed_replay::DistributedReplayAppRegistration
 pub cu29_runtime::distributed_replay::DistributedReplayAppRegistration::app_type_name: &'static str
 pub cu29_runtime::distributed_replay::DistributedReplayAppRegistration::subsystem: cu29_runtime::app::Subsystem
@@ -1452,8 +1459,10 @@ pub fn cu29_runtime::distributed_replay::DistributedReplayBuilder::build(self) -
 pub fn cu29_runtime::distributed_replay::DistributedReplayBuilder::discover_logs<I, P>(self, inputs: I) -> cu29_traits::CuResult<Self> where I: core::iter::traits::collect::IntoIterator<Item = P>, P: core::convert::AsRef<std::path::Path>
 pub fn cu29_runtime::distributed_replay::DistributedReplayBuilder::discover_logs_under(self, root: impl core::convert::AsRef<std::path::Path>) -> cu29_traits::CuResult<Self>
 pub fn cu29_runtime::distributed_replay::DistributedReplayBuilder::instances<I>(self, instances: I) -> Self where I: core::iter::traits::collect::IntoIterator<Item = u32>
+pub fn cu29_runtime::distributed_replay::DistributedReplayBuilder::inventory(self, inventory: cu29_runtime::distributed_replay::Inventory) -> Self
 pub fn cu29_runtime::distributed_replay::DistributedReplayBuilder::new(multi_config_path: impl core::convert::AsRef<std::path::Path>) -> cu29_traits::CuResult<Self>
 pub fn cu29_runtime::distributed_replay::DistributedReplayBuilder::register<App>(self, subsystem_id: &str) -> cu29_traits::CuResult<Self> where App: cu29_runtime::app::CuDistributedReplayApplication<cu29_unifiedlog::noop::NoopSectionStorage, cu29_unifiedlog::noop::NoopLogger> + cu29_runtime::app::CuDistributedReplayApplication<cu29_unifiedlog::memmap::MmapSectionStorage, cu29_unifiedlog::memmap::MmapUnifiedLoggerWrite> + 'static
+pub fn cu29_runtime::distributed_replay::DistributedReplayBuilder::resolve(self, coverage: cu29_runtime::distributed_replay::Coverage) -> cu29_traits::CuResult<cu29_runtime::distributed_replay::DistributedReplaySelection>
 pub fn cu29_runtime::distributed_replay::DistributedReplayBuilder::with_catalog(self, catalog: cu29_runtime::distributed_replay::DistributedReplayCatalog) -> Self
 pub struct cu29_runtime::distributed_replay::DistributedReplayCatalog
 pub cu29_runtime::distributed_replay::DistributedReplayCatalog::failures: alloc::vec::Vec<cu29_runtime::distributed_replay::DistributedReplayDiscoveryFailure>
@@ -1506,10 +1515,19 @@ pub fn cu29_runtime::distributed_replay::DistributedReplayPlan::assignment(&self
 pub fn cu29_runtime::distributed_replay::DistributedReplayPlan::builder(multi_config_path: impl core::convert::AsRef<std::path::Path>) -> cu29_traits::CuResult<cu29_runtime::distributed_replay::DistributedReplayBuilder>
 pub fn cu29_runtime::distributed_replay::DistributedReplayPlan::start(self) -> cu29_traits::CuResult<cu29_runtime::distributed_replay::DistributedReplayEngine>
 pub fn cu29_runtime::distributed_replay::DistributedReplayPlan::start_recording_logs_under(self, output_root: impl core::convert::AsRef<std::path::Path>) -> cu29_traits::CuResult<cu29_runtime::distributed_replay::DistributedReplayEngine>
+pub struct cu29_runtime::distributed_replay::DistributedReplaySelection
+impl cu29_runtime::distributed_replay::DistributedReplaySelection
+pub fn cu29_runtime::distributed_replay::DistributedReplaySelection::assignments(&self) -> &[cu29_runtime::distributed_replay::DistributedReplayAssignment]
+pub fn cu29_runtime::distributed_replay::DistributedReplaySelection::missing(&self) -> &[cu29_runtime::distributed_replay::Participant]
 pub struct cu29_runtime::distributed_replay::DistributedReplayValidationError
 pub cu29_runtime::distributed_replay::DistributedReplayValidationError::issues: alloc::vec::Vec<alloc::string::String>
 impl core::fmt::Display for cu29_runtime::distributed_replay::DistributedReplayValidationError
 pub fn cu29_runtime::distributed_replay::DistributedReplayValidationError::fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct cu29_runtime::distributed_replay::Participant
+pub cu29_runtime::distributed_replay::Participant::instance_id: u32
+pub cu29_runtime::distributed_replay::Participant::subsystem_id: alloc::string::String
+impl cu29_runtime::distributed_replay::Participant
+pub fn cu29_runtime::distributed_replay::Participant::new(subsystem_id: impl core::convert::Into<alloc::string::String>, instance_id: u32) -> Self
 pub mod cu29_runtime::logcodec
 pub struct cu29_runtime::logcodec::CodecState<C>
 impl<C> cu29_runtime::logcodec::CodecState<C>
