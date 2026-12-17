@@ -1,1 +1,1 @@
-window.SIDEBAR_ITEMS = {"enum":["CuLatchedState","CuLatchedStateUpdate"],"struct":["CuArray","CuArrayVec","CuMembership"]};
+window.SIDEBAR_ITEMS = {"enum":["CuLatchedState","CuLatchedStateUpdate","CuRecipients"],"struct":["CuAddressed","CuArray","CuArrayVec","CuInstanceSet"],"type":["CuMembership","CuRxBatch","CuTxBatch"]};
