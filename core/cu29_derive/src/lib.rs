@@ -3417,6 +3417,10 @@ fn build_culist_erasedcumsgs(
             let idx = channel.culist_index?;
             let pack = &output_packs[idx];
             let field = dataset_field(pack, syn::Index::from(idx), distributed);
+            let mut output = output_packs[..idx]
+                .iter()
+                .map(|p| p.msg_types.len().max(1))
+                .sum::<usize>();
             let port = pack.is_multi().then(|| {
                 let port = syn::Index::from(
                     pack.msg_type_names
@@ -3424,12 +3428,13 @@ fn build_culist_erasedcumsgs(
                         .position(|ty| ty == &channel.msg_type_name)
                         .expect("bridge output port"),
                 );
+                output += port.index as usize;
                 quote!(.#port)
             });
             Some(quote! {
                 if let Some(batch) = (#field) #port.payload() {
-                    for sample in &batch.0 {
-                        if let Some(origin) = &sample.metadata.origin { visit(origin); }
+                    for (index, sample) in batch.0.iter().enumerate() {
+                        visit(#output, index, sample.metadata.origin.as_ref());
                     }
                 }
             })
@@ -3456,7 +3461,7 @@ fn build_culist_erasedcumsgs(
     }
     parse_quote! {
         impl ErasedCuStampedDataSet for CuStampedDataSet {
-            fn visit_batch_origins(&self, visit: &mut dyn FnMut(&cu29::CuMsgOrigin)) {
+            fn visit_batch_samples(&self, visit: &mut dyn FnMut(usize, usize, Option<&cu29::CuMsgOrigin>)) {
                 #(#batches)*
             }
             fn cumsgs(&self) -> Vec<&dyn ErasedCuStampedData> {

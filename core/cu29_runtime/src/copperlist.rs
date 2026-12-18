@@ -150,6 +150,13 @@ impl<P: CopperListTuple> ErasedCuStampedDataSet for CopperList<P> {
         self.msgs.visit_batch_origins(visit);
     }
 
+    fn visit_batch_samples(
+        &self,
+        visit: &mut dyn FnMut(usize, usize, Option<&cu29_traits::CuMsgOrigin>),
+    ) {
+        self.msgs.visit_batch_samples(visit);
+    }
+
     fn cumsgs(&self) -> Vec<&dyn ErasedCuStampedData> {
         self.msgs.cumsgs()
     }

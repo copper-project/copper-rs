@@ -2,7 +2,7 @@
 use super::*;
 use crate::epoch::Command as Request;
 use crate::link::Ground;
-use cu29::distributed_replay::{DistributedReplayPlan, Inventory, Participant};
+use cu29::distributed_replay::{Coverage, DistributedReplayPlan, Inventory, Participant};
 use zenoh::Wait;
 
 fn replay(
@@ -53,10 +53,14 @@ fn replay(
 
 #[test]
 fn recorded_show_restores_participants() -> CuResult<()> {
+    with_radio_stack(round_trip)
+}
+
+fn with_radio_stack(test: fn() -> CuResult<()>) -> CuResult<()> {
     // Decoding the fixed-capacity radio batches needs a larger test stack.
     std::thread::Builder::new()
         .stack_size(32 * 1024 * 1024)
-        .spawn(round_trip)
+        .spawn(test)
         .unwrap()
         .join()
         .unwrap()
@@ -152,6 +156,10 @@ fn round_trip() -> CuResult<()> {
 
 #[test]
 fn records_the_declared_inventory() -> CuResult<()> {
+    with_radio_stack(navigate_show)
+}
+
+fn navigate_show() -> CuResult<()> {
     let dir = tempfile::tempdir().unwrap();
     let (mut fleet, mut network) = crate::epoch::Network::preview(42, Some(dir.path())).unwrap();
     network.request(Some((Cue::Cube, 0)));
@@ -161,12 +169,18 @@ fn records_the_declared_inventory() -> CuResult<()> {
     }
     drop(fleet);
     drop(network);
-    let plan = DistributedReplayPlan::builder("multi_copper.ron")?
+    let mut session = DistributedReplayPlan::builder("multi_copper.ron")?
         .discover_logs_under(dir.path())?
         .register::<Controller>("drone")?
         .register::<crate::link::GroundReplay>("ground")?
         .inventory(Inventory::Declared)
-        .build()?;
-    assert_eq!(plan.assignments.len(), COUNT + 1);
+        .open_debug(Coverage::Strict)?;
+    let drone = Participant::new("drone", 42);
+    session.goto_cl(&drone, 3)?;
+    let frame = session.frontier().unwrap();
+    assert_eq!(frame.participants.len(), COUNT + 1);
+    let time = frame.participants[&drone].local_time.unwrap();
+    session.seek_local_time(&drone, time)?;
+    assert_eq!(session.recorded::<default::CuStampedDataSet>(&drone)?.id, 3);
     Ok(())
 }
