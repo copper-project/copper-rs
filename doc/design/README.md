@@ -7,6 +7,7 @@ remaining work is labeled separately from implemented behavior.
 | Area | Read for |
 | --- | --- |
 | [Multi-Copper buses](multi-buses.md) | Instance counts and typed publish/subscribe groups |
+| [Distributed replay](swarm-improvement.md) | Proposed TimeTraveler navigation, independent recovery and shared Rerun views |
 | [Log storage](log-storage.md) | Byte addressing, static metadata, run identity, append, rollover, lifecycle |
 | [Concurrent logging](concurrent-logging.md) | Format v3 ownership, reclamation, output handoff, failures, performance evidence |
 | [mmap writeback pressure](mmap-writeback.md) | Proposed slab telemetry, ConsoleMon graph and replay-aware CopperList shedding |
