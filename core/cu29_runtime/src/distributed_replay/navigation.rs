@@ -26,10 +26,35 @@ pub struct ParticipantFrame {
     pub missing_log: bool,
 }
 
-/// The smallest known causal prefix for each participant at one selection.
+/// Local selections follow causes. Synchronized selections independently
+/// sample each timeline and can exclude a recorded cause.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DistributedAnchor {
+    Local(DistributedReplayCursor),
+    #[cfg(feature = "clock-sync")]
+    Synchronized {
+        domain: cu29_clock::sync::ClockDomain,
+        epoch: cu29_clock::ClockEpoch,
+        time: CuTime,
+        /// Deliveries inside the slice whose recorded send is outside it.
+        outside: Vec<UnresolvedDelivery>,
+    },
+}
+
+impl DistributedAnchor {
+    pub fn local(&self) -> Option<&DistributedReplayCursor> {
+        match self {
+            Self::Local(cursor) => Some(cursor),
+            #[cfg(feature = "clock-sync")]
+            Self::Synchronized { .. } => None,
+        }
+    }
+}
+
+/// Participant positions at one selection.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DistributedFrame {
-    pub anchor: DistributedReplayCursor,
+    pub anchor: DistributedAnchor,
     pub focus: Participant,
     pub revision: u64,
     pub participants: BTreeMap<Participant, ParticipantFrame>,
@@ -37,7 +62,7 @@ pub struct DistributedFrame {
     pub complete: bool,
 }
 
-/// A received sample whose exact sender position cannot be recovered.
+/// A received sample whose sender is unresolved or outside the selection.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnresolvedDelivery {
     pub receiver: DistributedReplayCursor,
@@ -64,6 +89,8 @@ pub(super) struct Track {
     ids: Vec<u64>,
     times: Vec<Option<CuTime>>,
     ordered_times: bool,
+    #[cfg(feature = "clock-sync")]
+    clocks: Vec<crate::clock_sync::ClockSyncRecord>,
     deliveries: Vec<Delivery>,
     start: StartReplay,
     replay: Option<Box<dyn LocalReplay>>,
@@ -155,6 +182,8 @@ where
         .into());
     }
     Ok(Track {
+        #[cfg(feature = "clock-sync")]
+        clocks: crate::clock_sync::load_clock_sync_records(&assignment.log.base_path)?,
         assignment,
         sections: sections.into(),
         recovery: Arc::new(recovery),
@@ -169,6 +198,16 @@ where
 }
 
 impl Track {
+    fn at_or_before(&self, time: CuTime) -> Option<usize> {
+        let eligible = |t: &Option<CuTime>| t.is_some_and(|t| t <= time);
+        if self.ordered_times {
+            self.times.partition_point(eligible).checked_sub(1)
+        } else {
+            // Clock corrections and missing timestamps must preserve log order.
+            self.times.iter().rposition(eligible)
+        }
+    }
+
     fn index(&self, cl: u64) -> CuResult<usize> {
         self.ids.binary_search(&cl).map_err(|_| {
             CuError::from(format!(
@@ -213,9 +252,24 @@ impl Drop for Track {
     }
 }
 
-/// Browse recorded participants without comparing their clocks or running
+/// Browse recorded participants without requiring clock sync or running
 /// their apps. Only [materialize](Self::materialize) starts local replay.
+#[cfg_attr(
+    not(feature = "clock-sync"),
+    doc = r#"
+```compile_fail,E0599
+use cu29_runtime::distributed_replay::DistributedDebugSession;
+fn seek(session: &mut DistributedDebugSession) {
+    session.seek_time(cu29_clock::CuTime::default()).unwrap();
+}
+```
+"#
+)]
 pub struct DistributedDebugSession {
+    #[cfg(feature = "clock-sync")]
+    coverage: Coverage,
+    #[cfg(feature = "clock-sync")]
+    reference: Option<(cu29_clock::sync::ClockDomain, cu29_clock::ClockEpoch)>,
     tracks: BTreeMap<Participant, Track>,
     senders: BTreeMap<(u16, u32), Participant>,
     missing: Vec<Participant>,
@@ -226,7 +280,7 @@ pub struct DistributedDebugSession {
 impl DistributedReplayBuilder {
     /// Validate the inventory and index local times and deliveries in log order.
     pub fn open_debug(self, coverage: Coverage) -> CuResult<DistributedDebugSession> {
-        let session = DistributedDebugSession::open(self.resolve(coverage)?)?;
+        let session = DistributedDebugSession::open(self.resolve(coverage)?, coverage)?;
         if coverage == Coverage::Strict
             && let Some(delivery) = session.unresolved().next()
         {
@@ -237,7 +291,7 @@ impl DistributedReplayBuilder {
 }
 
 impl DistributedDebugSession {
-    fn open(selection: DistributedReplaySelection) -> CuResult<Self> {
+    fn open(selection: DistributedReplaySelection, _coverage: Coverage) -> CuResult<Self> {
         let mut tracks = BTreeMap::new();
         let mut senders = BTreeMap::new();
         for assignment in selection.plan.assignments {
@@ -247,6 +301,10 @@ impl DistributedDebugSession {
             tracks.insert(name, (assignment.registration.debug_factory)(assignment)?);
         }
         Ok(Self {
+            #[cfg(feature = "clock-sync")]
+            coverage: _coverage,
+            #[cfg(feature = "clock-sync")]
+            reference: None,
             tracks,
             senders,
             missing: selection.missing,
@@ -303,14 +361,7 @@ impl DistributedDebugSession {
     /// Select the last eligible entry in local log order, including tied times.
     pub fn seek_local_time(&mut self, name: &Participant, time: CuTime) -> CuResult<()> {
         let track = self.track(name)?;
-        let eligible = |t: &Option<CuTime>| t.is_some_and(|t| t <= time);
-        let index = if track.ordered_times {
-            track.times.partition_point(eligible).checked_sub(1)
-        } else {
-            // Clock corrections and missing timestamps must preserve log order.
-            track.times.iter().rposition(eligible)
-        }
-        .ok_or(CuError::from(
+        let index = track.at_or_before(time).ok_or(CuError::from(
             "No CopperList at or before the requested local time",
         ))?;
         self.select(name, index)
@@ -424,6 +475,22 @@ impl DistributedDebugSession {
             }
         }
 
+        self.frame = Some(self.make_frame(
+            DistributedAnchor::Local(self.tracks[name].cursor(index)),
+            name,
+            &required,
+            complete,
+        ));
+        Ok(())
+    }
+
+    fn make_frame(
+        &self,
+        anchor: DistributedAnchor,
+        name: &Participant,
+        required: &BTreeMap<&Participant, usize>,
+        complete: bool,
+    ) -> DistributedFrame {
         let mut participants = BTreeMap::new();
         for peer in self.tracks.keys().chain(&self.missing) {
             let mut entry = ParticipantFrame {
@@ -440,14 +507,13 @@ impl DistributedDebugSession {
             }
             participants.insert(peer.clone(), entry);
         }
-        self.frame = Some(DistributedFrame {
-            anchor: self.tracks[name].cursor(index),
+        DistributedFrame {
+            anchor,
             focus: name.clone(),
             revision: self.frontier().map_or(1, |f| f.revision + 1),
             participants,
             complete,
-        });
-        Ok(())
+        }
     }
 
     /// Reconstruct the selected local state and borrow the registered app.
@@ -503,5 +569,104 @@ impl DistributedDebugSession {
             .filter(|cl| cl.id == track.ids[index])
             .cloned()
             .ok_or(CuError::from("Recorded section no longer matches index"))
+    }
+}
+
+#[cfg(feature = "clock-sync")]
+impl Track {
+    fn reference_at(
+        &self,
+        index: usize,
+        time: CuTime,
+    ) -> Option<(cu29_clock::sync::ClockDomain, cu29_clock::ClockEpoch)> {
+        use cu29_clock::{ClockEpoch, sync::SyncState};
+        let end = self
+            .clocks
+            .partition_point(|r| r.culistid <= self.ids[index]);
+        let snapshot = self.clocks[..end].last()?.snapshot;
+        let epoch = snapshot.origin().epoch;
+        if matches!(epoch, ClockEpoch::Local | ClockEpoch::Unknown) {
+            return None;
+        }
+        // Both the selected execution and the requested instant must be
+        // covered. A long idle interval can outlive the last good sample.
+        let usable = |instant| {
+            let status = snapshot.status_at_execution(instant)?;
+            (matches!(status.state, SyncState::Locked | SyncState::Holdover)
+                && status.estimated_error <= status.max_error)
+                .then_some(status.domain)
+        };
+        usable(self.times[index]?)?;
+        Some((usable(time)?, epoch))
+    }
+}
+
+#[cfg(feature = "clock-sync")]
+impl DistributedDebugSession {
+    /// Sample recorded execution times independently, without expanding the
+    /// slice to include earlier causes. The first successful seek pins the
+    /// reference of the first usable participant in inventory key order.
+    /// Partial coverage leaves incompatible or expired tracks unavailable.
+    pub fn seek_time(&mut self, time: CuTime) -> CuResult<()> {
+        let mut reference = self.reference;
+        let mut selected = BTreeMap::new();
+        for (name, track) in &self.tracks {
+            if let Some(i) = track.at_or_before(time)
+                && let Some(candidate) = track.reference_at(i, time)
+            {
+                let (domain, epoch) = *reference.get_or_insert(candidate);
+                if domain == candidate.0 && epoch.same_timeline(candidate.1) {
+                    selected.insert(name, i);
+                    continue;
+                }
+            }
+            if self.coverage == Coverage::Strict {
+                return Err(format!(
+                    "No matching synchronized time for {}/{}",
+                    name.subsystem_id, name.instance_id
+                )
+                .into());
+            }
+        }
+        let first = selected
+            .keys()
+            .next()
+            .ok_or(CuError::from("No usable clock reference at requested time"))?;
+        let focus = self
+            .frontier()
+            .map(|f| &f.focus)
+            .filter(|name| selected.contains_key(*name))
+            .unwrap_or(first);
+        let (domain, epoch) = reference.expect("selected participant has a reference");
+        let mut complete = self.missing.is_empty() && selected.len() == self.tracks.len();
+        let mut outside = Vec::new();
+        for (&name, &end) in &selected {
+            let track = &self.tracks[name];
+            complete &= track.ids[end] == end as u64;
+            for delivery in track.deliveries.iter().take_while(|d| d.receiver <= end) {
+                let Some((sender, index)) = self.resolve_delivery(delivery) else {
+                    complete = false;
+                    continue;
+                };
+                if selected.get(sender).is_some_and(|&limit| index > limit) {
+                    complete = false;
+                    outside.push(UnresolvedDelivery {
+                        receiver: track.cursor(delivery.receiver),
+                        output: delivery.output,
+                        sample: delivery.sample,
+                        origin: delivery.origin.clone(),
+                    });
+                }
+            }
+        }
+        let anchor = DistributedAnchor::Synchronized {
+            domain,
+            epoch,
+            time,
+            outside,
+        };
+        self.frame = Some(self.make_frame(anchor, focus, &selected, complete));
+        self.reference = reference;
+        Ok(())
     }
 }
