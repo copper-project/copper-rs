@@ -1,3 +1,11 @@
 # Render and open the shared buses, drone graph and ground station.
 graph config="multi_copper.ron" output="graph.svg":
     cargo run -p cu29-graph-view -- "{{config}}" --base-dir "{{justfile_directory()}}" --output "{{output}}" --open
+
+# Run the console and preview, recording all participants in logs/.
+sim-logs:
+    cargo run -r --features record -- --record-show logs
+
+# Serve the recording in logs/ through the local debug.v1 API.
+resim:
+    cargo run -r --features resim -- --resim logs --debug-base copper/examples/cu_drone_show/debug/v1
