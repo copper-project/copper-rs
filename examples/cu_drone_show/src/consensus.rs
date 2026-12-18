@@ -5,7 +5,7 @@ use crate::{
     epoch::{Command, RETRY, flight_tick},
     flight::ActiveTrack,
     link::Membership,
-    planning::{Commit, Control, Vote},
+    planning::{Commit, Vote},
     radio::{Mask, contains},
 };
 use cu_raft::{Proposal, Role};
@@ -113,8 +113,6 @@ pub struct Consensus {
     vote: Option<Vote>,
     last_ballot: Option<(u64, u32)>,
     status: Leadership,
-    #[cfg(test)]
-    drop_next_commit: bool,
 }
 
 pub fn full_roster(view: &Membership) -> bool {
@@ -232,7 +230,8 @@ impl Freezable for Consensus {
 
 impl CuTask for Consensus {
     type Resources<'r> = ();
-    type Input<'m> = input_msg!('m, Membership, Command, Vote, ActiveTrack, Control, Applied, cu_raft::Leadership, Votes);
+    type Input<'m> =
+        input_msg!('m, Membership, Command, Vote, ActiveTrack, Applied, cu_raft::Leadership, Votes);
     type Output<'m> = output_msg!(Commit, Command, Leadership, Ballot, Request, SendVote);
 
     fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
@@ -248,7 +247,7 @@ impl CuTask for Consensus {
     fn process(
         &mut self,
         ctx: &CuContext,
-        (membership, command, local_vote, active_track, control, applied, leadership, peer_votes): &Self::Input<'_>,
+        (membership, command, local_vote, active_track, applied, leadership, peer_votes): &Self::Input<'_>,
         out: &mut Self::Output<'_>,
     ) -> CuResult<()> {
         out.0.clear_payload();
@@ -257,10 +256,6 @@ impl CuTask for Consensus {
         out.3.clear_payload();
         out.4.clear_payload();
         out.5.clear_payload();
-        #[cfg(test)]
-        {
-            self.drop_next_commit |= control.payload().is_some_and(|c| c.drop_next_commit);
-        }
         if let Some(view) = membership.payload() {
             if let Some(previous) = self.membership.get() {
                 // Only Raft can change the voter set. Failed airframes stay out for this show.
@@ -276,14 +271,10 @@ impl CuTask for Consensus {
             }
             self.membership.set(*view);
         }
-        if self.membership.is_unset() || !control.payload().is_some_and(|c| c.advance) {
+        if self.membership.is_unset() {
             return Ok(());
         }
-        if let Some(&cmd) = command.payload()
-            && command.metadata.origin.as_ref().is_some_and(|o| {
-                o.subsystem_code == crate::link::ground_code() && o.instance_id == 0
-            })
-        {
+        if let Some(cmd) = crate::link::operator_cue(command) {
             self.intent = Some(cmd);
         }
         let track = active_track
@@ -361,10 +352,6 @@ impl CuTask for Consensus {
         if self.command.epoch > track.epoch {
             out.1.set_payload(self.command);
             if let Some(commit) = self.commit {
-                #[cfg(test)]
-                if std::mem::take(&mut self.drop_next_commit) {
-                    return Ok(());
-                }
                 out.0.set_payload(commit);
             }
         }

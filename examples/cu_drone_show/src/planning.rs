@@ -57,26 +57,6 @@ pub struct Vote {
     bincode::Decode,
 )]
 #[bincode(crate = "cu29::bincode")]
-pub struct Control {
-    pub advance: bool,
-    #[cfg(test)]
-    pub initial: Option<Track>,
-    #[cfg(test)]
-    pub drop_next_commit: bool,
-}
-
-#[derive(
-    Default,
-    Debug,
-    Clone,
-    Copy,
-    Reflect,
-    serde::Serialize,
-    serde::Deserialize,
-    bincode::Encode,
-    bincode::Decode,
-)]
-#[bincode(crate = "cu29::bincode")]
 pub struct Proposal {
     vote: Vote,
     cue: Cue,
@@ -173,6 +153,15 @@ pub struct PlanCommit {
     switch_tick: Option<u64>,
     wait: u64,
 }
+#[cfg(test)]
+impl PlanCommit {
+    pub fn starting_at(active: ActiveTrack) -> Self {
+        Self {
+            active,
+            ..Self::default()
+        }
+    }
+}
 impl Freezable for PlanCommit {
     fn freeze<E: bincode::enc::Encoder>(
         &self,
@@ -192,7 +181,6 @@ impl CuTask for PlanCommit {
     type Resources<'r> = ();
     type Input<'m> = input_msg!(
         'm,
-        Control,
         Proposal,
         Commit,
         crate::epoch::Command,
@@ -206,18 +194,11 @@ impl CuTask for PlanCommit {
     fn process(
         &mut self,
         ctx: &CuContext,
-        (local_control, proposal, commit, command, barometer, gnss): &Self::Input<'_>,
+        (proposal, commit, command, barometer, gnss): &Self::Input<'_>,
         out: &mut Self::Output<'_>,
     ) -> CuResult<()> {
-        let control = local_control
-            .payload()
-            .ok_or_else(|| CuError::from("Missing local control"))?;
-        out.0.tov = local_control.tov;
+        out.0.tov = barometer.tov;
         out.1.clear_payload();
-        #[cfg(test)]
-        if control.initial.is_some() {
-            self.active = control.initial;
-        }
         let track = self
             .active
             .get_or_insert_with(|| Track::opening(ctx.instance_id() as usize));
@@ -232,10 +213,8 @@ impl CuTask for PlanCommit {
             track.launch_inhibited = true;
         }
         if track.cue == Cue::Landing
-            && control.advance
-            && matches!(local_control.tov, Tov::Time(_))
-            && barometer.tov == local_control.tov
-            && gnss.tov == local_control.tov
+            && barometer.tov == Tov::Time(ctx.now())
+            && gnss.tov == barometer.tov
             && let Some((&baro, &fix)) = barometer.payload().zip(gnss.payload())
             && fix.gnss_fix_ok
             && track.at_rest_on_pad(crate::flight::navigation(fix, baro))
@@ -258,9 +237,7 @@ impl CuTask for PlanCommit {
         // Finish the current flight interval on the old track. The next
         // interval starts at phase zero, or catches up after late delivery.
         out.0.set_payload(Some(*track));
-        if control.advance {
-            track.tick += 1;
-        }
+        track.tick += 1;
         let now = crate::epoch::flight_tick(ctx);
         if let (Some(p), Some(at)) = (self.pending, self.switch_tick)
             && now >= at
@@ -308,7 +285,6 @@ mod tests {
             epoch: 1,
             digest: 12,
         };
-        let control = CuMsg::new(Some(Control::default()));
         let mut proposal = CuMsg::new(Some(Proposal {
             vote,
             ..Default::default()
@@ -322,7 +298,6 @@ mod tests {
             task.process(
                 &ctx,
                 &(
-                    &control,
                     &proposal,
                     &CuMsg::default(),
                     &CuMsg::default(),
@@ -342,7 +317,6 @@ mod tests {
         task.process(
             &ctx,
             &(
-                &control,
                 &proposal,
                 &authorization,
                 &CuMsg::default(),
@@ -370,10 +344,6 @@ mod tests {
             count: COUNT,
             ..Default::default()
         };
-        let control = CuMsg::new(Some(Control {
-            advance: true,
-            ..Default::default()
-        }));
         let mut on_time = PlanCommit::default();
         let mut late = PlanCommit::default();
         for tick in 1..=9 {
@@ -386,7 +356,6 @@ mod tests {
                 task.process(
                     &ctx,
                     &(
-                        &control,
                         &CuMsg::new((tick == 1).then_some(proposal)),
                         &commit,
                         &CuMsg::default(),
@@ -422,10 +391,6 @@ mod tests {
             hold_pad: false,
         };
         let mut cycle = |p, authorize: Option<Vote>| {
-            let control = CuMsg::new(Some(Control {
-                advance: true,
-                ..Default::default()
-            }));
             let commit = CuMsg::new(authorize.map(|vote| Commit {
                 vote,
                 switch_tick: 0,
@@ -433,7 +398,6 @@ mod tests {
             task.process(
                 &ctx,
                 &(
-                    &control,
                     &CuMsg::new(p),
                     &commit,
                     &CuMsg::default(),
