@@ -305,12 +305,10 @@ Close readers and release cached apps on session close.
   coverage. Use `.inventory(Inventory::Declared)` or
   `.inventory(Inventory::Explicit(pairs))` with `.resolve(Coverage::AllowPartial)`
   to inspect `assignments()` and `missing()` before starting replay.
-- [ ] **Recording fixture** — In the show, add an opt-in recording path per
-  participant. Both [Controller](../../examples/cu_drone_show/src/sim.rs)
-  and [Station](../../examples/cu_drone_show/src/link.rs) use `NoopLogger`
-  and both configs disable task logging. Audit external commands, arming,
-  simulated inputs and stateful `Freezable` implementations, including
-  `Telemetry`. Compare restored outputs against uninterrupted execution.
+- [x] **Recording fixture** — [Record the show](../../examples/cu_drone_show/README.md#record-a-show)
+  with `--features record -- --record NEW_DIR`. The [headless tests](../../examples/cu_drone_show/src/sim/recording.rs)
+  discover all 201 participants and compare a drone and station against
+  uninterrupted execution across startup, flight, refresh and failure.
 - [ ] **Local recovery** — Share seek planning between `debug.rs` and
   `distributed_replay.rs`. Test staggered keyframes, complete history without
   keyframes, truncation and recovery after a gap.

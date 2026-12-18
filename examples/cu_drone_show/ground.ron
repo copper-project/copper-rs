@@ -22,5 +22,12 @@
         (src: "zenoh/color_rx", dst: "display", msg: "crate::epoch::Report"),
         (src: "zenoh/membership", dst: "display", msg: "crate::link::Membership"),
     ],
-    logging: (enable_task_logging: false, copperlist_count: 2),
+    includes: [
+        (path: "logging.ron.in", params: {"count": 2, "record": true}, when: Feature("record")),
+        (
+            path: "logging.ron.in",
+            params: {"count": 2, "record": false},
+            when: Not(Feature("record")),
+        ),
+    ],
 )

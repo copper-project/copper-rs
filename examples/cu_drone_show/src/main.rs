@@ -58,19 +58,26 @@ struct Drone(DroneId);
 
 fn main() -> std::io::Result<()> {
     use std::io::IsTerminal;
-    match std::env::args().nth(1).as_deref() {
+    let mut args = std::env::args().skip(1);
+    let recording = match args.next().as_deref() {
         Some("--console") => return console::run(|| Ok(true)),
         None if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() => {
             return console::run_with_preview();
         }
-        None | Some("--sim") => (),
+        None | Some("--sim") => None,
+        Some("--record") if cfg!(feature = "record") && args.len() == 1 => {
+            let path = std::path::PathBuf::from(args.next().unwrap());
+            std::fs::create_dir(&path)?;
+            Some(path)
+        }
         _ => {
             return Err(std::io::Error::other(
-                "usage: cu-drone-show [--console | --sim]",
+                "usage: cu-drone-show [--console | --sim | --record NEW_DIR (requires --features record)]",
             ));
         }
-    }
-    let (fleet, network) = epoch::Network::open(42).map_err(std::io::Error::other)?;
+    };
+    let (fleet, network) =
+        epoch::Network::preview(42, recording.as_deref()).map_err(std::io::Error::other)?;
     App::new()
         .insert_resource(radio::Radio::open()?)
         .add_plugins(DefaultPlugins.set(WindowPlugin {

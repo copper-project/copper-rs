@@ -85,3 +85,37 @@ Each sample carries its own Copper origin and time of validity. The
 [simulator](src/sim.rs) applies loss and delay to whole position and motion
 samples before the graph consumes them. The preview runs with task logging
 disabled by default.
+
+## Record a show
+
+From this directory, run the preview and console in separate terminals.
+Choose a new directory under an existing parent. The preview refuses to
+reuse a directory so two shows cannot share a log family.
+
+```sh
+cargo run -r --features record -- --record show-run
+```
+
+```sh
+cargo run -r --features record -- --console
+```
+
+Close the preview window to finish the recording. Allow several GiB for
+even a short run. Each of the 200 drones and the station writes its own
+log family under `show-run`, with base names `drone-0.copper` through
+`drone-199.copper` and `ground-0.copper`. The `record` feature compiles
+keyframes into both graphs. Each runtime checkpoints every 120 local
+CopperLists, including refresh and polling iterations.
+
+The recording boundary is the Copper graph. Operator requests, local
+permission, membership, sensor samples and delivered radio messages
+enter through recorded inputs. The simulator's physics and radio delay
+queues stay outside replay. Use [`sim::replay_step`](src/sim.rs) for drone
+state replay so paused tasks stay paused. The station uses the generated
+debug callback. The display and its delay queue live outside the graph.
+
+Run the headless recording checks with
+
+```sh
+cargo test --features record sim::recording -- --test-threads=1
+```

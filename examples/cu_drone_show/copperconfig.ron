@@ -184,5 +184,12 @@
         (src: "rate", dst: "mixer3", msg: "fc::BodyCommand"),
         (src: "mixer3", dst: "bdshot/esc3_tx", msg: "cu_bdshot::EscCommand"),
     ],
-    logging: (enable_task_logging: false, copperlist_count: 3),
+    includes: [
+        (path: "logging.ron.in", params: {"count": 3, "record": true}, when: Feature("record")),
+        (
+            path: "logging.ron.in",
+            params: {"count": 3, "record": false},
+            when: Not(Feature("record")),
+        ),
+    ],
 )
