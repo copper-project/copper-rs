@@ -94,22 +94,19 @@ disabled by default.
 
 The server waits for debugger requests. Connect to
 `copper/examples/cu_drone_show/debug/v1` and call `distributed.open` with
-`{"log_root":"logs/show-run"}`. Use the returned session ID to call
+`{"log_root":"logs"}`. Use the returned session ID to call
 `distributed.goto_cl` with, for example,
 `{"participant":{"subsystem_id":"drone","instance_id":42},"cl":3}`.
 For single-drone replay, call `session.open` with the absolute `log_base`
 of that drone. See the [debug.v1 API](../../core/cu29_runtime/src/remote_debug.rs).
 
-Each recording needs a fresh directory. For another show, run
-`just sim-logs logs/second` and `just resim logs/second`. To change the
-debug topic, pass it as the second argument to `just resim`.
-
+Before recording another show, move the previous `.copper` files out of `logs/`.
 The console redirects preview stdout and stderr to `logs/preview.log` on
 each launch. This text file is separate from the replay data.
 
 Allow several GiB for even a short run.
 Each of the 200 drones and the station writes its own
-log family under `logs/show-run`, with base names `drone-0.copper` through
+log family under `logs`, with base names `drone-0.copper` through
 `drone-199.copper` and `ground-0.copper`. The `record` feature compiles
 keyframes into both graphs. Each runtime checkpoints every 120 local
 CopperLists, including refresh and polling iterations.

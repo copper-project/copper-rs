@@ -64,9 +64,6 @@ fn main() -> std::io::Result<()> {
         None if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() => {
             return console::run_with_preview(None);
         }
-        Some("--record-show") if cfg!(feature = "record") && args.len() == 1 => {
-            return console::run_with_preview(args.next());
-        }
         #[cfg(feature = "resim")]
         Some("--resim") if args.len() == 3 => {
             let dir = std::path::PathBuf::from(args.next().unwrap());
@@ -83,14 +80,27 @@ fn main() -> std::io::Result<()> {
                 .map_err(std::io::Error::other);
         }
         None | Some("--sim") => None,
-        Some("--record") if cfg!(feature = "record") && args.len() == 1 => {
-            let path = std::path::PathBuf::from(args.next().unwrap());
-            std::fs::create_dir(&path)?;
+        Some(mode @ ("--record" | "--record-show"))
+            if cfg!(feature = "record") && args.len() == 1 =>
+        {
+            let dir = args.next().unwrap();
+            let path = std::path::PathBuf::from(&dir);
+            std::fs::create_dir_all(&path)?;
+            for entry in std::fs::read_dir(&path)? {
+                if entry?.path().extension().is_some_and(|ext| ext == "copper") {
+                    return Err(std::io::Error::other(format!(
+                        "Move existing .copper files out of {dir} before recording another show"
+                    )));
+                }
+            }
+            if mode == "--record-show" {
+                return console::run_with_preview(Some(dir));
+            }
             Some(path)
         }
         _ => {
             return Err(std::io::Error::other(
-                "usage: cu-drone-show [--console | --sim | --record NEW_DIR | --record-show NEW_DIR | --resim DIR --debug-base BASE]",
+                "usage: cu-drone-show [--console | --sim | --record DIR | --record-show DIR | --resim DIR --debug-base BASE]",
             ));
         }
     };
