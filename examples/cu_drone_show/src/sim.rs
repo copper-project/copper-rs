@@ -52,7 +52,7 @@ pub struct DroneRuntime {
     pub drop_next_commit: bool,
     cycle: u64,
     seed: u64,
-    permission: bool,
+    interlock: Interlock,
     #[cfg(test)]
     initial: Option<Track>,
 }
@@ -80,9 +80,29 @@ impl DroneRuntime {
             std::thread::sleep(Duration::from_millis(1));
         }
     }
+}
 
-    fn active(&self) -> Option<Track> {
-        self.app.inner().tasks().0.active
+/// Simulated local supervisor. Only the published arming input identifies
+/// a parked epoch. The preview and ground station can lag behind it.
+#[derive(Default)]
+struct Interlock {
+    parked: Option<u64>,
+    permitted: bool,
+}
+
+impl Interlock {
+    fn request(&mut self, epoch: u64) {
+        if self.parked == Some(epoch) {
+            self.permitted = true;
+        }
+    }
+
+    fn observe(&mut self, track: Option<&Track>) {
+        let parked = track.filter(|t| t.cue == Cue::Parked).map(|t| t.epoch);
+        if track.is_none() || (parked.is_some() && parked != self.parked) {
+            self.permitted = false;
+        }
+        self.parked = parked;
     }
 }
 
@@ -140,7 +160,7 @@ fn controller(
         delayed: Vec::new(),
         cycle: 0,
         seed,
-        permission: false,
+        interlock: Interlock::default(),
         #[cfg(test)]
         initial: None,
     })
@@ -242,7 +262,7 @@ enum Iteration<'a> {
     Startup(&'a mut bool),
     #[cfg(test)]
     Refresh,
-    Flight,
+    Flight(&'a mut Option<Track>),
 }
 
 // Each controller gets its own callback over one frozen drone sample.
@@ -263,7 +283,7 @@ fn run_drone_iteration(
     drone.cycle += 1;
     let cycle = drone.cycle;
     let control = Control {
-        advance: matches!(iteration, Iteration::Flight),
+        advance: matches!(iteration, Iteration::Flight(_)),
         #[cfg(test)]
         initial: drone.initial.take(),
         #[cfg(test)]
@@ -329,9 +349,17 @@ fn run_drone_iteration(
             SimOverride::ExecuteByRuntime
         }
         default::SimStep::Permission(Process(_, out)) => {
-            out.set_payload(drone.permission);
+            out.set_payload(drone.interlock.permitted);
             out.tov = Tov::Time(drone.ctx.now());
             SimOverride::ExecutedBySim
+        }
+        default::SimStep::Arming(Process((_, active), _)) => {
+            let track = active.payload().and_then(Option::as_ref);
+            drone.interlock.observe(track);
+            if let Iteration::Flight(mirror) = &mut iteration {
+                **mirror = track.copied();
+            }
+            SimOverride::ExecuteByRuntime
         }
         default::SimStep::Guidance(Process((_, _, _, _, arming, _), _)) => {
             armed = arming.payload() == Some(&true);
@@ -466,7 +494,8 @@ impl Body {
 }
 
 pub struct Fleet {
-    /// Readback for physics and display. PlanCommit owns each running track.
+    /// Track used for the last flight interval. Its zero-based tick is the
+    /// phase flown, before PlanCommit advances or switches to the next plan.
     pub tracks: [Option<Track>; COUNT],
     pub bodies: [Body; COUNT],
     pub lights: [Light; COUNT],
@@ -512,15 +541,18 @@ impl Fleet {
         Ok(fleet)
     }
 
-    pub fn permit_launch(&mut self) {
+    pub fn request_launch(&mut self, epoch: u64) {
         for drone in self.controllers.iter_mut().flatten() {
-            drone.permission = true;
+            drone.interlock.request(epoch);
         }
     }
 
     #[cfg(test)]
     pub fn launch_permitted(&self) -> bool {
-        self.controllers.iter().flatten().all(|d| d.permission)
+        self.controllers
+            .iter()
+            .flatten()
+            .all(|d| d.interlock.permitted)
     }
 
     #[cfg(test)]
@@ -583,19 +615,16 @@ impl Fleet {
                 let Some(controller) = controller else {
                     return Ok(0.);
                 };
-                let track = mirror.ok_or_else(|| CuError::from("Missing live drone track"))?;
-                let next_position = track.cue.sample(track.slot, track.tick + 1, track.count);
-
+                *mirror = None;
                 let (rpm, lamp) = run_drone_iteration(
                     controller,
                     Sample { body: *body, time },
-                    Iteration::Flight,
+                    Iteration::Flight(mirror),
                 )?;
                 *light = lamp;
-                *mirror = controller.active();
-                if track.cue != Cue::Parked && mirror.is_some_and(|t| t.cue == Cue::Parked) {
-                    controller.permission = false;
-                }
+                let track = mirror.ok_or_else(|| CuError::from("Missing live drone track"))?;
+                let next_position = track.cue.sample(track.slot, track.tick + 1, track.count);
+
                 // An unpowered airframe still falls until it reaches the floor.
                 if rpm.is_some() || body.position.y > crate::formation::PAD_Y {
                     body.integrate(rpm.unwrap_or_default(), gust);
@@ -682,12 +711,13 @@ mod tests {
             time: ctx.now(),
         };
         let mut task = crate::planning::PlanCommit::default();
-        task.active = Some(Track {
+        let initial = Some(Track {
             cue: Cue::Landing,
             ..Track::opening(0)
         });
         let mut control = CuMsg::new(Some(Control {
             advance: true,
+            initial,
             ..Control::default()
         }));
         let mut baro = CuMsg::new(Some(sample.barometer()));
@@ -736,13 +766,13 @@ mod tests {
         assert_eq!(fleet.bodies[0].rpm, [0.; 4]);
         assert_eq!(fleet.bodies[0].position, body.position);
         assert_eq!(fleet.bodies[0].rotation, body.rotation);
-        assert!(!fleet.controllers[0].as_ref().unwrap().permission);
+        assert!(!fleet.controllers[0].as_ref().unwrap().interlock.permitted);
     }
 
     #[test]
     fn an_enabled_drone_without_permission_keeps_its_motors_off() {
         let mut fleet = crate::tests::test_fleet();
-        fleet.controllers[0].as_mut().unwrap().permission = false;
+        fleet.controllers[0].as_mut().unwrap().interlock.permitted = false;
         fleet.step(None).unwrap();
         assert_eq!(fleet.bodies[0].rpm, [0.; 4]);
         assert_ne!(fleet.bodies[1].rpm, [0.; 4]);

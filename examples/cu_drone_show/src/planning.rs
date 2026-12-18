@@ -168,7 +168,7 @@ impl CuTask for Assignment {
 #[derive(Default, Reflect, bincode::Encode, bincode::Decode)]
 #[bincode(crate = "cu29::bincode")]
 pub struct PlanCommit {
-    pub active: ActiveTrack,
+    active: ActiveTrack,
     pending: Option<Proposal>,
     switch_tick: Option<u64>,
     wait: u64,

@@ -158,10 +158,8 @@ impl Request {
         if self.disable != Mask::default() {
             fleet.inject_failure(self.disable, show);
         }
-        // Only a fresh operator request to launch from the pads opens
-        // the simulated interlocks. The committed layer schedule still applies.
-        if show.cue == Cue::Parked && self.cue == Some((Cue::Cube, show.epoch)) {
-            fleet.permit_launch();
+        if let Some((Cue::Cube, epoch)) = self.cue {
+            fleet.request_launch(epoch);
         }
         network.request(self.cue);
     }
