@@ -1,5 +1,7 @@
 //! Host preview. Each drone has a Copper runtime and a simulated airframe.
 //! Only this module supplies sensor truth and reads actuator commands.
+#[cfg(feature = "resim")]
+pub mod resim;
 pub mod sources;
 
 use crate::epoch::Position;
