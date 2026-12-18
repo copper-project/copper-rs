@@ -2190,6 +2190,7 @@ pub struct KeyFramesManager {
 
     /// Cold-path sizing accumulator used to reserve the capture buffers before execution.
     capture_size_hint: usize,
+    minimum_capture_capacity: usize,
 }
 
 const MIN_KEYFRAME_CAPTURE_CAPACITY: usize = 4 * 1024;
@@ -2282,6 +2283,7 @@ impl KeyFramesManager {
             keyframe_interval,
             last_encoded_bytes: 0,
             capture_size_hint: KEYFRAME_PAYLOAD_HEADER.len(),
+            minimum_capture_capacity: MIN_KEYFRAME_CAPTURE_CAPACITY,
         })
     }
 
@@ -2351,7 +2353,7 @@ impl KeyFramesManager {
         }
         let requested = self
             .capture_size_hint
-            .max(MIN_KEYFRAME_CAPTURE_CAPACITY)
+            .max(self.minimum_capture_capacity)
             .checked_next_power_of_two()
             .ok_or_else(|| CuError::from("Keyframe capture capacity overflow"))?;
         reserve_keyframe_capacity(self.inner.as_mut().unwrap(), requested)?;
@@ -2717,7 +2719,17 @@ where
         let keyframes_manager = if P::DISTRIBUTED {
             KeyFramesManager::distributed(keyframe_sink.is_some(), keyframe_interval)?
         } else {
-            KeyFramesManager::capture_only(keyframe_sink.is_some(), keyframe_interval)?
+            let mut manager =
+                KeyFramesManager::capture_only(keyframe_sink.is_some(), keyframe_interval)?;
+            // Initial snapshots can be sparse until the first sensor or peer updates.
+            if let Some(bytes) = config
+                .logging
+                .as_ref()
+                .and_then(|logging| logging.keyframe_capacity)
+            {
+                manager.minimum_capture_capacity = bytes.max(MIN_KEYFRAME_CAPTURE_CAPACITY);
+            }
+            manager
         };
         #[cfg(feature = "async-cl-io")]
         let copperlists_manager = CopperListsManager::with_outputs(
