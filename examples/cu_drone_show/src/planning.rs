@@ -59,7 +59,6 @@ pub struct Vote {
 #[bincode(crate = "cu29::bincode")]
 pub struct Control {
     pub advance: bool,
-    pub disabled: bool,
     #[cfg(test)]
     pub initial: Option<Track>,
     #[cfg(test)]
@@ -218,13 +217,6 @@ impl CuTask for PlanCommit {
         #[cfg(test)]
         if control.initial.is_some() {
             self.active = control.initial;
-        }
-        if control.disabled {
-            self.active = None;
-            self.pending = None;
-            self.switch_tick = None;
-            out.0.set_payload(None);
-            return Ok(());
         }
         let track = self
             .active

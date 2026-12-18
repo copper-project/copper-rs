@@ -276,9 +276,7 @@ impl CuTask for Consensus {
             }
             self.membership.set(*view);
         }
-        if self.membership.is_unset()
-            || !control.payload().is_some_and(|c| c.advance && !c.disabled)
-        {
+        if self.membership.is_unset() || !control.payload().is_some_and(|c| c.advance) {
             return Ok(());
         }
         if let Some(&cmd) = command.payload()

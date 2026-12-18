@@ -33,9 +33,14 @@ and sends the leader a fingerprint of the whole plan.
 The graph connects `zenoh/membership` to consensus, peer tracking and collision
 avoidance. The `cu_membership!(COUNT)` type uses 25 bytes for 200 drones.
 These tasks keep the latest snapshot until the visible roster changes.
-The show waits for every controller to see all 200 participants before
-accepting commands. The simulator owns the presence tokens so it can
-withdraw one while a failed drone still reports its lamp status.
+Each drone’s Zenoh bridge advertises its own presence. The ground station
+observes the same group. All controllers and the ground station discover
+the 200 participants before the show accepts commands.
+
+A simulated failure drops the drone’s controller and its bridge. The peers
+and ground station observe the departure independently. The preview marks
+the falling airframe in red. Its telemetry stops. A missed lamp report alone
+does not count as a departure.
 
 Now take out the leader. The other 199 keep flying while they [elect a new
 leader using Raft](../../components/tasks/cu_raft) and calculate a 199-light helix. Once

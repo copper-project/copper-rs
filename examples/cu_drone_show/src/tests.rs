@@ -149,7 +149,7 @@ fn retrying_a_combined_request_does_not_restart_the_cue_twice() {
     show.fly(&mut fleet);
     request.disable[0] |= 2;
     // Skip one local notification after the replicated switch is applied.
-    fleet.controllers[2].drop_next_commit = true;
+    fleet.controllers[2].as_mut().unwrap().drop_next_commit = true;
     for _ in 2..1000 {
         submit(&mut net, request, &mut show, &mut fleet);
         if show.epoch != 0 {
@@ -167,7 +167,7 @@ fn retrying_a_combined_request_does_not_restart_the_cue_twice() {
     }
     assert_eq!(show.cue, Cue::Sphere);
     assert_eq!((show.live, show.epoch), (COUNT - 2, 1));
-    assert!(!fleet.controllers[2].drop_next_commit);
+    assert!(!fleet.controllers[2].as_ref().unwrap().drop_next_commit);
     assert!(
         fleet
             .tracks
@@ -360,7 +360,7 @@ fn cube_voters_flash_and_transfer_the_leader_light() {
     let next = net.receive_status().leader.unwrap() as usize;
     assert_ne!(first, next);
     assert_eq!(fleet.lights[next], Light::LEADER);
-    // Disarming blinks red for two seconds before the failure light stays on.
+    // The preview marks the missing airframe throughout the fall.
     for _ in 0..2 * flight::HZ {
         show.fly(&mut fleet);
     }
