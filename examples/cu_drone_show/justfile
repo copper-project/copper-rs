@@ -2,11 +2,10 @@
 graph config="multi_copper.ron" output="graph.svg":
     cargo run -p cu29-graph-view -- "{{config}}" --base-dir "{{justfile_directory()}}" --output "{{output}}" --open
 
-# Run the console and preview, recording all participants in a new directory.
-sim-logs dir="logs/show-run":
-    @if test -e {{quote(dir)}}; then echo "Choose a new recording directory with just sim-logs DIR" >&2; exit 1; fi
-    cargo run -r --features record -- --record-show {{quote(dir)}}
+# Run the console and preview, recording all participants in logs/.
+sim-logs:
+    cargo run -r --features record -- --record-show logs
 
-# Serve the recorded swarm through the local debug.v1 API.
-resim dir="logs/show-run" debug_base="copper/examples/cu_drone_show/debug/v1":
-    cargo run -r --features resim -- --resim {{quote(dir)}} --debug-base {{quote(debug_base)}}
+# Serve the recording in logs/ through the local debug.v1 API.
+resim:
+    cargo run -r --features resim -- --resim logs --debug-base copper/examples/cu_drone_show/debug/v1
