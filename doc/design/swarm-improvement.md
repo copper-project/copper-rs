@@ -103,7 +103,7 @@ session.seek_time(t)?;
 
 | Today | Extension |
 | --- | --- |
-| [DistributedReplayCatalog and builder](../../core/cu29_runtime/src/distributed_replay.rs) discover log families, read lifecycle identity and register typed apps. Validation expects every subsystem for every selected instance ID. | Resolve the expected set of pairs before validation. The show has 201 participants. |
+| [DistributedReplayCatalog and builder](../../core/cu29_runtime/src/distributed_replay.rs) discover log families, read lifecycle identity and register typed apps. The builder resolves discovered, declared or explicit participants. | Use the selection to open a debug session with partial coverage. |
 | [DistributedReplayEngine](../../core/cu29_runtime/src/distributed_replay.rs) orders local CLs and recorded origins, including batches. `goto` resets and rebuilds the graph. | Keep strict causal execution for verification. Add indexed time navigation for interactive use. |
 | [CuDebugSession](../../core/cu29_runtime/src/debug.rs) reads recorded CLs, restores keyframes and replays ranges. Initial seeks and rewinds require an earlier or matching keyframe. | Share recovery logic across participants and expose partial availability. |
 | [Remote debug](../../core/cu29_runtime/src/remote_debug.rs) opens one log per session. TimeTraveler's `src/app/launcher.rs` picks one catalog entry and `src/debugger.rs` indexes one session by CL. | Open a group through one endpoint. Route inspection to the focused participant. |
@@ -301,9 +301,10 @@ Close readers and release cached apps on session close.
 
 ## Implementation tracker
 
-- [ ] **Inventory** — Start in `DistributedReplayBuilder::build` and share pair
-  resolution with assignment construction. Test 200 + 1, 80 + 4 + 1 and the
-  existing six-process demo. Omit ground and check strict and partial results.
+- [x] **Inventory** — `DistributedReplayBuilder::build()` requires complete
+  coverage. Use `.inventory(Inventory::Declared)` or
+  `.inventory(Inventory::Explicit(pairs))` with `.resolve(Coverage::AllowPartial)`
+  to inspect `assignments()` and `missing()` before starting replay.
 - [ ] **Recording fixture** — In the show, add an opt-in recording path per
   participant. Both [Controller](../../examples/cu_drone_show/src/sim.rs)
   and [Station](../../examples/cu_drone_show/src/link.rs) use `NoopLogger`

@@ -47,6 +47,19 @@ pub struct DistributedReplayLog {
 }
 
 impl DistributedReplayLog {
+    // Instance overlays may change parameters while retaining the same typed graph.
+    fn validate_graph(&self, expected: &crate::config::CuConfig) -> CuResult<()> {
+        let recorded = read_configuration_str(self.effective_config_ron.clone(), None)?;
+        let mission = self.mission.as_deref();
+        if !expected
+            .get_graph(mission)?
+            .same_replay_layout(recorded.get_graph(mission)?)
+        {
+            return Err("recorded tasks or connections differ from the manifest".into());
+        }
+        Ok(())
+    }
+
     /// Discover a single Copper log from either its base path (`foo.copper`) or
     /// one of its slab paths (`foo_0.copper`, `foo_1.copper`, ...).
     pub fn discover(path: impl AsRef<Path>) -> CuResult<Self> {
@@ -85,29 +98,25 @@ impl DistributedReplayLog {
             .application_metadata()?
             .ok_or(CuError::from("Log has no application metadata"))?;
         let effective_config_ron = metadata.effective_config_ron.clone();
-        let mut first_run = None;
-        let mut instance_id = None;
-        let mut mission = None;
+        let mut context = None;
         let mut config_source = RuntimeLifecycleConfigSource::BundledDefault;
         loop {
             let (header, content) = cu29_unifiedlog::UnifiedLogRead::raw_read_section(&mut reader)?;
             if header.entry_type == UnifiedLogType::LastEntry {
                 break;
             }
-            if header.context.run_id != 0 && instance_id.is_none() {
-                first_run = Some(header.context.run_id);
-                instance_id = Some(header.context.instance_id);
-                mission = Some(
-                    metadata
-                        .missions
-                        .get(header.context.mission_index as usize)
-                        .ok_or(CuError::from("Invalid mission index"))?
-                        .clone(),
-                );
+            if header.context.run_id == 0 {
+                continue;
             }
-            if header.entry_type == UnifiedLogType::RuntimeLifecycle
-                && Some(header.context.run_id) == first_run
-            {
+            let previous = context.get_or_insert(header.context);
+            if *previous != header.context {
+                return Err(CuError::from(format!(
+                    "Ambiguous run identity in '{}': {previous:?} and {:?}",
+                    base_path.display(),
+                    header.context
+                )));
+            }
+            if header.entry_type == UnifiedLogType::RuntimeLifecycle {
                 let mut remaining = content.as_slice();
                 while !remaining.is_empty() {
                     let (record, used) = bincode::decode_from_slice::<RuntimeLifecycleRecord, _>(
@@ -125,6 +134,12 @@ impl DistributedReplayLog {
                 }
             }
         }
+        let context = context.ok_or(CuError::from("Log has no recorded run"))?;
+        let mission = metadata
+            .missions
+            .get(context.mission_index as usize)
+            .ok_or(CuError::from("Invalid mission index"))?
+            .clone();
         let stack = RuntimeLifecycleStackInfo {
             app_name: metadata.app_name,
             app_version: metadata.app_version,
@@ -132,7 +147,7 @@ impl DistributedReplayLog {
             git_dirty: metadata.git_dirty,
             subsystem_id: metadata.subsystem_id,
             subsystem_code: metadata.subsystem_code,
-            instance_id: instance_id.unwrap_or_default(),
+            instance_id: context.instance_id,
         };
 
         Ok(Self {
@@ -140,7 +155,7 @@ impl DistributedReplayLog {
             stack,
             config_source,
             effective_config_ron,
-            mission,
+            mission: Some(mission),
         })
     }
 
@@ -786,6 +801,65 @@ impl Display for DistributedReplayValidationError {
     }
 }
 
+/// A runtime instance within one subsystem.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Participant {
+    /// External or zero-based instance identifier.
+    pub instance_id: u32,
+    /// Subsystem name from the Multi-Copper manifest.
+    pub subsystem_id: String,
+}
+
+impl Participant {
+    /// Identify a single participant in the recording.
+    pub fn new(subsystem_id: impl Into<String>, instance_id: u32) -> Self {
+        Self {
+            subsystem_id: subsystem_id.into(),
+            instance_id,
+        }
+    }
+}
+
+/// Which participants to expect in the recording.
+#[derive(Debug, Clone, Default)]
+pub enum Inventory {
+    /// Expect every subsystem for each discovered or selected instance ID.
+    #[default]
+    Discovered,
+    /// Enumerate each subsystem's own zero-based instance range.
+    Declared,
+    /// Expect only the listed participants, including externally assigned IDs.
+    Explicit(Vec<Participant>),
+}
+
+/// How to handle absent participant logs during inventory resolution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Coverage {
+    /// Require all expected logs.
+    Strict,
+    /// Report absent participants alongside available assignments.
+    AllowPartial,
+}
+
+/// Inventory results for inspection before causal execution.
+#[derive(Debug, Clone)]
+pub struct DistributedReplaySelection {
+    plan: DistributedReplayPlan,
+    missing: Vec<Participant>,
+}
+
+impl DistributedReplaySelection {
+    /// Registered participants with a unique matching log.
+    pub fn assignments(&self) -> &[DistributedReplayAssignment] {
+        &self.plan.assignments
+    }
+
+    /// Expected participants without a recording.
+    pub fn missing(&self) -> &[Participant] {
+        &self.missing
+    }
+}
+
 /// Builder for a validated distributed replay plan.
 #[derive(Debug, Clone)]
 pub struct DistributedReplayBuilder {
@@ -794,6 +868,7 @@ pub struct DistributedReplayBuilder {
     discovery_inputs: Vec<PathBuf>,
     catalog: Option<DistributedReplayCatalog>,
     registrations: BTreeMap<String, DistributedReplayAppRegistration>,
+    inventory: Inventory,
     selected_instances: Option<BTreeSet<u32>>,
 }
 
@@ -808,6 +883,7 @@ impl DistributedReplayBuilder {
             discovery_inputs: Vec::new(),
             catalog: None,
             registrations: BTreeMap::new(),
+            inventory: Inventory::default(),
             selected_instances: None,
         })
     }
@@ -846,6 +922,61 @@ impl DistributedReplayBuilder {
     {
         self.selected_instances = Some(instances.into_iter().collect());
         self
+    }
+
+    /// Choose the expected participants. Only the default inventory supports
+    /// filtering with [`Self::instances`].
+    pub fn inventory(mut self, inventory: Inventory) -> Self {
+        self.inventory = inventory;
+        self
+    }
+
+    fn expected_participants(
+        &self,
+        discovered: &BTreeSet<u32>,
+        validation: &mut DistributedReplayValidationError,
+    ) -> BTreeSet<Participant> {
+        let mut expected = BTreeSet::new();
+        if self.selected_instances.is_some() && !matches!(self.inventory, Inventory::Discovered) {
+            validation.push("instances() requires the discovered inventory");
+        }
+        match &self.inventory {
+            Inventory::Discovered => {
+                for &id in self.selected_instances.as_ref().unwrap_or(discovered) {
+                    for subsystem in &self.multi_config.subsystems {
+                        expected.insert(Participant::new(&subsystem.id, id));
+                    }
+                }
+            }
+            Inventory::Declared => {
+                for subsystem in &self.multi_config.subsystems {
+                    for id in 0..subsystem.instances.get() {
+                        expected.insert(Participant::new(&subsystem.id, id));
+                    }
+                }
+            }
+            Inventory::Explicit(participants) => {
+                for participant in participants {
+                    if self
+                        .multi_config
+                        .subsystem(&participant.subsystem_id)
+                        .is_none()
+                    {
+                        validation
+                            .push(format!("unknown subsystem '{}'", participant.subsystem_id));
+                    } else if !expected.insert(participant.clone()) {
+                        validation.push(format!(
+                            "duplicate participant {}/{}",
+                            participant.subsystem_id, participant.instance_id
+                        ));
+                    }
+                }
+            }
+        }
+        if expected.is_empty() {
+            validation.push("no instances selected for distributed replay");
+        }
+        expected
     }
 
     /// Register the generated app type expected for one subsystem.
@@ -912,7 +1043,28 @@ impl DistributedReplayBuilder {
 
     /// Validate discovery + registrations and prepare a typed replay plan.
     pub fn build(self) -> CuResult<DistributedReplayPlan> {
-        let catalog = match self.catalog {
+        Ok(self.resolve(Coverage::Strict)?.plan)
+    }
+
+    /// Match logs without starting replay. Partial coverage tolerates only absent logs.
+    ///
+    /// Declared and explicit inventories validate the recorded mission's task and
+    /// connection layout against the manifest. Instance parameters may differ.
+    ///
+    /// ```no_run
+    /// # use cu29_runtime::distributed_replay::{Coverage, DistributedReplayBuilder, Inventory};
+    /// # fn inspect(registered: DistributedReplayBuilder) -> cu29_traits::CuResult<()> {
+    /// let selection = registered.discover_logs_under("logs/show")?
+    ///     .inventory(Inventory::Declared)
+    ///     .resolve(Coverage::AllowPartial)?;
+    /// for participant in selection.missing() {
+    ///     println!("Missing {}/{}", participant.subsystem_id, participant.instance_id);
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn resolve(mut self, coverage: Coverage) -> CuResult<DistributedReplaySelection> {
+        let catalog = match self.catalog.take() {
             Some(catalog) => catalog,
             None if self.discovery_inputs.is_empty() => DistributedReplayCatalog::default(),
             None => DistributedReplayCatalog::discover(
@@ -937,18 +1089,8 @@ impl DistributedReplayBuilder {
             .map(|subsystem| (subsystem.id.clone(), subsystem))
             .collect();
 
-        for subsystem in subsystem_map.keys() {
-            if !self.registrations.contains_key(subsystem) {
-                validation.push(format!(
-                    "missing app registration for subsystem '{}'",
-                    subsystem
-                ));
-            }
-        }
-
         let mut discovered_instances = BTreeSet::new();
-        let mut logs_by_target: BTreeMap<(u32, String), Vec<DistributedReplayLog>> =
-            BTreeMap::new();
+        let mut logs_by_target: BTreeMap<Participant, Vec<&DistributedReplayLog>> = BTreeMap::new();
 
         for log in &catalog.logs {
             let Some(subsystem_id) = log.subsystem_id() else {
@@ -982,113 +1124,88 @@ impl DistributedReplayBuilder {
 
             discovered_instances.insert(log.instance_id());
             logs_by_target
-                .entry((log.instance_id(), subsystem_id.to_string()))
+                .entry(Participant::new(subsystem_id, log.instance_id()))
                 .or_default()
-                .push(log.clone());
+                .push(log);
         }
 
-        for ((instance_id, subsystem_id), logs) in &logs_by_target {
+        for (participant, logs) in &logs_by_target {
             if logs.len() > 1 {
                 validation.push(format!(
                     "found {} logs for instance {} subsystem '{}': {}",
                     logs.len(),
-                    instance_id,
-                    subsystem_id,
+                    participant.instance_id,
+                    participant.subsystem_id,
                     join_log_paths(logs)
                 ));
             }
         }
 
-        let selected_instances: Vec<u32> =
-            if let Some(selected_instances) = &self.selected_instances {
-                let mut selected_instances: Vec<_> = selected_instances.iter().copied().collect();
-                selected_instances.sort_unstable();
-                for instance_id in &selected_instances {
-                    if !discovered_instances.contains(instance_id) {
-                        validation.push(format!(
-                            "selected instance {} has no discovered logs",
-                            instance_id
-                        ));
-                    }
-                }
-                selected_instances
-            } else {
-                discovered_instances.iter().copied().collect()
-            };
-
-        if selected_instances.is_empty() {
-            validation.push("no instances selected for distributed replay");
-        }
-
-        for instance_id in &selected_instances {
-            for subsystem in &self.multi_config.subsystems {
-                if !logs_by_target.contains_key(&(*instance_id, subsystem.id.clone())) {
+        let expected = self.expected_participants(&discovered_instances, &mut validation);
+        let mut selected_instances = BTreeSet::new();
+        let mut known_missions = BTreeSet::new();
+        let mut missing = Vec::new();
+        let mut assignments = Vec::new();
+        let mut unregistered = BTreeSet::new();
+        for participant in expected {
+            let Participant {
+                instance_id,
+                ref subsystem_id,
+            } = participant;
+            selected_instances.insert(instance_id);
+            let registration = self.registrations.get(subsystem_id);
+            if registration.is_none() && unregistered.insert(subsystem_id.clone()) {
+                validation.push(format!(
+                    "missing app registration for subsystem '{subsystem_id}'"
+                ));
+            }
+            let Some(&log) = logs_by_target
+                .get(&participant)
+                .and_then(|logs| logs.first())
+            else {
+                if coverage == Coverage::Strict {
                     validation.push(format!(
-                        "missing log for instance {} subsystem '{}'",
-                        instance_id, subsystem.id
+                        "missing log for instance {instance_id} subsystem '{subsystem_id}'"
                     ));
                 }
+                missing.push(participant);
+                continue;
+            };
+            if let Some(mission) = &log.mission {
+                known_missions.insert(mission.clone());
             }
-        }
-
-        let mut known_missions = BTreeSet::new();
-        for instance_id in &selected_instances {
-            for subsystem in &self.multi_config.subsystems {
-                if let Some(logs) = logs_by_target.get(&(*instance_id, subsystem.id.clone()))
-                    && let Some(log) = logs.first()
-                    && let Some(mission) = &log.mission
-                {
-                    known_missions.insert(mission.clone());
-                }
+            if !matches!(self.inventory, Inventory::Discovered)
+                && let Some(subsystem) = subsystem_map.get(subsystem_id)
+                && let Err(err) = log.validate_graph(&subsystem.config)
+            {
+                validation.push(format!(
+                    "incompatible config for '{subsystem_id}/{instance_id}' in '{}': {err}",
+                    log.base_path.display()
+                ));
+            }
+            if let Some(registration) = registration {
+                assignments.push(DistributedReplayAssignment {
+                    instance_id,
+                    subsystem_id: participant.subsystem_id,
+                    log: log.clone(),
+                    registration: registration.clone(),
+                });
             }
         }
         if known_missions.len() > 1 {
             validation.push(format!(
                 "selected logs disagree on mission: {}",
-                known_missions.into_iter().collect::<Vec<_>>().join(", ")
+                known_missions
+                    .iter()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ));
         }
-
         if !validation.is_empty() {
             return Err(CuError::from(validation.to_string()));
         }
 
-        let mission = selected_instances
-            .iter()
-            .flat_map(|instance_id| {
-                self.multi_config.subsystems.iter().filter_map(|subsystem| {
-                    logs_by_target
-                        .get(&(*instance_id, subsystem.id.clone()))
-                        .and_then(|logs| logs.first())
-                        .and_then(|log| log.mission.clone())
-                })
-            })
-            .next();
-
-        let mut registrations: Vec<_> = self.registrations.into_values().collect();
-        registrations.sort_by(|left, right| left.subsystem.id().cmp(&right.subsystem.id()));
-
-        let mut assignments = Vec::new();
-        for instance_id in &selected_instances {
-            for subsystem in &self.multi_config.subsystems {
-                let log = logs_by_target
-                    .get(&(*instance_id, subsystem.id.clone()))
-                    .and_then(|logs| logs.first())
-                    .expect("validated distributed replay plan is missing a log")
-                    .clone();
-                let registration = registrations
-                    .iter()
-                    .find(|registration| registration.subsystem.id() == Some(subsystem.id.as_str()))
-                    .expect("validated distributed replay plan is missing a registration")
-                    .clone();
-                assignments.push(DistributedReplayAssignment {
-                    instance_id: *instance_id,
-                    subsystem_id: subsystem.id.clone(),
-                    log,
-                    registration,
-                });
-            }
-        }
         assignments.sort_by(|left, right| {
             (
                 left.instance_id,
@@ -1102,15 +1219,16 @@ impl DistributedReplayBuilder {
                 ))
         });
 
-        Ok(DistributedReplayPlan {
+        let plan = DistributedReplayPlan {
             multi_config_path: self.multi_config_path,
             multi_config: self.multi_config,
             catalog,
-            selected_instances,
-            mission,
-            registrations,
+            selected_instances: selected_instances.into_iter().collect(),
+            mission: known_missions.pop_first(),
+            registrations: self.registrations.into_values().collect(),
             assignments,
-        })
+        };
+        Ok(DistributedReplaySelection { plan, missing })
     }
 }
 
@@ -1594,7 +1712,7 @@ impl DistributedReplayEngine {
     }
 }
 
-fn join_log_paths(logs: &[DistributedReplayLog]) -> String {
+fn join_log_paths(logs: &[&DistributedReplayLog]) -> String {
     logs.iter()
         .map(|log| log.base_path.display().to_string())
         .collect::<Vec<_>>()
@@ -1697,6 +1815,15 @@ mod tests {
         stack: RuntimeLifecycleStackInfo,
         mission: Option<&str>,
     ) -> CuResult<()> {
+        write_runs(base_path, stack, mission, 1)
+    }
+
+    fn write_runs(
+        base_path: &Path,
+        stack: RuntimeLifecycleStackInfo,
+        mission: Option<&str>,
+        runs: usize,
+    ) -> CuResult<()> {
         if let Some(parent) = base_path.parent() {
             fs::create_dir_all(parent).map_err(|err| {
                 CuError::new_with_cause(
@@ -1734,32 +1861,37 @@ mod tests {
             effective_config_ron: "(runtime: ())".into(),
             missions: vec![mission.unwrap_or("default").into()],
         };
-        let context = {
-            let mut logger = logger.lock().unwrap();
-            logger.seal_metadata::<()>(&metadata, None)?;
-            logger.construction_context(stack.instance_id, 0)?
-        };
-        let mut stream =
-            cu29_unifiedlog::stream_write_context::<RuntimeLifecycleRecord, MmapSectionStorage>(
+        logger
+            .lock()
+            .unwrap()
+            .seal_metadata::<()>(&metadata, None)?;
+        for _ in 0..runs {
+            let context = logger
+                .lock()
+                .unwrap()
+                .construction_context(stack.instance_id, 0)?;
+            let mut stream = cu29_unifiedlog::stream_write_context::<
+                RuntimeLifecycleRecord,
+                MmapSectionStorage,
+            >(
                 logger.clone(),
                 UnifiedLogType::RuntimeLifecycle,
                 4096,
                 context,
             )?;
-        stream.log(&RuntimeLifecycleRecord {
-            timestamp: CuTime::default(),
-            event: RuntimeLifecycleEvent::Instantiated {
-                config_source: RuntimeLifecycleConfigSource::ExternalFile,
-            },
-        })?;
-        if mission.is_some() {
             stream.log(&RuntimeLifecycleRecord {
-                timestamp: CuTime::from_nanos(1),
-                event: RuntimeLifecycleEvent::MissionStarted,
+                timestamp: CuTime::default(),
+                event: RuntimeLifecycleEvent::Instantiated {
+                    config_source: RuntimeLifecycleConfigSource::ExternalFile,
+                },
             })?;
+            if mission.is_some() {
+                stream.log(&RuntimeLifecycleRecord {
+                    timestamp: CuTime::from_nanos(1),
+                    event: RuntimeLifecycleEvent::MissionStarted,
+                })?;
+            }
         }
-        drop(stream);
-        drop(logger);
         Ok(())
     }
 
@@ -1780,7 +1912,12 @@ mod tests {
     }
 
     fn write_multi_config_fixture(temp_dir: &TempDir, subsystem_ids: &[&str]) -> CuResult<PathBuf> {
-        for subsystem_id in subsystem_ids {
+        let counts = subsystem_ids.iter().map(|&id| (id, 1)).collect::<Vec<_>>();
+        write_inventory_fixture(temp_dir, &counts)
+    }
+
+    fn write_inventory_fixture(temp_dir: &TempDir, counts: &[(&str, u32)]) -> CuResult<PathBuf> {
+        for (subsystem_id, _) in counts {
             let subsystem_config = temp_dir.path().join(format!("{subsystem_id}_config.ron"));
             fs::write(&subsystem_config, "(tasks: [], cnx: [])").map_err(|err| {
                 CuError::new_with_cause(
@@ -1793,13 +1930,14 @@ mod tests {
             })?;
         }
 
-        let subsystem_entries = subsystem_ids
+        let subsystem_entries = counts
             .iter()
-            .map(|subsystem_id| {
+            .map(|(subsystem_id, instances)| {
                 format!(
                     r#"(
             id: "{subsystem_id}",
             config: "{subsystem_id}_config.ron",
+            instances: {instances},
         )"#
                 )
             })
@@ -2361,6 +2499,19 @@ mod tests {
     }
 
     #[test]
+    fn discovery_rejects_multiple_runs_for_one_participant() -> CuResult<()> {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("ping.copper");
+        write_runs(&path, test_stack("ping", 0, 1), Some("default"), 2)?;
+        let error = DistributedReplayLog::discover(path).unwrap_err();
+        assert!(
+            error.to_string().contains("Ambiguous run identity"),
+            "{error}"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn discovers_single_log_identity_from_runtime_lifecycle() -> CuResult<()> {
         let temp_dir = TempDir::new()
             .map_err(|err| CuError::new_with_cause("Failed to create temp dir", err))?;
@@ -2498,6 +2649,127 @@ mod tests {
         assert_eq!(
             plan.assignment(2, "pong").unwrap().log.base_path,
             logs_root.join("instance2_pong.copper")
+        );
+        Ok(())
+    }
+
+    fn inventory_builder(counts: &[(&'static str, u32)]) -> CuResult<DistributedReplayBuilder> {
+        let dir = TempDir::new().unwrap();
+        let mut builder = DistributedReplayPlan::builder(write_inventory_fixture(&dir, counts)?)?;
+        let mut catalog = DistributedReplayCatalog::default();
+        for &(id, count) in counts {
+            let code = builder.multi_config.subsystem(id).unwrap().subsystem_code;
+            builder
+                .registrations
+                .insert(id.into(), fake_registration(id, code, fake_ping_session));
+            for instance in 0..count {
+                catalog
+                    .logs
+                    .push(fake_assignment(instance, id, code, fake_ping_session).log);
+            }
+        }
+        Ok(builder.with_catalog(catalog))
+    }
+
+    #[test]
+    fn declared_inventory_uses_independent_subsystem_ranges() -> CuResult<()> {
+        for counts in [
+            &[("drone", 200), ("ground", 1)][..],
+            &[("joint", 80), ("zone", 4), ("ai", 1)],
+        ] {
+            let plan = inventory_builder(counts)?
+                .inventory(Inventory::Declared)
+                .build()?;
+            assert_eq!(
+                plan.assignments.len(),
+                counts.iter().map(|(_, n)| *n as usize).sum::<usize>()
+            );
+            for &(id, count) in counts {
+                for instance in 0..count {
+                    assert!(plan.assignment(instance, id).is_some());
+                }
+                assert!(plan.assignment(count, id).is_none());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn partial_inventory_reports_only_the_missing_ground_station() -> CuResult<()> {
+        let mut builder =
+            inventory_builder(&[("drone", 200), ("ground", 1)])?.inventory(Inventory::Declared);
+        builder.catalog.as_mut().unwrap().logs.pop();
+        let err = builder.clone().build().unwrap_err().to_string();
+        assert!(err.contains("missing log for instance 0 subsystem 'ground'"));
+        assert_eq!(err.matches("missing log").count(), 1);
+        let selection = builder.resolve(Coverage::AllowPartial)?;
+        assert_eq!(selection.missing(), &[Participant::new("ground", 0)]);
+        assert_eq!(selection.assignments().len(), 200);
+        Ok(())
+    }
+
+    #[test]
+    fn explicit_inventory_selects_sparse_pairs() -> CuResult<()> {
+        let mut builder = inventory_builder(&[("drone", 1), ("ground", 1)])?;
+        builder.catalog.as_mut().unwrap().logs[0].stack.instance_id = 42;
+        let drone = Participant::new("drone", 42);
+        let ground = Participant::new("ground", 0);
+        let explicit = builder
+            .clone()
+            .inventory(Inventory::Explicit(vec![drone.clone(), ground]));
+        let plan = explicit.clone().build()?;
+        assert_eq!(plan.selected_instances, [0, 42]);
+        assert_eq!(plan.assignments.len(), 2);
+        assert!(plan.assignment(42, "drone").is_some());
+        assert!(plan.assignment(0, "ground").is_some());
+        assert!(explicit.instances([42]).build().is_err());
+        for pairs in [
+            vec![drone.clone(), drone],
+            vec![Participant::new("unknown", 0)],
+            vec![],
+        ] {
+            assert!(
+                builder
+                    .clone()
+                    .inventory(Inventory::Explicit(pairs))
+                    .resolve(Coverage::AllowPartial)
+                    .is_err()
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn partial_inventory_rejects_ambiguous_or_incompatible_logs() -> CuResult<()> {
+        let builder = inventory_builder(&[("ground", 1)])?.inventory(Inventory::Declared);
+        let mut catalog = builder.catalog.clone().unwrap();
+        catalog.logs.push(catalog.logs[0].clone());
+        assert!(
+            builder
+                .clone()
+                .with_catalog(catalog.clone())
+                .resolve(Coverage::AllowPartial)
+                .is_err()
+        );
+        catalog.logs.pop();
+        catalog.logs[0].stack.subsystem_code += 1;
+        assert!(
+            builder
+                .clone()
+                .with_catalog(catalog.clone())
+                .resolve(Coverage::AllowPartial)
+                .is_err()
+        );
+        catalog.logs[0].stack.subsystem_code -= 1;
+        catalog.logs[0].effective_config_ron =
+            r#"(tasks: [(id: "other", type: "Other")], cnx: [])"#.into();
+        let err = builder
+            .with_catalog(catalog)
+            .resolve(Coverage::AllowPartial)
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("recorded tasks or connections"),
+            "{err}"
         );
         Ok(())
     }
