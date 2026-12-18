@@ -39,7 +39,8 @@ use std::sync::{Arc, Mutex};
 
 mod navigation;
 pub use navigation::{
-    DistributedDebugSession, DistributedFrame, ParticipantFrame, Recovery, UnresolvedDelivery,
+    DistributedAnchor, DistributedDebugSession, DistributedFrame, ParticipantFrame, Recovery,
+    UnresolvedDelivery,
 };
 
 /// One discovered Copper log that can participate in distributed replay.
@@ -2070,6 +2071,16 @@ mod tests {
         frames: &[u64],
         configure: impl Fn(u64, &mut DummyRecordedDataSet),
     ) -> CuResult<()> {
+        write_history_with_clocks(base, ids, frames, &[], configure)
+    }
+
+    fn write_history_with_clocks(
+        base: &Path,
+        ids: &[u64],
+        frames: &[u64],
+        _records: &[crate::clock_sync::ClockSyncRecord],
+        configure: impl Fn(u64, &mut DummyRecordedDataSet),
+    ) -> CuResult<()> {
         let UnifiedLogger::Write(writer) = UnifiedLoggerBuilder::new()
             .file_base_name(base)
             .preallocated_size(256 * 1024)
@@ -2081,6 +2092,19 @@ mod tests {
             unreachable!()
         };
         let logger = Arc::new(Mutex::new(writer));
+        #[cfg(feature = "clock-sync")]
+        if !_records.is_empty() {
+            let mut stream = cu29_unifiedlog::stream_write::<
+                RuntimeLifecycleRecord,
+                MmapSectionStorage,
+            >(logger.clone(), UnifiedLogType::RuntimeLifecycle, 4096)?;
+            for &record in _records {
+                stream.log(&RuntimeLifecycleRecord {
+                    timestamp: CuTime::default(),
+                    event: RuntimeLifecycleEvent::ClockSync(record),
+                })?;
+            }
+        }
         let mut lists = cu29_unifiedlog::stream_write::<
             CopperList<DummyRecordedDataSet>,
             MmapSectionStorage,
@@ -2813,6 +2837,129 @@ mod tests {
         Ok(builder.with_catalog(catalog))
     }
 
+    #[cfg(feature = "clock-sync")]
+    #[test]
+    fn navigation_samples_shared_time_without_extending_the_slice() -> CuResult<()> {
+        use crate::clock_sync::ClockSyncRecord;
+        use cu29_clock::{
+            ClockEpoch, ClockOrigin, CuDuration, CuInstant,
+            sync::{ClockDomain, ClockObservation, ClockSync, SyncConfig},
+        };
+
+        let dir = TempDir::new().unwrap();
+        let a = Participant::new("ping", 0);
+        let b = Participant::new("ping", 1);
+        let domain = ClockDomain {
+            id: 7,
+            identity: *b"testroot",
+            session: 1,
+        };
+        let time = |delta| CuTime::from_nanos(2_000_000_000u64 + delta);
+        let open =
+            |coverage, second_domain, second_epoch, budget| -> CuResult<DistributedDebugSession> {
+                let mut builder = inventory_builder(&[("ping", 2)])?;
+                for log in &mut builder.catalog.as_mut().unwrap().logs {
+                    let first = log.instance_id() == 0;
+                    let (clock, mock) = RobotClock::mock();
+                    let domain = if first { domain } else { second_domain };
+                    let epoch = if first { ClockEpoch::Gps } else { second_epoch };
+                    let config = SyncConfig::new(CuDuration::from_nanos(if first {
+                        1_000_000
+                    } else {
+                        budget
+                    }));
+                    let mut sync = ClockSync::new(&clock, domain, config).unwrap();
+                    for raw in [0, 1_000_000_000] {
+                        mock.set_value(raw);
+                        sync.observe(ClockObservation {
+                            raw_local: CuInstant::from_nanos(raw),
+                            parent_ns: raw + 1_000_000_000,
+                            origin: ClockOrigin {
+                                epoch,
+                                ..Default::default()
+                            },
+                            uncertainty: CuDuration::from_nanos(100),
+                            domain,
+                        })
+                        .unwrap();
+                        sync.update().unwrap();
+                    }
+                    let record = ClockSyncRecord {
+                        culistid: 1,
+                        snapshot: sync.snapshot(),
+                    };
+                    log.base_path = dir.path().join(&log.base_path);
+                    write_history_with_clocks(
+                        &log.base_path,
+                        &[0, 1, 2],
+                        &[],
+                        &[record],
+                        |id, data| {
+                            data.0.metadata.process_time.start =
+                                time(if first && id == 2 { 3 } else { id }).into();
+                            if !first && id == 2 {
+                                data.1 = vec![Some(cu29_traits::CuMsgOrigin {
+                                    subsystem_code: log.subsystem_code(),
+                                    instance_id: 0,
+                                    cl_id: 2,
+                                })];
+                            }
+                        },
+                    )?;
+                }
+                builder.inventory(Inventory::Declared).open_debug(coverage)
+            };
+        {
+            let mut session = open(Coverage::Strict, domain, ClockEpoch::Gps, 1_000_000)?;
+            assert!(session.seek_time(time(0)).is_err()); // before publication
+            session.seek_time(time(2))?;
+            let frame = session.frontier().unwrap();
+            assert_eq!(frame.participants[&a].local_time, Some(time(1)));
+            assert_eq!(frame.participants[&b].local_time, Some(time(2)));
+            assert!(!frame.complete);
+            let DistributedAnchor::Synchronized { outside, .. } = &frame.anchor else {
+                panic!()
+            };
+            assert_eq!(outside.len(), 1);
+            assert_eq!(outside[0].origin.as_ref().unwrap().cl_id, 2);
+            session.seek_time(time(3))?;
+            let frame = session.frontier().unwrap().clone();
+            assert!(frame.complete);
+            assert!(session.seek_time(time(5_000_000_001)).is_err());
+            assert_eq!(session.frontier(), Some(&frame));
+            session.goto_cl(&b, 2)?;
+            assert!(session.frontier().unwrap().anchor.local().is_some());
+        }
+        for (other, epoch, budget) in [
+            (
+                ClockDomain {
+                    session: 2,
+                    ..domain
+                },
+                ClockEpoch::Gps,
+                1000,
+            ),
+            (ClockDomain { id: 8, ..domain }, ClockEpoch::Gps, 1000),
+            (domain, ClockEpoch::Utc, 1000),
+            (domain, ClockEpoch::Gps, 100), // drift exceeds the error budget
+        ] {
+            assert!(
+                open(Coverage::Strict, other, epoch, budget)?
+                    .seek_time(time(3))
+                    .is_err()
+            );
+            let mut partial = open(Coverage::AllowPartial, other, epoch, budget)?;
+            partial.seek_time(time(3))?;
+            let frame = partial.frontier().unwrap();
+            assert!(!frame.complete);
+            assert_eq!(frame.participants[&b].recovery, Recovery::Unavailable);
+            assert_eq!(frame.participants[&a].local_time, Some(time(3)));
+            assert!(partial.seek_time(time(5_000_000_001)).is_err());
+            partial.seek_local_time(&b, time(3))?;
+        }
+        Ok(())
+    }
+
     #[test]
     fn navigation_uses_three_local_clocks_and_only_required_history() -> CuResult<()> {
         let dir = TempDir::new().unwrap();
@@ -2900,7 +3047,7 @@ mod tests {
             assert_eq!(focused.revision, frame.revision + 1);
             session.step(-11)?;
             let rewound = session.frontier().unwrap();
-            assert_eq!(rewound.anchor.cl_id, 869);
+            assert_eq!(rewound.anchor.local().unwrap().cl_id, 869);
             assert!(rewound.participants[&a].cursor.is_none());
             assert!(rewound.participants[&ground].cursor.is_none());
         }
@@ -2909,7 +3056,10 @@ mod tests {
         assert_eq!(delayed.cl_id, 872);
         session.goto_origin(delayed)?;
         assert_eq!(session.frontier().unwrap().focus, b);
-        assert_eq!(session.frontier().unwrap().anchor.cl_id, 872);
+        assert_eq!(
+            session.frontier().unwrap().anchor.local().unwrap().cl_id,
+            872
+        );
         Ok(())
     }
 
@@ -3008,7 +3158,7 @@ mod tests {
         for instance in 0..9 {
             let peer = Participant::new("ping", instance);
             session.seek_local_time(&peer, CuTime::from_nanos(3))?;
-            assert_eq!(session.frontier().unwrap().anchor.cl_id, 2);
+            assert_eq!(session.frontier().unwrap().anchor.local().unwrap().cl_id, 2);
             assert_eq!(
                 session
                     .materialize(&peer)?
