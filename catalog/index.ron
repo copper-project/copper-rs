@@ -88,6 +88,14 @@
         (name: "cu-tuimon", source: GitHub(path: "components/libs/cu_tuimon")),
         (name: "cu-udp-inject", source: GitHub(path: "components/testing/cu_udp_inject")),
         (name: "cu-v4l", source: GitHub(path: "components/sources/cu_v4l")),
+        (
+            name: "cu-visloc",
+            source: GitHub(
+                repo: Some("rsasaki0109/visloc-rs"),
+                rev: Some("main"),
+                path: "copper/cu-visloc",
+            ),
+        ),
         (name: "cu-vitfly", source: GitHub(path: "components/tasks/cu_vitfly")),
         (name: "cu-vlp16", source: GitHub(path: "components/sources/cu_vlp16")),
         (name: "cu-wt901", source: GitHub(path: "components/sources/cu_wt901")),
