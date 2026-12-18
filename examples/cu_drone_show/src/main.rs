@@ -62,7 +62,25 @@ fn main() -> std::io::Result<()> {
     let recording = match args.next().as_deref() {
         Some("--console") => return console::run(|| Ok(true)),
         None if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() => {
-            return console::run_with_preview();
+            return console::run_with_preview(None);
+        }
+        Some("--record-show") if cfg!(feature = "record") && args.len() == 1 => {
+            return console::run_with_preview(args.next());
+        }
+        #[cfg(feature = "resim")]
+        Some("--resim") if args.len() == 3 => {
+            let dir = std::path::PathBuf::from(args.next().unwrap());
+            if args.next().as_deref() != Some("--debug-base") {
+                return Err(std::io::Error::other("expected --debug-base BASE"));
+            }
+            let base = args.next().unwrap();
+            // Decoding fixed-capacity radio batches needs a larger stack.
+            return std::thread::Builder::new()
+                .stack_size(32 * 1024 * 1024)
+                .spawn(move || sim::resim::serve(&dir, &base))?
+                .join()
+                .expect("debug server panicked")
+                .map_err(std::io::Error::other);
         }
         None | Some("--sim") => None,
         Some("--record") if cfg!(feature = "record") && args.len() == 1 => {
@@ -72,7 +90,7 @@ fn main() -> std::io::Result<()> {
         }
         _ => {
             return Err(std::io::Error::other(
-                "usage: cu-drone-show [--console | --sim | --record NEW_DIR (requires --features record)]",
+                "usage: cu-drone-show [--console | --sim | --record NEW_DIR | --record-show NEW_DIR | --resim DIR --debug-base BASE]",
             ));
         }
     };

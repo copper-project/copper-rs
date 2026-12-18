@@ -217,7 +217,7 @@ impl Drop for Screen {
 }
 
 /// Keep Bevy and Copper log output out of the alternate terminal screen.
-pub fn run_with_preview() -> io::Result<()> {
+pub fn run_with_preview(recording: Option<String>) -> io::Result<()> {
     use std::{
         fs,
         process::{Command, Stdio},
@@ -226,8 +226,13 @@ pub fn run_with_preview() -> io::Result<()> {
     fs::create_dir_all(&logs)?;
     let path = logs.join("preview.log");
     let log = fs::File::create(&path)?;
-    let mut child = Command::new(std::env::current_exe()?)
-        .arg("--sim")
+    let mut preview = Command::new(std::env::current_exe()?);
+    if let Some(dir) = recording {
+        preview.arg("--record").arg(dir);
+    } else {
+        preview.arg("--sim");
+    }
+    let mut child = preview
         .stdin(Stdio::null())
         .stdout(log.try_clone()?)
         .stderr(log)
