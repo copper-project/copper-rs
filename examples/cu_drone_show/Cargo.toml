@@ -24,7 +24,6 @@ dodgy_3d = "0.5.2"
 glam = "0.33"
 cu-spatial-payloads = { path = "../../components/payloads/cu_spatial_payloads" }
 serde = "1"
-spin = "0.12"
 zenoh = { version = "1.10.2", default-features = false, features = [
   "transport_tcp",
   "unstable",

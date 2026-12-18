@@ -147,7 +147,11 @@ pub struct Report {
 }
 
 pub fn flight_tick(ctx: &CuContext) -> u64 {
-    (ctx.now().as_nanos() * u64::from(crate::flight::HZ)).div_ceil(1_000_000_000)
+    flight_tick_at(ctx.now())
+}
+
+fn flight_tick_at(time: CuTime) -> u64 {
+    (time.as_nanos() * u64::from(crate::flight::HZ)).div_ceil(1_000_000_000)
 }
 
 pub fn report_due(tick: u64, id: usize) -> bool {
@@ -228,54 +232,38 @@ impl CuTask for Telemetry {
 }
 
 /// Ground station display state. Index reports by Copper origin.
-#[derive(Reflect)]
-#[reflect(from_reflect = false)]
-pub struct Console {
-    pub seed: u64,
-    pub received: bool,
-    #[reflect(ignore)]
-    pub command: spin::Mutex<Option<Command>>,
-    #[reflect(ignore)]
-    pub status: radio::Status,
+pub struct Display {
+    seed: u64,
+    status: radio::Status,
     latest: Vec<Report>,
     reports: Vec<(u64, usize, Report)>,
     last_report: [u64; COUNT],
     tick: u64,
 }
 
-impl Freezable for Console {}
-impl CuTask for Console {
-    type Output<'m> = output_msg!(Command);
-    type Resources<'r> = ();
-    type Input<'m> = input_msg!('m, Report, crate::link::Membership);
-
-    fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
-        Ok(Self {
-            seed: 0,
-            received: false,
-            command: Default::default(),
+impl Display {
+    pub fn new(seed: u64) -> Self {
+        Self {
+            seed,
             status: radio::Status::default(),
             latest: vec![Report::default(); COUNT],
             reports: Vec::with_capacity(COUNT * 2),
             last_report: [0; COUNT],
             tick: 0,
-        })
+        }
     }
 
-    fn process(
+    pub fn status(&self) -> &radio::Status {
+        &self.status
+    }
+
+    pub fn update(
         &mut self,
-        ctx: &CuContext,
-        (msg, membership): &Self::Input<'_>,
-        out: &mut Self::Output<'_>,
-    ) -> CuResult<()> {
-        if let Some(command) = self.command.lock().take() {
-            out.set_payload(command);
-            out.tov = Tov::Time(ctx.now());
-        } else {
-            out.clear_payload();
-        }
-        let now = flight_tick(ctx);
-        self.received = msg.payload().is_some();
+        time: CuTime,
+        msg: &CuMsg<Report>,
+        membership: &CuMsg<crate::link::Membership>,
+    ) {
+        let now = flight_tick_at(time);
         if let Some(view) = membership.payload() {
             // Ground waits for the initial full view before accepting requests.
             // A departure is permanent for this show, even if old reports arrive.
@@ -294,7 +282,7 @@ impl CuTask for Console {
         // All simulated deliveries take at least one tick. Age the inbox once
         // per clock advance, including ticks with no incoming reports.
         if self.tick == now {
-            return Ok(());
+            return;
         }
         self.tick = now;
         // Six missed reports at 10 Hz. Never infer disarming from silence.
@@ -377,7 +365,6 @@ impl CuTask for Console {
         {
             s.cue = Cue::Parked
         }
-        Ok(())
     }
 }
 
@@ -462,9 +449,7 @@ mod tests {
 
     #[test]
     fn console_checks_origin_and_releases_due_reports_on_quiet_ticks() {
-        let (clock, mock) = RobotClock::mock();
-        let ctx = CuContext::from_runtime_metadata(clock, 0, 0, 0, &[]);
-        let mut console = Console::new(None, ()).unwrap();
+        let mut console = Display::new(0);
         let tick = (1..100)
             .find(|&t| delay(0, t, 0, 3, COUNT).is_some())
             .unwrap();
@@ -481,43 +466,30 @@ mod tests {
             cl_id: 0,
         };
         msg.metadata.set_origin(origin(COUNT as u32));
-        console
-            .process(&ctx, &(&msg, &CuMsg::default()), &mut CuMsg::default())
-            .unwrap();
+        console.update(CuTime::default(), &msg, &CuMsg::default());
         assert!(console.reports.is_empty());
         msg.metadata.set_origin(origin(3));
-        console
-            .process(&ctx, &(&msg, &CuMsg::default()), &mut CuMsg::default())
-            .unwrap();
+        console.update(CuTime::default(), &msg, &CuMsg::default());
         assert_eq!(console.status.lights.rgb[3], [0; 3]);
-        mock.set_value(200_000_000);
-        console
-            .process(
-                &ctx,
-                &(&CuMsg::default(), &CuMsg::default()),
-                &mut CuMsg::default(),
-            )
-            .unwrap();
-        assert!(!console.received);
+        console.update(
+            CuTime::from_nanos(200_000_000),
+            &CuMsg::default(),
+            &CuMsg::default(),
+        );
         assert_eq!(console.status.lights.rgb[3], [1, 2, 3]);
         assert_eq!(console.status.lights.disabled[0], 0);
         assert!(!radio::contains(&console.status.lights.stale, 3));
-        mock.set_value(1_000_000_000);
-        console
-            .process(
-                &ctx,
-                &(&CuMsg::default(), &CuMsg::default()),
-                &mut CuMsg::default(),
-            )
-            .unwrap();
+        console.update(
+            CuTime::from_nanos(1_000_000_000),
+            &CuMsg::default(),
+            &CuMsg::default(),
+        );
         assert!(radio::contains(&console.status.lights.stale, 3));
     }
 
     #[test]
     fn departure_without_a_final_report_supersedes_queued_telemetry() {
-        let (clock, mock) = RobotClock::mock();
-        let ctx = CuContext::from_runtime_metadata(clock, 0, 0, 0, &[]);
-        let mut console = Console::new(None, ()).unwrap();
+        let mut console = Display::new(0);
         let mut view = crate::link::Membership::default();
         for id in 0..COUNT {
             view.set(id as u32, id != 3);
@@ -532,14 +504,11 @@ mod tests {
                 ..Report::default()
             },
         ));
-        mock.set_value(200_000_000);
-        console
-            .process(
-                &ctx,
-                &(&CuMsg::default(), &CuMsg::new(Some(view))),
-                &mut CuMsg::default(),
-            )
-            .unwrap();
+        console.update(
+            CuTime::from_nanos(200_000_000),
+            &CuMsg::default(),
+            &CuMsg::new(Some(view)),
+        );
         assert_eq!(console.status.leader, None);
         assert_eq!(console.status.epoch, 0);
         assert_eq!(console.status.lights.disabled[0], 1 << 3);
