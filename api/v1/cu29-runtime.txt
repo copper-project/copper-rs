@@ -1440,6 +1440,31 @@ pub enum cu29_runtime::distributed_replay::Inventory
 pub cu29_runtime::distributed_replay::Inventory::Declared
 pub cu29_runtime::distributed_replay::Inventory::Discovered
 pub cu29_runtime::distributed_replay::Inventory::Explicit(alloc::vec::Vec<cu29_runtime::distributed_replay::Participant>)
+pub enum cu29_runtime::distributed_replay::Recovery
+pub cu29_runtime::distributed_replay::Recovery::Continue
+pub cu29_runtime::distributed_replay::Recovery::RecordedOnly
+pub cu29_runtime::distributed_replay::Recovery::ReplayFromStart
+pub cu29_runtime::distributed_replay::Recovery::RestoreKeyframe(u64)
+pub cu29_runtime::distributed_replay::Recovery::Unavailable
+pub struct cu29_runtime::distributed_replay::DistributedDebugSession
+impl cu29_runtime::distributed_replay::DistributedDebugSession
+pub fn cu29_runtime::distributed_replay::DistributedDebugSession::focus(&mut self, name: &cu29_runtime::distributed_replay::Participant) -> cu29_traits::CuResult<()>
+pub fn cu29_runtime::distributed_replay::DistributedDebugSession::frontier(&self) -> core::option::Option<&cu29_runtime::distributed_replay::DistributedFrame>
+pub fn cu29_runtime::distributed_replay::DistributedDebugSession::goto_cl(&mut self, name: &cu29_runtime::distributed_replay::Participant, cl: u64) -> cu29_traits::CuResult<()>
+pub fn cu29_runtime::distributed_replay::DistributedDebugSession::goto_origin(&mut self, origin: cu29_traits::CuMsgOrigin) -> cu29_traits::CuResult<()>
+pub fn cu29_runtime::distributed_replay::DistributedDebugSession::materialize(&mut self, name: &cu29_runtime::distributed_replay::Participant) -> cu29_traits::CuResult<&dyn core::any::Any>
+pub fn cu29_runtime::distributed_replay::DistributedDebugSession::missing(&self) -> &[cu29_runtime::distributed_replay::Participant]
+pub fn cu29_runtime::distributed_replay::DistributedDebugSession::origin(&self, name: &cu29_runtime::distributed_replay::Participant, output: usize, sample: usize) -> cu29_traits::CuResult<cu29_traits::CuMsgOrigin>
+pub fn cu29_runtime::distributed_replay::DistributedDebugSession::recorded<P: cu29_traits::CopperListTuple + 'static>(&self, name: &cu29_runtime::distributed_replay::Participant) -> cu29_traits::CuResult<alloc::sync::Arc<cu29_runtime::copperlist::CopperList<P>>>
+pub fn cu29_runtime::distributed_replay::DistributedDebugSession::seek_local_time(&mut self, name: &cu29_runtime::distributed_replay::Participant, time: cu29_clock::CuTime) -> cu29_traits::CuResult<()>
+pub fn cu29_runtime::distributed_replay::DistributedDebugSession::step(&mut self, delta: isize) -> cu29_traits::CuResult<()>
+pub fn cu29_runtime::distributed_replay::DistributedDebugSession::unresolved(&self) -> impl core::iter::traits::iterator::Iterator<Item = cu29_runtime::distributed_replay::UnresolvedDelivery> + '_
+pub struct cu29_runtime::distributed_replay::DistributedFrame
+pub cu29_runtime::distributed_replay::DistributedFrame::anchor: cu29_runtime::distributed_replay::DistributedReplayCursor
+pub cu29_runtime::distributed_replay::DistributedFrame::complete: bool
+pub cu29_runtime::distributed_replay::DistributedFrame::focus: cu29_runtime::distributed_replay::Participant
+pub cu29_runtime::distributed_replay::DistributedFrame::participants: alloc::collections::btree::map::BTreeMap<cu29_runtime::distributed_replay::Participant, cu29_runtime::distributed_replay::ParticipantFrame>
+pub cu29_runtime::distributed_replay::DistributedFrame::revision: u64
 pub struct cu29_runtime::distributed_replay::DistributedReplayAppRegistration
 pub cu29_runtime::distributed_replay::DistributedReplayAppRegistration::app_type_name: &'static str
 pub cu29_runtime::distributed_replay::DistributedReplayAppRegistration::subsystem: cu29_runtime::app::Subsystem
@@ -1464,6 +1489,8 @@ pub fn cu29_runtime::distributed_replay::DistributedReplayBuilder::new(multi_con
 pub fn cu29_runtime::distributed_replay::DistributedReplayBuilder::register<App>(self, subsystem_id: &str) -> cu29_traits::CuResult<Self> where App: cu29_runtime::app::CuDistributedReplayApplication<cu29_unifiedlog::noop::NoopSectionStorage, cu29_unifiedlog::noop::NoopLogger> + cu29_runtime::app::CuDistributedReplayApplication<cu29_unifiedlog::memmap::MmapSectionStorage, cu29_unifiedlog::memmap::MmapUnifiedLoggerWrite> + 'static
 pub fn cu29_runtime::distributed_replay::DistributedReplayBuilder::resolve(self, coverage: cu29_runtime::distributed_replay::Coverage) -> cu29_traits::CuResult<cu29_runtime::distributed_replay::DistributedReplaySelection>
 pub fn cu29_runtime::distributed_replay::DistributedReplayBuilder::with_catalog(self, catalog: cu29_runtime::distributed_replay::DistributedReplayCatalog) -> Self
+impl cu29_runtime::distributed_replay::DistributedReplayBuilder
+pub fn cu29_runtime::distributed_replay::DistributedReplayBuilder::open_debug(self, coverage: cu29_runtime::distributed_replay::Coverage) -> cu29_traits::CuResult<cu29_runtime::distributed_replay::DistributedDebugSession>
 pub struct cu29_runtime::distributed_replay::DistributedReplayCatalog
 pub cu29_runtime::distributed_replay::DistributedReplayCatalog::failures: alloc::vec::Vec<cu29_runtime::distributed_replay::DistributedReplayDiscoveryFailure>
 pub cu29_runtime::distributed_replay::DistributedReplayCatalog::logs: alloc::vec::Vec<cu29_runtime::distributed_replay::DistributedReplayLog>
@@ -1528,6 +1555,16 @@ pub cu29_runtime::distributed_replay::Participant::instance_id: u32
 pub cu29_runtime::distributed_replay::Participant::subsystem_id: alloc::string::String
 impl cu29_runtime::distributed_replay::Participant
 pub fn cu29_runtime::distributed_replay::Participant::new(subsystem_id: impl core::convert::Into<alloc::string::String>, instance_id: u32) -> Self
+pub struct cu29_runtime::distributed_replay::ParticipantFrame
+pub cu29_runtime::distributed_replay::ParticipantFrame::cursor: core::option::Option<cu29_runtime::distributed_replay::DistributedReplayCursor>
+pub cu29_runtime::distributed_replay::ParticipantFrame::local_time: core::option::Option<cu29_clock::CuTime>
+pub cu29_runtime::distributed_replay::ParticipantFrame::missing_log: bool
+pub cu29_runtime::distributed_replay::ParticipantFrame::recovery: cu29_runtime::distributed_replay::Recovery
+pub struct cu29_runtime::distributed_replay::UnresolvedDelivery
+pub cu29_runtime::distributed_replay::UnresolvedDelivery::origin: core::option::Option<cu29_traits::CuMsgOrigin>
+pub cu29_runtime::distributed_replay::UnresolvedDelivery::output: usize
+pub cu29_runtime::distributed_replay::UnresolvedDelivery::receiver: cu29_runtime::distributed_replay::DistributedReplayCursor
+pub cu29_runtime::distributed_replay::UnresolvedDelivery::sample: usize
 pub mod cu29_runtime::logcodec
 pub struct cu29_runtime::logcodec::CodecState<C>
 impl<C> cu29_runtime::logcodec::CodecState<C>

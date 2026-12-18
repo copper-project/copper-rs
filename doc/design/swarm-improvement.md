@@ -60,11 +60,20 @@ session.seek_local_time(&a, local)?; // Focus a, resolve its CL, derive peers
 session.step(1)?;                // Next local CopperList on a
 session.focus(&b)?;              // Keep the entire frontier fixed
 session.goto_cl(&b, 1542)?;      // Pin this exact CL and derive peers
-let frame = session.frontier();
+let frame = session.frontier().unwrap(); // A successful seek established a frame
 let state = session.materialize(&b)?; // Reconstruct on demand
 ```
 
+The [navigation session](../../core/cu29_runtime/src/distributed_replay/navigation.rs)
+indexes the recording before starting any participant apps. Use
+`session.recorded::<DataSet>(&b)?` to read a recorded CopperList directly.
+For reconstructed state, use `state.downcast_ref::<Controller>()` with the
+registered application type. The session retains up to eight recently used
+apps. Eviction leaves the indexed frontier intact.
+
 Follow one actual delivery back through a batch, even after delay or loss.
+Output indexes follow `cumsgs()` order. Sample indexes start at zero and
+include samples without provenance. Use zero for a scalar output.
 
 ```rust
 let origin = session.origin(&b, output_index, sample_index)?;
@@ -103,9 +112,9 @@ session.seek_time(t)?;
 
 | Today | Extension |
 | --- | --- |
-| [DistributedReplayCatalog and builder](../../core/cu29_runtime/src/distributed_replay.rs) discover log families, read lifecycle identity and register typed apps. The builder resolves discovered, declared or explicit participants. | Use the selection to open a debug session with partial coverage. |
-| [DistributedReplayEngine](../../core/cu29_runtime/src/distributed_replay.rs) orders local CLs and recorded origins, including batches. `goto` resets and rebuilds the graph. | Keep strict causal execution for verification. Add indexed time navigation for interactive use. |
-| [CuDebugSession](../../core/cu29_runtime/src/debug.rs) reads recorded CLs, restores keyframes and replays ranges. It shares local recovery with distributed replay. | Expose partial availability in the distributed session. |
+| [DistributedReplayCatalog and builder](../../core/cu29_runtime/src/distributed_replay.rs) discover log families, read lifecycle identity and register typed apps. The builder resolves discovered, declared or explicit participants. | Use `open_debug(Coverage::AllowPartial)` and inspect `missing()` and `unresolved()`. |
+| [DistributedReplayEngine](../../core/cu29_runtime/src/distributed_replay.rs) orders local CLs and recorded origins, including batches. `goto` resets and rebuilds the graph. | Use the indexed debug session for interactive navigation. |
+| [CuDebugSession](../../core/cu29_runtime/src/debug.rs) reads recorded CLs, restores keyframes and replays ranges. It shares local recovery with distributed replay. | Read `ParticipantFrame::recovery` for local availability and `DistributedFrame::complete` for causal coverage. |
 | [Remote debug](../../core/cu29_runtime/src/remote_debug.rs) opens one log per session. TimeTraveler's `src/app/launcher.rs` picks one catalog entry and `src/debugger.rs` indexes one session by CL. | Open a group through one endpoint. Route inspection to the focused participant. |
 | [Representations](../../core/cu29_runtime/src/remote_debug/representations.rs) encode messages and task states. [cu-rerun](../../components/libs/cu_rerun/src/lib.rs) supports composites and overlays. | Let the resim application combine samples from several participants into one snapshot. |
 
@@ -314,12 +323,13 @@ Close readers and release cached apps on session close.
   seek planning. Tests cover staggered keyframes, complete history from CL 0,
   truncation and recovery after gaps. Rewinding before the first keyframe
   requires a fresh participant session.
-- [ ] **Distributed navigation** — Add `DistributedDebugSession` and test tied
-  timestamps, clock uncertainty, reverse steps and following one delayed batch
-  sample to its exact sender CL. Verify focus preserves the frontier. Test the
-  three-clock example above from different initial positions.
+- [x] **Distributed causal navigation** — `DistributedDebugSession` seeks by
+  local time or CL, follows individual deliveries and reconstructs state on
+  demand. Tests cover tied timestamps, reverse steps, focus changes, delayed
+  batch samples, missing history and the three-clock example from several
+  initial positions.
 - [ ] **Feature coverage** — Without `clock-sync`, verify local seeks work and
-  the shared method and RPC are absent. With it, test valid shared seeks,
+  the shared method and RPC are absent. With it, test clock uncertainty, valid shared seeks,
   mismatched epochs, expired synchronization and partial coverage.
 - [ ] **Protocol and UI** — Extend `remote_debug.rs` and TimeTraveler's
   `src/app/{launcher,session,replay}.rs` and `src/debugger.rs`. Switch between
