@@ -100,6 +100,17 @@ impl Track {
             && (!self.staged || self.tick >= self.light_tick() + u64::from(HZ))
     }
 
+    pub(crate) fn at_rest_on_pad(self, motion: Motion) -> bool {
+        let offset = motion.metres() - self.target().metres();
+        let velocity = motion.metres_per_second();
+        // Allow for pressure quantization at pad height. A slow final
+        // approach still has vertical speed until the ground supports us.
+        offset.y.abs() < 0.001
+            && offset.length() < 0.08
+            && velocity.y.abs() < 0.01
+            && velocity.length() < 0.2
+    }
+
     pub(crate) fn target(self) -> Motion {
         let position = self.cue.sample(self.slot, self.tick, self.count);
         let next = self.cue.sample(self.slot, self.tick + 1, self.count);
@@ -410,7 +421,9 @@ impl CuTask for Guidance {
         if track.cue == Cue::Landing {
             // Slow the final approach before nearby parked airframes enter the avoidance horizon.
             let height = (me.position.y - goal.position.y).max(0.);
-            preferred.y = preferred.y.max(-1. - 0.55 * height);
+            // Maintain a gentle descent through the last few centimetres
+            // instead of converging asymptotically just above the pad.
+            preferred.y = preferred.y.clamp(-1. - 0.55 * height, -0.1);
         }
         let distance = (goal.position - me.position).length();
         let neighbors: Vec<_> = nearby
@@ -488,6 +501,21 @@ pub(crate) fn navigation(fix: GnssFixSolution, barometer: BarometerPayload) -> M
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn touchdown_requires_pad_height_alignment_and_low_speed() {
+        let track = Track {
+            cue: Cue::Landing,
+            ..Track::opening(0)
+        };
+        let pad = track.target().metres();
+        let settled = |offset, velocity| track.at_rest_on_pad(Motion::new(pad + offset, velocity));
+        assert!(settled(Vec3::ZERO, Vec3::ZERO));
+        assert!(!settled(Vec3::Y * 0.04, Vec3::ZERO));
+        assert!(!settled(Vec3::X * 0.12, Vec3::ZERO));
+        assert!(!settled(Vec3::ZERO, -Vec3::Y * 0.1));
+        assert!(!settled(Vec3::ZERO, Vec3::X * 0.3));
+    }
 
     #[test]
     fn returning_to_cube_does_not_restart_layer_launch() {
