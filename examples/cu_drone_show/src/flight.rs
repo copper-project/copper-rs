@@ -81,6 +81,7 @@ pub struct Track {
     pub slot: usize,
     pub count: usize,
     pub tick: u64,
+    pub staged: bool,
     pub launch_inhibited: bool,
 }
 
@@ -89,10 +90,14 @@ impl Track {
         (self.slot / crate::formation::LAYER) as u64 * u64::from(HZ)
     }
 
+    pub fn launching(self) -> bool {
+        self.staged && self.tick <= crate::formation::LAYERS as u64 * u64::from(HZ)
+    }
+
     pub fn armed(self) -> bool {
         !self.launch_inhibited
             && self.cue != Cue::Parked
-            && (self.cue != Cue::Cube || self.tick >= self.light_tick() + u64::from(HZ))
+            && (!self.staged || self.tick >= self.light_tick() + u64::from(HZ))
     }
 
     pub(crate) fn target(self) -> Motion {
@@ -116,6 +121,7 @@ impl Track {
             slot: id,
             count: COUNT,
             tick: 0,
+            staged: false,
             launch_inhibited: false,
         }
     }
@@ -123,6 +129,40 @@ impl Track {
 
 pub type ActiveTrack = Option<Track>;
 pub type Traffic = Vec<Motion>;
+
+/// A local permit is necessary, but the committed launch schedule still applies.
+#[derive(Reflect)]
+pub struct Arming;
+
+impl Freezable for Arming {}
+
+impl CuTask for Arming {
+    type Resources<'r> = ();
+    type Input<'m> = input_msg!('m, bool, ActiveTrack);
+    type Output<'m> = CuMsg<bool>;
+
+    fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
+        Ok(Self)
+    }
+
+    fn process(
+        &mut self,
+        _: &CuContext,
+        (permission, active): &Self::Input<'_>,
+        out: &mut Self::Output<'_>,
+    ) -> CuResult<()> {
+        out.set_payload(
+            permission.payload() == Some(&true)
+                && active
+                    .payload()
+                    .copied()
+                    .flatten()
+                    .is_some_and(Track::armed),
+        );
+        out.tov = permission.tov;
+        Ok(())
+    }
+}
 
 #[derive(
     Clone,
@@ -270,7 +310,9 @@ impl CuTask for Lighting {
         let mut light = self.fade(match assignment.map(|t| (t.cue, t.slot, t.count)) {
             None => Light::FAILURE,
             Some((Cue::Parked, ..)) => Light::default(),
-            Some((Cue::Cube, ..)) if assignment.is_some_and(|t| t.tick < t.light_tick()) => {
+            Some((Cue::Cube, ..))
+                if assignment.is_some_and(|t| t.staged && t.tick < t.light_tick()) =>
+            {
                 Light::default()
             }
             Some((Cue::Cube | Cue::Landing, ..)) => Light::WHITE,
@@ -446,6 +488,31 @@ pub(crate) fn navigation(fix: GnssFixSolution, barometer: BarometerPayload) -> M
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn returning_to_cube_does_not_restart_layer_launch() {
+        let mut track = Track::opening(COUNT - 1);
+        track.cue = Cue::Cube;
+        let mut output = CuMsg::default();
+        let mut armed = |track, permit| {
+            Arming
+                .process(
+                    &CuContext::new_with_clock(),
+                    &(&CuMsg::new(permit), &CuMsg::new(Some(Some(track)))),
+                    &mut output,
+                )
+                .unwrap();
+            output.payload() == Some(&true)
+        };
+        assert!(armed(track, Some(true)));
+        assert!(!armed(track, None));
+        track.staged = true;
+        assert!(!armed(track, Some(true)));
+        track.tick = track.light_tick() + u64::from(HZ);
+        assert!(armed(track, Some(true)));
+        track.launch_inhibited = true;
+        assert!(!armed(track, Some(true)));
+    }
 
     #[test]
     fn guidance_defaults_to_disarmed_without_local_permission() {

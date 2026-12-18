@@ -17,7 +17,8 @@
         (id: "peers", type: "crate::peer::PeerManager"),
         (id: "assignment", type: "crate::planning::Assignment"),
         (id: "color", type: "crate::epoch::Telemetry"),
-        (id: "arming", type: "crate::board::ArmingSource", resources: {"armed": "local.armed"}),
+        (id: "permission", type: "crate::board::ArmingSource", resources: {"armed": "local.armed"}),
+        (id: "arming", type: "crate::flight::Arming"),
         (id: "lighting", type: "crate::flight::Lighting"),
         (id: "lamp", type: "crate::board::RgbLamp", run_in_sim: true),
         (
@@ -125,6 +126,8 @@
         (src: "peers", dst: "assignment", msg: "crate::peer::Snapshot"),
         (src: "consensus", dst: "commit", msg: "crate::epoch::Command"),
         (src: "lighting", dst: "color", msg: "crate::flight::Light"),
+        (src: "permission", dst: "arming", msg: "bool"),
+        (src: "commit", dst: "arming", msg: "crate::flight::ActiveTrack"),
         (src: "arming", dst: "color", msg: "bool"),
         (src: "commit", dst: "color", msg: "crate::flight::ActiveTrack"),
         (src: "consensus", dst: "color", msg: "crate::consensus::Leadership"),

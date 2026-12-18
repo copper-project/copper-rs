@@ -61,7 +61,7 @@ impl Cue {
             Self::Landing => false,
             _ => matches!(
                 next,
-                Self::Cheetah | Self::Sphere | Self::Helix | Self::Landing
+                Self::Cube | Self::Cheetah | Self::Sphere | Self::Helix | Self::Landing
             ),
         }
     }
