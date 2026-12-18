@@ -518,7 +518,17 @@ pub trait ErasedCuStampedData {
 pub trait ErasedCuStampedDataSet {
     /// Visit remote origins contained within batched bridge slots during replay.
     #[doc(hidden)]
-    fn visit_batch_origins(&self, _visit: &mut dyn FnMut(&CuMsgOrigin)) {}
+    fn visit_batch_origins(&self, visit: &mut dyn FnMut(&CuMsgOrigin)) {
+        self.visit_batch_samples(&mut |_, _, origin| {
+            if let Some(origin) = origin {
+                visit(origin);
+            }
+        });
+    }
+
+    /// Visit received samples by flattened output and original batch position.
+    #[doc(hidden)]
+    fn visit_batch_samples(&self, _visit: &mut dyn FnMut(usize, usize, Option<&CuMsgOrigin>)) {}
 
     fn cumsgs(&self) -> Vec<&dyn ErasedCuStampedData>;
 }

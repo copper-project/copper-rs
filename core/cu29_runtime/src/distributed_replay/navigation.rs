@@ -1,0 +1,507 @@
+//! Offline navigation. The replay scheduler orders concurrent work too, so its
+//! execution prefix cannot determine what a selected CopperList depended on.
+use super::*;
+use cu29_clock::CuTime;
+use cu29_traits::CuMsgOrigin;
+use std::any::{Any, TypeId};
+
+/// How a positioned participant can reconstruct task state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Recovery {
+    Continue,
+    RestoreKeyframe(u64),
+    ReplayFromStart,
+    RecordedOnly,
+    Unavailable,
+}
+
+/// An absent log and an unrelated participant both have no cursor. Only the
+/// former is missing from the recording.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParticipantFrame {
+    pub cursor: Option<DistributedReplayCursor>,
+    pub local_time: Option<CuTime>,
+    /// Plan at selection time, before any subsequent materialization.
+    pub recovery: Recovery,
+    pub missing_log: bool,
+}
+
+/// The smallest known causal prefix for each participant at one selection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DistributedFrame {
+    pub anchor: DistributedReplayCursor,
+    pub focus: Participant,
+    pub revision: u64,
+    pub participants: BTreeMap<Participant, ParticipantFrame>,
+    /// False when required history or a delivery origin could not be resolved.
+    pub complete: bool,
+}
+
+/// A received sample whose exact sender position cannot be recovered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnresolvedDelivery {
+    pub receiver: DistributedReplayCursor,
+    pub output: usize,
+    pub sample: usize,
+    pub origin: Option<CuMsgOrigin>,
+}
+
+struct Delivery {
+    receiver: usize,
+    output: usize,
+    sample: usize,
+    origin: Option<CuMsgOrigin>,
+}
+
+type StartReplay = fn(&Track) -> CuResult<Box<dyn LocalReplay>>;
+pub(super) type DebugFactory = fn(DistributedReplayAssignment) -> CuResult<Track>;
+
+pub(super) struct Track {
+    assignment: DistributedReplayAssignment,
+    sections: Arc<[SectionIndexEntry]>,
+    recovery: Arc<ReplayRecovery>,
+    dataset: TypeId,
+    ids: Vec<u64>,
+    times: Vec<Option<CuTime>>,
+    ordered_times: bool,
+    deliveries: Vec<Delivery>,
+    start: StartReplay,
+    replay: Option<Box<dyn LocalReplay>>,
+}
+
+trait LocalReplay: DistributedReplaySession {
+    fn current(&self) -> Option<usize>;
+    fn app(&self) -> &dyn Any;
+}
+
+impl<App, P> LocalReplay for RecordedReplaySession<App, P, NoopSectionStorage, NoopLogger>
+where
+    App: CuDistributedReplayApplication<NoopSectionStorage, NoopLogger, RecordedDataSet = P>
+        + 'static,
+    P: CopperListTuple + 'static,
+{
+    fn current(&self) -> Option<usize> {
+        self.current_idx
+    }
+    fn app(&self) -> &dyn Any {
+        &self.app
+    }
+}
+
+fn start<App>(track: &Track) -> CuResult<Box<dyn LocalReplay>>
+where
+    App: CuDistributedReplayApplication<NoopSectionStorage, NoopLogger> + 'static,
+{
+    let assignment = &track.assignment;
+    let (clock, mock) = RobotClock::mock();
+    let app = App::build_distributed_replay(
+        clock,
+        Arc::new(Mutex::new(NoopLogger::new())),
+        assignment.instance_id,
+        recorded_config(assignment)?,
+    )?;
+    Ok(Box::new(RecordedReplaySession::from_index(
+        assignment.clone(),
+        app,
+        mock,
+        track.sections.clone(),
+        track.recovery.clone(),
+    )?))
+}
+
+pub(super) fn index_participant<App>(assignment: DistributedReplayAssignment) -> CuResult<Track>
+where
+    App: CuDistributedReplayApplication<NoopSectionStorage, NoopLogger> + 'static,
+{
+    let mut ids = Vec::new();
+    let mut times = Vec::new();
+    let mut deliveries = Vec::new();
+    if !assignment.log.effective_config_ron.is_empty() {
+        crate::logcodec::set_effective_config_ron::<App::RecordedDataSet>(
+            &assignment.log.effective_config_ron,
+        );
+    }
+    let (sections, recovery) =
+        index_log::<App::RecordedDataSet, _>(&assignment.log.base_path, |cl| {
+            let receiver = ids.len();
+            ids.push(cl.id);
+            let time = recorded_copperlist_timestamp(cl);
+            times.push(time);
+            cl.visit_batch_samples(&mut |output, sample, origin| {
+                deliveries.push(Delivery {
+                    receiver,
+                    output,
+                    sample,
+                    origin: origin.cloned(),
+                });
+            });
+            for (output, msg) in cl.cumsgs().into_iter().enumerate() {
+                if let Some(origin) = msg.metadata().origin() {
+                    deliveries.push(Delivery {
+                        receiver,
+                        output,
+                        sample: 0,
+                        origin: Some(origin.clone()),
+                    });
+                }
+            }
+            time
+        })?;
+    if ids.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return Err(format!(
+            "Non-increasing CopperList IDs in {}",
+            assignment.log.base_path.display()
+        )
+        .into());
+    }
+    Ok(Track {
+        assignment,
+        sections: sections.into(),
+        recovery: Arc::new(recovery),
+        dataset: TypeId::of::<App::RecordedDataSet>(),
+        ids,
+        ordered_times: times.iter().all(Option::is_some) && times.is_sorted(),
+        times,
+        deliveries,
+        start: start::<App>,
+        replay: None,
+    })
+}
+
+impl Track {
+    fn index(&self, cl: u64) -> CuResult<usize> {
+        self.ids.binary_search(&cl).map_err(|_| {
+            CuError::from(format!(
+                "CopperList {cl} is absent from {}/{}",
+                self.assignment.subsystem_id, self.assignment.instance_id
+            ))
+        })
+    }
+
+    fn cursor(&self, index: usize) -> DistributedReplayCursor {
+        DistributedReplayCursor::new(
+            self.assignment.instance_id,
+            self.assignment.subsystem_id.clone(),
+            self.assignment.log.subsystem_code(),
+            self.ids[index],
+        )
+    }
+
+    fn recovery_at(&self, index: usize) -> Recovery {
+        let current = self.replay.as_ref().and_then(|session| session.current());
+        match self.recovery.plan(index, current, false) {
+            Err(_) => Recovery::RecordedOnly,
+            Ok(plan) => match plan.keyframe {
+                Some(frame) => Recovery::RestoreKeyframe(frame.culistid),
+                None if plan.start == 0 => Recovery::ReplayFromStart,
+                None => Recovery::Continue,
+            },
+        }
+    }
+
+    fn stop(&mut self) -> CuResult<()> {
+        if let Some(mut replay) = self.replay.take() {
+            replay.shutdown()?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Track {
+    fn drop(&mut self) {
+        let _ = self.stop();
+    }
+}
+
+/// Browse recorded participants without comparing their clocks or running
+/// their apps. Only [materialize](Self::materialize) starts local replay.
+pub struct DistributedDebugSession {
+    tracks: BTreeMap<Participant, Track>,
+    senders: BTreeMap<(u16, u32), Participant>,
+    missing: Vec<Participant>,
+    frame: Option<DistributedFrame>,
+    active: VecDeque<Participant>,
+}
+
+impl DistributedReplayBuilder {
+    /// Validate the inventory and index local times and deliveries in log order.
+    pub fn open_debug(self, coverage: Coverage) -> CuResult<DistributedDebugSession> {
+        let session = DistributedDebugSession::open(self.resolve(coverage)?)?;
+        if coverage == Coverage::Strict
+            && let Some(delivery) = session.unresolved().next()
+        {
+            return Err(format!("Unresolved recorded delivery: {delivery:?}").into());
+        }
+        Ok(session)
+    }
+}
+
+impl DistributedDebugSession {
+    fn open(selection: DistributedReplaySelection) -> CuResult<Self> {
+        let mut tracks = BTreeMap::new();
+        let mut senders = BTreeMap::new();
+        for assignment in selection.plan.assignments {
+            let name = Participant::new(&assignment.subsystem_id, assignment.instance_id);
+            let key = (assignment.log.subsystem_code(), assignment.instance_id);
+            senders.insert(key, name.clone());
+            tracks.insert(name, (assignment.registration.debug_factory)(assignment)?);
+        }
+        Ok(Self {
+            tracks,
+            senders,
+            missing: selection.missing,
+            frame: None,
+            active: VecDeque::new(),
+        })
+    }
+
+    /// Participants absent from the expected inventory's recordings.
+    pub fn missing(&self) -> &[Participant] {
+        &self.missing
+    }
+
+    /// Inspect unresolved deliveries across all recordings without starting replay.
+    pub fn unresolved(&self) -> impl Iterator<Item = UnresolvedDelivery> + '_ {
+        self.tracks.values().flat_map(move |track| {
+            track.deliveries.iter().filter_map(move |delivery| {
+                if self.resolve_delivery(delivery).is_some() {
+                    return None;
+                }
+                Some(UnresolvedDelivery {
+                    receiver: track.cursor(delivery.receiver),
+                    output: delivery.output,
+                    sample: delivery.sample,
+                    origin: delivery.origin.clone(),
+                })
+            })
+        })
+    }
+
+    /// No frame exists until the first successful seek.
+    pub fn frontier(&self) -> Option<&DistributedFrame> {
+        self.frame.as_ref()
+    }
+
+    fn track(&self, name: &Participant) -> CuResult<&Track> {
+        self.tracks.get(name).ok_or_else(|| {
+            CuError::from(format!(
+                "No log for {}/{}",
+                name.subsystem_id, name.instance_id
+            ))
+        })
+    }
+
+    fn position(&self, name: &Participant) -> CuResult<usize> {
+        let cursor = self
+            .frontier()
+            .and_then(|f| f.participants.get(name))
+            .and_then(|p| p.cursor.as_ref())
+            .ok_or(CuError::from("Participant has no cursor"))?;
+        self.track(name)?.index(cursor.cl_id)
+    }
+
+    /// Select the last eligible entry in local log order, including tied times.
+    pub fn seek_local_time(&mut self, name: &Participant, time: CuTime) -> CuResult<()> {
+        let track = self.track(name)?;
+        let eligible = |t: &Option<CuTime>| t.is_some_and(|t| t <= time);
+        let index = if track.ordered_times {
+            track.times.partition_point(eligible).checked_sub(1)
+        } else {
+            // Clock corrections and missing timestamps must preserve log order.
+            track.times.iter().rposition(eligible)
+        }
+        .ok_or(CuError::from(
+            "No CopperList at or before the requested local time",
+        ))?;
+        self.select(name, index)
+    }
+
+    /// Pin an exact recorded ID. Failed seeks preserve the previous selection.
+    pub fn goto_cl(&mut self, name: &Participant, cl: u64) -> CuResult<()> {
+        self.select(name, self.track(name)?.index(cl)?)
+    }
+
+    /// Change the active timeline without changing any cursor or the anchor.
+    pub fn focus(&mut self, name: &Participant) -> CuResult<()> {
+        self.track(name)?;
+        let frame = self
+            .frame
+            .as_mut()
+            .ok_or(CuError::from("Seek before changing focus"))?;
+        frame.focus = name.clone();
+        frame.revision += 1;
+        Ok(())
+    }
+
+    /// Move by signed entries in the focused participant's recorded log.
+    pub fn step(&mut self, delta: isize) -> CuResult<()> {
+        let name = self
+            .frontier()
+            .ok_or(CuError::from("Seek before stepping"))?
+            .focus
+            .clone();
+        let index = self
+            .position(&name)?
+            .checked_add_signed(delta)
+            .filter(|&i| i < self.tracks[&name].ids.len())
+            .ok_or(CuError::from("Step outside recorded history"))?;
+        self.select(&name, index)
+    }
+
+    /// Read the sender at a flattened output and zero-based batch position.
+    /// Use sample zero for a scalar message. The sender log may be absent.
+    pub fn origin(
+        &self,
+        name: &Participant,
+        output: usize,
+        sample: usize,
+    ) -> CuResult<CuMsgOrigin> {
+        let index = self.position(name)?;
+        let deliveries = &self.track(name)?.deliveries;
+        let first = deliveries.partition_point(|d| d.receiver < index);
+        deliveries[first..]
+            .iter()
+            .take_while(|d| d.receiver == index)
+            .find(|d| d.output == output && d.sample == sample)
+            .and_then(|d| d.origin.clone())
+            .ok_or(CuError::from(
+                "No recorded origin at this output and sample",
+            ))
+    }
+
+    fn sender(&self, origin: &CuMsgOrigin) -> Option<&Participant> {
+        self.senders
+            .get(&(origin.subsystem_code, origin.instance_id))
+    }
+
+    fn resolve_delivery(&self, delivery: &Delivery) -> Option<(&Participant, usize)> {
+        let origin = delivery.origin.as_ref()?;
+        let sender = self.sender(origin)?;
+        let index = self.tracks[sender].ids.binary_search(&origin.cl_id).ok()?;
+        Some((sender, index))
+    }
+
+    /// Follow a recorded delivery to its exact source.
+    pub fn goto_origin(&mut self, origin: CuMsgOrigin) -> CuResult<()> {
+        let name = self
+            .sender(&origin)
+            .ok_or(CuError::from("Sender log unavailable"))?
+            .clone();
+        self.goto_cl(&name, origin.cl_id)
+    }
+
+    fn select(&mut self, name: &Participant, index: usize) -> CuResult<()> {
+        let mut complete = true;
+        let mut required = BTreeMap::new();
+        // Coalesce multiple deliveries from the same sender. Each newly
+        // required prefix is scanned once, regardless of arrival order.
+        let mut pending = BTreeMap::from([(name, index)]);
+        while let Some((peer, end)) = pending.pop_first() {
+            let start = required.get(peer).map_or(0, |&previous| previous + 1);
+            if start > end {
+                continue;
+            }
+            if peer == name && end > index {
+                return Err("Causal history requires a later CL than the anchor".into());
+            }
+            required.insert(peer, end);
+            let track = &self.tracks[peer];
+            // IDs increase strictly. Any offset from zero implies a missing prefix or gap.
+            complete &= track.ids[end] == end as u64;
+            let first = track.deliveries.partition_point(|d| d.receiver < start);
+            for delivery in track.deliveries[first..]
+                .iter()
+                .take_while(|d| d.receiver <= end)
+            {
+                if let Some((sender, i)) = self.resolve_delivery(delivery) {
+                    pending
+                        .entry(sender)
+                        .and_modify(|end| *end = (*end).max(i))
+                        .or_insert(i);
+                } else {
+                    complete = false;
+                }
+            }
+        }
+
+        let mut participants = BTreeMap::new();
+        for peer in self.tracks.keys().chain(&self.missing) {
+            let mut entry = ParticipantFrame {
+                cursor: None,
+                local_time: None,
+                recovery: Recovery::Unavailable,
+                missing_log: !self.tracks.contains_key(peer),
+            };
+            if let Some(&i) = required.get(peer) {
+                let track = &self.tracks[peer];
+                entry.cursor = Some(track.cursor(i));
+                entry.local_time = track.times[i];
+                entry.recovery = track.recovery_at(i);
+            }
+            participants.insert(peer.clone(), entry);
+        }
+        self.frame = Some(DistributedFrame {
+            anchor: self.tracks[name].cursor(index),
+            focus: name.clone(),
+            revision: self.frontier().map_or(1, |f| f.revision + 1),
+            participants,
+            complete,
+        });
+        Ok(())
+    }
+
+    /// Reconstruct the selected local state and borrow the registered app.
+    /// Use `downcast_ref::<App>()` to inspect its typed tasks.
+    pub fn materialize(&mut self, name: &Participant) -> CuResult<&dyn Any> {
+        let index = self.position(name)?;
+        let recovery = self.tracks[name].recovery_at(index);
+        if recovery == Recovery::RecordedOnly || recovery == Recovery::Unavailable {
+            return Err("Task state unavailable across a recording gap".into());
+        }
+
+        // Bound live application instances and their decoded section caches.
+        const MAX_ACTIVE_APPS: usize = 8;
+        self.active.retain(|peer| peer != name);
+        if self.active.len() == MAX_ACTIVE_APPS {
+            let oldest = self.active.pop_front().expect("full cache");
+            self.tracks.get_mut(&oldest).expect("cached log").stop()?;
+        }
+        self.active.push_back(name.clone());
+        let track = self.tracks.get_mut(name).expect("positioned log");
+        if recovery == Recovery::ReplayFromStart {
+            track.stop()?;
+        }
+        if track.replay.is_none() {
+            track.replay = Some((track.start)(track)?);
+        }
+        let replay = track.replay.as_mut().expect("initialized replay");
+        replay.goto_cl(track.ids[index])?;
+        Ok(replay.app())
+    }
+
+    /// Decode the selected recorded CopperList even when task recovery is impossible.
+    pub fn recorded<P: CopperListTuple + 'static>(
+        &self,
+        name: &Participant,
+    ) -> CuResult<Arc<CopperList<P>>> {
+        let index = self.position(name)?;
+        let track = self.track(name)?;
+        if track.dataset != TypeId::of::<P>() {
+            return Err("Wrong recorded dataset type".into());
+        }
+        if !track.assignment.log.effective_config_ron.is_empty() {
+            crate::logcodec::set_effective_config_ron::<P>(
+                &track.assignment.log.effective_config_ron,
+            );
+        }
+        let section = &track.sections[track.sections.partition_point(|s| s.start_idx <= index) - 1];
+        let mut reader = build_read_logger(&track.assignment.log.base_path)?;
+        let (_, data) = read_section_at(&mut reader, section.pos)?;
+        let (entries, _) = decode_copperlists::<P, _>(&data, &recorded_copperlist_timestamp::<P>)?;
+        entries
+            .get(index - section.start_idx)
+            .filter(|cl| cl.id == track.ids[index])
+            .cloned()
+            .ok_or(CuError::from("Recorded section no longer matches index"))
+    }
+}
