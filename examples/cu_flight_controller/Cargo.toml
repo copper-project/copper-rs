@@ -27,6 +27,7 @@ embedded_build_release = true
 ignored = ["bincode"]
 
 [dependencies]
+cu-rerun = { path = "../../components/libs/cu_rerun", version = "~1.5.0-dev", optional = true }
 bevy_ecs = { workspace = true }
 ## Flight controller components
 
@@ -326,7 +327,13 @@ vitfly-cuda = ["sim", "dep:cudarc", "cu-vitfly/cuda"]
 vitfly-mkl = ["sim", "cu-vitfly/mkl"]
 firmware-replay = ["rerun"]
 sim-debug = ["sim", "cu29/reflect", "cu29/remote-debug"]
-rerun = ["sim-debug", "cu29/rerun", "cu-ahrs/rerun", "cu-sensor-payloads/rerun"]
+rerun = [
+  "dep:cu-rerun",
+  "sim-debug",
+  "cu29/rerun",
+  "cu-ahrs/rerun",
+  "cu-sensor-payloads/rerun",
+]
 bevymon = [
   "sim_core",
   "dep:cu-bevymon",
@@ -404,3 +411,8 @@ tempfile = { workspace = true }
 
 [build-dependencies]
 cu29-build = { workspace = true }
+
+[[bin]]
+name = "quad-system-resim"
+path = "src/system_resim.rs"
+required-features = ["rerun"]
