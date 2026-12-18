@@ -387,7 +387,7 @@ pub struct Command {
 }
 
 pub struct Network {
-    ground: Ground,
+    ground: Option<Ground>,
 }
 
 fn config() -> zenoh::Result<Config> {
@@ -402,43 +402,59 @@ impl Network {
         // Keep peer fan-out on the drone session. Only ground traffic crosses
         // TCP, so bursts of peer samples cannot starve the control channel.
         let drones = zenoh::open(config()?).wait()?;
-        let mut cfg = config()?;
-        let address = drones.info().locators().wait()[0].to_string();
-        cfg.insert_json5("connect/endpoints", &format!(r#"["{address}"]"#))?;
-        let station = zenoh::open(cfg).wait()?;
-        Self::with_sessions(seed, &drones, &station)
+        Self::with_station(seed, &drones, |clock| {
+            let mut cfg = config()?;
+            let address = drones
+                .info()
+                .locators()
+                .wait()
+                .into_iter()
+                .next()
+                .ok_or("No drone endpoint")?;
+            cfg.insert_json5("connect/endpoints", &format!(r#"["{address}"]"#))?;
+            let station = zenoh::open(cfg).wait()?;
+            Ok(Ground::new(clock, &station, seed)?)
+        })
     }
 
     #[cfg(test)]
     pub fn local(seed: u64) -> zenoh::Result<(crate::Fleet, Self)> {
         let session = zenoh::open(config()?).wait()?;
-        Self::with_sessions(seed, &session, &session)
+        Self::with_station(seed, &session, |clock| {
+            Ok(Ground::new(clock, &session, seed)?)
+        })
     }
 
-    fn with_sessions(
+    fn with_station(
         seed: u64,
         drones: &zenoh::Session,
-        station: &zenoh::Session,
+        connect: impl FnOnce(RobotClock) -> zenoh::Result<Ground>,
     ) -> zenoh::Result<(crate::Fleet, Self)> {
         let (clock, mock) = RobotClock::mock();
         let fleet = crate::Fleet::new(clock.clone(), mock, drones, seed)?;
-        let ground = Ground::new(clock, station, seed)?;
+        let ground = connect(clock)
+            .inspect_err(|err| eprintln!("Ground station unavailable. {err}"))
+            .ok();
         Ok((fleet, Self { ground }))
     }
 
-    pub fn receive_status(&mut self) -> &radio::Status {
-        self.ground.poll().expect("lamp inbox")
+    pub fn receive_status(&mut self) -> Option<&radio::Status> {
+        self.ground
+            .as_mut()?
+            .poll()
+            .inspect_err(|err| eprintln!("Telemetry failed. {err}"))
+            .ok()
     }
 
     pub fn request(&mut self, cue: Option<(Cue, u64)>) {
-        if let Some((cue, epoch)) = cue {
-            self.ground
-                .broadcast(Command {
-                    epoch,
-                    restart: Some(cue),
-                    start_tick: 0,
-                })
-                .expect("cue request");
+        if let (Some(ground), Some((cue, epoch))) = (&mut self.ground, cue)
+            && let Err(err) = ground.broadcast(Command {
+                epoch,
+                restart: Some(cue),
+                start_tick: 0,
+            })
+        {
+            eprintln!("Cue delivery failed. {err}");
         }
     }
 }
@@ -591,6 +607,8 @@ mod tests {
         let mut seen = Vec::new();
         for epoch in [1, 2] {
             net.ground
+                .as_mut()
+                .unwrap()
                 .broadcast(Command {
                     epoch: epoch - 1,
                     start_tick: 0,

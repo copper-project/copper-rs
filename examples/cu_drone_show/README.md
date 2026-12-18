@@ -10,6 +10,9 @@ You can watch the gap close as the helix keeps spinning.
 cargo run -r
 ```
 
+Press **Q** to disconnect the console. The preview keeps running until you close its window.
+Reconnect with `cargo run -r -- --console`.
+
 Press **A** for Cube. From the pads this authorizes one flight and starts
 the five-layer launch sequence. Landing clears the authorization.
 In flight, switch between **A** Cube, **S** Sphere, **H** Helix and
@@ -34,8 +37,9 @@ The graph connects `zenoh/membership` to consensus, peer tracking and collision
 avoidance. The `cu_membership!(COUNT)` type uses 25 bytes for 200 drones.
 These tasks keep the latest snapshot until the visible roster changes.
 Each drone’s Zenoh bridge advertises its own presence. The ground station
-observes the same group. All controllers and the ground station discover
-the 200 participants before the show accepts commands.
+observes the same group and can request a cue. Only the 200 drones participate
+in discovery, elections and plan votes. Once the drones accept a cue, they
+can finish the switch and repair the formation without the station.
 
 A simulated failure drops the drone’s controller and its bridge. The peers
 and ground station observe the departure independently. The preview marks
