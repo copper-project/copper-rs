@@ -1436,6 +1436,10 @@ pub mod cu29_runtime::distributed_replay
 pub enum cu29_runtime::distributed_replay::Coverage
 pub cu29_runtime::distributed_replay::Coverage::AllowPartial
 pub cu29_runtime::distributed_replay::Coverage::Strict
+pub enum cu29_runtime::distributed_replay::DistributedAnchor
+pub cu29_runtime::distributed_replay::DistributedAnchor::Local(cu29_runtime::distributed_replay::DistributedReplayCursor)
+impl cu29_runtime::distributed_replay::DistributedAnchor
+pub fn cu29_runtime::distributed_replay::DistributedAnchor::local(&self) -> core::option::Option<&cu29_runtime::distributed_replay::DistributedReplayCursor>
 pub enum cu29_runtime::distributed_replay::Inventory
 pub cu29_runtime::distributed_replay::Inventory::Declared
 pub cu29_runtime::distributed_replay::Inventory::Discovered
@@ -1460,7 +1464,7 @@ pub fn cu29_runtime::distributed_replay::DistributedDebugSession::seek_local_tim
 pub fn cu29_runtime::distributed_replay::DistributedDebugSession::step(&mut self, delta: isize) -> cu29_traits::CuResult<()>
 pub fn cu29_runtime::distributed_replay::DistributedDebugSession::unresolved(&self) -> impl core::iter::traits::iterator::Iterator<Item = cu29_runtime::distributed_replay::UnresolvedDelivery> + '_
 pub struct cu29_runtime::distributed_replay::DistributedFrame
-pub cu29_runtime::distributed_replay::DistributedFrame::anchor: cu29_runtime::distributed_replay::DistributedReplayCursor
+pub cu29_runtime::distributed_replay::DistributedFrame::anchor: cu29_runtime::distributed_replay::DistributedAnchor
 pub cu29_runtime::distributed_replay::DistributedFrame::complete: bool
 pub cu29_runtime::distributed_replay::DistributedFrame::focus: cu29_runtime::distributed_replay::Participant
 pub cu29_runtime::distributed_replay::DistributedFrame::participants: alloc::collections::btree::map::BTreeMap<cu29_runtime::distributed_replay::Participant, cu29_runtime::distributed_replay::ParticipantFrame>
