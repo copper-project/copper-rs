@@ -33,6 +33,7 @@ fn trajectory(run: fn((Fleet, epoch::Network))) {
 }
 
 fn cheetah((mut fleet, net): (Fleet, epoch::Network)) -> (Fleet, epoch::Network) {
+    fleet.permit_launch();
     for (id, track) in fleet.tracks.iter_mut().enumerate() {
         track.as_mut().unwrap().cue = Cue::Cheetah;
         fleet.bodies[id] = Body::target(Cue::Cheetah, id, 0, COUNT);
@@ -43,8 +44,7 @@ fn cheetah((mut fleet, net): (Fleet, epoch::Network)) -> (Fleet, epoch::Network)
 }
 
 fn submit(net: &mut epoch::Network, request: radio::Request, show: &mut Show, fleet: &mut Fleet) {
-    fleet.inject_failure(request.disable, show);
-    net.request(request.cue);
+    request.apply(net, show, fleet);
 }
 
 fn apply(net: &mut epoch::Network, show: &mut Show, fleet: &mut Fleet, request: radio::Request) {
@@ -389,12 +389,15 @@ fn check_staged_flight((mut fleet, mut net): (Fleet, epoch::Network)) {
         cue: Some((cue, epoch)),
         ..default()
     };
+    assert!(!fleet.launch_permitted());
     show.fly(&mut fleet);
     assert!(fleet.bodies.iter().all(|b| b.rpm == [0.; 4]));
     assert!(fleet.lights.iter().all(|l| *l == flight::Light::default()));
     submit(&mut net, request(Cue::Sphere, 0), &mut show, &mut fleet);
     assert_eq!(show.cue, Cue::Parked);
+    assert!(!fleet.launch_permitted());
     apply(&mut net, &mut show, &mut fleet, request(Cue::Cube, 0));
+    assert!(fleet.launch_permitted());
     assert!(fleet.lights.contains(&flight::Light::LAUNCH_VOTE));
     let leader = fleet
         .lights
@@ -441,6 +444,9 @@ fn check_staged_flight((mut fleet, mut net): (Fleet, epoch::Network)) {
     assert_eq!(blink.last(), Some(&flight::Light::default()));
     assert_eq!(show.cue, Cue::Parked);
     assert!(fleet.bodies.iter().all(|b| b.rpm == [0.; 4]));
+    assert!(!fleet.launch_permitted());
+    submit(&mut net, request(Cue::Cube, 0), &mut show, &mut fleet);
+    assert!(!fleet.launch_permitted());
     apply(&mut net, &mut show, &mut fleet, request(Cue::Cube, 6));
     assert_eq!(show.cue, Cue::Cube);
     fly_and_check_clearance(&mut show, &mut fleet, 180);

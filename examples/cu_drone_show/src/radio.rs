@@ -153,6 +153,20 @@ impl Radio {
     }
 }
 
+impl Request {
+    pub fn apply(self, network: &mut Network, show: &mut Show, fleet: &mut Fleet) {
+        if self.disable != Mask::default() {
+            fleet.inject_failure(self.disable, show);
+        }
+        // Only a fresh operator request to launch from the pads opens
+        // the simulated interlocks. The committed layer schedule still applies.
+        if show.cue == Cue::Parked && self.cue == Some((Cue::Cube, show.epoch)) {
+            fleet.permit_launch();
+        }
+        network.request(self.cue);
+    }
+}
+
 pub fn exchange(
     mut radio: ResMut<Radio>,
     mut show: ResMut<Show>,
@@ -169,9 +183,8 @@ pub fn exchange(
     } else {
         Request::default()
     };
-    network.request(request.cue);
+    request.apply(&mut network, &mut show, &mut fleet);
     if request.disable != Mask::default() {
-        fleet.inject_failure(request.disable, &mut show);
         for (entity, drone) in &drones {
             if fleet.tracks[drone.0].is_none() {
                 commands

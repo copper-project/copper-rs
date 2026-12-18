@@ -10,7 +10,8 @@ You can watch the gap close as the helix keeps spinning.
 cargo run -r
 ```
 
-Press **A** for Cube. From the pads the drones launch in five layers.
+Press **A** for Cube. From the pads this authorizes one flight and starts
+the five-layer launch sequence. Landing clears the authorization.
 In flight, switch between **A** Cube, **S** Sphere, **H** Helix and
 **R** Cheetah. Press **D** to land, including during takeoff.
 
