@@ -33,7 +33,7 @@ pub struct JumpOutcome {
     pub culistid: u64,
     /// Keyframe used to rewind (if any)
     pub keyframe_culistid: Option<u64>,
-    /// Number of copperlists replayed after the keyframe
+    /// Number of CopperLists replayed, including the restored boundary
     pub replayed: usize,
 }
 
@@ -99,8 +99,7 @@ where
     clock_mock: RobotClockMock,
     log_reader: UnifiedLoggerRead,
     sections: Vec<SectionIndexEntry>,
-    total_entries: usize,
-    keyframes: Vec<KeyFrame>,
+    recovery: ReplayRecovery,
     #[cfg(feature = "clock-sync")]
     clock_replay: crate::clock_sync::ClockReplay,
     started: bool,
@@ -212,7 +211,7 @@ where
         mut progress: impl FnMut(LogIndexProgress),
     ) -> CuResult<Self> {
         let _ = crate::logcodec::seed_effective_config_from_log::<P>(log_base)?;
-        let (sections, keyframes, total_entries) = index_log_with_progress::<P, _, _>(
+        let (sections, recovery) = index_log_with_progress::<P, _, _>(
             log_base,
             &time_of,
             RunSelection::Index(run),
@@ -226,8 +225,7 @@ where
             robot_clock,
             clock_mock,
             sections,
-            total_entries,
-            keyframes,
+            recovery,
             build_callback,
             time_of,
         );
@@ -274,7 +272,7 @@ where
         mut progress: impl FnMut(LogIndexProgress),
     ) -> CuResult<Self> {
         let _ = crate::logcodec::seed_effective_config_from_log::<P>(log_base)?;
-        let (sections, keyframes, total_entries) = index_log_with_progress::<P, _, _>(
+        let (sections, recovery) = index_log_with_progress::<P, _, _>(
             log_base,
             &time_of,
             RunSelection::Index(None),
@@ -288,8 +286,7 @@ where
             robot_clock,
             clock_mock,
             sections,
-            total_entries,
-            keyframes,
+            recovery,
             build_callback,
             time_of,
             cache_cap,
@@ -311,8 +308,7 @@ where
         robot_clock: RobotClock,
         clock_mock: RobotClockMock,
         sections: Vec<SectionIndexEntry>,
-        total_entries: usize,
-        keyframes: Vec<KeyFrame>,
+        recovery: ReplayRecovery,
         build_callback: CB,
         time_of: TF,
     ) -> Self {
@@ -322,8 +318,7 @@ where
             robot_clock,
             clock_mock,
             sections,
-            total_entries,
-            keyframes,
+            recovery,
             build_callback,
             time_of,
             DEFAULT_SECTION_CACHE_CAP,
@@ -337,8 +332,7 @@ where
         robot_clock: RobotClock,
         clock_mock: RobotClockMock,
         sections: Vec<SectionIndexEntry>,
-        total_entries: usize,
-        keyframes: Vec<KeyFrame>,
+        recovery: ReplayRecovery,
         build_callback: CB,
         time_of: TF,
         cache_cap: usize,
@@ -349,8 +343,7 @@ where
             clock_mock,
             log_reader,
             sections,
-            total_entries,
-            keyframes,
+            recovery,
             #[cfg(feature = "clock-sync")]
             clock_replay: crate::clock_sync::ClockReplay::new(Vec::new()),
             started: false,
@@ -385,7 +378,7 @@ where
             return Ok(());
         }
         #[cfg(feature = "clock-sync")]
-        if self.total_entries > 0 {
+        if self.recovery.len > 0 {
             let (entry, time) = self.copperlist_at(0)?;
             if let Some(time) = time {
                 self.clock_replay
@@ -396,10 +389,6 @@ where
         self.app.start_all_tasks(&mut noop)?;
         self.started = true;
         Ok(())
-    }
-
-    fn nearest_keyframe(&self, target_culistid: u64) -> Option<KeyFrame> {
-        nearest_replay_keyframe(&self.keyframes, target_culistid)
     }
 
     fn restore_keyframe(&mut self, kf: &KeyFrame) -> CuResult<()> {
@@ -718,27 +707,14 @@ where
 
     // Framework replay engine: drives the raw (app-deprecated) lifecycle on purpose.
     #[allow(deprecated)]
-    fn replay_range(&mut self, start: usize, end: usize) -> CuResult<usize>
+    fn replay_range(&mut self, plan: &ReplayPlan) -> CuResult<usize>
     where
         App: CurrentRuntimeCopperList<P>,
     {
         let mut replayed = 0usize;
-        for idx in start..=end {
+        for idx in plan.start..=plan.end {
             let (entry, ts) = self.copperlist_at(idx)?;
-            let restored = (idx == start)
-                .then_some(self.last_keyframe)
-                .flatten()
-                .filter(|boundary| *boundary == entry.id);
-            let expected = if idx > 0 {
-                self.copperlist_at(idx - 1)?
-                    .0
-                    .id
-                    .checked_add(1)
-                    .ok_or_else(|| CuError::from("Replay CopperList id overflow"))?
-            } else {
-                0
-            };
-            crate::continuity::validate_replay_continuity(expected, entry.id, restored)?;
+            plan.validate(idx, entry.id)?;
             if let Some(ts) = ts {
                 #[cfg(feature = "clock-sync")]
                 self.clock_replay
@@ -752,6 +728,8 @@ where
                 self.robot_clock.clone(),
                 self.clock_mock.clone(),
             );
+            // A failed iteration may already have modified task state.
+            self.current_idx = None;
             self.app.run_one_iteration(&mut cb)?;
             self.normalize_runtime_copperlist_snapshot(entry.as_ref())?;
             replayed += 1;
@@ -764,80 +742,28 @@ where
     where
         App: CurrentRuntimeCopperList<P>,
     {
+        let plan = self
+            .recovery
+            .plan(target_idx, self.current_idx, self.started)?;
         self.ensure_started()?;
-        if target_idx >= self.total_entries {
-            return Err(CuError::from("Target index outside log"));
-        }
-        let (target_cl, _) = self.copperlist_at(target_idx)?;
-        let target_culistid = target_cl.id;
-
-        let keyframe_used: Option<u64>;
-        let replay_start: usize;
-
-        // Fast path: forward stepping from current state.
-        if let Some(current) = self.current_idx {
-            if target_idx == current {
-                return Ok(JumpOutcome {
-                    culistid: target_culistid,
-                    keyframe_culistid: self.last_keyframe,
-                    replayed: 0,
-                });
-            }
-
-            if target_idx >= current {
-                let nearest_keyframe = self.nearest_keyframe(target_culistid);
-                let nearest_keyframe_idx = nearest_keyframe
-                    .as_ref()
-                    .and_then(|kf| self.index_for_culistid(kf.culistid).ok());
-
-                if let (Some(kf), Some(kf_idx)) = (nearest_keyframe, nearest_keyframe_idx)
-                    && kf_idx > current
-                {
-                    self.restore_keyframe(&kf)?;
-                    self.clear_runtime_copperlist_snapshot();
-                    keyframe_used = Some(kf.culistid);
-                    replay_start = kf_idx;
-                } else {
-                    replay_start = current + 1;
-                    keyframe_used = self.last_keyframe;
-                }
-            } else {
-                // Need to rewind to nearest keyframe
-                let Some(kf) = self.nearest_keyframe(target_culistid) else {
-                    return Err(CuError::from("No keyframe available to rewind"));
-                };
-                self.restore_keyframe(&kf)?;
-                self.clear_runtime_copperlist_snapshot();
-                keyframe_used = Some(kf.culistid);
-                replay_start = self.index_for_culistid(kf.culistid)?;
-            }
-        } else {
-            // First jump: align to nearest keyframe
-            let Some(kf) = self.nearest_keyframe(target_culistid) else {
-                return Err(CuError::from("No keyframe found in log"));
-            };
-            self.restore_keyframe(&kf)?;
+        if let Some(frame) = &plan.keyframe {
+            self.current_idx = None;
             self.clear_runtime_copperlist_snapshot();
-            keyframe_used = Some(kf.culistid);
-            replay_start = self.index_for_culistid(kf.culistid)?;
+            self.restore_keyframe(frame)?;
         }
-
-        if replay_start > target_idx {
-            return Err(CuError::from(
-                "Replay start past target index; log ordering issue",
-            ));
-        }
-
-        let replayed = self.replay_range(replay_start, target_idx)?;
-
+        let replayed = self.replay_range(&plan)?;
         Ok(JumpOutcome {
-            culistid: target_culistid,
-            keyframe_culistid: keyframe_used,
+            culistid: plan.target_id,
+            keyframe_culistid: self.last_keyframe,
             replayed,
         })
     }
 
     /// Jump to a copperlist by id.
+    ///
+    /// For logs without an initial keyframe, supply a fresh, deterministically
+    /// initialized app and a callback that reproduces all recorded inputs.
+    /// Rewinding before the first keyframe requires a new session.
     pub fn goto_cl(&mut self, culistid: u64) -> CuResult<JumpOutcome>
     where
         App: CurrentRuntimeCopperList<P>,
@@ -864,7 +790,7 @@ where
             self.current_idx
                 .ok_or_else(|| CuError::from("Cannot step before any jump"))? as i32;
         let target = current + delta;
-        if target < 0 || target as usize >= self.total_entries {
+        if target < 0 || target as usize >= self.recovery.len {
             return Err(CuError::from("Step would move outside log bounds"));
         }
         self.goto_index(target as usize)
@@ -880,7 +806,7 @@ where
 
     /// Access a copperlist by absolute index in the log (cloned).
     pub fn cl_at(&mut self, idx: usize) -> CuResult<Option<Arc<crate::copperlist::CopperList<P>>>> {
-        if idx >= self.total_entries {
+        if idx >= self.recovery.len {
             return Ok(None);
         }
         Ok(Some(self.copperlist_at(idx)?.0))
@@ -888,17 +814,18 @@ where
 
     /// Total number of copperlists indexed in this session.
     pub fn total_entries(&self) -> usize {
-        self.total_entries
+        self.recovery.len
     }
 
     /// The nearest keyframe (<= target CL), if any.
     pub fn nearest_keyframe_culistid(&self, target_culistid: u64) -> Option<u64> {
-        self.nearest_keyframe(target_culistid).map(|kf| kf.culistid)
+        nearest_replay_keyframe(&self.recovery.keyframes, target_culistid).map(|kf| kf.culistid)
     }
 
     /// Whether the log contains an exact keyframe for this copperlist id.
     pub fn is_keyframe_culistid(&self, target_culistid: u64) -> bool {
-        self.keyframes
+        self.recovery
+            .keyframes
             .iter()
             .any(|kf| kf.culistid == target_culistid)
     }
@@ -1040,6 +967,7 @@ fn scan_copperlist_section<
 >(
     section: &[u8],
     time_of: &TF,
+    recovery: &mut ReplayRecovery,
 ) -> CuResult<(usize, u64, u64, Option<CuTime>, Option<CuTime>)> {
     let mut cursor = std::io::Cursor::new(section);
     let mut count = 0usize;
@@ -1053,6 +981,7 @@ fn scan_copperlist_section<
             standard(),
         ) {
             Ok(cl) => {
+                recovery.record(cl.id);
                 let ts = time_of(&cl);
                 if ts.is_none() {
                     #[cfg(feature = "std")]
@@ -1115,7 +1044,7 @@ pub(crate) fn read_section_at(
 pub(crate) fn index_log<P, TF>(
     log_base: &Path,
     time_of: &TF,
-) -> CuResult<(Vec<SectionIndexEntry>, Vec<KeyFrame>, usize)>
+) -> CuResult<(Vec<SectionIndexEntry>, ReplayRecovery)>
 where
     P: CopperListTuple,
     TF: Fn(&crate::copperlist::CopperList<P>) -> Option<CuTime>,
@@ -1158,7 +1087,7 @@ fn index_log_with_progress<P, TF, PF>(
     time_of: &TF,
     selection: RunSelection,
     mut progress: PF,
-) -> CuResult<(Vec<SectionIndexEntry>, Vec<KeyFrame>, usize)>
+) -> CuResult<(Vec<SectionIndexEntry>, ReplayRecovery)>
 where
     P: CopperListTuple,
     TF: Fn(&crate::copperlist::CopperList<P>) -> Option<CuTime>,
@@ -1204,13 +1133,12 @@ where
     };
 
     let mut sections = Vec::new();
-    let mut keyframes = Vec::new();
-    let mut total_entries = 0usize;
+    let mut recovery = ReplayRecovery::default();
     let mut scanned_bytes = 0u64;
     progress(LogIndexProgress {
         scanned_bytes,
         total_bytes,
-        indexed_entries: total_entries,
+        indexed_entries: recovery.len,
     });
 
     loop {
@@ -1224,18 +1152,17 @@ where
         match header.entry_type {
             UnifiedLogType::CopperList if in_selected_run => {
                 let (len, first_id, last_id, first_ts, last_ts) =
-                    scan_copperlist_section::<P, _>(&data, time_of)?;
+                    scan_copperlist_section::<P, _>(&data, time_of, &mut recovery)?;
                 if len > 0 {
                     sections.push(SectionIndexEntry {
                         pos,
-                        start_idx: total_entries,
+                        start_idx: recovery.len - len,
                         len,
                         first_id,
                         last_id,
                         first_ts,
                         last_ts,
                     });
-                    total_entries += len;
                 }
             }
             UnifiedLogType::FrozenTasks if in_selected_run => {
@@ -1243,7 +1170,7 @@ where
                 let mut cursor = std::io::Cursor::new(&data);
                 loop {
                     match decode_from_std_read::<KeyFrame, _, _>(&mut cursor, standard()) {
-                        Ok(kf) => keyframes.push(kf),
+                        Ok(kf) => recovery.keyframes.push(kf),
                         Err(DecodeError::UnexpectedEnd { .. }) => break,
                         Err(DecodeError::Io { inner, .. })
                             if inner.kind() == io::ErrorKind::UnexpectedEof =>
@@ -1267,19 +1194,108 @@ where
         progress(LogIndexProgress {
             scanned_bytes,
             total_bytes,
-            indexed_entries: total_entries,
+            indexed_entries: recovery.len,
         });
     }
 
-    Ok((sections, keyframes, total_entries))
+    recovery.keyframes.sort_by_key(|frame| frame.culistid);
+    Ok((sections, recovery))
 }
 
-fn nearest_replay_keyframe(keyframes: &[KeyFrame], target_culistid: u64) -> Option<KeyFrame> {
-    keyframes
-        .iter()
-        .filter(|kf| kf.culistid <= target_culistid)
-        .max_by_key(|kf| kf.culistid)
-        .cloned()
+/// One entry per continuous stretch of recorded history, including a retained
+/// suffix whose first CopperList may be well past zero.
+#[derive(Default)]
+pub(crate) struct ReplayRecovery {
+    spans: Vec<(usize, u64)>,
+    pub(crate) len: usize,
+    keyframes: Vec<KeyFrame>,
+}
+
+pub(crate) struct ReplayPlan {
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+    target_id: u64,
+    pub(crate) keyframe: Option<KeyFrame>,
+}
+
+impl ReplayPlan {
+    pub(crate) fn validate(&self, index: usize, actual: u64) -> CuResult<Option<&KeyFrame>> {
+        let restored = self.keyframe.as_ref().filter(|_| index == self.start);
+        crate::continuity::validate_replay_continuity(
+            self.target_id - (self.end - index) as u64,
+            actual,
+            restored.map(|frame| frame.culistid),
+        )?;
+        Ok(restored)
+    }
+}
+
+impl ReplayRecovery {
+    fn record(&mut self, id: u64) {
+        if !self
+            .spans
+            .last()
+            .is_some_and(|&(index, first)| first.checked_add((self.len - index) as u64) == Some(id))
+        {
+            self.spans.push((self.len, id));
+        }
+        self.len += 1;
+    }
+
+    /// Select a boundary in the target's own continuous history before touching
+    /// task state or clocks. A started app without a cursor cannot start fresh.
+    pub(crate) fn plan(
+        &self,
+        target: usize,
+        current: Option<usize>,
+        started: bool,
+    ) -> CuResult<ReplayPlan> {
+        if target >= self.len {
+            return Err("Replay target is outside the log".into());
+        }
+        let end = self.spans.partition_point(|&(index, _)| index <= target);
+        let (begin, first) = self.spans[end - 1];
+        let id = first + (target - begin) as u64;
+        let cached = current.filter(|index| (begin..=target).contains(index));
+        if let Some(frame) = nearest_replay_keyframe(&self.keyframes, id)
+            && frame.culistid >= first
+        {
+            let start = begin + (frame.culistid - first) as usize;
+            if cached.is_none_or(|index| index < start) {
+                return Ok(ReplayPlan {
+                    end: target,
+                    target_id: id,
+                    start,
+                    keyframe: Some(frame.clone()),
+                });
+            }
+        }
+        if let Some(index) = cached {
+            return Ok(ReplayPlan {
+                end: target,
+                target_id: id,
+                start: index + 1,
+                keyframe: None,
+            });
+        }
+        if begin != 0 || first != 0 {
+            return Err("Replay cannot cross an unhealed CopperList gap without a keyframe".into());
+        }
+        if started {
+            return Err("Replay from CL 0 requires a fresh application or a keyframe".into());
+        }
+        Ok(ReplayPlan {
+            end: target,
+            target_id: id,
+            start: 0,
+            keyframe: None,
+        })
+    }
+}
+
+fn nearest_replay_keyframe(keyframes: &[KeyFrame], target_culistid: u64) -> Option<&KeyFrame> {
+    let end = keyframes.partition_point(|frame| frame.culistid <= target_culistid);
+    keyframes[..end].last()
 }
 
 // Keep the callback factory output generic to avoid a nightly borrow-checker ICE
@@ -1404,31 +1420,34 @@ mod tests {
         let time_of = |_: &crate::copperlist::CopperList<RunTestList>| None;
 
         for run in 0..2usize {
-            let (sections, keyframes, total) = index_log_with_progress::<RunTestList, _, _>(
+            let (sections, recovery) = index_log_with_progress::<RunTestList, _, _>(
                 &base,
                 &time_of,
                 RunSelection::Index(Some(run)),
                 |_| {},
             )
             .unwrap();
-            assert_eq!(total, 3, "run {run} CopperList count");
+            assert_eq!(recovery.len, 3, "run {run} CopperList count");
             assert_eq!(sections.iter().map(|s| s.len).sum::<usize>(), 3);
             assert!(sections.iter().all(|s| s.first_id == 0 && s.last_id == 2));
-            assert_eq!(keyframes.len(), 1, "run {run} keyframes");
-            assert_eq!(keyframes[0].culistid, 0);
-            assert_eq!(keyframes[0].timestamp, CuTime::from_nanos(run as u64));
+            assert_eq!(recovery.keyframes.len(), 1, "run {run} keyframes");
+            assert_eq!(recovery.keyframes[0].culistid, 0);
+            assert_eq!(
+                recovery.keyframes[0].timestamp,
+                CuTime::from_nanos(run as u64)
+            );
         }
 
         // Without scoping, both runs are merged into one index (the old behavior).
-        let (_, keyframes, total) = index_log_with_progress::<RunTestList, _, _>(
+        let (_, recovery) = index_log_with_progress::<RunTestList, _, _>(
             &base,
             &time_of,
             RunSelection::All,
             |_| {},
         )
         .unwrap();
-        assert_eq!(total, 6);
-        assert_eq!(keyframes.len(), 2);
+        assert_eq!(recovery.len, 6);
+        assert_eq!(recovery.keyframes.len(), 2);
     }
 
     #[test]
@@ -1458,6 +1477,26 @@ mod tests {
         .expect("selection error")
         .to_string();
         assert!(error.contains("Recorded run 2 does not exist"), "{error}");
+    }
+
+    #[test]
+    fn truncated_tail_only_indexes_complete_copperlists() {
+        let mut recovery = ReplayRecovery::default();
+        let mut bytes = Vec::new();
+        for id in 0..3 {
+            let cl = crate::copperlist::CopperList::new(id, RunTestList(42));
+            bytes.extend(bincode::encode_to_vec(cl, standard()).unwrap());
+        }
+        bytes.pop();
+        scan_copperlist_section::<RunTestList, _>(
+            &bytes,
+            &|cl| Some(CuTime::from_nanos(cl.id)),
+            &mut recovery,
+        )
+        .unwrap();
+        assert_eq!(recovery.len, 2);
+        assert_eq!(recovery.plan(1, None, false).unwrap().start, 0);
+        assert!(recovery.plan(2, None, false).is_err());
     }
 
     #[test]
