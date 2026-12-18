@@ -1673,6 +1673,37 @@ where
         self
     }
 
+    /// Route ordinary replay for every instance of a subsystem to an
+    /// independent debug endpoint. The run inventory supplies the log paths.
+    pub fn with_subsystem_replay(mut self, subsystem: &str, debug_base: impl Into<String>) -> Self {
+        self.groups
+            .replays
+            .insert(subsystem.to_owned(), debug_base.into());
+        self
+    }
+
+    /// Advertise a complete, revision-scoped system view. The application
+    /// controls entity names, geometry, validity and participant bindings.
+    pub fn with_system_view(
+        mut self,
+        view: SystemView,
+        render: fn(&mut SystemScene) -> CuResult<()>,
+    ) -> CuResult<Self> {
+        if view.id.is_empty()
+            || !view.root.starts_with('/')
+            || view.root.len() < 2
+            || self
+                .groups
+                .views
+                .iter()
+                .any(|(v, _)| v.id == view.id || v.root == view.root)
+        {
+            return Err("Invalid or duplicate system view".into());
+        }
+        self.groups.views.push((view, render));
+        Ok(self)
+    }
+
     pub fn serve_until_stopped(&mut self) -> CuResult<()> {
         while !self.stop_requested {
             let _ = self.serve_next_timeout(SERVER_RECV_POLL_TIMEOUT)?;
@@ -3454,7 +3485,7 @@ where
         match serde_json::to_value(&self.process_info) {
             Ok(mut value) => {
                 if self.groups.factory.is_some() {
-                    value["distributed_methods"] = json!(distributed::METHODS);
+                    value["distributed_methods"] = json!(self.groups.methods());
                 }
                 ok_response(request_id, value, None, None)
             }
@@ -3510,7 +3541,10 @@ fn param_err_response(request_id: String, message: String) -> DebugRpcResponse {
 
 mod client;
 pub(crate) mod distributed;
+mod scene;
 pub(crate) use distributed::{RecordedInspector, TaskInspector, inspect_recorded, inspect_tasks};
+pub use distributed::{SystemSnapshot, SystemView};
+pub use scene::{SceneInstance, SystemScene};
 mod representations;
 pub use representations::{
     RepresentationDescriptor, RepresentationFrame, RepresentationTarget, RrdPayload,

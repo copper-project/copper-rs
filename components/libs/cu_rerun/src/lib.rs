@@ -84,3 +84,24 @@ mod composition;
 pub use composition::{
     Composition, composite, container, entity, field, horizontal, overlay, represent, vertical,
 };
+
+/// Encode a complete scene on its own stream. Log geometry at the supplied
+/// revision so successive frames can replace the entire subtree.
+pub fn system_rrd(
+    revision: u64,
+    draw: impl FnOnce(&rerun::RecordingStream) -> CuResult<()>,
+) -> CuResult<Vec<u8>> {
+    let rec = rerun::RecordingStreamBuilder::new("copper-system")
+        .send_properties(false)
+        .buffered()
+        .map_err(|e| CuError::new_with_cause("system recording", e))?;
+    let storage = rec.binary_stream();
+    rec.set_time_sequence("revision", revision as i64);
+    draw(&rec)?;
+    storage
+        .flush(std::time::Duration::from_secs(10))
+        .map_err(|e| CuError::new_with_cause("system flush", e))?;
+    storage
+        .read()
+        .ok_or_else(|| CuError::from("Empty system recording"))
+}

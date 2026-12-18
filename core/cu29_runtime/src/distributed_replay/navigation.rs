@@ -82,10 +82,17 @@ struct Delivery {
     origin: Option<CuMsgOrigin>,
 }
 
+type ProjectionExtractor = dyn Fn(&dyn Any) -> Option<Box<dyn Any + Send + Sync>> + Send + Sync;
 type StartReplay = fn(&Track) -> CuResult<Box<dyn LocalReplay>>;
 pub(super) type DebugFactory = fn(DistributedReplayAssignment) -> CuResult<Track>;
 
+#[derive(Clone)]
+pub(super) struct Projection {
+    dataset: TypeId,
+    extract: Arc<ProjectionExtractor>,
+}
 pub(super) struct Track {
+    projected: Vec<(usize, Box<dyn Any + Send + Sync>)>,
     assignment: DistributedReplayAssignment,
     sections: Arc<[SectionIndexEntry]>,
     recovery: Arc<ReplayRecovery>,
@@ -149,6 +156,12 @@ where
     let mut ids = Vec::new();
     let mut times = Vec::new();
     let mut deliveries = Vec::new();
+    let mut projected = Vec::new();
+    if let Some(project) = &assignment.registration.projection
+        && project.dataset != TypeId::of::<App::RecordedDataSet>()
+    {
+        return Err("Projection dataset does not match registered subsystem".into());
+    }
     if !assignment.log.effective_config_ron.is_empty() {
         crate::logcodec::set_effective_config_ron::<App::RecordedDataSet>(
             &assignment.log.effective_config_ron,
@@ -157,6 +170,11 @@ where
     let (sections, recovery) =
         index_log::<App::RecordedDataSet, _>(&assignment.log.base_path, |cl| {
             let receiver = ids.len();
+            if let Some(project) = &assignment.registration.projection
+                && let Some(value) = (project.extract)(cl)
+            {
+                projected.push((receiver, value));
+            }
             ids.push(cl.id);
             let time = recorded_copperlist_timestamp(cl);
             times.push(time);
@@ -188,6 +206,7 @@ where
         .into());
     }
     Ok(Track {
+        projected,
         #[cfg(feature = "clock-sync")]
         clocks: crate::clock_sync::load_clock_sync_records(&assignment.log.base_path)?,
         assignment,
@@ -702,6 +721,12 @@ impl DistributedReplayBuilder {
 
 #[cfg(feature = "remote-debug")]
 impl DistributedDebugSession {
+    pub(crate) fn replay_logs(&self) -> impl Iterator<Item = (&Participant, &std::path::Path)> {
+        self.tracks
+            .iter()
+            .map(|(p, t)| (p, t.assignment.log.base_path.as_path()))
+    }
+
     pub(crate) fn participants(&self) -> impl Iterator<Item = (&Participant, bool)> {
         self.tracks
             .iter()
@@ -749,5 +774,52 @@ impl DistributedDebugSession {
         } else {
             (track.inspect_recorded)(self, &name)
         }
+    }
+}
+
+impl DistributedReplayBuilder {
+    /// Extract a compact, application-defined value per recorded sample during
+    /// offline indexing. A subsystem can project a struct of several signals.
+    pub fn project<P: CopperListTuple + 'static, T: Send + Sync + 'static>(
+        mut self,
+        subsystem: &str,
+        extract: fn(&CopperList<P>) -> Option<T>,
+    ) -> CuResult<Self> {
+        let reg = self
+            .registrations
+            .get_mut(subsystem)
+            .ok_or(CuError::from("Register subsystem before projection"))?;
+        if reg.projection.is_some() {
+            return Err("Duplicate subsystem projection".into());
+        }
+        reg.projection = Some(Projection {
+            dataset: TypeId::of::<P>(),
+            extract: Arc::new(move |cl| {
+                extract(cl.downcast_ref::<CopperList<P>>()?)
+                    .map(|v| Box::new(v) as Box<dyn Any + Send + Sync>)
+            }),
+        });
+        Ok(self)
+    }
+}
+
+impl DistributedDebugSession {
+    /// Read a projected sample at or before the participant's current cursor.
+    /// The caller specifies the maximum age in local execution nanoseconds.
+    pub fn latest_projected<T: 'static>(&self, name: &Participant, max_age_ns: u64) -> Option<&T> {
+        let track = self.tracks.get(name)?;
+        let end = self.position(name).ok()?;
+        let slot = track
+            .projected
+            .partition_point(|(i, _)| *i <= end)
+            .checked_sub(1)?;
+        let (index, v) = &track.projected[slot];
+        if track.ids[end] - track.ids[*index] != (end - *index) as u64 {
+            return None;
+        }
+        let age = track.times[end]?
+            .as_nanos()
+            .checked_sub(track.times[*index]?.as_nanos())?;
+        (age <= max_age_ns).then(|| v.downcast_ref())?
     }
 }

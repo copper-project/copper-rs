@@ -83,10 +83,31 @@ fn capabilities(limits: SessionLifecycleLimits) -> Value {
     caps
 }
 
+/// One complete application-rendered Rerun subtree and explicit pick targets.
+/// Paths are absolute. Unmapped geometry is decorative.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct SystemSnapshot {
+    pub rrd: RrdPayload,
+    pub picks: std::collections::BTreeMap<String, Participant>,
+}
+
+/// A view offered by a distributed replay server.
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
+pub struct SystemView {
+    pub id: String,
+    pub label: String,
+    pub root: String,
+    pub view_class: String,
+}
+
+pub(super) type Render = fn(&mut SystemScene) -> CuResult<()>;
+
 type Factory = Box<dyn Fn(&Path) -> CuResult<DistributedReplayBuilder> + Send + Sync>;
 
 #[derive(Default)]
 pub(crate) struct Groups {
+    pub(super) replays: HashMap<String, String>,
+    pub(super) views: Vec<(SystemView, Render)>,
     pub(super) factory: Option<Factory>,
     pub(super) sessions: HashMap<String, Group>,
 }
@@ -105,9 +126,29 @@ struct Open {
 }
 
 impl Groups {
+    pub(super) fn methods(&self) -> Vec<&'static str> {
+        let mut methods = METHODS.to_vec();
+        if !self.views.is_empty() {
+            methods.push("distributed.representation");
+        }
+        methods
+    }
+
+    fn capabilities(&self, limits: SessionLifecycleLimits) -> Value {
+        let mut caps = capabilities(limits);
+        if !self.views.is_empty() {
+            caps["supports_methods"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!("distributed.representation"));
+        }
+        caps
+    }
+
     pub(super) fn handles(&self, request: &DebugRpcRequest) -> bool {
         self.factory.is_some()
-            && (METHODS.contains(&request.method.as_str())
+            && ((!self.views.is_empty() && request.method == "distributed.representation")
+                || METHODS.contains(&request.method.as_str())
                 || (request.method == "session.capabilities"
                     && request
                         .session_id
@@ -145,10 +186,20 @@ impl Groups {
             };
             let sid = format!("s{next_id}");
             *next_id += 1;
-            let inventory = inventory(&session);
+            let mut inventory = inventory(&session);
+            inventory["views"] = json!(self.views.iter().map(|v| &v.0).collect::<Vec<_>>());
+            inventory["replays"] = json!(
+                session
+                    .replay_logs()
+                    .filter_map(|(participant, log)| {
+                        let base = self.replays.get(&participant.subsystem_id)?;
+                        Some(json!({"participant":participant,"debug_base":base,"log_base":log}))
+                    })
+                    .collect::<Vec<_>>()
+            );
             let mut result = inventory.clone();
             result["session_id"] = json!(sid);
-            result["capabilities"] = capabilities(limits);
+            result["capabilities"] = self.capabilities(limits);
             self.sessions.insert(
                 sid,
                 Group {
@@ -162,6 +213,7 @@ impl Groups {
         let Some(sid) = request.session_id.as_ref() else {
             return err_response(id, "MissingSession", "session_id is required");
         };
+        let session_caps = (method == "session.capabilities").then(|| self.capabilities(limits));
         let Some(group) = self.sessions.get_mut(sid) else {
             return err_response(id, "SessionNotFound", "session not found");
         };
@@ -173,7 +225,25 @@ impl Groups {
             return err_response(id, "StaleRevision", "Refresh the distributed frontier");
         }
         let result = match method {
-            "session.capabilities" => Ok(capabilities(limits)),
+            "session.capabilities" => Ok(session_caps.unwrap()),
+            "distributed.representation" => {
+                let Some((view, render)) = self
+                    .views
+                    .iter()
+                    .find(|(v, _)| Some(v.id.as_str()) == request.params["id"].as_str())
+                else {
+                    return err_response(id, "UnknownView", "Unknown system view");
+                };
+                if revision == 0 || request.params["revision"].as_u64() != Some(revision) {
+                    return err_response(
+                        id,
+                        "StaleRevision",
+                        "Seek and supply the current revision",
+                    );
+                }
+                view.render(session, *render)
+                    .map(|snapshot| json!({"id":view.id,"revision":revision,"snapshot":snapshot}))
+            }
             "distributed.list" => Ok(group.inventory.clone()),
             "distributed.frontier" => Ok(frame(session)),
             _ => {
@@ -342,6 +412,23 @@ mod tests {
         let open = request("distributed.open", json!({"log_root":dir.path()}));
         assert!(!groups.handles(&open));
         groups.factory = Some(Box::new(crate::distributed_replay::tests::debug_pair));
+        let render = request("distributed.representation", json!({}));
+        assert!(!groups.handles(&render));
+        groups.views.push((
+            SystemView {
+                id: "assembly".into(),
+                label: "Assembly".into(),
+                root: "/parts".into(),
+                view_class: "3D".into(),
+            },
+            |scene| {
+                scene.each("ping", |instance| {
+                    instance.log("joint", &cu_rerun::rerun::Points3D::new([[0., 0., 0.]]))
+                })
+            },
+        ));
+        groups.replays.insert("ping".into(), "test/endpoint".into());
+        assert!(groups.handles(&render));
         let limits = SessionLifecycleLimits::default();
         assert!(groups.handles(&open));
         assert_eq!(
@@ -357,6 +444,7 @@ mod tests {
             "SessionBusy"
         );
         let result = groups.dispatch(&open, limits, 0, &mut next).result.unwrap();
+        assert_eq!(result["views"][0]["id"], "assembly");
         assert_eq!(result["participants"].as_array().unwrap().len(), 2);
         assert_eq!(
             result["capabilities"]["supports_methods"]
@@ -386,6 +474,31 @@ mod tests {
         assert_eq!(page["rows"], json!([{"cl":1,"time_ns":1}]));
         let seek = call("distributed.goto_cl", json!({"participant":b,"cl":1}));
         assert_eq!(seek.cursor_rev, Some(1));
+        let params = json!({"id":"assembly","revision":1});
+        let snapshot = call("distributed.representation", params.clone())
+            .result
+            .unwrap();
+        assert_eq!(snapshot["revision"], 1);
+        assert_eq!(
+            snapshot["snapshot"]["picks"]["/parts/ping/1/joint"],
+            json!(b)
+        );
+        assert_eq!(
+            snapshot["snapshot"]["picks"]["/parts/ping/0/joint"],
+            json!(a)
+        );
+        assert_eq!(result["replays"].as_array().unwrap().len(), 2);
+        assert_eq!(result["replays"][0]["debug_base"], "test/endpoint");
+        assert_eq!(
+            call(
+                "distributed.representation",
+                json!({"id":"other","revision":1})
+            )
+            .error
+            .unwrap()
+            .code,
+            "UnknownView"
+        );
         assert_eq!(
             call("distributed.inspect", json!({})).result.unwrap()["data"]["messages"][0]["payload"],
             11
@@ -399,6 +512,13 @@ mod tests {
         assert_eq!(
             call("distributed.focus", json!({"participant":a})).cursor_rev,
             Some(2)
+        );
+        assert_eq!(
+            call("distributed.representation", params)
+                .error
+                .unwrap()
+                .code,
+            "StaleRevision"
         );
         assert_eq!(
             call("distributed.inspect", json!({"revision":1}))
