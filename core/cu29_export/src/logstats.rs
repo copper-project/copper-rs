@@ -243,8 +243,11 @@ impl OutputAccumulator {
             samples: self.samples,
             none_samples: self.none_samples,
             total_encoded_bytes: self.total_encoded_bytes,
-            avg_encoded_bytes: (payload_samples > 0)
-                .then(|| self.total_encoded_bytes as f64 / payload_samples as f64),
+            avg_encoded_bytes: if payload_samples > 0 {
+                Some(self.total_encoded_bytes as f64 / payload_samples as f64)
+            } else {
+                None
+            },
         }
     }
 }
