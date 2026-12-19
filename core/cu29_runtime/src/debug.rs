@@ -963,10 +963,10 @@ pub(crate) fn decode_copperlists<
 #[allow(clippy::type_complexity)]
 fn scan_copperlist_section<
     P: CopperListTuple,
-    TF: Fn(&crate::copperlist::CopperList<P>) -> Option<CuTime>,
+    TF: FnMut(&crate::copperlist::CopperList<P>) -> Option<CuTime>,
 >(
     section: &[u8],
-    time_of: &TF,
+    time_of: &mut TF,
     recovery: &mut ReplayRecovery,
 ) -> CuResult<(usize, u64, u64, Option<CuTime>, Option<CuTime>)> {
     let mut cursor = std::io::Cursor::new(section);
@@ -1043,11 +1043,11 @@ pub(crate) fn read_section_at(
 /// Build a section-level index in one pass (copperlists + keyframes).
 pub(crate) fn index_log<P, TF>(
     log_base: &Path,
-    time_of: &TF,
+    time_of: TF,
 ) -> CuResult<(Vec<SectionIndexEntry>, ReplayRecovery)>
 where
     P: CopperListTuple,
-    TF: Fn(&crate::copperlist::CopperList<P>) -> Option<CuTime>,
+    TF: FnMut(&crate::copperlist::CopperList<P>) -> Option<CuTime>,
 {
     index_log_with_progress(log_base, time_of, RunSelection::All, |_| {})
 }
@@ -1084,13 +1084,13 @@ fn select_run_id(run_ids: &[u64], requested: Option<usize>) -> CuResult<u64> {
 /// Index a log, optionally scoped to one recorded run.
 fn index_log_with_progress<P, TF, PF>(
     log_base: &Path,
-    time_of: &TF,
+    mut time_of: TF,
     selection: RunSelection,
     mut progress: PF,
 ) -> CuResult<(Vec<SectionIndexEntry>, ReplayRecovery)>
 where
     P: CopperListTuple,
-    TF: Fn(&crate::copperlist::CopperList<P>) -> Option<CuTime>,
+    TF: FnMut(&crate::copperlist::CopperList<P>) -> Option<CuTime>,
     PF: FnMut(LogIndexProgress),
 {
     let sizing_logger = UnifiedLoggerBuilder::new()
@@ -1152,7 +1152,7 @@ where
         match header.entry_type {
             UnifiedLogType::CopperList if in_selected_run => {
                 let (len, first_id, last_id, first_ts, last_ts) =
-                    scan_copperlist_section::<P, _>(&data, time_of, &mut recovery)?;
+                    scan_copperlist_section::<P, _>(&data, &mut time_of, &mut recovery)?;
                 if len > 0 {
                     sections.push(SectionIndexEntry {
                         pos,
@@ -1170,7 +1170,7 @@ where
                 let mut cursor = std::io::Cursor::new(&data);
                 loop {
                     match decode_from_std_read::<KeyFrame, _, _>(&mut cursor, standard()) {
-                        Ok(kf) => recovery.keyframes.push(kf),
+                        Ok(kf) => recovery.keyframes.push(Arc::new(kf)),
                         Err(DecodeError::UnexpectedEnd { .. }) => break,
                         Err(DecodeError::Io { inner, .. })
                             if inner.kind() == io::ErrorKind::UnexpectedEof =>
@@ -1208,19 +1208,19 @@ where
 pub(crate) struct ReplayRecovery {
     spans: Vec<(usize, u64)>,
     pub(crate) len: usize,
-    keyframes: Vec<KeyFrame>,
+    keyframes: Vec<Arc<KeyFrame>>,
 }
 
 pub(crate) struct ReplayPlan {
     pub(crate) start: usize,
     pub(crate) end: usize,
     target_id: u64,
-    pub(crate) keyframe: Option<KeyFrame>,
+    pub(crate) keyframe: Option<Arc<KeyFrame>>,
 }
 
 impl ReplayPlan {
     pub(crate) fn validate(&self, index: usize, actual: u64) -> CuResult<Option<&KeyFrame>> {
-        let restored = self.keyframe.as_ref().filter(|_| index == self.start);
+        let restored = self.keyframe.as_deref().filter(|_| index == self.start);
         crate::continuity::validate_replay_continuity(
             self.target_id - (self.end - index) as u64,
             actual,
@@ -1293,7 +1293,10 @@ impl ReplayRecovery {
     }
 }
 
-fn nearest_replay_keyframe(keyframes: &[KeyFrame], target_culistid: u64) -> Option<&KeyFrame> {
+fn nearest_replay_keyframe(
+    keyframes: &[Arc<KeyFrame>],
+    target_culistid: u64,
+) -> Option<&Arc<KeyFrame>> {
     let end = keyframes.partition_point(|frame| frame.culistid <= target_culistid);
     keyframes[..end].last()
 }
@@ -1317,8 +1320,12 @@ where
 mod tests {
     use super::*;
 
-    fn keyframe(culistid: u64) -> KeyFrame {
-        KeyFrame::from_serialized(culistid, CuTime::from_nanos(culistid), Vec::new())
+    fn keyframe(culistid: u64) -> Arc<KeyFrame> {
+        Arc::new(KeyFrame::from_serialized(
+            culistid,
+            CuTime::from_nanos(culistid),
+            Vec::new(),
+        ))
     }
 
     #[derive(
@@ -1490,7 +1497,7 @@ mod tests {
         bytes.pop();
         scan_copperlist_section::<RunTestList, _>(
             &bytes,
-            &|cl| Some(CuTime::from_nanos(cl.id)),
+            &mut |cl| Some(CuTime::from_nanos(cl.id)),
             &mut recovery,
         )
         .unwrap();
