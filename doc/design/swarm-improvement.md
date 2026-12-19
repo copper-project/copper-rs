@@ -322,10 +322,13 @@ Close readers and release cached apps on session close.
 - [x] **Shared reference time** — Local seeks work in both builds. A compile-fail
   test checks that `seek_time` is absent without `clock-sync`. Recorded snapshots
   cover uncertainty, shared seeks, mismatched references, expiry and partial coverage.
-- [ ] **Protocol and UI** — Extend `remote_debug.rs` and TimeTraveler's
+- [x] **Protocol** — [Remote debug](../../core/cu29_runtime/src/remote_debug.rs)
+  exposes opt-in group sessions, paged timelines and revision-checked navigation
+  and inspection. Tests cover identical CL IDs and shared seek feature gating.
+- [ ] **TimeTraveler UI** — Extend TimeTraveler's
   `src/app/{launcher,session,replay}.rs` and `src/debugger.rs`. Switch between
   two participants with identical CL IDs and check that state never leaks.
-  Verify the shared seek RPC is absent without `clock-sync`.
+  Enable shared seeking only for servers and recordings that support it.
 - [ ] **Scene** — Extend the representation protocol and TimeTraveler's
   `src/representations.rs` and `src/app/representations.rs`. Pick a drone in
   the formation, verify the inspector follows, then expire its observation

@@ -17,6 +17,42 @@
 //! | Client | [`RemoteDebugZenohClient::call`] | Send one RPC call and wait for matching response. |
 //! | Shared | [`RemoteDebugPaths::new`] | Build request/event topic tree from a base keyexpr prefix. |
 //!
+//! ## Distributed replay
+//!
+//! Enable [`RemoteDebugZenohServer::with_distributed_replay`] on a resimulation
+//! server. Its factory receives the requested directory and returns a
+//! [`DistributedReplayBuilder`](crate::distributed_replay::DistributedReplayBuilder)
+//! with the appropriate manifest, inventory, logs and subsystem registrations.
+//! Use `register_debug::<App>` for reflected tasks or `register::<App>` for
+//! recorded messages alone. The factory controls which directories are allowed.
+//!
+//! Call `process.describe` without a session. If `distributed_methods` is
+//! present, call `distributed.open` with `{"log_root":"show"}`. Set
+//! `allow_partial` to true to accept missing logs or unresolved origins.
+//! The reply includes `session_id`, `capabilities` and the inventory. The
+//! whole group uses one lease. Use `health.ping` and `session.close` as usual.
+//!
+//! All other `distributed.*` methods take that session ID. A participant is
+//! `{"subsystem_id":"drone","instance_id":42}`. Times are nanoseconds.
+//!
+//! | Method suffix | Parameters and result |
+//! | --- | --- |
+//! | `list` | Inventory with per-log bounds, latest usable clock reference, task support, missing logs and unresolved count. |
+//! | `timeline` | `participant`, `limit` (1 to 1000), optional zero-based `offset`. Returns local CL and time rows. |
+//! | `goto_cl` | `participant`, `cl`. Select an exact CL. |
+//! | `seek_local_time` | `participant`, `time_ns`. Select on one local timeline. |
+//! | `seek_time` | `time_ns`. Only advertised with `clock-sync`. Clock validity is checked at the requested time. |
+//! | `focus` | `participant`. Keep the current anchor and cursors. |
+//! | `step` | Signed `delta` on the focused timeline. |
+//! | `goto_origin` | Zero-based `output` and `sample` of the focused CL. Use sample zero for scalar messages. |
+//! | `frontier` | Current frame, null before the first selection. |
+//! | `inspect` | Recorded messages by default. Set `tasks` to true for reconstructed task state. Returns focus, cursor and data. |
+//!
+//! Navigation returns the same frame as `frontier`, including the anchor,
+//! focus, completeness and participant states. Pass the last `cursor_rev`
+//! as `revision` in params to reject stale requests with `StaleRevision`.
+//! Revision zero denotes an unpositioned session. Focus changes advance it.
+//!
 //! ## Transport and Topics
 //!
 //! With `base = "copper/examples/my_app/debug/v1"`, the protocol uses:
@@ -1495,6 +1531,7 @@ where
     build_callback: CB,
     time_of: TF,
     sessions: HashMap<String, SessionState<App, P, CB, TF, S, L>>,
+    groups: distributed::Groups,
     next_session_id: u64,
     next_watch_id: u64,
     next_op_id: u64,
@@ -1611,6 +1648,7 @@ where
             build_callback,
             time_of,
             sessions: HashMap::new(),
+            groups: distributed::Groups::default(),
             next_session_id: 1,
             next_watch_id: 1,
             next_op_id: 1,
@@ -1619,6 +1657,20 @@ where
             process_info,
             _registry_registration: registry_registration,
         })
+    }
+
+    /// Enable distributed.* requests. The factory maps a client-supplied log root
+    /// to a builder with the server's manifest, inventory and registered app types.
+    /// Validate the root here if access should be restricted.
+    pub fn with_distributed_replay(
+        mut self,
+        factory: impl Fn(&Path) -> CuResult<crate::distributed_replay::DistributedReplayBuilder>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        self.groups.factory = Some(Box::new(factory));
+        self
     }
 
     pub fn serve_until_stopped(&mut self) -> CuResult<()> {
@@ -1732,6 +1784,11 @@ where
         {
             state.last_touched_at = Instant::now();
         }
+        if let Some(sid) = &request.session_id
+            && let Some(group) = self.groups.sessions.get_mut(sid)
+        {
+            group.touched = Instant::now();
+        }
         response.attachments = attachments
             .into_iter()
             .map(DebugRpcAttachment::from)
@@ -1743,6 +1800,12 @@ where
         let request_id = request.request_id.clone();
 
         match request.method.as_str() {
+            _ if self.groups.handles(request) => self.groups.dispatch(
+                request,
+                self.session_lifecycle,
+                self.sessions.len(),
+                &mut self.next_session_id,
+            ),
             "representation.list" => self.handle_representation_list(request),
             "representation.read" => self.handle_representation_read(request),
             "session.open" => self.handle_session_open(request_id, &request.params),
@@ -1850,7 +1913,10 @@ where
             Err(err) => return param_err_response(request_id, err),
         };
         self.cleanup_expired_sessions();
-        if !self.session_lifecycle.can_open(self.sessions.len()) {
+        if !self
+            .session_lifecycle
+            .can_open(self.sessions.len() + self.groups.sessions.len())
+        {
             return err_response(
                 request_id,
                 "SessionBusy",
@@ -1961,7 +2027,8 @@ where
             Some(v) => v,
             None => return err_response(request_id, "MissingSession", "session_id is required"),
         };
-        let removed = self.sessions.remove(sid).is_some();
+        let removed =
+            self.sessions.remove(sid).is_some() || self.groups.sessions.remove(sid).is_some();
         ok_response(
             request_id,
             json!({
@@ -3107,6 +3174,7 @@ where
         _params: &Value,
     ) -> DebugRpcResponse {
         if let Some(sid) = session_id
+            && !self.groups.sessions.contains_key(sid)
             && self.session_mut(Some(sid)).is_err()
         {
             return err_response(request_id, "SessionNotFound", "session not found");
@@ -3363,6 +3431,9 @@ where
     fn cleanup_expired_sessions(&mut self) {
         let now = Instant::now();
         let session_lifecycle = self.session_lifecycle;
+        self.groups
+            .sessions
+            .retain(|_, group| !session_lifecycle.is_expired(group.touched, now));
         self.sessions
             .retain(|_, state| !session_lifecycle.is_expired(state.last_touched_at, now));
     }
@@ -3374,13 +3445,19 @@ where
         _params: &Value,
     ) -> DebugRpcResponse {
         if let Some(sid) = session_id
+            && !self.groups.sessions.contains_key(sid)
             && self.session_mut(Some(sid)).is_err()
         {
             return err_response(request_id, "SessionNotFound", "session not found");
         }
 
         match serde_json::to_value(&self.process_info) {
-            Ok(value) => ok_response(request_id, value, None, None),
+            Ok(mut value) => {
+                if self.groups.factory.is_some() {
+                    value["distributed_methods"] = json!(distributed::METHODS);
+                }
+                ok_response(request_id, value, None, None)
+            }
             Err(err) => err_response(
                 request_id,
                 "ProcessDescribeFailed",
@@ -3432,6 +3509,8 @@ fn param_err_response(request_id: String, message: String) -> DebugRpcResponse {
 }
 
 mod client;
+pub(crate) mod distributed;
+pub(crate) use distributed::{RecordedInspector, TaskInspector, inspect_recorded, inspect_tasks};
 mod representations;
 pub use representations::{
     RepresentationDescriptor, RepresentationFrame, RepresentationTarget, RrdPayload,

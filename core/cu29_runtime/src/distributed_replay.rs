@@ -281,6 +281,7 @@ struct DistributedReplayOriginKey {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "remote-debug", derive(serde::Serialize))]
 pub struct DistributedReplayCursor {
     pub instance_id: u32,
     pub subsystem_id: String,
@@ -661,6 +662,8 @@ pub struct DistributedReplayAppRegistration {
     pub app_type_name: &'static str,
     session_factory: DistributedReplaySessionFactory,
     debug_factory: navigation::DebugFactory,
+    #[cfg(feature = "remote-debug")]
+    inspect_tasks: Option<crate::remote_debug::TaskInspector>,
 }
 
 impl Debug for DistributedReplayAppRegistration {
@@ -765,6 +768,7 @@ impl Display for DistributedReplayValidationError {
 
 /// A runtime instance within one subsystem.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(feature = "remote-debug", derive(serde::Serialize, serde::Deserialize))]
 pub struct Participant {
     /// External or zero-based instance identifier.
     pub instance_id: u32,
@@ -999,6 +1003,8 @@ impl DistributedReplayBuilder {
                 app_type_name: type_name::<App>(),
                 session_factory: build_distributed_replay_session::<App>,
                 debug_factory: navigation::index_participant::<App>,
+                #[cfg(feature = "remote-debug")]
+                inspect_tasks: None,
             },
         );
         Ok(self)
@@ -1761,7 +1767,7 @@ fn slab_zero_path(base_path: &Path) -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::app::{
         CuDistributedReplayApplication, CuRecordedReplayApplication, CuSimApplication,
@@ -1953,7 +1959,7 @@ mod tests {
 
     impl MatchingTasks for DummyRecordedDataSet {
         fn get_all_task_ids() -> &'static [&'static str] {
-            &[]
+            &["ping"]
         }
     }
 
@@ -1962,6 +1968,7 @@ mod tests {
             #[derive(Default)]
             struct $name {
                 next: u64,
+                last_payload: u64,
                 restored: Vec<u64>,
             }
 
@@ -2037,6 +2044,7 @@ mod tests {
                     if let Some(frame) = keyframe {
                         assert_eq!(self.restored.last(), Some(&frame.culistid));
                     }
+                    self.last_payload = copperlist.msgs.0.payload().copied().unwrap_or_default();
                     self.next += 1;
                     Ok(())
                 }
@@ -2249,6 +2257,8 @@ mod tests {
             app_type_name: "fake",
             session_factory,
             debug_factory: navigation::index_participant::<PingRegisteredApp>,
+            #[cfg(feature = "remote-debug")]
+            inspect_tasks: None,
         }
     }
 
@@ -2835,6 +2845,45 @@ mod tests {
             }
         }
         Ok(builder.with_catalog(catalog))
+    }
+
+    #[cfg(feature = "remote-debug")]
+    impl crate::reflect::ReflectTaskIntrospection for PingRegisteredApp {
+        fn reflect_task(&self, _: &str) -> Option<&dyn crate::reflect::Reflect> {
+            None
+        }
+        fn reflect_task_mut(&mut self, _: &str) -> Option<&mut dyn crate::reflect::Reflect> {
+            None
+        }
+        fn with_debug_state<R>(
+            &self,
+            _: &str,
+            f: impl FnOnce(&dyn crate::reflect::Reflect) -> R,
+        ) -> Option<R> {
+            Some(f(&self.last_payload))
+        }
+    }
+
+    #[cfg(feature = "remote-debug")]
+    pub(crate) fn debug_pair(root: &Path) -> CuResult<DistributedReplayBuilder> {
+        let mut builder = inventory_builder(&[("ping", 2)])?;
+        builder.registrations.clear();
+        for log in &mut builder.catalog.as_mut().unwrap().logs {
+            log.base_path = root.join(&log.base_path);
+            write_history(&log.base_path, &[0, 1], &[], |id, data| {
+                data.0.set_payload(10 + u64::from(log.instance_id()));
+                if log.instance_id() == 1 && id == 1 {
+                    data.1 = vec![Some(cu29_traits::CuMsgOrigin {
+                        subsystem_code: log.subsystem_code(),
+                        instance_id: 0,
+                        cl_id: 1,
+                    })];
+                }
+            })?;
+        }
+        builder
+            .inventory(Inventory::Declared)
+            .register_debug::<PingRegisteredApp>("ping")
     }
 
     #[cfg(feature = "clock-sync")]

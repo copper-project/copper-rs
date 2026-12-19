@@ -7,6 +7,7 @@ use std::any::{Any, TypeId};
 
 /// How a positioned participant can reconstruct task state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "remote-debug", derive(serde::Serialize))]
 pub enum Recovery {
     Continue,
     RestoreKeyframe(u64),
@@ -18,6 +19,7 @@ pub enum Recovery {
 /// An absent log and an unrelated participant both have no cursor. Only the
 /// former is missing from the recording.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "remote-debug", derive(serde::Serialize))]
 pub struct ParticipantFrame {
     pub cursor: Option<DistributedReplayCursor>,
     pub local_time: Option<CuTime>,
@@ -29,6 +31,7 @@ pub struct ParticipantFrame {
 /// Local selections follow causes. Synchronized selections independently
 /// sample each timeline and can exclude a recorded cause.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "remote-debug", derive(serde::Serialize))]
 pub enum DistributedAnchor {
     Local(DistributedReplayCursor),
     #[cfg(feature = "clock-sync")]
@@ -64,6 +67,7 @@ pub struct DistributedFrame {
 
 /// A received sample whose sender is unresolved or outside the selection.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "remote-debug", derive(serde::Serialize))]
 pub struct UnresolvedDelivery {
     pub receiver: DistributedReplayCursor,
     pub output: usize,
@@ -92,6 +96,8 @@ pub(super) struct Track {
     #[cfg(feature = "clock-sync")]
     clocks: Vec<crate::clock_sync::ClockSyncRecord>,
     deliveries: Vec<Delivery>,
+    #[cfg(feature = "remote-debug")]
+    inspect_recorded: crate::remote_debug::RecordedInspector,
     start: StartReplay,
     replay: Option<Box<dyn LocalReplay>>,
 }
@@ -192,6 +198,8 @@ where
         ordered_times: times.iter().all(Option::is_some) && times.is_sorted(),
         times,
         deliveries,
+        #[cfg(feature = "remote-debug")]
+        inspect_recorded: crate::remote_debug::inspect_recorded::<App::RecordedDataSet>,
         start: start::<App>,
         replay: None,
     })
@@ -266,8 +274,8 @@ fn seek(session: &mut DistributedDebugSession) {
 "#
 )]
 pub struct DistributedDebugSession {
-    #[cfg(feature = "clock-sync")]
-    coverage: Coverage,
+    #[cfg(any(feature = "clock-sync", feature = "remote-debug"))]
+    pub(crate) coverage: Coverage,
     #[cfg(feature = "clock-sync")]
     reference: Option<(cu29_clock::sync::ClockDomain, cu29_clock::ClockEpoch)>,
     tracks: BTreeMap<Participant, Track>,
@@ -301,7 +309,7 @@ impl DistributedDebugSession {
             tracks.insert(name, (assignment.registration.debug_factory)(assignment)?);
         }
         Ok(Self {
-            #[cfg(feature = "clock-sync")]
+            #[cfg(any(feature = "clock-sync", feature = "remote-debug"))]
             coverage: _coverage,
             #[cfg(feature = "clock-sync")]
             reference: None,
@@ -668,5 +676,78 @@ impl DistributedDebugSession {
         self.frame = Some(self.make_frame(anchor, focus, &selected, complete));
         self.reference = reference;
         Ok(())
+    }
+}
+
+#[cfg(feature = "remote-debug")]
+impl DistributedReplayBuilder {
+    /// Register a subsystem with reflected task inspection for distributed debug.
+    /// Plain registrations still support navigation and recorded messages.
+    pub fn register_debug<App>(self, subsystem_id: &str) -> CuResult<Self>
+    where
+        App: CuDistributedReplayApplication<NoopSectionStorage, NoopLogger>
+            + CuDistributedReplayApplication<MmapSectionStorage, UnifiedLoggerWrite>
+            + crate::reflect::ReflectTaskIntrospection
+            + 'static,
+    {
+        let mut builder = self.register::<App>(subsystem_id)?;
+        let registration = builder
+            .registrations
+            .get_mut(subsystem_id)
+            .expect("just registered");
+        registration.inspect_tasks = Some(crate::remote_debug::inspect_tasks::<App>);
+        Ok(builder)
+    }
+}
+
+#[cfg(feature = "remote-debug")]
+impl DistributedDebugSession {
+    pub(crate) fn participants(&self) -> impl Iterator<Item = (&Participant, bool)> {
+        self.tracks
+            .iter()
+            .map(|(name, track)| (name, track.assignment.registration.inspect_tasks.is_some()))
+    }
+
+    pub(crate) fn timeline(&self, name: &Participant) -> CuResult<(&[u64], &[Option<CuTime>])> {
+        let track = self.track(name)?;
+        Ok((&track.ids, &track.times))
+    }
+
+    #[cfg(feature = "clock-sync")]
+    pub(crate) fn latest_reference(
+        &self,
+        name: &Participant,
+    ) -> Option<(cu29_clock::ClockEpoch, cu29_clock::sync::SyncStatus, CuTime)> {
+        let track = self.tracks.get(name)?;
+        let first = track.clocks.first()?.culistid;
+        let start = track.ids.partition_point(|&id| id < first);
+        (start..track.ids.len()).rev().find_map(|index| {
+            let time = track.times[index]?;
+            let (_, epoch) = track.reference_at(index, time)?;
+            let end = track
+                .clocks
+                .partition_point(|r| r.culistid <= track.ids[index]);
+            let snapshot = track.clocks[end - 1].snapshot;
+            Some((epoch, snapshot.status_at_execution(time)?, time))
+        })
+    }
+
+    pub(crate) fn inspect_focus(&mut self, tasks: bool) -> CuResult<serde_json::Value> {
+        let name = self
+            .frontier()
+            .ok_or(CuError::from("Seek before inspection"))?
+            .focus
+            .clone();
+        let track = self.track(&name)?;
+        if tasks {
+            let inspect = track
+                .assignment
+                .registration
+                .inspect_tasks
+                .ok_or(CuError::from("Task inspection unavailable for subsystem"))?;
+            inspect(self.materialize(&name)?)
+        } else {
+            (track.inspect_recorded)(self, &name)
+        }
     }
 }
