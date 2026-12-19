@@ -221,9 +221,9 @@ fn catch_up_spans_bounded_batches_without_losing_decisions() {
         commit: 12,
         ..Default::default()
     };
-    append.set_msg_type(MessageType::MsgAppend);
+    append.msg_type = MessageType::MsgAppend;
     for index in 1..=append.commit {
-        append.mut_entries().push(raft::prelude::Entry {
+        append.entries.push(engine::protocol::Entry {
             term: 1,
             index,
             data: bincode::encode_to_vec(Some(index as u32), standard())

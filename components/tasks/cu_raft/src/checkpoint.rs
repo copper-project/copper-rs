@@ -1,8 +1,8 @@
 //! Capture a fully advanced replica between calls to process. No transport state is retained.
 use super::*;
 use bincode::error::{DecodeError, EncodeError};
-use raft::ProgressState;
-use raft::prelude::HardState;
+use engine::ProgressState;
+use engine::protocol::HardState;
 
 #[derive(Encode, Decode)]
 struct Peer {
@@ -17,11 +17,11 @@ struct Peer {
 }
 
 #[derive(Encode, Decode)]
-struct Checkpoint {
+struct Checkpoint<Q = Vec<Message>> {
     instance: u32,
-    hard_state: Vec<u8>,
-    configuration: Vec<u8>,
-    entries: Vec<Vec<u8>>,
+    hard_state: HardState,
+    configuration: ConfState,
+    entries: Vec<engine::protocol::Entry>,
     role: Role,
     leader: u64,
     election_elapsed: usize,
@@ -31,17 +31,7 @@ struct Checkpoint {
     pending_conf: u64,
     peers: Vec<Peer>,
     ballots: Vec<(u64, bool)>,
-    queued: Vec<Vec<u8>>,
-}
-
-fn encode<M: protobuf::Message>(value: &M) -> Result<Vec<u8>, EncodeError> {
-    value
-        .write_to_bytes()
-        .map_err(|e| EncodeError::OtherString(e.to_string()))
-}
-
-fn decode<M: protobuf::Message>(bytes: &[u8]) -> Result<M, DecodeError> {
-    M::parse_from_bytes(bytes).map_err(|e| DecodeError::OtherString(e.to_string()))
+    queued: Q,
 }
 
 impl<D, const N: usize> Freezable for Raft<D, N> {
@@ -79,14 +69,9 @@ impl<D, const N: usize> Freezable for Raft<D, N> {
         conf.voters_outgoing.sort_unstable();
         Some(Checkpoint {
             instance: (raft.id - 1) as u32,
-            hard_state: encode(&raft.hard_state())?,
-            configuration: encode(&conf)?,
-            entries: raft
-                .raft_log
-                .all_entries()
-                .iter()
-                .map(encode)
-                .collect::<Result<_, _>>()?,
+            hard_state: raft.hard_state(),
+            configuration: conf,
+            entries: raft.raft_log.all_entries(),
             role: role(raft.state),
             leader: raft.leader_id,
             election_elapsed: raft.election_elapsed,
@@ -96,7 +81,7 @@ impl<D, const N: usize> Freezable for Raft<D, N> {
             pending_conf: raft.pending_conf_index,
             peers,
             ballots,
-            queued: raft.msgs.iter().map(encode).collect::<Result<_, _>>()?,
+            queued: &raft.msgs,
         })
         .encode(encoder)
     }
@@ -106,13 +91,9 @@ impl<D, const N: usize> Freezable for Raft<D, N> {
             self.replica = None;
             return Ok(());
         };
-        let conf: ConfState = decode(&saved.configuration)?;
-        let hs: HardState = decode(&saved.hard_state)?;
-        let entries: Vec<raft::prelude::Entry> = saved
-            .entries
-            .iter()
-            .map(|b| decode(b))
-            .collect::<Result<_, _>>()?;
+        let conf = saved.configuration;
+        let hs = saved.hard_state;
+        let entries = saved.entries;
         if saved.instance >= self.count
             || saved.applied > hs.commit
             || hs.commit > entries.len() as u64
@@ -181,11 +162,7 @@ impl<D, const N: usize> Freezable for Raft<D, N> {
         for (id, granted) in saved.ballots {
             raft.mut_prs().record_vote(id, granted);
         }
-        raft.msgs = saved
-            .queued
-            .iter()
-            .map(|b| decode(b))
-            .collect::<Result<_, _>>()?;
+        raft.msgs = saved.queued;
         self.replica = Some(replica);
         Ok(())
     }

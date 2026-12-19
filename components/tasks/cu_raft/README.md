@@ -91,10 +91,23 @@ retries. Internal Raft entries can create gaps in the reported indices.
 
 ## Lifetime
 
-This `std` task uses raft-rs, protobuf and an in-memory log. It allocates and
+This `std` task uses cu-bincode and an in-memory log. It allocates and
 retains the full log for the session. Copper keyframes capture replica state
 for replay with the same configuration. There is no durable restart protocol
 or log compaction. Start a fresh group after losing replica state.
 
 See the [drone show](../../../examples/cu_drone_show) for formation votes,
 voter removal and leader failover.
+
+## Engine and compatibility
+
+The private engine in `src/engine` is adapted from
+[TiKV raft-rs 0.7.0](https://github.com/tikv/raft-rs/tree/10c6e9db6792b85c81784e44fc278f895d5f0ab0)
+under [Apache-2.0](LICENSE-raft). The crate includes the engine, native protocol
+types and upstream unit and data-driven tests. It needs no code generator.
+Copper uses deterministic election timeouts and only the V2 membership protocol.
+
+Frames, membership changes and keyframes use cu-bincode. Upgrade every replica
+together and start a new session. Earlier development builds used incompatible
+protobuf frames and keyframes. The decoder rejects trailing bytes and limits
+allocation claims for a frame or membership change to 64 MiB.

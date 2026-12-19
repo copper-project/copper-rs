@@ -2,12 +2,13 @@
 //! See the crate README for the session lifetime and configuration contract.
 use bincode::{Decode, Encode};
 use cu29::prelude::*;
-use protobuf::Message as _;
-use raft::prelude::{
+mod engine;
+use engine::protocol::Wire;
+use engine::protocol::{
     ConfChangeSingle, ConfChangeTransition, ConfChangeType, ConfChangeV2, ConfState, EntryType,
     Message, MessageType,
 };
-use raft::{Config, RawNode, StateRole, storage::MemStorage};
+use engine::{Config, RawNode, StateRole, storage::MemStorage};
 use serde::{Deserialize, Serialize};
 use std::marker::PhantomData;
 
@@ -46,7 +47,7 @@ impl RaftMessageKind {
     }
 }
 
-/// Inspectable protocol header and the corresponding raft-rs protobuf frame.
+/// Inspectable protocol header and the corresponding cu-bincode frame.
 #[derive(Default, Clone, Debug, Serialize, Deserialize, Encode, Decode, Reflect)]
 pub struct RaftMessage {
     pub kind: RaftMessageKind,
@@ -200,26 +201,31 @@ impl Replica {
             || RaftMessageKind::from_wire(msg.msg_type) != Some(packet.kind)
             || msg.term != packet.term
             || msg.reject != packet.rejected
-            || msg.has_snapshot()
+            || msg.snapshot.is_some()
             || msg.request_snapshot != 0
         {
             return Ok(());
         }
         match self.node.step(msg) {
-            Ok(()) | Err(raft::Error::StepPeerNotFound) => Ok(()),
+            Ok(()) | Err(engine::Error::StepPeerNotFound) => Ok(()),
             Err(e) => Err(error(e)),
         }
     }
 
     fn apply<D: CuMsgPayload>(
         &mut self,
-        entries: Vec<raft::prelude::Entry>,
+        entries: Vec<engine::protocol::Entry>,
         output: &mut CuMsg<Committed<D>>,
     ) -> CuResult<()> {
         for entry in entries {
             self.applied_term = entry.term;
             if entry.entry_type == EntryType::EntryConfChangeV2 {
-                let change = ConfChangeV2::parse_from_bytes(&entry.data).map_err(error)?;
+                // Raft automatically leaves joint consensus with an empty entry.
+                let change = if entry.data.is_empty() {
+                    ConfChangeV2::default()
+                } else {
+                    ConfChangeV2::parse_from_bytes(&entry.data).map_err(error)?
+                };
                 let state = self.node.apply_conf_change(&change).map_err(error)?;
                 self.node.store().wl().set_conf_state(state);
                 self.update_voters();
@@ -348,15 +354,15 @@ impl Replica {
                         node_id: u64::from(id) + 1,
                         ..Default::default()
                     };
-                    item.set_change_type(if voters.contains(id) {
+                    item.change_type = if voters.contains(id) {
                         ConfChangeType::AddNode
                     } else {
                         ConfChangeType::RemoveNode
-                    });
-                    change.mut_changes().push(item);
+                    };
+                    change.changes.push(item);
                 }
                 if change.changes.len() > 1 {
-                    change.set_transition(ConfChangeTransition::Explicit);
+                    change.transition = ConfChangeTransition::Explicit;
                 }
                 self.node.propose_conf_change(vec![], change).map_err(error)
             }
