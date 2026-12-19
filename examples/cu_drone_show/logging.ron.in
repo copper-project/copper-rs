@@ -1,0 +1,8 @@
+(
+    logging: (
+        enable_task_logging: {{record}},
+        copperlist_count: {{count}},
+        section_size_mib: 1,
+        keyframe_interval: 120,
+    ),
+)
