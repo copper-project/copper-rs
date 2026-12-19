@@ -59,7 +59,8 @@ pub enum ClockEpoch {
 
 #[cfg(feature = "clock-sync")]
 impl ClockEpoch {
-    pub(crate) fn same_timeline(self, other: Self) -> bool {
+    /// Compare epochs independently of informational TAI offsets.
+    pub fn same_timeline(self, other: Self) -> bool {
         matches!((self, other), (Self::Tai { .. }, Self::Tai { .. })) || self == other
     }
 }

@@ -90,20 +90,8 @@ The runtime gates the session-wide method at compile time. Participant-local
 navigation remains available in both builds.
 
 ```rust
-impl DistributedDebugSession {
-    pub fn seek_local_time(&mut self, who: &Participant, time: CuTime) -> CuResult<()> {
-        let cl = self.cl_at_or_before(who, time)?;
-        self.goto_cl(who, cl)
-    }
+session.seek_local_time(&who, t)?;
 
-    #[cfg(feature = "clock-sync")]
-    pub fn seek_time(&mut self, time: CuTime) -> CuResult<()> {
-        self.seek_synchronized(self.reference()?, time)
-    }
-}
-```
-
-```rust
 // In a clock-sync build, T belongs to the session's validated reference.
 session.seek_time(t)?;
 ```
@@ -208,7 +196,10 @@ For `session.seek_time(t)`, independently select each aligned participant's
 last CL at or before T on the common execution timeline. Recorded execution
 timestamps already include clock corrections. Flag any receive whose send
 falls beyond the selected frontier under clock uncertainty. Keep this time
-slice distinct from a verified causal frontier. The simulator's shared mock
+slice distinct from a verified causal frontier. The first successful shared seek pins the first usable reference in
+participant key order for the rest of the session. `DistributedAnchor::Synchronized`
+reports the selected domain, epoch, timestamp and deliveries whose sends
+lie beyond the selected cursors. The simulator's shared mock
 clock is a test convenience and supplies no guarantee for deployed robots.
 
 ### Independent recovery
@@ -328,12 +319,13 @@ Close readers and release cached apps on session close.
   demand. Tests cover tied timestamps, reverse steps, focus changes, delayed
   batch samples, missing history and the three-clock example from several
   initial positions.
-- [ ] **Feature coverage** — Without `clock-sync`, verify local seeks work and
-  the shared method and RPC are absent. With it, test clock uncertainty, valid shared seeks,
-  mismatched epochs, expired synchronization and partial coverage.
+- [x] **Shared reference time** — Local seeks work in both builds. A compile-fail
+  test checks that `seek_time` is absent without `clock-sync`. Recorded snapshots
+  cover uncertainty, shared seeks, mismatched references, expiry and partial coverage.
 - [ ] **Protocol and UI** — Extend `remote_debug.rs` and TimeTraveler's
   `src/app/{launcher,session,replay}.rs` and `src/debugger.rs`. Switch between
   two participants with identical CL IDs and check that state never leaks.
+  Verify the shared seek RPC is absent without `clock-sync`.
 - [ ] **Scene** — Extend the representation protocol and TimeTraveler's
   `src/representations.rs` and `src/app/representations.rs`. Pick a drone in
   the formation, verify the inspector follows, then expire its observation
