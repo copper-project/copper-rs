@@ -58,19 +58,62 @@ struct Drone(DroneId);
 
 fn main() -> std::io::Result<()> {
     use std::io::IsTerminal;
-    match std::env::args().nth(1).as_deref() {
+    let mut args = std::env::args().skip(1);
+    let recording = match args.next().as_deref() {
         Some("--console") => return console::run(|| Ok(true)),
         None if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() => {
-            return console::run_with_preview();
+            return console::run_with_preview(None);
         }
-        None | Some("--sim") => (),
+        #[cfg(feature = "resim")]
+        Some(mode @ ("--resim" | "--resim-linked" | "--resim-ground")) if args.len() == 3 => {
+            let ground = mode == "--resim-ground";
+            let linked = mode == "--resim-linked";
+            let dir = std::path::PathBuf::from(args.next().unwrap());
+            if args.next().as_deref() != Some("--debug-base") {
+                return Err(std::io::Error::other("expected --debug-base BASE"));
+            }
+            let base = args.next().unwrap();
+            // Decoding fixed-capacity radio batches needs a larger stack.
+            return std::thread::Builder::new()
+                .stack_size(32 * 1024 * 1024)
+                .spawn(move || {
+                    if ground {
+                        link::serve_ground(&dir, &base)
+                    } else {
+                        sim::resim::serve(&dir, &base, linked)
+                    }
+                })?
+                .join()
+                .expect("debug server panicked")
+                .map_err(std::io::Error::other);
+        }
+        None | Some("--sim") => None,
+        Some(mode @ ("--record" | "--record-show"))
+            if cfg!(feature = "record") && args.len() == 1 =>
+        {
+            let dir = args.next().unwrap();
+            let path = std::path::PathBuf::from(&dir);
+            std::fs::create_dir_all(&path)?;
+            for entry in std::fs::read_dir(&path)? {
+                if entry?.path().extension().is_some_and(|ext| ext == "copper") {
+                    return Err(std::io::Error::other(format!(
+                        "Move existing .copper files out of {dir} before recording another show"
+                    )));
+                }
+            }
+            if mode == "--record-show" {
+                return console::run_with_preview(Some(dir));
+            }
+            Some(path)
+        }
         _ => {
             return Err(std::io::Error::other(
-                "usage: cu-drone-show [--console | --sim]",
+                "usage: cu-drone-show [--console | --sim | --record DIR | --record-show DIR | --resim DIR --debug-base BASE]",
             ));
         }
-    }
-    let (fleet, network) = epoch::Network::open(42).map_err(std::io::Error::other)?;
+    };
+    let (fleet, network) =
+        epoch::Network::preview(42, recording.as_deref()).map_err(std::io::Error::other)?;
     App::new()
         .insert_resource(radio::Radio::open()?)
         .add_plugins(DefaultPlugins.set(WindowPlugin {

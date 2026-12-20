@@ -124,6 +124,11 @@ fn replay_visits_both_senders_after_copperlist_round_trip() {
     let mut origins = Vec::new();
     restored.visit_batch_origins(&mut |o| origins.push((o.subsystem_code, o.instance_id, o.cl_id)));
     assert_eq!(origins, [(3, 0, 42), (3, 2, 42)]);
+    let mut indexed = Vec::new();
+    restored.visit_batch_samples(&mut |output, index, origin| {
+        indexed.push((output, index, origin.unwrap().instance_id));
+    });
+    assert_eq!(indexed, [(0, 0, 0), (0, 1, 2)]);
 }
 
 mod simulation {

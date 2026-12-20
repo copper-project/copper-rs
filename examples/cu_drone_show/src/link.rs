@@ -47,6 +47,8 @@ pub type Bridge = ZenohBridge<Tx, Rx, { 16 * 1024 * 1024 }, { size_of::<Membersh
 
 #[copper_runtime(config = "multi_copper.ron", subsystem = "ground", sim_mode = true)]
 struct Station {}
+#[cfg(any(feature = "resim", all(test, feature = "record")))]
+pub(crate) use default::Station as GroundReplay;
 
 pub fn operator_cue(msg: &CuMsg<Command>) -> Option<Command> {
     let origin = msg.metadata.origin.as_ref()?;
@@ -76,12 +78,23 @@ pub struct Ground {
 }
 
 impl Ground {
-    pub fn new(clock: RobotClock, session: &Session, seed: u64) -> CuResult<Self> {
-        let mut app = Station::builder()
+    pub fn new(
+        clock: RobotClock,
+        session: &Session,
+        seed: u64,
+        recording: Option<&std::path::Path>,
+    ) -> CuResult<Self> {
+        let mut setup = idle;
+        let builder = Station::builder()
             .with_clock(clock.clone())
-            .with_sim_callback(&mut idle)
-            .build()?
-            .into_inner();
+            .with_sim_callback(&mut setup);
+        let mut app = match recording {
+            Some(dir) => builder
+                .with_log_path(dir.join("ground-0.copper"), None)?
+                .build()?
+                .into_inner(),
+            None => builder.build()?.into_inner(),
+        };
         let runtime = app.copper_runtime_mut();
         runtime.bridges.0.set_shared_sessions(session, session)?;
 
@@ -149,4 +162,104 @@ impl Ground {
         }
         Ok(self.display.status())
     }
+}
+
+#[cfg(all(test, feature = "record"))]
+pub(crate) fn check_ground_recording(
+    dir: &std::path::Path,
+    session: &Session,
+    expected: &crate::radio::Status,
+) -> CuResult<()> {
+    fn replay(
+        cl: &default::CuList,
+        _: RobotClock,
+        _: RobotClockMock,
+    ) -> Box<dyn for<'a> FnMut(default::SimStep<'a>) -> SimOverride + '_> {
+        Box::new(move |step| {
+            if let default::SimStep::ZenohTxCommandOut { msg, .. } = &step {
+                assert_eq!(msg.payload(), cl.msgs.get_operator_output().payload());
+            }
+            default::recorded_debug_replay_step(step, cl)
+        })
+    }
+    let (clock, mock) = RobotClock::mock();
+    let mut app = Station::builder()
+        .with_clock(clock.clone())
+        .with_sim_callback(&mut idle)
+        .build()?
+        .into_inner();
+    app.copper_runtime_mut()
+        .bridges
+        .0
+        .set_shared_sessions(session, session)?;
+    let mut debug = CuDebugSession::<_, _, _, _, NoopSectionStorage, NoopLogger>::from_log(
+        &dir.join("ground-0.copper"),
+        app,
+        clock,
+        mock,
+        replay,
+        cu29::simulation::recorded_copperlist_timestamp,
+    )?;
+    let last = debug.total_entries() - 1;
+    // The display is outside Copper. Rebuild it from the recorded inputs
+    // after the initial membership handshake, just as Ground does live.
+    let mut display = Display::new(42);
+    let mut ready = false;
+    let mut commands = 0;
+    for idx in 0..=last {
+        let cl = debug.cl_at(idx)?.unwrap();
+        let view = cl.msgs.get_zenoh_rx_membership();
+        if !ready {
+            ready = view.payload().is_some_and(crate::consensus::full_roster);
+            continue;
+        }
+        let time = cu29::simulation::recorded_copperlist_timestamp(&cl).unwrap();
+        display.update(time, cl.msgs.get_zenoh_rx_color_rx(), view);
+        if let Some(request) = cl.msgs.get_operator_output().payload() {
+            assert_eq!(request.restart, Some(crate::Cue::Cube));
+            commands += 1;
+        }
+    }
+    assert_eq!(commands, 1);
+    let encode = |status: &crate::radio::Status| {
+        cu29::bincode::encode_to_vec(status, cu29::bincode::config::standard()).unwrap()
+    };
+    assert_eq!(encode(display.status()), encode(expected));
+    assert_eq!(debug.goto_cl(last as u64)?.keyframe_culistid, Some(120));
+    debug.goto_cl(0)?;
+    Ok(())
+}
+
+#[cfg(feature = "resim")]
+pub fn serve_ground(dir: &std::path::Path, base: &str) -> CuResult<()> {
+    use cu29::remote_debug::{RemoteDebugPaths, RemoteDebugZenohServer};
+    fn callback(
+        cl: &default::CuList,
+        _: RobotClock,
+        _: RobotClockMock,
+    ) -> Box<dyn for<'a> FnMut(default::SimStep<'a>) -> SimOverride + '_> {
+        Box::new(move |step| default::recorded_debug_replay_step(step, cl))
+    }
+    let log = dir
+        .canonicalize()
+        .map_err(|e| CuError::new_with_cause("show directory", e))?
+        .join("ground-0.copper");
+    RemoteDebugZenohServer::<Station, _, _, _, NoopSectionStorage, NoopLogger, _>::new(
+        RemoteDebugPaths::new(base),
+        |params| {
+            if std::path::Path::new(&params.log_base) != log {
+                return Err("Expected the ground station recording".into());
+            }
+            let (clock, mock) = RobotClock::mock();
+            let app = Station::builder()
+                .with_clock(clock.clone())
+                .with_sim_callback(&mut idle)
+                .build()?
+                .into_inner();
+            Ok((app, clock, mock))
+        },
+        callback,
+        cu29::simulation::recorded_copperlist_timestamp,
+    )?
+    .serve_until_stopped()
 }

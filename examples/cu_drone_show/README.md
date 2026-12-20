@@ -85,3 +85,68 @@ Each sample carries its own Copper origin and time of validity. The
 [simulator](src/sim.rs) applies loss and delay to whole position and motion
 samples before the graph consumes them. The preview runs with task logging
 disabled by default.
+
+## Define a fleet view
+
+The [formation renderer](src/sim/resim.rs) registers
+`SystemView::spatial_3d("formation", "Formation")`. During indexing, the
+application projects each logged traffic observation to a position in metres.
+The view chooses the axes, marker style and a 200 ms age limit.
+
+```rust
+scene.each("drone", |vehicle| {
+    if let Some(&position) = vehicle.latest::<[f32; 3]>(200_000_000) {
+        vehicle.log("position", &rerun::Points3D::new([position]))?;
+    }
+    Ok(())
+})
+```
+
+Copper visits the recorded instances, resolves their causal cursors and binds
+each point to its owner. The same local name works across the entire fleet.
+An instance can draw several parts, each with its own local name.
+The backend builds the pick map and encodes a single scene per revision.
+
+For simultaneous group and single-log replay, start the show binary with
+`--resim-linked logs --debug-base BASE`, another with
+`--resim logs --debug-base BASE/vehicle` and a third with
+`--resim-ground logs --debug-base BASE/station`. Replace BASE with a shared
+debug namespace. TimeTraveler's `just swarm drone/127` starts these together.
+
+## Record and debug a show
+
+1. Run `just sim-logs` in this directory to start the preview and console.
+2. Close the preview window to finish recording. **Q** only disconnects the console.
+3. Run `just resim` to serve the recording over the local Zenoh debug API.
+
+The server waits for debugger requests. Connect to
+`copper/examples/cu_drone_show/debug/v1` and call `distributed.open` with
+`{"log_root":"logs"}`. Use the returned session ID to call
+`distributed.goto_cl` with, for example,
+`{"participant":{"subsystem_id":"drone","instance_id":42},"cl":3}`.
+For single-drone replay, call `session.open` with the absolute `log_base`
+of that drone. See the [debug.v1 API](../../core/cu29_runtime/src/remote_debug.rs).
+
+Before recording another show, move the previous `.copper` files out of `logs/`.
+The console redirects preview stdout and stderr to `logs/preview.log` on
+each launch. This text file is separate from the replay data.
+
+Allow several GiB for even a short run.
+Each of the 200 drones and the station writes its own
+log family under `logs`, with base names `drone-0.copper` through
+`drone-199.copper` and `ground-0.copper`. The `record` feature compiles
+keyframes into both graphs. Each runtime checkpoints every 120 local
+CopperLists, including refresh and polling iterations.
+
+The recording boundary is the Copper graph. Operator requests, local
+permission, membership, sensor samples and delivered radio messages
+enter through recorded inputs. The simulator's physics and radio delay
+queues stay outside replay. Use [`sim::replay_step`](src/sim.rs) for drone
+state replay so paused tasks stay paused. The station uses the generated
+debug callback. The display and its delay queue live outside the graph.
+
+Run the headless recording checks with
+
+```sh
+cargo test --features record sim::recording -- --test-threads=1
+```

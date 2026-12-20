@@ -19,7 +19,8 @@ use crate::curuntime::{
     RuntimeLifecycleStackInfo,
 };
 use crate::debug::{
-    SectionIndexEntry, build_read_logger, decode_copperlists, index_log, read_section_at,
+    ReplayPlan, ReplayRecovery, SectionIndexEntry, build_read_logger, decode_copperlists,
+    index_log, read_section_at,
 };
 use crate::simulation::recorded_copperlist_timestamp;
 use cu29_clock::{RobotClock, RobotClockMock};
@@ -35,6 +36,12 @@ use std::fmt::{Debug, Display, Formatter, Result as FmtResult};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+
+mod navigation;
+pub use navigation::{
+    DistributedAnchor, DistributedDebugSession, DistributedFrame, ParticipantFrame, Recovery,
+    UnresolvedDelivery,
+};
 
 /// One discovered Copper log that can participate in distributed replay.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -274,6 +281,7 @@ struct DistributedReplayOriginKey {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "remote-debug", derive(serde::Serialize))]
 pub struct DistributedReplayCursor {
     pub instance_id: u32,
     pub subsystem_id: String,
@@ -349,14 +357,12 @@ where
     app: App,
     clock_mock: RobotClockMock,
     log_reader: UnifiedLoggerRead,
-    sections: Vec<SectionIndexEntry>,
-    total_entries: usize,
-    keyframes: Vec<KeyFrame>,
+    sections: Arc<[SectionIndexEntry]>,
+    recovery: Arc<ReplayRecovery>,
     #[cfg(feature = "clock-sync")]
     clock_records: Vec<crate::clock_sync::ClockSyncRecord>,
     started: bool,
     current_idx: Option<usize>,
-    last_keyframe: Option<u64>,
     cache: HashMap<usize, RecordedReplayCachedSection<P>>,
     cache_order: VecDeque<usize>,
     cache_cap: usize,
@@ -380,22 +386,39 @@ where
         if !assignment.log.effective_config_ron.is_empty() {
             crate::logcodec::set_effective_config_ron::<P>(&assignment.log.effective_config_ron);
         }
-        let (sections, keyframes, total_entries) =
+        let (sections, recovery) =
             index_log::<P, _>(log_base, &recorded_copperlist_timestamp::<P>)?;
+        Self::from_index(
+            assignment,
+            app,
+            clock_mock,
+            sections.into(),
+            Arc::new(recovery),
+        )
+    }
+
+    fn from_index(
+        assignment: DistributedReplayAssignment,
+        app: App,
+        clock_mock: RobotClockMock,
+        sections: Arc<[SectionIndexEntry]>,
+        recovery: Arc<ReplayRecovery>,
+    ) -> CuResult<Self> {
+        let log_base = &assignment.log.base_path;
         let log_reader = build_read_logger(log_base)?;
+        #[cfg(feature = "clock-sync")]
+        let clock_records = crate::clock_sync::load_clock_sync_records(log_base)?;
         Ok(Self {
             assignment,
             app,
             clock_mock,
             log_reader,
             sections,
-            total_entries,
-            keyframes,
+            recovery,
             #[cfg(feature = "clock-sync")]
-            clock_records: crate::clock_sync::load_clock_sync_records(log_base)?,
+            clock_records,
             started: false,
             current_idx: None,
-            last_keyframe: None,
             cache: HashMap::new(),
             cache_order: VecDeque::new(),
             cache_cap: DEFAULT_SECTION_CACHE_CAP,
@@ -404,9 +427,9 @@ where
     }
 
     fn describe_nodes(&mut self) -> CuResult<Vec<DistributedReplayNodeDescriptor>> {
-        let mut nodes = Vec::with_capacity(self.total_entries);
-        for idx in 0..self.total_entries {
-            let (copperlist, _) = self.copperlist_at(idx)?;
+        let mut nodes = Vec::with_capacity(self.recovery.len);
+        for idx in 0..self.recovery.len {
+            let copperlist = self.copperlist_at(idx)?;
             let cursor = DistributedReplayCursor::new(
                 self.assignment.instance_id,
                 self.assignment.subsystem_id.clone(),
@@ -433,8 +456,8 @@ where
             return Ok(());
         }
         #[cfg(feature = "clock-sync")]
-        if self.total_entries > 0 {
-            let (first, _) = self.copperlist_at(0)?;
+        if self.recovery.len > 0 {
+            let first = self.copperlist_at(0)?;
             self.restore_clock_at(
                 first.id,
                 recorded_copperlist_timestamp(first.as_ref())
@@ -465,21 +488,12 @@ where
         )
     }
 
-    fn nearest_keyframe(&self, target_cl_id: u64) -> Option<KeyFrame> {
-        self.keyframes
-            .iter()
-            .filter(|keyframe| keyframe.culistid <= target_cl_id)
-            .max_by_key(|keyframe| keyframe.culistid)
-            .cloned()
-    }
-
     fn restore_keyframe(&mut self, keyframe: &KeyFrame) -> CuResult<()> {
         <App as CuSimApplication<S, L>>::restore_keyframe(&mut self.app, keyframe)?;
         #[cfg(feature = "clock-sync")]
         self.restore_clock_at(keyframe.culistid, keyframe.timestamp)?;
         #[cfg(not(feature = "clock-sync"))]
         self.clock_mock.set_value(keyframe.timestamp.as_nanos());
-        self.last_keyframe = Some(keyframe.culistid);
         Ok(())
     }
 
@@ -536,6 +550,11 @@ where
                 "Section type mismatch while loading distributed replay copperlists",
             ));
         }
+        if !self.assignment.log.effective_config_ron.is_empty() {
+            crate::logcodec::set_effective_config_ron::<P>(
+                &self.assignment.log.effective_config_ron,
+            );
+        }
         let (entries, _) = decode_copperlists::<P, _>(&data, &recorded_copperlist_timestamp::<P>)?;
         self.cache
             .insert(section_idx, RecordedReplayCachedSection { entries });
@@ -543,7 +562,7 @@ where
         Ok(self.cache.get(&section_idx).expect("cache entry exists"))
     }
 
-    fn copperlist_at(&mut self, idx: usize) -> CuResult<(Arc<CopperList<P>>, Option<KeyFrame>)> {
+    fn copperlist_at(&mut self, idx: usize) -> CuResult<Arc<CopperList<P>>> {
         let section_idx = self
             .find_section_for_index(idx)
             .ok_or_else(|| CuError::from("Distributed replay index is outside the log"))?;
@@ -555,12 +574,7 @@ where
             .get(local_idx)
             .ok_or_else(|| CuError::from("Corrupt distributed replay section index"))?
             .clone();
-        let keyframe = self
-            .keyframes
-            .iter()
-            .find(|keyframe| keyframe.culistid == copperlist.id)
-            .cloned();
-        Ok((copperlist, keyframe))
+        Ok(copperlist)
     }
 
     fn index_for_cl_id(&mut self, cl_id: u64) -> CuResult<usize> {
@@ -579,39 +593,17 @@ where
         ))
     }
 
-    fn replay_range(
-        &mut self,
-        start_idx: usize,
-        end_idx: usize,
-        replay_keyframe: Option<&KeyFrame>,
-    ) -> CuResult<()> {
-        for idx in start_idx..=end_idx {
-            let (copperlist, keyframe) = self.copperlist_at(idx)?;
-            let keyframe = replay_keyframe
-                .filter(|candidate| candidate.culistid == copperlist.id)
-                .or(keyframe
-                    .as_ref()
-                    .filter(|candidate| candidate.culistid == copperlist.id));
-            let expected = if idx > 0 {
-                self.copperlist_at(idx - 1)?
-                    .0
-                    .id
-                    .checked_add(1)
-                    .ok_or_else(|| CuError::from("Replay CopperList id overflow"))?
-            } else {
-                0
-            };
-            crate::continuity::validate_replay_continuity(
-                expected,
-                copperlist.id,
-                keyframe.map(|frame| frame.culistid),
-            )?;
+    fn replay_range(&mut self, plan: &ReplayPlan) -> CuResult<()> {
+        for idx in plan.start..=plan.end {
+            let copperlist = self.copperlist_at(idx)?;
+            let keyframe = plan.validate(idx, copperlist.id)?;
             #[cfg(feature = "clock-sync")]
             self.restore_clock_at(
                 copperlist.id,
                 recorded_copperlist_timestamp(copperlist.as_ref())
                     .ok_or(CuError::from("Recorded CopperList has no clock time"))?,
             )?;
+            self.current_idx = None;
             <App as CuRecordedReplayApplication<S, L>>::replay_recorded_copperlist(
                 &mut self.app,
                 &self.clock_mock,
@@ -624,45 +616,15 @@ where
     }
 
     fn goto_index(&mut self, target_idx: usize) -> CuResult<()> {
+        let plan = self
+            .recovery
+            .plan(target_idx, self.current_idx, self.started)?;
         self.ensure_started()?;
-        if target_idx >= self.total_entries {
-            return Err(CuError::from(
-                "Distributed replay target is outside the log",
-            ));
+        if let Some(frame) = &plan.keyframe {
+            self.current_idx = None;
+            self.restore_keyframe(frame)?;
         }
-
-        let (target_copperlist, _) = self.copperlist_at(target_idx)?;
-        let target_cl_id = target_copperlist.id;
-
-        let replay_start_idx;
-        let replay_keyframe;
-
-        if let Some(current_idx) = self.current_idx {
-            if current_idx == target_idx {
-                return Ok(());
-            }
-
-            if target_idx > current_idx {
-                replay_start_idx = current_idx + 1;
-                replay_keyframe = None;
-            } else {
-                let keyframe = self.nearest_keyframe(target_cl_id).ok_or_else(|| {
-                    CuError::from("No keyframe is available to rewind distributed replay")
-                })?;
-                self.restore_keyframe(&keyframe)?;
-                replay_start_idx = self.index_for_cl_id(keyframe.culistid)?;
-                replay_keyframe = Some(keyframe);
-            }
-        } else {
-            let keyframe = self.nearest_keyframe(target_cl_id).ok_or_else(|| {
-                CuError::from("No keyframe is available to initialize distributed replay")
-            })?;
-            self.restore_keyframe(&keyframe)?;
-            replay_start_idx = self.index_for_cl_id(keyframe.culistid)?;
-            replay_keyframe = Some(keyframe);
-        }
-
-        self.replay_range(replay_start_idx, target_idx, replay_keyframe.as_ref())
+        self.replay_range(&plan)
     }
 }
 
@@ -699,6 +661,10 @@ pub struct DistributedReplayAppRegistration {
     pub subsystem: Subsystem,
     pub app_type_name: &'static str,
     session_factory: DistributedReplaySessionFactory,
+    debug_factory: navigation::DebugFactory,
+    projection: Option<navigation::Projection>,
+    #[cfg(feature = "remote-debug")]
+    inspect_tasks: Option<crate::remote_debug::TaskInspector>,
 }
 
 impl Debug for DistributedReplayAppRegistration {
@@ -803,6 +769,7 @@ impl Display for DistributedReplayValidationError {
 
 /// A runtime instance within one subsystem.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(feature = "remote-debug", derive(serde::Serialize, serde::Deserialize))]
 pub struct Participant {
     /// External or zero-based instance identifier.
     pub instance_id: u32,
@@ -1036,6 +1003,10 @@ impl DistributedReplayBuilder {
                 subsystem: registered_subsystem,
                 app_type_name: type_name::<App>(),
                 session_factory: build_distributed_replay_session::<App>,
+                debug_factory: navigation::index_participant::<App>,
+                projection: None,
+                #[cfg(feature = "remote-debug")]
+                inspect_tasks: None,
             },
         );
         Ok(self)
@@ -1232,6 +1203,20 @@ impl DistributedReplayBuilder {
     }
 }
 
+fn recorded_config(
+    assignment: &DistributedReplayAssignment,
+) -> CuResult<Option<crate::config::CuConfig>> {
+    (!assignment.log.effective_config_ron.is_empty())
+        .then(|| read_configuration_str(assignment.log.effective_config_ron.clone(), None))
+        .transpose()
+        .map_err(|err| {
+            CuError::from(format!(
+                "Failed to parse recorded effective config from '{}': {err}",
+                assignment.log.base_path.display()
+            ))
+        })
+}
+
 fn build_distributed_replay_session<App>(
     assignment: &DistributedReplayAssignment,
     session_config: &DistributedReplaySessionConfig,
@@ -1241,15 +1226,7 @@ where
         + CuDistributedReplayApplication<MmapSectionStorage, UnifiedLoggerWrite>
         + 'static,
 {
-    let config = (!assignment.log.effective_config_ron.is_empty())
-        .then(|| read_configuration_str(assignment.log.effective_config_ron.clone(), None))
-        .transpose()
-        .map_err(|err| {
-            CuError::from(format!(
-                "Failed to parse recorded effective config from '{}': {err}",
-                assignment.log.base_path.display()
-            ))
-        })?;
+    let config = recorded_config(assignment)?;
     let (clock, clock_mock) = RobotClock::mock();
 
     if let Some(output_root) = &session_config.output_root {
@@ -1792,7 +1769,7 @@ fn slab_zero_path(base_path: &Path) -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::app::{
         CuDistributedReplayApplication, CuRecordedReplayApplication, CuSimApplication,
@@ -1962,23 +1939,46 @@ mod tests {
     }
 
     #[derive(Debug, Default, Encode, Decode, Serialize)]
-    struct DummyRecordedDataSet;
+    struct DummyRecordedDataSet(
+        crate::cutask::CuMsg<u64>,
+        Vec<Option<cu29_traits::CuMsgOrigin>>,
+    );
 
     impl ErasedCuStampedDataSet for DummyRecordedDataSet {
+        fn visit_batch_samples(
+            &self,
+            visit: &mut dyn FnMut(usize, usize, Option<&cu29_traits::CuMsgOrigin>),
+        ) {
+            for (sample, origin) in self.1.iter().enumerate() {
+                visit(1, sample, origin.as_ref());
+            }
+        }
+
         fn cumsgs(&self) -> Vec<&dyn ErasedCuStampedData> {
-            Vec::new()
+            vec![&self.0]
         }
     }
 
     impl MatchingTasks for DummyRecordedDataSet {
         fn get_all_task_ids() -> &'static [&'static str] {
-            &[]
+            &["ping"]
         }
     }
 
     macro_rules! impl_registered_test_app {
         ($name:ident, $subsystem_id:expr, $subsystem_code:expr) => {
-            struct $name;
+            #[derive(Default)]
+            struct $name {
+                next: u64,
+                last_payload: u64,
+                restored: Vec<u64>,
+            }
+
+            impl crate::app::CurrentRuntimeCopperList<DummyRecordedDataSet> for $name {
+                fn current_runtime_copperlist_bytes(&self) -> Option<&[u8]> {
+                    None
+                }
+            }
 
             impl CuSubsystemMetadata for $name {
                 fn subsystem() -> Subsystem {
@@ -2006,6 +2006,7 @@ mod tests {
                     &mut self,
                     _sim_callback: &mut impl for<'z> FnMut(Self::Step<'z>) -> SimOverride,
                 ) -> CuResult<()> {
+                    self.next += 1;
                     Ok(())
                 }
 
@@ -2023,7 +2024,9 @@ mod tests {
                     Ok(())
                 }
 
-                fn restore_keyframe(&mut self, _freezer: &KeyFrame) -> CuResult<()> {
+                fn restore_keyframe(&mut self, frame: &KeyFrame) -> CuResult<()> {
+                    self.next = frame.culistid;
+                    self.restored.push(frame.culistid);
                     Ok(())
                 }
             }
@@ -2036,9 +2039,15 @@ mod tests {
                 fn replay_recorded_copperlist(
                     &mut self,
                     _clock_mock: &RobotClockMock,
-                    _copperlist: &CopperList<Self::RecordedDataSet>,
-                    _keyframe: Option<&KeyFrame>,
+                    copperlist: &CopperList<Self::RecordedDataSet>,
+                    keyframe: Option<&KeyFrame>,
                 ) -> CuResult<()> {
+                    assert_eq!(self.next, copperlist.id);
+                    if let Some(frame) = keyframe {
+                        assert_eq!(self.restored.last(), Some(&frame.culistid));
+                    }
+                    self.last_payload = copperlist.msgs.0.payload().copied().unwrap_or_default();
+                    self.next += 1;
                     Ok(())
                 }
             }
@@ -2052,7 +2061,7 @@ mod tests {
                     _instance_id: u32,
                     _config_override: Option<CuConfig>,
                 ) -> CuResult<Self> {
-                    Ok(Self)
+                    Ok(Self::default())
                 }
             }
         };
@@ -2061,6 +2070,172 @@ mod tests {
     impl_registered_test_app!(PingRegisteredApp, "ping", 0);
     impl_registered_test_app!(PongRegisteredApp, "pong", 1);
     impl_registered_test_app!(PingWrongCodeApp, "ping", 99);
+
+    fn recovery_log(base: &Path, ids: &[u64], frames: &[u64]) -> CuResult<()> {
+        write_history(base, ids, frames, |_, _| {})
+    }
+
+    fn write_history(
+        base: &Path,
+        ids: &[u64],
+        frames: &[u64],
+        configure: impl Fn(u64, &mut DummyRecordedDataSet),
+    ) -> CuResult<()> {
+        write_history_with_clocks(base, ids, frames, &[], configure)
+    }
+
+    fn write_history_with_clocks(
+        base: &Path,
+        ids: &[u64],
+        frames: &[u64],
+        _records: &[crate::clock_sync::ClockSyncRecord],
+        configure: impl Fn(u64, &mut DummyRecordedDataSet),
+    ) -> CuResult<()> {
+        let UnifiedLogger::Write(writer) = UnifiedLoggerBuilder::new()
+            .file_base_name(base)
+            .preallocated_size(256 * 1024)
+            .write(true)
+            .create(true)
+            .build()
+            .unwrap()
+        else {
+            unreachable!()
+        };
+        let logger = Arc::new(Mutex::new(writer));
+        #[cfg(feature = "clock-sync")]
+        if !_records.is_empty() {
+            let mut stream = cu29_unifiedlog::stream_write::<
+                RuntimeLifecycleRecord,
+                MmapSectionStorage,
+            >(logger.clone(), UnifiedLogType::RuntimeLifecycle, 4096)?;
+            for &record in _records {
+                stream.log(&RuntimeLifecycleRecord {
+                    timestamp: CuTime::default(),
+                    event: RuntimeLifecycleEvent::ClockSync(record),
+                })?;
+            }
+        }
+        let mut lists = cu29_unifiedlog::stream_write::<
+            CopperList<DummyRecordedDataSet>,
+            MmapSectionStorage,
+        >(logger.clone(), UnifiedLogType::CopperList, 4096)?;
+        for &id in ids {
+            let mut data = DummyRecordedDataSet::default();
+            data.0.metadata.process_time.start = CuTime::from_nanos(id).into();
+            configure(id, &mut data);
+            lists.log(&CopperList::new(id, data))?;
+        }
+        drop(lists);
+        let mut frozen = cu29_unifiedlog::stream_write::<KeyFrame, MmapSectionStorage>(
+            logger,
+            UnifiedLogType::FrozenTasks,
+            4096,
+        )?;
+        for &id in frames {
+            frozen.log(&KeyFrame::from_serialized(
+                id,
+                CuTime::from_nanos(id),
+                vec![],
+            ))?;
+        }
+        Ok(())
+    }
+
+    type TestSession = RecordedReplaySession<
+        PingRegisteredApp,
+        DummyRecordedDataSet,
+        NoopSectionStorage,
+        NoopLogger,
+    >;
+
+    fn participant(
+        dir: &Path,
+        instance: u32,
+        ids: &[u64],
+        frames: &[u64],
+    ) -> CuResult<TestSession> {
+        let mut assignment = fake_assignment(instance, "ping", 0, fake_ping_session);
+        let base = dir.join(&assignment.log.base_path);
+        assignment.log.base_path = base.clone();
+        recovery_log(&base, ids, frames)?;
+        TestSession::from_log(
+            assignment,
+            PingRegisteredApp::default(),
+            RobotClock::mock().1,
+            &base,
+        )
+    }
+
+    #[test]
+    fn staggered_keyframes_recover_independently_after_a_gap() -> CuResult<()> {
+        let dir = TempDir::new().unwrap();
+        let ids = [0, 1, 4, 5, 6, 7];
+        let mut a = participant(dir.path(), 1, &ids, &[0, 3, 5])?;
+        let mut b = participant(dir.path(), 2, &ids, &[1, 6])?;
+        a.goto_cl(1)?;
+        b.goto_cl(1)?;
+        assert!(a.goto_cl(4).is_err());
+        assert_eq!(a.app.next, 2);
+        a.goto_cl(5)?;
+        assert!(b.goto_cl(5).is_err());
+        assert_eq!(b.app.next, 2);
+        a.goto_cl(7)?;
+        b.goto_cl(7)?;
+        assert_eq!(a.app.restored, [0, 5]);
+        assert_eq!(b.app.restored, [1, 6]);
+        assert_eq!((a.app.next, b.app.next), (8, 8));
+        b.goto_cl(1)?;
+        assert_eq!(b.app.next, 2);
+        assert_eq!(a.app.next, 8);
+        Ok(())
+    }
+
+    #[test]
+    fn fresh_replay_requires_history_from_zero_or_a_retained_keyframe() -> CuResult<()> {
+        let dir = TempDir::new().unwrap();
+        let mut complete = participant(dir.path(), 1, &[0, 1, 2], &[])?;
+        complete.goto_cl(1)?;
+        complete.goto_cl(1)?;
+        complete.goto_cl(2)?;
+        assert_eq!(complete.app.next, 3);
+        assert!(complete.app.restored.is_empty());
+        assert!(complete.goto_cl(0).is_err());
+        assert!(complete.goto_cl(3).is_err());
+        let mut truncated = participant(dir.path(), 2, &[5, 6, 7], &[0, 6])?;
+        assert!(truncated.goto_cl(5).is_err());
+        assert!(!truncated.started);
+        truncated.goto_cl(7)?;
+        assert_eq!(truncated.app.restored, [6]);
+        Ok(())
+    }
+
+    #[test]
+    fn debug_keeps_recorded_messages_readable_across_gaps() -> CuResult<()> {
+        let dir = TempDir::new().unwrap();
+        let base = dir.path().join("debug.copper");
+        recovery_log(&base, &[0, 1, 4, 5, 6], &[5])?;
+        let (clock, mock) = RobotClock::mock();
+        let mut debug =
+            crate::debug::CuDebugSession::<_, _, _, _, NoopSectionStorage, NoopLogger>::from_log(
+                &base,
+                PingRegisteredApp::default(),
+                clock,
+                mock,
+                |_, _, _| Box::new(|_| SimOverride::ExecuteByRuntime),
+                recorded_copperlist_timestamp,
+            )?;
+        assert!(debug.goto_cl(4).is_err());
+        assert_eq!(debug.cl_at(2)?.unwrap().id, 4);
+        assert_eq!(debug.goto_cl(1)?.replayed, 2);
+        assert!(debug.goto_cl(4).is_err());
+        assert_eq!(debug.current_cl()?.unwrap().id, 1);
+        let jump = debug.goto_cl(6)?;
+        assert_eq!(jump.keyframe_culistid, Some(5));
+        assert_eq!(jump.replayed, 2);
+        assert_eq!(debug.app().next, 7);
+        assert_eq!(debug.goto_cl(6)?.replayed, 0);
+        Ok(())
+    }
 
     struct FakeReplaySession;
 
@@ -2083,6 +2258,10 @@ mod tests {
             subsystem: Subsystem::new(Some(subsystem_id), subsystem_code),
             app_type_name: "fake",
             session_factory,
+            debug_factory: navigation::index_participant::<PingRegisteredApp>,
+            projection: None,
+            #[cfg(feature = "remote-debug")]
+            inspect_tasks: None,
         }
     }
 
@@ -2669,6 +2848,387 @@ mod tests {
             }
         }
         Ok(builder.with_catalog(catalog))
+    }
+
+    #[cfg(feature = "remote-debug")]
+    impl crate::reflect::ReflectTaskIntrospection for PingRegisteredApp {
+        fn reflect_task(&self, _: &str) -> Option<&dyn crate::reflect::Reflect> {
+            None
+        }
+        fn reflect_task_mut(&mut self, _: &str) -> Option<&mut dyn crate::reflect::Reflect> {
+            None
+        }
+        fn with_debug_state<R>(
+            &self,
+            _: &str,
+            f: impl FnOnce(&dyn crate::reflect::Reflect) -> R,
+        ) -> Option<R> {
+            Some(f(&self.last_payload))
+        }
+    }
+
+    #[cfg(feature = "remote-debug")]
+    pub(crate) fn debug_pair(root: &Path) -> CuResult<DistributedReplayBuilder> {
+        let mut builder = inventory_builder(&[("ping", 2)])?;
+        builder.registrations.clear();
+        for log in &mut builder.catalog.as_mut().unwrap().logs {
+            log.base_path = root.join(&log.base_path);
+            write_history(&log.base_path, &[0, 1], &[], |id, data| {
+                data.0.set_payload(10 + u64::from(log.instance_id()));
+                if log.instance_id() == 1 && id == 1 {
+                    data.1 = vec![Some(cu29_traits::CuMsgOrigin {
+                        subsystem_code: log.subsystem_code(),
+                        instance_id: 0,
+                        cl_id: 1,
+                    })];
+                }
+            })?;
+        }
+        builder
+            .inventory(Inventory::Declared)
+            .register_debug::<PingRegisteredApp>("ping")
+    }
+
+    #[cfg(feature = "clock-sync")]
+    #[test]
+    fn navigation_samples_shared_time_without_extending_the_slice() -> CuResult<()> {
+        use crate::clock_sync::ClockSyncRecord;
+        use cu29_clock::{
+            ClockEpoch, ClockOrigin, CuDuration, CuInstant,
+            sync::{ClockDomain, ClockObservation, ClockSync, SyncConfig},
+        };
+
+        let dir = TempDir::new().unwrap();
+        let a = Participant::new("ping", 0);
+        let b = Participant::new("ping", 1);
+        let domain = ClockDomain {
+            id: 7,
+            identity: *b"testroot",
+            session: 1,
+        };
+        let time = |delta| CuTime::from_nanos(2_000_000_000u64 + delta);
+        let open =
+            |coverage, second_domain, second_epoch, budget| -> CuResult<DistributedDebugSession> {
+                let mut builder = inventory_builder(&[("ping", 2)])?;
+                for log in &mut builder.catalog.as_mut().unwrap().logs {
+                    let first = log.instance_id() == 0;
+                    let (clock, mock) = RobotClock::mock();
+                    let domain = if first { domain } else { second_domain };
+                    let epoch = if first { ClockEpoch::Gps } else { second_epoch };
+                    let config = SyncConfig::new(CuDuration::from_nanos(if first {
+                        1_000_000
+                    } else {
+                        budget
+                    }));
+                    let mut sync = ClockSync::new(&clock, domain, config).unwrap();
+                    for raw in [0, 1_000_000_000] {
+                        mock.set_value(raw);
+                        sync.observe(ClockObservation {
+                            raw_local: CuInstant::from_nanos(raw),
+                            parent_ns: raw + 1_000_000_000,
+                            origin: ClockOrigin {
+                                epoch,
+                                ..Default::default()
+                            },
+                            uncertainty: CuDuration::from_nanos(100),
+                            domain,
+                        })
+                        .unwrap();
+                        sync.update().unwrap();
+                    }
+                    let record = ClockSyncRecord {
+                        culistid: 1,
+                        snapshot: sync.snapshot(),
+                    };
+                    log.base_path = dir.path().join(&log.base_path);
+                    write_history_with_clocks(
+                        &log.base_path,
+                        &[0, 1, 2],
+                        &[],
+                        &[record],
+                        |id, data| {
+                            data.0.metadata.process_time.start =
+                                time(if first && id == 2 { 3 } else { id }).into();
+                            if !first && id == 2 {
+                                data.1 = vec![Some(cu29_traits::CuMsgOrigin {
+                                    subsystem_code: log.subsystem_code(),
+                                    instance_id: 0,
+                                    cl_id: 2,
+                                })];
+                            }
+                        },
+                    )?;
+                }
+                builder.inventory(Inventory::Declared).open_debug(coverage)
+            };
+        {
+            let mut session = open(Coverage::Strict, domain, ClockEpoch::Gps, 1_000_000)?;
+            assert!(session.seek_time(time(0)).is_err()); // before publication
+            session.seek_time(time(2))?;
+            let frame = session.frontier().unwrap();
+            assert_eq!(frame.participants[&a].local_time, Some(time(1)));
+            assert_eq!(frame.participants[&b].local_time, Some(time(2)));
+            assert!(!frame.complete);
+            let DistributedAnchor::Synchronized { outside, .. } = &frame.anchor else {
+                panic!()
+            };
+            assert_eq!(outside.len(), 1);
+            assert_eq!(outside[0].origin.as_ref().unwrap().cl_id, 2);
+            session.seek_time(time(3))?;
+            let frame = session.frontier().unwrap().clone();
+            assert!(frame.complete);
+            assert!(session.seek_time(time(5_000_000_001)).is_err());
+            assert_eq!(session.frontier(), Some(&frame));
+            session.goto_cl(&b, 2)?;
+            assert!(session.frontier().unwrap().anchor.local().is_some());
+        }
+        for (other, epoch, budget) in [
+            (
+                ClockDomain {
+                    session: 2,
+                    ..domain
+                },
+                ClockEpoch::Gps,
+                1000,
+            ),
+            (ClockDomain { id: 8, ..domain }, ClockEpoch::Gps, 1000),
+            (domain, ClockEpoch::Utc, 1000),
+            (domain, ClockEpoch::Gps, 100), // drift exceeds the error budget
+        ] {
+            assert!(
+                open(Coverage::Strict, other, epoch, budget)?
+                    .seek_time(time(3))
+                    .is_err()
+            );
+            let mut partial = open(Coverage::AllowPartial, other, epoch, budget)?;
+            partial.seek_time(time(3))?;
+            let frame = partial.frontier().unwrap();
+            assert!(!frame.complete);
+            assert_eq!(frame.participants[&b].recovery, Recovery::Unavailable);
+            assert_eq!(frame.participants[&a].local_time, Some(time(3)));
+            assert!(partial.seek_time(time(5_000_000_001)).is_err());
+            partial.seek_local_time(&b, time(3))?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn navigation_uses_three_local_clocks_and_only_required_history() -> CuResult<()> {
+        let dir = TempDir::new().unwrap();
+        let a = Participant::new("drone", 42);
+        let b = Participant::new("drone", 127);
+        let ground = Participant::new("ground", 0);
+        let other = Participant::new("drone", 9);
+        let mut builder = inventory_builder(&[("drone", 128), ("ground", 1)])?;
+        let drone_code = builder
+            .multi_config
+            .subsystem("drone")
+            .unwrap()
+            .subsystem_code;
+        let ground_code = builder
+            .multi_config
+            .subsystem("ground")
+            .unwrap()
+            .subsystem_code;
+        let origin = |subsystem_code, instance_id, cl_id| cu29_traits::CuMsgOrigin {
+            subsystem_code,
+            instance_id,
+            cl_id,
+        };
+        let seconds = |s| CuTime::from_nanos(s * 1_000_000_000u64);
+        let logs = &mut builder.catalog.as_mut().unwrap().logs;
+        logs.retain(|log| {
+            matches!(log.instance_id(), 0 | 9 | 42 | 127)
+                && !(log.instance_id() == 0 && log.subsystem_code() == drone_code)
+        });
+        for log in logs {
+            log.base_path = dir.path().join(&log.base_path);
+            let (last, time) = match log.instance_id() {
+                42 => (1543, 12),
+                127 => (881, 37),
+                0 => (52, 5),
+                _ => (1, 1),
+            };
+            write_history(
+                &log.base_path,
+                &(0..=last).collect::<Vec<_>>(),
+                &[],
+                |id, data| {
+                    data.0.metadata.process_time.start =
+                        seconds(if id == last { time + 1 } else { time }).into();
+                    match (log.instance_id(), id) {
+                        (42, 1530) => {
+                            data.1 = vec![
+                                Some(origin(drone_code, 127, 880)),
+                                Some(origin(drone_code, 127, 872)),
+                            ]
+                        }
+                        (127, 870) => data.0.metadata.set_origin(origin(ground_code, 0, 51)),
+                        _ => {}
+                    }
+                },
+            )?;
+        }
+        let mut session = builder
+            .inventory(Inventory::Explicit(vec![
+                a.clone(),
+                b.clone(),
+                ground.clone(),
+                other.clone(),
+            ]))
+            .open_debug(Coverage::Strict)?;
+        assert!(session.frontier().is_none());
+        for initial in [&other, &b, &ground] {
+            session.goto_cl(initial, 0)?;
+            session.seek_local_time(&a, seconds(12))?;
+            let frame = session.frontier().unwrap().clone();
+            assert!(frame.complete);
+            for (peer, cl, time) in [(&a, 1542, 12), (&b, 880, 37), (&ground, 51, 5)] {
+                let entry = &frame.participants[peer];
+                assert_eq!(entry.cursor.as_ref().unwrap().cl_id, cl);
+                assert_eq!(entry.local_time, Some(seconds(time)));
+            }
+            assert!(frame.participants[&other].cursor.is_none());
+            assert!(session.seek_local_time(&a, seconds(11)).is_err());
+            assert!(session.step(2).is_err());
+            assert_eq!(session.frontier(), Some(&frame));
+            session.focus(&b)?;
+            let focused = session.frontier().unwrap();
+            assert_eq!(focused.anchor, frame.anchor);
+            assert_eq!(focused.participants, frame.participants);
+            assert_eq!(focused.revision, frame.revision + 1);
+            session.step(-11)?;
+            let rewound = session.frontier().unwrap();
+            assert_eq!(rewound.anchor.local().unwrap().cl_id, 869);
+            assert!(rewound.participants[&a].cursor.is_none());
+            assert!(rewound.participants[&ground].cursor.is_none());
+        }
+        session.goto_cl(&a, 1530)?;
+        let delayed = session.origin(&a, 1, 1)?;
+        assert_eq!(delayed.cl_id, 872);
+        session.goto_origin(delayed)?;
+        assert_eq!(session.frontier().unwrap().focus, b);
+        assert_eq!(
+            session.frontier().unwrap().anchor.local().unwrap().cl_id,
+            872
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn navigation_preserves_unavailable_origins_and_recovers_after_gaps() -> CuResult<()> {
+        let dir = TempDir::new().unwrap();
+        let mut builder = inventory_builder(&[("ping", 2)])?;
+        let logs = &mut builder.catalog.as_mut().unwrap().logs;
+        logs.truncate(1);
+        let log = &mut logs[0];
+        log.base_path = dir.path().join(&log.base_path);
+        let sender = cu29_traits::CuMsgOrigin {
+            subsystem_code: log.subsystem_code(),
+            instance_id: 1,
+            cl_id: 18,
+        };
+        write_history(&log.base_path, &[0, 1, 2, 5, 6, 7], &[6], |id, data| {
+            if id == 1 {
+                data.1 = vec![None, Some(sender.clone())];
+            }
+        })?;
+        let a = Participant::new("ping", 0);
+        let err = builder
+            .clone()
+            .inventory(Inventory::Explicit(vec![a.clone()]))
+            .open_debug(Coverage::Strict)
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("Unresolved recorded delivery"));
+        let mut session = builder
+            .inventory(Inventory::Declared)
+            .open_debug(Coverage::AllowPartial)?;
+        let unresolved = session.unresolved().collect::<Vec<_>>();
+        assert_eq!(unresolved.len(), 2);
+        assert_eq!(unresolved[1].origin.as_ref(), Some(&sender));
+        assert_eq!(unresolved[1].receiver.cl_id, 1);
+        let missing = Participant::new("ping", 1);
+        let state = |session: &mut DistributedDebugSession| -> CuResult<u64> {
+            Ok(session
+                .materialize(&a)?
+                .downcast_ref::<PingRegisteredApp>()
+                .unwrap()
+                .next)
+        };
+        session.goto_cl(&a, 0)?;
+        assert!(session.frontier().unwrap().complete);
+        assert_eq!(state(&mut session)?, 1);
+        session.step(1)?;
+        let frame = session.frontier().unwrap().clone();
+        assert!(!frame.complete);
+        assert!(frame.participants[&missing].missing_log);
+        assert_eq!(frame.participants[&a].recovery, Recovery::Continue);
+        assert!(session.origin(&a, 1, 0).is_err());
+        assert_eq!(session.origin(&a, 1, 1)?, sender);
+        assert!(session.goto_origin(sender).is_err());
+        assert!(session.goto_cl(&a, 3).is_err());
+        assert_eq!(session.frontier(), Some(&frame));
+        assert_eq!(state(&mut session)?, 2);
+        session.goto_cl(&a, 5)?;
+        assert_eq!(
+            session.frontier().unwrap().participants[&a].recovery,
+            Recovery::RecordedOnly
+        );
+        assert!(session.materialize(&a).is_err());
+        assert_eq!(session.recorded::<DummyRecordedDataSet>(&a)?.id, 5);
+        session.goto_cl(&a, 7)?;
+        assert_eq!(
+            session.frontier().unwrap().participants[&a].recovery,
+            Recovery::RestoreKeyframe(6)
+        );
+        assert_eq!(state(&mut session)?, 8);
+        session.goto_cl(&a, 0)?;
+        assert_eq!(
+            session.frontier().unwrap().participants[&a].recovery,
+            Recovery::ReplayFromStart
+        );
+        assert_eq!(state(&mut session)?, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn navigation_evicts_only_the_least_recently_inspected_app() -> CuResult<()> {
+        let dir = TempDir::new().unwrap();
+        let mut builder = inventory_builder(&[("ping", 9)])?;
+        for log in &mut builder.catalog.as_mut().unwrap().logs {
+            log.base_path = dir.path().join(&log.base_path);
+            write_history(&log.base_path, &[0, 1, 2], &[], |id, data| {
+                // Clock correction between the final two entries.
+                data.0.metadata.process_time.start =
+                    CuTime::from_nanos([1, 5, 3][id as usize]).into();
+            })?;
+        }
+        let mut session = builder
+            .inventory(Inventory::Declared)
+            .open_debug(Coverage::Strict)?;
+        for instance in 0..9 {
+            let peer = Participant::new("ping", instance);
+            session.seek_local_time(&peer, CuTime::from_nanos(3))?;
+            assert_eq!(session.frontier().unwrap().anchor.local().unwrap().cl_id, 2);
+            assert_eq!(
+                session
+                    .materialize(&peer)?
+                    .downcast_ref::<PingRegisteredApp>()
+                    .unwrap()
+                    .next,
+                3
+            );
+        }
+        for (instance, expected) in [(0, Recovery::ReplayFromStart), (1, Recovery::Continue)] {
+            let peer = Participant::new("ping", instance);
+            session.goto_cl(&peer, 2)?;
+            assert_eq!(
+                session.frontier().unwrap().participants[&peer].recovery,
+                expected
+            );
+        }
+        Ok(())
     }
 
     #[test]

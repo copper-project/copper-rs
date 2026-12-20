@@ -186,6 +186,30 @@ impl ClockSnapshot {
         .map(CuTime)
     }
 
+    #[cfg(feature = "clock-sync")]
+    fn counter_at(&self, time: CuTime) -> Result<CuInstant, SyncError> {
+        let delta = i128::from(time.0) - i128::from(self.time_anchor);
+        let rate = BILLION + i128::from(self.rate_ppb);
+        if rate <= 0 {
+            return Err(SyncError::InvalidConfig);
+        }
+        let scaled = delta * BILLION;
+        let ticks =
+            scaled.div_euclid(rate) + i128::from(delta >= 0 && scaled.rem_euclid(rate) != 0);
+        let raw = checked_time(i128::from(self.raw_anchor) + ticks)?;
+        Ok(CuInstant::from_nanos(raw))
+    }
+
+    /// Age a published snapshot at an execution timestamp. For a nanosecond
+    /// skipped by a fast curve, use the next counter tick.
+    #[cfg(feature = "clock-sync")]
+    pub fn status_at_execution(&self, time: CuTime) -> Option<SyncStatus> {
+        if time.as_nanos() < self.time_anchor {
+            return None;
+        }
+        self.status(self.counter_at(time).ok()?)
+    }
+
     /// Ages the recorded quality against an undisciplined counter time.
     pub fn status(&self, raw: CuInstant) -> Option<SyncStatus> {
         let q = self.quality?;

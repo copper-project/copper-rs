@@ -21,8 +21,13 @@ environments = ["host"]
 cu29 = { workspace = true }
 serde = { workspace = true }
 bincode = { workspace = true }
-raft = { version = "0.7", default-features = false, features = [
-  "protobuf-codec",
-] }
-protobuf = "2.28"
-slog = "2"
+bytes = "1"
+rustc-hash = "1.1"
+getset = "0.1.1"
+thiserror = "1"
+
+[dev-dependencies]
+anyhow = "1"
+itertools = "0.10"
+lazy_static = "1"
+regex = "1"

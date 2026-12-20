@@ -341,12 +341,7 @@ impl ClockSync {
             return Err(SyncError::InvalidConfig);
         }
         let curve = self.snapshot();
-        let delta = i128::from(time.0) - i128::from(curve.time_anchor);
-        let rate = BILLION + i128::from(curve.rate_ppb);
-        let scaled = delta * BILLION;
-        let ticks =
-            scaled.div_euclid(rate) + i128::from(delta >= 0 && scaled.rem_euclid(rate) != 0);
-        let raw = checked_time(i128::from(curve.raw_anchor) + ticks)?;
+        let raw = curve.counter_at(time)?.as_nanos();
         if curve.at(CuInstant::from_nanos(raw))? != time {
             return Err(SyncError::OutOfRange);
         }

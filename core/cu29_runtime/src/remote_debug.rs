@@ -17,6 +17,42 @@
 //! | Client | [`RemoteDebugZenohClient::call`] | Send one RPC call and wait for matching response. |
 //! | Shared | [`RemoteDebugPaths::new`] | Build request/event topic tree from a base keyexpr prefix. |
 //!
+//! ## Distributed replay
+//!
+//! Enable [`RemoteDebugZenohServer::with_distributed_replay`] on a resimulation
+//! server. Its factory receives the requested directory and returns a
+//! [`DistributedReplayBuilder`](crate::distributed_replay::DistributedReplayBuilder)
+//! with the appropriate manifest, inventory, logs and subsystem registrations.
+//! Use `register_debug::<App>` for reflected tasks or `register::<App>` for
+//! recorded messages alone. The factory controls which directories are allowed.
+//!
+//! Call `process.describe` without a session. If `distributed_methods` is
+//! present, call `distributed.open` with `{"log_root":"show"}`. Set
+//! `allow_partial` to true to accept missing logs or unresolved origins.
+//! The reply includes `session_id`, `capabilities` and the inventory. The
+//! whole group uses one lease. Use `health.ping` and `session.close` as usual.
+//!
+//! All other `distributed.*` methods take that session ID. A participant is
+//! `{"subsystem_id":"drone","instance_id":42}`. Times are nanoseconds.
+//!
+//! | Method suffix | Parameters and result |
+//! | --- | --- |
+//! | `list` | Inventory with per-log bounds, latest usable clock reference, task support, missing logs and unresolved count. |
+//! | `timeline` | `participant`, `limit` (1 to 1000), optional zero-based `offset`. Returns local CL and time rows. |
+//! | `goto_cl` | `participant`, `cl`. Select an exact CL. |
+//! | `seek_local_time` | `participant`, `time_ns`. Select on one local timeline. |
+//! | `seek_time` | `time_ns`. Only advertised with `clock-sync`. Clock validity is checked at the requested time. |
+//! | `focus` | `participant`. Keep the current anchor and cursors. |
+//! | `step` | Signed `delta` on the focused timeline. |
+//! | `goto_origin` | Zero-based `output` and `sample` of the focused CL. Use sample zero for scalar messages. |
+//! | `frontier` | Current frame, null before the first selection. |
+//! | `inspect` | Recorded messages by default. Set `tasks` to true for reconstructed task state. Returns focus, cursor and data. |
+//!
+//! Navigation returns the same frame as `frontier`, including the anchor,
+//! focus, completeness and participant states. Pass the last `cursor_rev`
+//! as `revision` in params to reject stale requests with `StaleRevision`.
+//! Revision zero denotes an unpositioned session. Focus changes advance it.
+//!
 //! ## Transport and Topics
 //!
 //! With `base = "copper/examples/my_app/debug/v1"`, the protocol uses:
@@ -266,8 +302,9 @@
 //!   even though server handles it explicitly.
 //! - `session.capabilities` and `session.open` expose lifecycle limits under
 //!   `session_lifecycle` in the capability payload.
-//! - `session.open` emits correlated `session_open_progress` health events while it indexes the
-//!   log. Each event reports `scanned_bytes`, `total_bytes`, and `indexed_entries`.
+//! - `session.open` and `distributed.open` emit correlated `session_open_progress` health events
+//!   while indexing. The counters `scanned_bytes`, `total_bytes`, and `indexed_entries` cover
+//!   all selected logs and do not reset between participants.
 
 use crate::app::{CuSimApplication, CurrentRuntimeCopperList};
 use crate::config::{BridgeChannelConfigRepresentation, Flavor, read_configuration_str};
@@ -1465,6 +1502,41 @@ struct EventPublishers {
     health: zenoh::pubsub::Publisher<'static>,
 }
 
+impl EventPublishers {
+    fn index_progress(
+        &self,
+        request_id: String,
+        wire_codec: WireCodec,
+    ) -> impl FnMut(crate::debug::LogIndexProgress) + '_ {
+        let mut last = None;
+        move |progress| {
+            // Avoid flooding the health channel for logs with many small sections.
+            let now = Instant::now();
+            if progress.scanned_bytes < progress.total_bytes
+                && last.is_some_and(|t| now.duration_since(t) < Duration::from_millis(50))
+            {
+                return;
+            }
+            last = Some(now);
+            let event = json!({
+                "kind": "session_open_progress",
+                "request_id": request_id,
+                "phase": "indexing_log",
+                "scanned_bytes": progress.scanned_bytes,
+                "total_bytes": progress.total_bytes,
+                "indexed_entries": progress.indexed_entries,
+            });
+            if let Ok(payload) = encode_payload(
+                &event,
+                wire_codec,
+                "RemoteDebug: failed to serialize session open progress",
+            ) {
+                let _ = zenoh::Wait::wait(self.health.put(payload).encoding(wire_codec.encoding()));
+            }
+        }
+    }
+}
+
 pub struct RemoteDebugZenohServer<App, P, CB, TF, S, L, AF>
 where
     App: CuSimApplication<S, L> + ReflectTaskIntrospection + CurrentRuntimeCopperList<P>,
@@ -1495,6 +1567,7 @@ where
     build_callback: CB,
     time_of: TF,
     sessions: HashMap<String, SessionState<App, P, CB, TF, S, L>>,
+    groups: distributed::Groups,
     next_session_id: u64,
     next_watch_id: u64,
     next_op_id: u64,
@@ -1611,6 +1684,7 @@ where
             build_callback,
             time_of,
             sessions: HashMap::new(),
+            groups: distributed::Groups::default(),
             next_session_id: 1,
             next_watch_id: 1,
             next_op_id: 1,
@@ -1619,6 +1693,51 @@ where
             process_info,
             _registry_registration: registry_registration,
         })
+    }
+
+    /// Enable distributed.* requests. The factory maps a client-supplied log root
+    /// to a builder with the server's manifest, inventory and registered app types.
+    /// Validate the root here if access should be restricted.
+    pub fn with_distributed_replay(
+        mut self,
+        factory: impl Fn(&Path) -> CuResult<crate::distributed_replay::DistributedReplayBuilder>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        self.groups.factory = Some(Box::new(factory));
+        self
+    }
+
+    /// Route ordinary replay for every instance of a subsystem to an
+    /// independent debug endpoint. The run inventory supplies the log paths.
+    pub fn with_subsystem_replay(mut self, subsystem: &str, debug_base: impl Into<String>) -> Self {
+        self.groups
+            .replays
+            .insert(subsystem.to_owned(), debug_base.into());
+        self
+    }
+
+    /// Advertise a complete, revision-scoped system view. The application
+    /// controls entity names, geometry, validity and participant bindings.
+    pub fn with_system_view(
+        mut self,
+        view: SystemView,
+        render: fn(&mut SystemScene) -> CuResult<()>,
+    ) -> CuResult<Self> {
+        if view.id.is_empty()
+            || !view.root.starts_with('/')
+            || view.root.len() < 2
+            || self
+                .groups
+                .views
+                .iter()
+                .any(|(v, _)| v.id == view.id || v.root == view.root)
+        {
+            return Err("Invalid or duplicate system view".into());
+        }
+        self.groups.views.push((view, render));
+        Ok(self)
     }
 
     pub fn serve_until_stopped(&mut self) -> CuResult<()> {
@@ -1726,11 +1845,16 @@ where
 
         self.cleanup_expired_sessions();
         let (mut response, attachments) =
-            collect_debug_handle_attachments(|| self.dispatch_request(&request));
+            collect_debug_handle_attachments(|| self.dispatch_request(&request, codec));
         if let Some(session_id) = request.session_id.as_deref()
             && let Some(state) = self.sessions.get_mut(session_id)
         {
             state.last_touched_at = Instant::now();
+        }
+        if let Some(sid) = &request.session_id
+            && let Some(group) = self.groups.sessions.get_mut(sid)
+        {
+            group.touched = Instant::now();
         }
         response.attachments = attachments
             .into_iter()
@@ -1739,10 +1863,21 @@ where
         response
     }
 
-    fn dispatch_request(&mut self, request: &DebugRpcRequest) -> DebugRpcResponse {
+    fn dispatch_request(
+        &mut self,
+        request: &DebugRpcRequest,
+        codec: WireCodec,
+    ) -> DebugRpcResponse {
         let request_id = request.request_id.clone();
 
         match request.method.as_str() {
+            _ if self.groups.handles(request) => self.groups.dispatch(
+                request,
+                self.session_lifecycle,
+                self.sessions.len(),
+                &mut self.next_session_id,
+                self.event_publishers.index_progress(request_id, codec),
+            ),
             "representation.list" => self.handle_representation_list(request),
             "representation.read" => self.handle_representation_read(request),
             "session.open" => self.handle_session_open(request_id, &request.params),
@@ -1850,7 +1985,10 @@ where
             Err(err) => return param_err_response(request_id, err),
         };
         self.cleanup_expired_sessions();
-        if !self.session_lifecycle.can_open(self.sessions.len()) {
+        if !self
+            .session_lifecycle
+            .can_open(self.sessions.len() + self.groups.sessions.len())
+        {
             return err_response(
                 request_id,
                 "SessionBusy",
@@ -1865,30 +2003,9 @@ where
             Err(e) => return err_response(request_id, "SessionOpenFailed", &e.to_string()),
         };
 
-        let health_publisher = &self.event_publishers.health;
-        let progress_request_id = request_id.clone();
-        let mut report_progress = |progress: crate::debug::LogIndexProgress| {
-            let event = json!({
-                "kind": "session_open_progress",
-                "request_id": progress_request_id,
-                "phase": "indexing_log",
-                "scanned_bytes": progress.scanned_bytes,
-                "total_bytes": progress.total_bytes,
-                "indexed_entries": progress.indexed_entries,
-            });
-            if let Ok(payload) = encode_payload(
-                &event,
-                wire_codec,
-                "RemoteDebug: failed to serialize session open progress",
-            ) {
-                let _ = zenoh::Wait::wait(
-                    health_publisher
-                        .put(payload)
-                        .encoding(wire_codec.encoding()),
-                );
-            }
-        };
-
+        let mut report_progress = self
+            .event_publishers
+            .index_progress(request_id.clone(), wire_codec);
         let session = match parsed.cache_cap {
             Some(cap) => {
                 CuDebugSession::<App, P, CB, TF, S, L>::from_log_with_cache_cap_and_progress(
@@ -1961,7 +2078,8 @@ where
             Some(v) => v,
             None => return err_response(request_id, "MissingSession", "session_id is required"),
         };
-        let removed = self.sessions.remove(sid).is_some();
+        let removed =
+            self.sessions.remove(sid).is_some() || self.groups.sessions.remove(sid).is_some();
         ok_response(
             request_id,
             json!({
@@ -3107,6 +3225,7 @@ where
         _params: &Value,
     ) -> DebugRpcResponse {
         if let Some(sid) = session_id
+            && !self.groups.sessions.contains_key(sid)
             && self.session_mut(Some(sid)).is_err()
         {
             return err_response(request_id, "SessionNotFound", "session not found");
@@ -3363,6 +3482,9 @@ where
     fn cleanup_expired_sessions(&mut self) {
         let now = Instant::now();
         let session_lifecycle = self.session_lifecycle;
+        self.groups
+            .sessions
+            .retain(|_, group| !session_lifecycle.is_expired(group.touched, now));
         self.sessions
             .retain(|_, state| !session_lifecycle.is_expired(state.last_touched_at, now));
     }
@@ -3374,13 +3496,19 @@ where
         _params: &Value,
     ) -> DebugRpcResponse {
         if let Some(sid) = session_id
+            && !self.groups.sessions.contains_key(sid)
             && self.session_mut(Some(sid)).is_err()
         {
             return err_response(request_id, "SessionNotFound", "session not found");
         }
 
         match serde_json::to_value(&self.process_info) {
-            Ok(value) => ok_response(request_id, value, None, None),
+            Ok(mut value) => {
+                if self.groups.factory.is_some() {
+                    value["distributed_methods"] = json!(self.groups.methods());
+                }
+                ok_response(request_id, value, None, None)
+            }
             Err(err) => err_response(
                 request_id,
                 "ProcessDescribeFailed",
@@ -3432,6 +3560,11 @@ fn param_err_response(request_id: String, message: String) -> DebugRpcResponse {
 }
 
 mod client;
+pub(crate) mod distributed;
+mod scene;
+pub(crate) use distributed::{RecordedInspector, TaskInspector, inspect_recorded, inspect_tasks};
+pub use distributed::{SystemSnapshot, SystemView};
+pub use scene::{SceneInstance, SystemScene};
 mod representations;
 pub use representations::{
     RepresentationDescriptor, RepresentationFrame, RepresentationTarget, RrdPayload,

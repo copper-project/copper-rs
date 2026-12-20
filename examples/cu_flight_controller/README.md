@@ -198,6 +198,29 @@ The replay target uses the standardized replay contract:
 If you are building another replay target, follow the same pattern with
 `cu29::replay::{ReplayCli, ReplayDefaults, per_session_replay_log_base, serve_remote_debug}`.
 
+### Define a two-subsystem view
+
+The [airframe renderer](src/system_resim.rs) registers
+`SystemView::spatial_3d("airframe", "Airframe")`. Its indexed mesh describes
+the mounting deck, motor assemblies and boards. The ownership declarations
+use subsystem names from `flight_controller.ron`.
+
+```rust
+scene.log("frame", &chassis.mesh())?;
+scene.part("mcu", "flight_controller", &fc.mesh())?;
+scene.part("compute", "companion", &computer.mesh())
+```
+
+The frame is decorative. Copper resolves the boards against the recording,
+generates entity paths and sends the pick map alongside the geometry. Use
+`scene.each` when a subsystem has multiple instances.
+
+For an existing paired recording, start both replay servers above and run
+`quad-system-resim ROOT GROUP_BASE MCU_BASE COMPUTE_BASE` with the same
+simulation logs. The group server registers one endpoint per subsystem.
+TimeTraveler's `just flight mcu/0 ROOT` starts all three processes. To create
+a fresh pair without flying the simulator, use `quad-sim --record-system NEW_DIR`.
+
 ### Embedded payload catalogs
 
 The `self-describing-logs` feature records a compressed payload catalog automatically

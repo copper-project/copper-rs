@@ -208,7 +208,7 @@ runs:
           sudo ln -sf "$(basename "$xml2_path")" "$(dirname "$xml2_path")/libxml2.so.2"
         fi
 
-    - name: Install GStreamer (macOS)
+    - name: Install workspace dependencies (macOS)
       if: runner.os == 'macOS' && env.WORKSPACE_SCOPE == 'workspace'
       uses: gerlero/brew-install@v1
       env:
@@ -226,6 +226,7 @@ runs:
           gst-libav
           gst-plugins-rs
           gtk+3
+          protobuf
           qt@5
 
     - name: Export GStreamer env (macOS)
