@@ -1463,6 +1463,8 @@ pub fn cu29_runtime::distributed_replay::DistributedDebugSession::recorded<P: cu
 pub fn cu29_runtime::distributed_replay::DistributedDebugSession::seek_local_time(&mut self, name: &cu29_runtime::distributed_replay::Participant, time: cu29_clock::CuTime) -> cu29_traits::CuResult<()>
 pub fn cu29_runtime::distributed_replay::DistributedDebugSession::step(&mut self, delta: isize) -> cu29_traits::CuResult<()>
 pub fn cu29_runtime::distributed_replay::DistributedDebugSession::unresolved(&self) -> impl core::iter::traits::iterator::Iterator<Item = cu29_runtime::distributed_replay::UnresolvedDelivery> + '_
+impl cu29_runtime::distributed_replay::DistributedDebugSession
+pub fn cu29_runtime::distributed_replay::DistributedDebugSession::latest_projected<T: 'static>(&self, name: &cu29_runtime::distributed_replay::Participant, max_age_ns: u64) -> core::option::Option<&T>
 pub struct cu29_runtime::distributed_replay::DistributedFrame
 pub cu29_runtime::distributed_replay::DistributedFrame::anchor: cu29_runtime::distributed_replay::DistributedAnchor
 pub cu29_runtime::distributed_replay::DistributedFrame::complete: bool
@@ -1495,6 +1497,8 @@ pub fn cu29_runtime::distributed_replay::DistributedReplayBuilder::resolve(self,
 pub fn cu29_runtime::distributed_replay::DistributedReplayBuilder::with_catalog(self, catalog: cu29_runtime::distributed_replay::DistributedReplayCatalog) -> Self
 impl cu29_runtime::distributed_replay::DistributedReplayBuilder
 pub fn cu29_runtime::distributed_replay::DistributedReplayBuilder::open_debug(self, coverage: cu29_runtime::distributed_replay::Coverage) -> cu29_traits::CuResult<cu29_runtime::distributed_replay::DistributedDebugSession>
+impl cu29_runtime::distributed_replay::DistributedReplayBuilder
+pub fn cu29_runtime::distributed_replay::DistributedReplayBuilder::project<P: cu29_traits::CopperListTuple + 'static, T: core::marker::Send + core::marker::Sync + 'static>(self, subsystem: &str, extract: fn(&cu29_runtime::copperlist::CopperList<P>) -> core::option::Option<T>) -> cu29_traits::CuResult<Self>
 pub struct cu29_runtime::distributed_replay::DistributedReplayCatalog
 pub cu29_runtime::distributed_replay::DistributedReplayCatalog::failures: alloc::vec::Vec<cu29_runtime::distributed_replay::DistributedReplayDiscoveryFailure>
 pub cu29_runtime::distributed_replay::DistributedReplayCatalog::logs: alloc::vec::Vec<cu29_runtime::distributed_replay::DistributedReplayLog>

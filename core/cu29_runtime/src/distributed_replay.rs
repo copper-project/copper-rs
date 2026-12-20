@@ -662,6 +662,7 @@ pub struct DistributedReplayAppRegistration {
     pub app_type_name: &'static str,
     session_factory: DistributedReplaySessionFactory,
     debug_factory: navigation::DebugFactory,
+    projection: Option<navigation::Projection>,
     #[cfg(feature = "remote-debug")]
     inspect_tasks: Option<crate::remote_debug::TaskInspector>,
 }
@@ -1003,6 +1004,7 @@ impl DistributedReplayBuilder {
                 app_type_name: type_name::<App>(),
                 session_factory: build_distributed_replay_session::<App>,
                 debug_factory: navigation::index_participant::<App>,
+                projection: None,
                 #[cfg(feature = "remote-debug")]
                 inspect_tasks: None,
             },
@@ -2257,6 +2259,7 @@ pub(crate) mod tests {
             app_type_name: "fake",
             session_factory,
             debug_factory: navigation::index_participant::<PingRegisteredApp>,
+            projection: None,
             #[cfg(feature = "remote-debug")]
             inspect_tasks: None,
         }
