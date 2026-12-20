@@ -1,7 +1,8 @@
-//! Exercise the task exclusively through its graph slots and keyframe interface.
+//! Exercise the task through graph slots and Copper keyframes.
 use super::*;
 use bincode::config::standard;
 use bincode::de::{DecoderImpl, read::SliceReader};
+use engine::protocol::{Message, MessageType};
 
 type Node = Raft<u32, 16>;
 type Output = <Node as CuTask>::Output<'static>;
@@ -221,9 +222,9 @@ fn catch_up_spans_bounded_batches_without_losing_decisions() {
         commit: 12,
         ..Default::default()
     };
-    append.set_msg_type(MessageType::MsgAppend);
+    append.msg_type = MessageType::MsgAppend;
     for index in 1..=append.commit {
-        append.mut_entries().push(raft::prelude::Entry {
+        append.entries.push(engine::protocol::Entry {
             term: 1,
             index,
             data: bincode::encode_to_vec(Some(index as u32), standard())
@@ -232,12 +233,7 @@ fn catch_up_spans_bounded_batches_without_losing_decisions() {
             ..Default::default()
         });
     }
-    let mut msg = CuMsg::new(Some(RaftMessage {
-        kind: RaftMessageKind::AppendEntries,
-        term: 1,
-        rejected: false,
-        frame: append.write_to_bytes().unwrap(),
-    }));
+    let mut msg = CuMsg::new(Some(RaftMessage::try_from(append).unwrap()));
     msg.metadata.set_origin(CuMsgOrigin {
         subsystem_code: ctx.subsystem_code(),
         instance_id: 0,
@@ -261,4 +257,47 @@ fn catch_up_spans_bounded_batches_without_losing_decisions() {
         follower = restore(1, &checkpoint(&follower));
     }
     assert_eq!(applied, (1..=12).map(|i| (i, i as u32)).collect::<Vec<_>>());
+}
+
+#[test]
+fn sparse_voters_campaign_by_rank_even_after_thaw() {
+    // The engine reserves zero. Its IDs 192, 196, 200 correspond to Copper
+    // instances 191, 195, 199. The middle voter is outgoing-only while joint.
+    for (id, deadline) in [(191, 32), (195, 34), (199, 36)] {
+        check_campaign(id, deadline, vec![200, 192, 196], vec![]);
+        check_campaign(id, deadline, vec![200, 192], vec![192, 196, 200]);
+    }
+}
+
+fn check_campaign(id: u32, deadline: usize, voters: Vec<u64>, voters_outgoing: Vec<u64>) {
+    let ctx = CuContext::builder(RobotClock::new())
+        .instance_id(id)
+        .build();
+    let mut cfg = ComponentConfig::default();
+    cfg.set("voters", 200u32);
+    let mut task = Raft::<u32, 200>::new(Some(&cfg), ()).unwrap();
+    task.configure_instance(id);
+    let store = MemStorage::new_with_conf_state(ConfState {
+        voters,
+        voters_outgoing,
+        ..Default::default()
+    });
+    task.replica = Some(Replica::new(&task.config, store).unwrap());
+    let mut out = Default::default();
+    for _ in 1..deadline {
+        task.process(&ctx, &(&CuMsg::default(), &CuMsg::default()), &mut out)
+            .unwrap();
+        assert!(out.0.payload().is_none());
+    }
+    let bytes = bincode::encode_to_vec(BincodeAdapter(&task), standard()).unwrap();
+    task.thaw(&mut DecoderImpl::new(
+        SliceReader::new(&bytes),
+        standard(),
+        (),
+    ))
+    .unwrap();
+    task.process(&ctx, &(&CuMsg::default(), &CuMsg::default()), &mut out)
+        .unwrap();
+    assert_eq!(out.2.payload().unwrap().role, Role::PreCandidate);
+    assert_eq!(out.0.payload().unwrap().0.len(), 2);
 }
