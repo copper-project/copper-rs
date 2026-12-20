@@ -1305,7 +1305,7 @@ impl<T: Storage> Raft<T> {
             if m.msg_type == MessageType::MsgRequestVote
                 || m.msg_type == MessageType::MsgRequestPreVote
             {
-                let force = m.context.as_ref() == CAMPAIGN_TRANSFER;
+                let force = &m.context[..] == CAMPAIGN_TRANSFER;
                 let in_lease = self.check_quorum
                     && self.leader_id != INVALID_ID
                     && self.election_elapsed < self.election_timeout;
