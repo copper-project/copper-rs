@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+cu-rerun = { path = "../../components/libs/cu_rerun", version = "~1.5.0-dev", optional = true }
 fc = { package = "cu-flight-control", path = "../../components/tasks/cu_flight_control" }
 cu-bdshot = { path = "../../components/bridges/cu_bdshot", default-features = false, features = [
   "messages-only",
@@ -61,7 +62,7 @@ cu29-build = { path = "../../core/cu29_build" }
 
 [features]
 record = []
-resim = ["record", "cu29/remote-debug"]
+resim = ["dep:cu-rerun", "record", "cu29/remote-debug"]
 
 [dev-dependencies]
 tempfile.workspace = true

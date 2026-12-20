@@ -65,7 +65,9 @@ fn main() -> std::io::Result<()> {
             return console::run_with_preview(None);
         }
         #[cfg(feature = "resim")]
-        Some("--resim") if args.len() == 3 => {
+        Some(mode @ ("--resim" | "--resim-linked" | "--resim-ground")) if args.len() == 3 => {
+            let ground = mode == "--resim-ground";
+            let linked = mode == "--resim-linked";
             let dir = std::path::PathBuf::from(args.next().unwrap());
             if args.next().as_deref() != Some("--debug-base") {
                 return Err(std::io::Error::other("expected --debug-base BASE"));
@@ -74,7 +76,13 @@ fn main() -> std::io::Result<()> {
             // Decoding fixed-capacity radio batches needs a larger stack.
             return std::thread::Builder::new()
                 .stack_size(32 * 1024 * 1024)
-                .spawn(move || sim::resim::serve(&dir, &base))?
+                .spawn(move || {
+                    if ground {
+                        link::serve_ground(&dir, &base)
+                    } else {
+                        sim::resim::serve(&dir, &base, linked)
+                    }
+                })?
                 .join()
                 .expect("debug server panicked")
                 .map_err(std::io::Error::other);

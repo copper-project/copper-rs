@@ -86,6 +86,33 @@ Each sample carries its own Copper origin and time of validity. The
 samples before the graph consumes them. The preview runs with task logging
 disabled by default.
 
+## Define a fleet view
+
+The [formation renderer](src/sim/resim.rs) registers
+`SystemView::spatial_3d("formation", "Formation")`. During indexing, the
+application projects each logged traffic observation to a position in metres.
+The view chooses the axes, marker style and a 200 ms age limit.
+
+```rust
+scene.each("drone", |vehicle| {
+    if let Some(&position) = vehicle.latest::<[f32; 3]>(200_000_000) {
+        vehicle.log("position", &rerun::Points3D::new([position]))?;
+    }
+    Ok(())
+})
+```
+
+Copper visits the recorded instances, resolves their causal cursors and binds
+each point to its owner. The same local name works across the entire fleet.
+An instance can draw several parts, each with its own local name.
+The backend builds the pick map and encodes a single scene per revision.
+
+For simultaneous group and single-log replay, start the show binary with
+`--resim-linked logs --debug-base BASE`, another with
+`--resim logs --debug-base BASE/vehicle` and a third with
+`--resim-ground logs --debug-base BASE/station`. Replace BASE with a shared
+debug namespace. TimeTraveler's `just swarm drone/127` starts these together.
+
 ## Record and debug a show
 
 1. Run `just sim-logs` in this directory to start the preview and console.
