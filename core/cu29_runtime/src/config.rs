@@ -2119,7 +2119,9 @@ pub struct LoggingConfig {
     )]
     pub keyframe_interval: Option<u32>,
 
-    /// Serialized keyframe budget in bytes for static-config no_std applications.
+    /// Minimum preallocation in bytes for standard, contiguous keyframe capture.
+    /// Use this when task state grows beyond its size at startup.
+    /// For static-config no_std applications this is a fixed serialized budget.
     /// Includes framing. Defaults to 4096 bytes. Startup reports the space needed
     /// by the initial state. A capture that exceeds the budget skips that keyframe
     /// and retries at the next interval.

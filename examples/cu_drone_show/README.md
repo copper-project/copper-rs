@@ -86,23 +86,27 @@ Each sample carries its own Copper origin and time of validity. The
 samples before the graph consumes them. The preview runs with task logging
 disabled by default.
 
-## Record a show
+## Record and debug a show
 
-From this directory, run the preview and console in separate terminals.
-Choose a new directory under an existing parent. The preview refuses to
-reuse a directory so two shows cannot share a log family.
+1. Run `just sim-logs` in this directory to start the preview and console.
+2. Close the preview window to finish recording. **Q** only disconnects the console.
+3. Run `just resim` to serve the recording over the local Zenoh debug API.
 
-```sh
-cargo run -r --features record -- --record show-run
-```
+The server waits for debugger requests. Connect to
+`copper/examples/cu_drone_show/debug/v1` and call `distributed.open` with
+`{"log_root":"logs"}`. Use the returned session ID to call
+`distributed.goto_cl` with, for example,
+`{"participant":{"subsystem_id":"drone","instance_id":42},"cl":3}`.
+For single-drone replay, call `session.open` with the absolute `log_base`
+of that drone. See the [debug.v1 API](../../core/cu29_runtime/src/remote_debug.rs).
 
-```sh
-cargo run -r --features record -- --console
-```
+Before recording another show, move the previous `.copper` files out of `logs/`.
+The console redirects preview stdout and stderr to `logs/preview.log` on
+each launch. This text file is separate from the replay data.
 
-Close the preview window to finish the recording. Allow several GiB for
-even a short run. Each of the 200 drones and the station writes its own
-log family under `show-run`, with base names `drone-0.copper` through
+Allow several GiB for even a short run.
+Each of the 200 drones and the station writes its own
+log family under `logs`, with base names `drone-0.copper` through
 `drone-199.copper` and `ground-0.copper`. The `record` feature compiles
 keyframes into both graphs. Each runtime checkpoints every 120 local
 CopperLists, including refresh and polling iterations.

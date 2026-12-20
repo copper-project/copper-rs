@@ -61,6 +61,7 @@ cu29-build = { path = "../../core/cu29_build" }
 
 [features]
 record = []
+resim = ["record", "cu29/remote-debug"]
 
 [dev-dependencies]
 tempfile.workspace = true

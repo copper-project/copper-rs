@@ -4,5 +4,6 @@
         copperlist_count: {{count}},
         section_size_mib: 1,
         keyframe_interval: 120,
+        keyframe_capacity: 65536,
     ),
 )
