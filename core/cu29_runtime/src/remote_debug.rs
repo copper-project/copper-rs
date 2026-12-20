@@ -302,8 +302,9 @@
 //!   even though server handles it explicitly.
 //! - `session.capabilities` and `session.open` expose lifecycle limits under
 //!   `session_lifecycle` in the capability payload.
-//! - `session.open` emits correlated `session_open_progress` health events while it indexes the
-//!   log. Each event reports `scanned_bytes`, `total_bytes`, and `indexed_entries`.
+//! - `session.open` and `distributed.open` emit correlated `session_open_progress` health events
+//!   while indexing. The counters `scanned_bytes`, `total_bytes`, and `indexed_entries` cover
+//!   all selected logs and do not reset between participants.
 
 use crate::app::{CuSimApplication, CurrentRuntimeCopperList};
 use crate::config::{BridgeChannelConfigRepresentation, Flavor, read_configuration_str};
@@ -1501,6 +1502,41 @@ struct EventPublishers {
     health: zenoh::pubsub::Publisher<'static>,
 }
 
+impl EventPublishers {
+    fn index_progress(
+        &self,
+        request_id: String,
+        wire_codec: WireCodec,
+    ) -> impl FnMut(crate::debug::LogIndexProgress) + '_ {
+        let mut last = None;
+        move |progress| {
+            // Avoid flooding the health channel for logs with many small sections.
+            let now = Instant::now();
+            if progress.scanned_bytes < progress.total_bytes
+                && last.is_some_and(|t| now.duration_since(t) < Duration::from_millis(50))
+            {
+                return;
+            }
+            last = Some(now);
+            let event = json!({
+                "kind": "session_open_progress",
+                "request_id": request_id,
+                "phase": "indexing_log",
+                "scanned_bytes": progress.scanned_bytes,
+                "total_bytes": progress.total_bytes,
+                "indexed_entries": progress.indexed_entries,
+            });
+            if let Ok(payload) = encode_payload(
+                &event,
+                wire_codec,
+                "RemoteDebug: failed to serialize session open progress",
+            ) {
+                let _ = zenoh::Wait::wait(self.health.put(payload).encoding(wire_codec.encoding()));
+            }
+        }
+    }
+}
+
 pub struct RemoteDebugZenohServer<App, P, CB, TF, S, L, AF>
 where
     App: CuSimApplication<S, L> + ReflectTaskIntrospection + CurrentRuntimeCopperList<P>,
@@ -1809,7 +1845,7 @@ where
 
         self.cleanup_expired_sessions();
         let (mut response, attachments) =
-            collect_debug_handle_attachments(|| self.dispatch_request(&request));
+            collect_debug_handle_attachments(|| self.dispatch_request(&request, codec));
         if let Some(session_id) = request.session_id.as_deref()
             && let Some(state) = self.sessions.get_mut(session_id)
         {
@@ -1827,7 +1863,11 @@ where
         response
     }
 
-    fn dispatch_request(&mut self, request: &DebugRpcRequest) -> DebugRpcResponse {
+    fn dispatch_request(
+        &mut self,
+        request: &DebugRpcRequest,
+        codec: WireCodec,
+    ) -> DebugRpcResponse {
         let request_id = request.request_id.clone();
 
         match request.method.as_str() {
@@ -1836,6 +1876,7 @@ where
                 self.session_lifecycle,
                 self.sessions.len(),
                 &mut self.next_session_id,
+                self.event_publishers.index_progress(request_id, codec),
             ),
             "representation.list" => self.handle_representation_list(request),
             "representation.read" => self.handle_representation_read(request),
@@ -1962,30 +2003,9 @@ where
             Err(e) => return err_response(request_id, "SessionOpenFailed", &e.to_string()),
         };
 
-        let health_publisher = &self.event_publishers.health;
-        let progress_request_id = request_id.clone();
-        let mut report_progress = |progress: crate::debug::LogIndexProgress| {
-            let event = json!({
-                "kind": "session_open_progress",
-                "request_id": progress_request_id,
-                "phase": "indexing_log",
-                "scanned_bytes": progress.scanned_bytes,
-                "total_bytes": progress.total_bytes,
-                "indexed_entries": progress.indexed_entries,
-            });
-            if let Ok(payload) = encode_payload(
-                &event,
-                wire_codec,
-                "RemoteDebug: failed to serialize session open progress",
-            ) {
-                let _ = zenoh::Wait::wait(
-                    health_publisher
-                        .put(payload)
-                        .encoding(wire_codec.encoding()),
-                );
-            }
-        };
-
+        let mut report_progress = self
+            .event_publishers
+            .index_progress(request_id.clone(), wire_codec);
         let session = match parsed.cache_cap {
             Some(cap) => {
                 CuDebugSession::<App, P, CB, TF, S, L>::from_log_with_cache_cap_and_progress(

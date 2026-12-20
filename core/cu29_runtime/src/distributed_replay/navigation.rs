@@ -1,6 +1,9 @@
 //! Offline navigation. The replay scheduler orders concurrent work too, so its
 //! execution prefix cannot determine what a selected CopperList depended on.
 use super::*;
+use crate::debug::{
+    LogIndexPlan, LogIndexProgress, RunSelection, index_planned_log, plan_log_index,
+};
 use cu29_clock::CuTime;
 use cu29_traits::CuMsgOrigin;
 use std::any::{Any, TypeId};
@@ -84,7 +87,11 @@ struct Delivery {
 
 type ProjectionExtractor = dyn Fn(&dyn Any) -> Option<Box<dyn Any + Send + Sync>> + Send + Sync;
 type StartReplay = fn(&Track) -> CuResult<Box<dyn LocalReplay>>;
-pub(super) type DebugFactory = fn(DistributedReplayAssignment) -> CuResult<Track>;
+pub(super) type DebugFactory = fn(
+    DistributedReplayAssignment,
+    LogIndexPlan,
+    &mut dyn FnMut(LogIndexProgress),
+) -> CuResult<Track>;
 
 #[derive(Clone)]
 pub(super) struct Projection {
@@ -149,7 +156,11 @@ where
     )?))
 }
 
-pub(super) fn index_participant<App>(assignment: DistributedReplayAssignment) -> CuResult<Track>
+pub(super) fn index_participant<App>(
+    assignment: DistributedReplayAssignment,
+    plan: LogIndexPlan,
+    progress: &mut dyn FnMut(LogIndexProgress),
+) -> CuResult<Track>
 where
     App: CuDistributedReplayApplication<NoopSectionStorage, NoopLogger> + 'static,
 {
@@ -167,8 +178,9 @@ where
             &assignment.log.effective_config_ron,
         );
     }
-    let (sections, recovery) =
-        index_log::<App::RecordedDataSet, _>(&assignment.log.base_path, |cl| {
+    let (sections, recovery) = index_planned_log::<App::RecordedDataSet, _, _>(
+        &assignment.log.base_path,
+        |cl| {
             let receiver = ids.len();
             if let Some(project) = &assignment.registration.projection
                 && let Some(value) = (project.extract)(cl)
@@ -197,7 +209,10 @@ where
                 }
             }
             time
-        })?;
+        },
+        plan,
+        progress,
+    )?;
     if ids.windows(2).any(|pair| pair[0] >= pair[1]) {
         return Err(format!(
             "Non-increasing CopperList IDs in {}",
@@ -307,7 +322,15 @@ pub struct DistributedDebugSession {
 impl DistributedReplayBuilder {
     /// Validate the inventory and index local times and deliveries in log order.
     pub fn open_debug(self, coverage: Coverage) -> CuResult<DistributedDebugSession> {
-        let session = DistributedDebugSession::open(self.resolve(coverage)?, coverage)?;
+        self.open_debug_with_progress(coverage, |_| {})
+    }
+
+    pub(crate) fn open_debug_with_progress(
+        self,
+        coverage: Coverage,
+        progress: impl FnMut(LogIndexProgress),
+    ) -> CuResult<DistributedDebugSession> {
+        let session = DistributedDebugSession::open(self.resolve(coverage)?, coverage, progress)?;
         if coverage == Coverage::Strict
             && let Some(delivery) = session.unresolved().next()
         {
@@ -318,14 +341,38 @@ impl DistributedReplayBuilder {
 }
 
 impl DistributedDebugSession {
-    fn open(selection: DistributedReplaySelection, _coverage: Coverage) -> CuResult<Self> {
+    fn open(
+        selection: DistributedReplaySelection,
+        _coverage: Coverage,
+        mut progress: impl FnMut(LogIndexProgress),
+    ) -> CuResult<Self> {
         let mut tracks = BTreeMap::new();
         let mut senders = BTreeMap::new();
-        for assignment in selection.plan.assignments {
+        let assignments = selection.plan.assignments;
+        let plans = assignments
+            .iter()
+            .map(|a| plan_log_index(&a.log.base_path, RunSelection::All))
+            .collect::<CuResult<Vec<_>>>()?;
+        let total_bytes = plans
+            .iter()
+            .fold(0u64, |sum, p| sum.saturating_add(p.total_bytes));
+        let mut bytes = 0u64;
+        let mut entries = 0;
+        for (assignment, plan) in assignments.into_iter().zip(plans) {
             let name = Participant::new(&assignment.subsystem_id, assignment.instance_id);
             let key = (assignment.log.subsystem_code(), assignment.instance_id);
             senders.insert(key, name.clone());
-            tracks.insert(name, (assignment.registration.debug_factory)(assignment)?);
+            let size = plan.total_bytes;
+            let track = (assignment.registration.debug_factory)(assignment, plan, &mut |local| {
+                progress(LogIndexProgress {
+                    scanned_bytes: bytes.saturating_add(local.scanned_bytes),
+                    total_bytes,
+                    indexed_entries: entries + local.indexed_entries,
+                });
+            })?;
+            bytes = bytes.saturating_add(size);
+            entries += track.ids.len();
+            tracks.insert(name, track);
         }
         Ok(Self {
             #[cfg(any(feature = "clock-sync", feature = "remote-debug"))]
