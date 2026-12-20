@@ -39,7 +39,7 @@ impl<D, const N: usize> Freezable for Raft<D, N> {
         let Some(replica) = &self.replica else {
             return None::<Checkpoint>.encode(encoder);
         };
-        let raft = &replica.node.raft;
+        let raft = &replica.raft;
         let prs = raft.prs();
         let mut peers = Vec::new();
         for (&id, p) in prs.iter() {
@@ -119,7 +119,7 @@ impl<D, const N: usize> Freezable for Raft<D, N> {
         let mut replica =
             Replica::new(&config, store).map_err(|e| DecodeError::OtherString(e.to_string()))?;
         replica.applied_term = saved.applied_term;
-        let raft = &mut replica.node.raft;
+        let raft = &mut replica.raft;
         raft.state = saved.role;
         // The private heartbeat counter is advanced without crossing either timeout.
         if saved.role == Role::Leader {

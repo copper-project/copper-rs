@@ -22,6 +22,16 @@ pub enum RaftMessageKind {
 }
 
 impl RaftMessageKind {
+    pub(super) fn is_response(self) -> bool {
+        matches!(
+            self,
+            Self::PreVoteResponse
+                | Self::VoteResponse
+                | Self::AppendResponse
+                | Self::HeartbeatResponse
+        )
+    }
+
     fn from_engine(kind: MessageType) -> Option<Self> {
         use MessageType::*;
         Some(match kind {
@@ -182,16 +192,27 @@ mod tests {
     }
 
     #[test]
-    fn local_commands_and_malformed_batches_stay_out_of_consensus() {
-        assert!(
-            RaftMessage::try_from(Message {
-                from: 1,
-                to: 2,
-                msg_type: MessageType::MsgHup,
-                ..Default::default()
-            })
-            .is_err()
-        );
+    fn local_commands_never_cross_the_bus() {
+        use MessageType::*;
+        for kind in [
+            MsgHup,
+            MsgBeat,
+            MsgPropose,
+            MsgSnapshot,
+            MsgUnreachable,
+            MsgSnapStatus,
+            MsgCheckQuorum,
+            MsgTransferLeader,
+            MsgTimeoutNow,
+            MsgReadIndex,
+            MsgReadIndexResp,
+        ] {
+            assert_eq!(RaftMessageKind::from_engine(kind), None);
+        }
+    }
+
+    #[test]
+    fn malformed_batches_stay_out_of_consensus() {
         let mut packet = RaftMessage {
             to: 1,
             kind: RaftMessageKind::AppendEntries,

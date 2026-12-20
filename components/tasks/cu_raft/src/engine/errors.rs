@@ -11,12 +11,6 @@ pub enum Error {
     /// A storage error occurred.
     #[error("{0}")]
     Store(#[from] StorageError),
-    /// Raft cannot step the local message.
-    #[error("raft: cannot step raft local message")]
-    StepLocalMsg,
-    /// The raft peer is not found and thus cannot step.
-    #[error("raft: cannot step as peer not found")]
-    StepPeerNotFound,
     /// The proposal of changes was dropped.
     #[error("raft: proposal dropped")]
     ProposalDropped,
@@ -53,11 +47,9 @@ pub enum Error {
 impl PartialEq for Error {
     fn eq(&self, other: &Error) -> bool {
         match (self, other) {
-            (Error::StepPeerNotFound, Error::StepPeerNotFound) => true,
             (Error::ProposalDropped, Error::ProposalDropped) => true,
             (Error::Store(e1), Error::Store(e2)) => e1 == e2,
             (Error::Io(e1), Error::Io(e2)) => e1.kind() == e2.kind(),
-            (Error::StepLocalMsg, Error::StepLocalMsg) => true,
             (Error::ConfigInvalid(e1), Error::ConfigInvalid(e2)) => e1 == e2,
             (Error::RequestSnapshotDropped, Error::RequestSnapshotDropped) => true,
             (Error::ConfChange(e1), Error::ConfChange(e2)) => e1 == e2,
@@ -122,7 +114,6 @@ mod tests {
 
     #[test]
     fn test_error_equal() {
-        assert_eq!(Error::StepPeerNotFound, Error::StepPeerNotFound);
         assert_eq!(
             Error::Store(StorageError::Compacted),
             Error::Store(StorageError::Compacted)
@@ -135,7 +126,6 @@ mod tests {
             Error::Io(io::Error::new(io::ErrorKind::NotFound, "error")),
             Error::Io(io::Error::new(io::ErrorKind::BrokenPipe, "error"))
         );
-        assert_eq!(Error::StepLocalMsg, Error::StepLocalMsg);
         assert_eq!(
             Error::ConfigInvalid(String::from("config error")),
             Error::ConfigInvalid(String::from("config error"))
@@ -149,7 +139,7 @@ mod tests {
             Error::from(io::Error::other("oh yes!"))
         );
         assert_ne!(
-            Error::StepPeerNotFound,
+            Error::ProposalDropped,
             Error::Store(StorageError::Compacted)
         );
     }

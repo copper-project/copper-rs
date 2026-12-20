@@ -108,6 +108,9 @@ The private engine in `src/engine` is adapted from
 under [Apache-2.0](LICENSE-raft). The crate includes the engine, native protocol
 types and upstream unit and data-driven tests. It needs no code generator.
 Copper uses deterministic election timeouts and only the V2 membership protocol.
+The task drives the state machine directly. Each tick persists pending entries
+to the in-memory log before publishing peer traffic. A leader can reach quorum
+on its own append, so the task checks for new commits again after persistence.
 
 Copper records the message kind, instance IDs, term, log position, commit
 position and rejection information as typed fields. Votes, heartbeats and

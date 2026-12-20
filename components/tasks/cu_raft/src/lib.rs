@@ -3,15 +3,14 @@
 use bincode::{Decode, Encode};
 use cu29::prelude::*;
 mod engine;
-use engine::protocol::Wire;
-use engine::protocol::{
-    ConfChangeSingle, ConfChangeTransition, ConfChangeType, ConfChangeV2, ConfState, EntryType,
-};
-use engine::{Config, RawNode, storage::MemStorage};
+use engine::protocol::ConfState;
+use engine::{Config, storage::MemStorage};
 use serde::{Deserialize, Serialize};
 use std::marker::PhantomData;
 
 mod checkpoint;
+mod replica;
+use replica::Replica;
 
 mod message;
 pub use message::{RaftBatch, RaftInbox, RaftMessage, RaftMessageKind};
@@ -49,8 +48,8 @@ pub struct Entry<D: Clone> {
     pub decision: D,
 }
 
-/// Applied decisions in log order. Two flushes each yield a Ready and a LightReady,
-/// each with at most one entry. Remaining catch-up entries stay in the Raft log.
+/// Each of two flushes can apply one entry before persistence and one after.
+/// Remaining catch-up entries stay in the Raft log.
 pub type Committed<D> = CuArrayVec<Entry<D>, 4>;
 
 #[derive(
@@ -86,212 +85,6 @@ fn error(e: impl std::fmt::Display) -> CuError {
 
 fn instance(id: u64) -> Option<u32> {
     u32::try_from(id.checked_sub(1)?).ok()
-}
-
-struct Replica {
-    node: RawNode<MemStorage>,
-    voters: CuInstanceSet,
-    joint: bool,
-    applied_term: u64,
-}
-
-impl Replica {
-    fn new(config: &Config, store: MemStorage) -> CuResult<Self> {
-        let node = RawNode::new(config, store).map_err(error)?;
-        let mut replica = Self {
-            node,
-            voters: CuInstanceSet::default(),
-            joint: false,
-            applied_term: 0,
-        };
-        replica.update_voters();
-        Ok(replica)
-    }
-
-    fn update_voters(&mut self) {
-        let voters = &self.node.raft.prs().conf().voters;
-        self.joint = !voters.outgoing.is_empty();
-        self.voters = CuInstanceSet::default();
-        for &id in voters.incoming.ids() {
-            if let Some(id) = instance(id) {
-                self.voters.set(id, true);
-            }
-        }
-    }
-
-    fn receive(
-        &mut self,
-        ctx: &CuContext,
-        sample: &CuMsg<RaftMessage>,
-        count: u32,
-    ) -> CuResult<()> {
-        let (Some(origin), Some(packet)) = (&sample.metadata.origin, sample.payload()) else {
-            return Ok(());
-        };
-        if origin.subsystem_code != ctx.subsystem_code()
-            || origin.instance_id >= count
-            || origin.instance_id == ctx.instance_id()
-        {
-            return Ok(());
-        }
-        let Some(msg) = packet.for_replica(origin.instance_id, ctx.instance_id()) else {
-            return Ok(());
-        };
-        match self.node.step(msg) {
-            Ok(()) | Err(engine::Error::StepPeerNotFound) => Ok(()),
-            Err(e) => Err(error(e)),
-        }
-    }
-
-    fn apply<D: CuMsgPayload>(
-        &mut self,
-        entries: Vec<engine::protocol::Entry>,
-        output: &mut CuMsg<Committed<D>>,
-    ) -> CuResult<()> {
-        for entry in entries {
-            self.applied_term = entry.term;
-            if entry.entry_type == EntryType::EntryConfChangeV2 {
-                // Raft automatically leaves joint consensus with an empty entry.
-                let change = if entry.data.is_empty() {
-                    ConfChangeV2::default()
-                } else {
-                    ConfChangeV2::parse_from_bytes(&entry.data).map_err(error)?
-                };
-                let state = self.node.apply_conf_change(&change).map_err(error)?;
-                self.node.store().wl().set_conf_state(state);
-                self.update_voters();
-            } else if !entry.data.is_empty() {
-                // A presence tag distinguishes a zero-byte application value from a Raft barrier.
-                let (Some(decision), consumed) = bincode::decode_from_slice::<Option<D>, _>(
-                    &entry.data,
-                    bincode::config::standard(),
-                )
-                .map_err(error)?
-                else {
-                    return Err("Raft: empty decision".into());
-                };
-                if consumed != entry.data.len() {
-                    return Err("Raft: trailing decision bytes".into());
-                }
-                output
-                    .payload_mut()
-                    .get_or_insert_default()
-                    .0
-                    .try_push(Entry {
-                        term: entry.term,
-                        index: entry.index,
-                        decision,
-                    })
-                    .map_err(|_| CuError::from("Raft: committed batch full"))?;
-            }
-        }
-        Ok(())
-    }
-
-    fn flush<D: CuMsgPayload, const N: usize>(
-        &mut self,
-        tx: &mut CuMsg<RaftBatch<N>>,
-        committed: &mut CuMsg<Committed<D>>,
-    ) -> CuResult<()> {
-        if !self.node.has_ready() {
-            return Ok(());
-        }
-        let mut ready = self.node.ready();
-        {
-            let mut store = self.node.store().wl();
-            store.append(ready.entries()).map_err(error)?;
-            if let Some(hs) = ready.hs() {
-                store.set_hardstate(hs.clone());
-            }
-        }
-        let messages = ready
-            .take_messages()
-            .into_iter()
-            .chain(ready.take_persisted_messages());
-        self.apply(ready.take_committed_entries(), committed)?;
-        let mut light = self.node.advance(ready);
-        if let Some(index) = light.commit_index() {
-            self.node.store().wl().mut_hard_state().commit = index;
-        }
-        self.apply(light.take_committed_entries(), committed)?;
-        self.node.advance_apply();
-        // raft-rs marks a removed leader non-promotable but leaves it in the leader role.
-        let raft = &mut self.node.raft;
-        if raft.state == Role::Leader && !raft.promotable() {
-            let term = raft.term;
-            raft.become_follower(term, 0);
-        }
-        for msg in messages.chain(light.take_messages()) {
-            let packet = RaftMessage::try_from(msg)?;
-            tx.payload_mut()
-                .get_or_insert_default()
-                .send_to(packet.to, packet)?;
-        }
-        Ok(())
-    }
-
-    fn can_propose(&self) -> bool {
-        let raft = &self.node.raft;
-        raft.state == Role::Leader
-            && self.applied_term == raft.term
-            && raft.raft_log.applied == raft.raft_log.last_index()
-    }
-
-    fn propose<D: CuMsgPayload>(
-        &mut self,
-        proposal: Option<&Proposal<D>>,
-        count: u32,
-    ) -> CuResult<()> {
-        if !self.can_propose() {
-            return Ok(());
-        }
-        let term = self.node.raft.term;
-        if self.joint {
-            return self
-                .node
-                .propose_conf_change(vec![], ConfChangeV2::default())
-                .map_err(error);
-        }
-        match proposal {
-            Some(Proposal::Append {
-                term: observed,
-                decision,
-            }) if *observed == term => {
-                let bytes = bincode::encode_to_vec(Some(decision), bincode::config::standard())
-                    .map_err(error)?;
-                self.node.propose(vec![], bytes).map_err(error)
-            }
-            Some(Proposal::SetVoters {
-                term: observed,
-                voters,
-            }) if *observed == term && *voters != self.voters => {
-                if voters.count() == 0 || voters.members().any(|id| id >= count) {
-                    return Err("Raft: voter set empty or outside inventory".into());
-                }
-                let mut change = ConfChangeV2::default();
-                for id in 0..count {
-                    if self.voters.contains(id) == voters.contains(id) {
-                        continue;
-                    }
-                    let mut item = ConfChangeSingle {
-                        node_id: u64::from(id) + 1,
-                        ..Default::default()
-                    };
-                    item.change_type = if voters.contains(id) {
-                        ConfChangeType::AddNode
-                    } else {
-                        ConfChangeType::RemoveNode
-                    };
-                    change.changes.push(item);
-                }
-                if change.changes.len() > 1 {
-                    change.transition = ConfChangeTransition::Explicit;
-                }
-                self.node.propose_conf_change(vec![], change).map_err(error)
-            }
-            _ => Ok(()),
-        }
-    }
 }
 
 /// Host-side Raft task. N bounds both the received and transmitted batch per tick.
@@ -359,7 +152,7 @@ impl<D: CuMsgPayload, const N: usize> CuTask for Raft<D, N> {
         if self
             .replica
             .as_ref()
-            .is_some_and(|r| r.node.raft.id != u64::from(ctx.instance_id()) + 1)
+            .is_some_and(|r| r.raft.id != u64::from(ctx.instance_id()) + 1)
         {
             return Err("Raft: replica instance changed".into());
         }
@@ -380,7 +173,7 @@ impl<D: CuMsgPayload, const N: usize> CuTask for Raft<D, N> {
         input: &Self::Input<'_>,
         out: &mut Self::Output<'_>,
     ) -> CuResult<()> {
-        let r = self
+        let replica = self
             .replica
             .as_mut()
             .ok_or_else(|| CuError::from("Raft: replica not started"))?;
@@ -389,23 +182,14 @@ impl<D: CuMsgPayload, const N: usize> CuTask for Raft<D, N> {
         out.2.clear_payload();
         if let Some(batch) = input.0.payload() {
             for sample in &batch.0 {
-                r.receive(ctx, sample, self.count)?;
+                replica.receive(ctx, sample, self.count)?;
             }
         }
-        r.node.tick();
-        r.flush(&mut out.0, &mut out.1)?;
-        r.propose(input.1.payload(), self.count)?;
-        r.flush(&mut out.0, &mut out.1)?;
-        let raft = &r.node.raft;
-        out.2.set_payload(Leadership {
-            term: raft.term,
-            leader: instance(raft.leader_id),
-            role: raft.state,
-            voted_for: instance(raft.vote),
-            commit_index: raft.raft_log.committed,
-            ready: r.can_propose() && !r.joint,
-            voters: r.voters,
-        });
+        replica.raft.tick();
+        replica.flush(&mut out.0, &mut out.1)?;
+        replica.propose(input.1.payload(), self.count)?;
+        replica.flush(&mut out.0, &mut out.1)?;
+        out.2.set_payload(replica.leadership());
         Ok(())
     }
 }

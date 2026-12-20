@@ -37,22 +37,17 @@ pub mod raft;
 #[cfg(not(test))]
 mod raft;
 mod raft_log;
-pub mod raw_node;
 mod read_only;
-mod status;
 pub mod storage;
 mod tracker;
 pub mod util;
 
-pub use crate::engine::raft::{INVALID_ID, INVALID_INDEX, Raft, SoftState};
+pub use crate::engine::raft::{INVALID_ID, INVALID_INDEX, Raft};
 pub use config::Config;
 pub use errors::{Error, Result};
 pub use quorum::joint::Configuration as JointConfig;
 pub use quorum::majority::Configuration as MajorityConfig;
 
-pub use raw_node::RawNode;
-pub use status::Status;
-pub use storage::{GetEntriesContext, Storage};
 pub use tracker::{Inflights, Progress, ProgressState, ProgressTracker};
 pub use util::majority;
 

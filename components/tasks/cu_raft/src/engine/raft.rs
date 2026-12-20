@@ -58,16 +58,6 @@ pub const INVALID_ID: u64 = 0;
 /// A constant represents invalid index of raft log.
 pub const INVALID_INDEX: u64 = 0;
 
-/// SoftState provides state that is useful for logging and debugging.
-/// The state is volatile and does not need to be persisted to the WAL.
-#[derive(Default, PartialEq, Eq, Debug)]
-pub struct SoftState {
-    /// The potential leader of the cluster.
-    pub leader_id: u64,
-    /// The soft role this node may take.
-    pub raft_state: Role,
-}
-
 /// UncommittedState is used to keep track of information of uncommitted
 /// log entries on 'leader' node
 struct UncommittedState {
@@ -388,14 +378,6 @@ impl<T: Storage> Raft<T> {
     #[inline]
     pub fn ready_read_count(&self) -> usize {
         self.read_states.len()
-    }
-
-    /// Returns a value representing the softstate at the time of calling.
-    pub fn soft_state(&self) -> SoftState {
-        SoftState {
-            leader_id: self.leader_id,
-            raft_state: self.state,
-        }
     }
 
     /// Returns a value representing the hardstate at the time of calling.
