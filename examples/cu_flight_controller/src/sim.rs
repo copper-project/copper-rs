@@ -231,6 +231,17 @@ mod mcu_copper {
         ) -> CuResult<()> {
             let clock = clock.clone();
             let SimMotorCommands { dshot, imu_ready } = motor_commands;
+            // The simulated bridge bypasses the wire transport. Preserve sender
+            // provenance so recorded receives have real causal edges.
+            #[cfg(feature = "sim")]
+            let origin = {
+                let runtime = self.app.copper_runtime_mut();
+                cu29::CuMsgOrigin {
+                    instance_id: runtime.instance_id(),
+                    subsystem_code: runtime.subsystem_code(),
+                    cl_id: runtime.copperlists_manager.next_cl_id(),
+                }
+            };
             let mut sim_callback = move |step: default::SimStep| -> SimOverride {
                 match step {
                     default::SimStep::Bmi088(CuTaskCallbackState::Process(_, output)) => {
@@ -306,6 +317,9 @@ mod mcu_copper {
                     #[cfg(feature = "sim")]
                     default::SimStep::AutonomyTxContext { msg, .. } => {
                         _autonomy_link.context = msg.clone();
+                        if msg.payload().is_some() {
+                            _autonomy_link.context.metadata.set_origin(origin.clone());
+                        }
                         SimOverride::ExecutedBySim
                     }
                     #[cfg(feature = "sim")]
@@ -406,6 +420,17 @@ mod compute_copper {
         ) -> CuResult<()> {
             let zed_store = &self.zed_store;
             let zed_static_state_sent = &mut self.zed_static_state_sent;
+            // The simulated bridge bypasses the wire transport. Preserve sender
+            // provenance so recorded receives have real causal edges.
+            #[cfg(feature = "sim")]
+            let origin = {
+                let runtime = self.app.copper_runtime_mut();
+                cu29::CuMsgOrigin {
+                    instance_id: runtime.instance_id(),
+                    subsystem_code: runtime.subsystem_code(),
+                    cl_id: runtime.copperlists_manager.next_cl_id(),
+                }
+            };
             let mut sim_callback = |step: default::SimStep| -> SimOverride {
                 match step {
                     default::SimStep::Zed(CuTaskCallbackState::Process(_, output)) => {
@@ -444,6 +469,9 @@ mod compute_copper {
                     #[cfg(feature = "sim")]
                     default::SimStep::AutonomyTxCommand { msg, .. } => {
                         _autonomy_link.command = msg.clone();
+                        if msg.payload().is_some() {
+                            _autonomy_link.command.metadata.set_origin(origin.clone());
+                        }
                         if let Some(command) = msg.payload() {
                             // The upstream ViTFly preview draws the normalized
                             // velocity command, not the raw network vector.
@@ -3351,8 +3379,68 @@ pub fn run_bevymon() {
     app.run();
 }
 
+#[cfg(all(feature = "sim", not(target_arch = "wasm32")))]
+fn record_system(mcu_log_base: &Path, compute_log_base: &Path, iterations: u64) {
+    let zed_store = sim_zed::SimZedFrameStore::default();
+    let pixel_count = (sim_zed::ZED_SIM_WIDTH * sim_zed::ZED_SIM_HEIGHT) as usize;
+    zed_store.set_depth(vec![3_500; pixel_count], vec![0.0; pixel_count]);
+
+    let mut copper = build_sim_copper_state(
+        mcu_log_base,
+        compute_log_base,
+        Some(128 * 1024 * 1024),
+        zed_store,
+    );
+    let mut motors = SimMotorCommands::default();
+    let mut osd_overlay = SimOsdOverlay::default();
+    let rc = SimRcInput {
+        armed: true,
+        auto: true,
+        mode: messages::FlightMode::PositionHold,
+        ..SimRcInput::default()
+    };
+    for elapsed_ns in (1..=iterations).map(|i| i * 1_000_000) {
+        run_copper_iteration(
+            &mut copper,
+            elapsed_ns,
+            SimVehicleState::default(),
+            rc.clone(),
+            &mut motors,
+            &mut osd_overlay,
+        )
+        .expect("failed to run logged subsystem iteration");
+    }
+    copper.mcu.stop().expect("failed to stop MCU tasks");
+    copper
+        .mcu
+        .log_shutdown_completed()
+        .expect("failed to log MCU shutdown");
+    copper.compute.stop().expect("failed to stop compute tasks");
+    copper
+        .compute
+        .log_shutdown_completed()
+        .expect("failed to log compute shutdown");
+    drop(copper);
+}
+
 #[cfg(feature = "sim")]
 fn main() {
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::args().nth(1).as_deref() == Some("--record-system") {
+        let dir = std::path::PathBuf::from(
+            std::env::args_os()
+                .nth(2)
+                .expect("--record-system requires a new directory"),
+        );
+        std::fs::create_dir(&dir).expect("recording requires a new directory");
+        record_system(
+            &dir.join("flight_controller_sim.copper"),
+            &dir.join("flight_compute_sim.copper"),
+            32,
+        );
+        return;
+    }
+
     #[cfg(feature = "bevymon")]
     run_bevymon();
     #[cfg(not(feature = "bevymon"))]
@@ -3884,46 +3972,7 @@ mod tests {
         let temp_dir = tempfile::tempdir().expect("failed to create temporary log directory");
         let mcu_log_base = temp_dir.path().join("flight_controller_sim.copper");
         let compute_log_base = temp_dir.path().join("flight_compute_sim.copper");
-        let zed_store = sim_zed::SimZedFrameStore::default();
-        let pixel_count = (sim_zed::ZED_SIM_WIDTH * sim_zed::ZED_SIM_HEIGHT) as usize;
-        zed_store.set_depth(vec![3_500; pixel_count], vec![0.0; pixel_count]);
-
-        let mut copper = build_sim_copper_state(
-            &mcu_log_base,
-            &compute_log_base,
-            Some(128 * 1024 * 1024),
-            zed_store,
-        );
-        let mut motors = SimMotorCommands::default();
-        let mut osd_overlay = SimOsdOverlay::default();
-        let rc = SimRcInput {
-            armed: true,
-            auto: true,
-            mode: messages::FlightMode::PositionHold,
-            ..SimRcInput::default()
-        };
-        for elapsed_ns in [1_000_000, 2_000_000] {
-            run_copper_iteration(
-                &mut copper,
-                elapsed_ns,
-                SimVehicleState::default(),
-                rc.clone(),
-                &mut motors,
-                &mut osd_overlay,
-            )
-            .expect("failed to run logged subsystem iteration");
-        }
-        copper.mcu.stop().expect("failed to stop MCU tasks");
-        copper
-            .mcu
-            .log_shutdown_completed()
-            .expect("failed to log MCU shutdown");
-        copper.compute.stop().expect("failed to stop compute tasks");
-        copper
-            .compute
-            .log_shutdown_completed()
-            .expect("failed to log compute shutdown");
-        drop(copper);
+        record_system(&mcu_log_base, &compute_log_base, 2);
 
         for log_base in [&mcu_log_base, &compute_log_base] {
             let catalog = cu29_export::catalog::read_value_decode_catalog(log_base)
