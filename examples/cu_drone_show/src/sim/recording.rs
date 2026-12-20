@@ -169,12 +169,15 @@ fn navigate_show() -> CuResult<()> {
     }
     drop(fleet);
     drop(network);
-    let mut session = DistributedReplayPlan::builder("multi_copper.ron")?
+    #[cfg(feature = "resim")]
+    let plan = resim::plan(dir.path())?;
+    #[cfg(not(feature = "resim"))]
+    let plan = DistributedReplayPlan::builder("multi_copper.ron")?
         .discover_logs_under(dir.path())?
         .register::<Controller>("drone")?
         .register::<crate::link::GroundReplay>("ground")?
-        .inventory(Inventory::Declared)
-        .open_debug(Coverage::Strict)?;
+        .inventory(Inventory::Declared);
+    let mut session = plan.open_debug(Coverage::Strict)?;
     let drone = Participant::new("drone", 42);
     session.goto_cl(&drone, 3)?;
     let frame = session.frontier().unwrap();

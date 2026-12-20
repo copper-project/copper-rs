@@ -47,7 +47,7 @@ pub type Bridge = ZenohBridge<Tx, Rx, { 16 * 1024 * 1024 }, { size_of::<Membersh
 
 #[copper_runtime(config = "multi_copper.ron", subsystem = "ground", sim_mode = true)]
 struct Station {}
-#[cfg(all(test, feature = "record"))]
+#[cfg(any(feature = "resim", all(test, feature = "record")))]
 pub(crate) use default::Station as GroundReplay;
 
 pub fn operator_cue(msg: &CuMsg<Command>) -> Option<Command> {
@@ -228,4 +228,38 @@ pub(crate) fn check_ground_recording(
     assert_eq!(debug.goto_cl(last as u64)?.keyframe_culistid, Some(120));
     debug.goto_cl(0)?;
     Ok(())
+}
+
+#[cfg(feature = "resim")]
+pub fn serve_ground(dir: &std::path::Path, base: &str) -> CuResult<()> {
+    use cu29::remote_debug::{RemoteDebugPaths, RemoteDebugZenohServer};
+    fn callback(
+        cl: &default::CuList,
+        _: RobotClock,
+        _: RobotClockMock,
+    ) -> Box<dyn for<'a> FnMut(default::SimStep<'a>) -> SimOverride + '_> {
+        Box::new(move |step| default::recorded_debug_replay_step(step, cl))
+    }
+    let log = dir
+        .canonicalize()
+        .map_err(|e| CuError::new_with_cause("show directory", e))?
+        .join("ground-0.copper");
+    RemoteDebugZenohServer::<Station, _, _, _, NoopSectionStorage, NoopLogger, _>::new(
+        RemoteDebugPaths::new(base),
+        |params| {
+            if std::path::Path::new(&params.log_base) != log {
+                return Err("Expected the ground station recording".into());
+            }
+            let (clock, mock) = RobotClock::mock();
+            let app = Station::builder()
+                .with_clock(clock.clone())
+                .with_sim_callback(&mut idle)
+                .build()?
+                .into_inner();
+            Ok((app, clock, mock))
+        },
+        callback,
+        cu29::simulation::recorded_copperlist_timestamp,
+    )?
+    .serve_until_stopped()
 }

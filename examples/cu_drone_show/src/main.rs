@@ -62,17 +62,53 @@ fn main() -> std::io::Result<()> {
     let recording = match args.next().as_deref() {
         Some("--console") => return console::run(|| Ok(true)),
         None if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() => {
-            return console::run_with_preview();
+            return console::run_with_preview(None);
+        }
+        #[cfg(feature = "resim")]
+        Some(mode @ ("--resim" | "--resim-linked" | "--resim-ground")) if args.len() == 3 => {
+            let ground = mode == "--resim-ground";
+            let linked = mode == "--resim-linked";
+            let dir = std::path::PathBuf::from(args.next().unwrap());
+            if args.next().as_deref() != Some("--debug-base") {
+                return Err(std::io::Error::other("expected --debug-base BASE"));
+            }
+            let base = args.next().unwrap();
+            // Decoding fixed-capacity radio batches needs a larger stack.
+            return std::thread::Builder::new()
+                .stack_size(32 * 1024 * 1024)
+                .spawn(move || {
+                    if ground {
+                        link::serve_ground(&dir, &base)
+                    } else {
+                        sim::resim::serve(&dir, &base, linked)
+                    }
+                })?
+                .join()
+                .expect("debug server panicked")
+                .map_err(std::io::Error::other);
         }
         None | Some("--sim") => None,
-        Some("--record") if cfg!(feature = "record") && args.len() == 1 => {
-            let path = std::path::PathBuf::from(args.next().unwrap());
-            std::fs::create_dir(&path)?;
+        Some(mode @ ("--record" | "--record-show"))
+            if cfg!(feature = "record") && args.len() == 1 =>
+        {
+            let dir = args.next().unwrap();
+            let path = std::path::PathBuf::from(&dir);
+            std::fs::create_dir_all(&path)?;
+            for entry in std::fs::read_dir(&path)? {
+                if entry?.path().extension().is_some_and(|ext| ext == "copper") {
+                    return Err(std::io::Error::other(format!(
+                        "Move existing .copper files out of {dir} before recording another show"
+                    )));
+                }
+            }
+            if mode == "--record-show" {
+                return console::run_with_preview(Some(dir));
+            }
             Some(path)
         }
         _ => {
             return Err(std::io::Error::other(
-                "usage: cu-drone-show [--console | --sim | --record NEW_DIR (requires --features record)]",
+                "usage: cu-drone-show [--console | --sim | --record DIR | --record-show DIR | --resim DIR --debug-base BASE]",
             ));
         }
     };
