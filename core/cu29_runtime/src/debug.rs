@@ -1084,15 +1084,26 @@ fn select_run_id(run_ids: &[u64], requested: Option<usize>) -> CuResult<u64> {
 /// Index a log, optionally scoped to one recorded run.
 fn index_log_with_progress<P, TF, PF>(
     log_base: &Path,
-    mut time_of: TF,
+    time_of: TF,
     selection: RunSelection,
-    mut progress: PF,
+    progress: PF,
 ) -> CuResult<(Vec<SectionIndexEntry>, ReplayRecovery)>
 where
     P: CopperListTuple,
     TF: FnMut(&crate::copperlist::CopperList<P>) -> Option<CuTime>,
     PF: FnMut(LogIndexProgress),
 {
+    let plan = plan_log_index(log_base, selection)?;
+    index_planned_log(log_base, time_of, plan, progress)
+}
+
+pub(crate) struct LogIndexPlan {
+    pub(crate) total_bytes: u64,
+    run_id: Option<u64>,
+}
+
+/// Read section headers once so a group can report a single byte total before decoding.
+pub(crate) fn plan_log_index(log_base: &Path, selection: RunSelection) -> CuResult<LogIndexPlan> {
     let sizing_logger = UnifiedLoggerBuilder::new()
         .file_base_name(log_base)
         .build()
@@ -1124,6 +1135,27 @@ where
         RunSelection::Index(requested) => Some(select_run_id(&run_ids, requested)?),
     };
 
+    Ok(LogIndexPlan {
+        total_bytes,
+        run_id,
+    })
+}
+
+pub(crate) fn index_planned_log<P, TF, PF>(
+    log_base: &Path,
+    mut time_of: TF,
+    plan: LogIndexPlan,
+    mut progress: PF,
+) -> CuResult<(Vec<SectionIndexEntry>, ReplayRecovery)>
+where
+    P: CopperListTuple,
+    TF: FnMut(&crate::copperlist::CopperList<P>) -> Option<CuTime>,
+    PF: FnMut(LogIndexProgress),
+{
+    let LogIndexPlan {
+        total_bytes,
+        run_id,
+    } = plan;
     let logger = UnifiedLoggerBuilder::new()
         .file_base_name(log_base)
         .build()

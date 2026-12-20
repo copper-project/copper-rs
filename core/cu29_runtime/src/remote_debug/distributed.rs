@@ -162,6 +162,7 @@ impl Groups {
         limits: SessionLifecycleLimits,
         single_count: usize,
         next_id: &mut u64,
+        progress: impl FnMut(crate::debug::LogIndexProgress),
     ) -> DebugRpcResponse {
         let id = request.request_id.clone();
         let method = request.method.as_str();
@@ -180,7 +181,9 @@ impl Groups {
             } else {
                 Coverage::Strict
             };
-            let session = match factory(&params.log_root).and_then(|b| b.open_debug(coverage)) {
+            let session = match factory(&params.log_root)
+                .and_then(|b| b.open_debug_with_progress(coverage, progress))
+            {
                 Ok(session) => session,
                 Err(e) => return err_response(id, "SessionOpenFailed", &e.to_string()),
             };
@@ -437,13 +440,31 @@ mod tests {
         );
         assert_eq!(
             groups
-                .dispatch(&open, limits, 1, &mut next)
+                .dispatch(&open, limits, 1, &mut next, |_| unreachable!())
                 .error
                 .unwrap()
                 .code,
             "SessionBusy"
         );
-        let result = groups.dispatch(&open, limits, 0, &mut next).result.unwrap();
+        let mut updates = Vec::new();
+        let result = groups
+            .dispatch(&open, limits, 0, &mut next, |p| updates.push(p))
+            .result
+            .unwrap();
+        let last = updates.last().unwrap();
+        assert_eq!(updates[0].scanned_bytes, 0);
+        assert!(updates.iter().any(|p| p.indexed_entries == 2
+            && p.scanned_bytes > 0
+            && p.scanned_bytes < last.total_bytes));
+        assert!(updates.iter().all(|p| p.total_bytes == last.total_bytes));
+        assert!(
+            updates
+                .windows(2)
+                .all(|p| p[0].scanned_bytes <= p[1].scanned_bytes
+                    && p[0].indexed_entries <= p[1].indexed_entries)
+        );
+        assert_eq!(last.scanned_bytes, last.total_bytes);
+        assert_eq!(last.indexed_entries, 4);
         assert_eq!(result["views"][0]["id"], "assembly");
         assert_eq!(result["participants"].as_array().unwrap().len(), 2);
         assert_eq!(
@@ -456,7 +477,7 @@ mod tests {
         let mut call = |method, params| {
             let req = request(method, params);
             assert!(groups.handles(&req));
-            let response = groups.dispatch(&req, limits, 0, &mut next);
+            let response = groups.dispatch(&req, limits, 0, &mut next, |_| unreachable!());
             decode_response(
                 &encode_payload(&response, WireCodec::Cbor, "test").unwrap(),
                 WireCodec::Cbor,
