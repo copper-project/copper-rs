@@ -1,7 +1,7 @@
 // Modified for Copper from TiKV raft-rs 0.7.0 (Apache-2.0).
 use crate::engine::fixtures::{TestData, run_test};
 use crate::engine::quorum::{AckIndexer, AckedIndexer, Index};
-use crate::engine::{HashMap, HashSet, JointConfig, MajorityConfig, default_logger};
+use crate::engine::{HashMap, HashSet, JointConfig, MajorityConfig};
 use std::fmt::Write;
 
 fn test_quorum(data: &TestData) -> String {
@@ -312,7 +312,6 @@ fn test_quorum(data: &TestData) -> String {
 
 #[test]
 fn test_data_driven_quorum() -> anyhow::Result<()> {
-    let logger = default_logger();
-    run_test("src/engine/quorum/testdata", test_quorum, &logger)?;
+    run_test("src/engine/quorum/testdata", test_quorum)?;
     Ok(())
 }

@@ -6,60 +6,15 @@ mod engine;
 use engine::protocol::Wire;
 use engine::protocol::{
     ConfChangeSingle, ConfChangeTransition, ConfChangeType, ConfChangeV2, ConfState, EntryType,
-    Message, MessageType,
 };
-use engine::{Config, RawNode, StateRole, storage::MemStorage};
+use engine::{Config, RawNode, storage::MemStorage};
 use serde::{Deserialize, Serialize};
 use std::marker::PhantomData;
 
 mod checkpoint;
 
-/// Protocol traffic accepted from the network. Local Raft control commands never cross the bus.
-#[derive(
-    Default, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Encode, Decode, Reflect,
-)]
-pub enum RaftMessageKind {
-    #[default]
-    PreVote,
-    PreVoteResponse,
-    RequestVote,
-    VoteResponse,
-    AppendEntries,
-    AppendResponse,
-    Heartbeat,
-    HeartbeatResponse,
-}
-
-impl RaftMessageKind {
-    fn from_wire(kind: MessageType) -> Option<Self> {
-        use MessageType::*;
-        Some(match kind {
-            MsgRequestPreVote => Self::PreVote,
-            MsgRequestPreVoteResponse => Self::PreVoteResponse,
-            MsgRequestVote => Self::RequestVote,
-            MsgRequestVoteResponse => Self::VoteResponse,
-            MsgAppend => Self::AppendEntries,
-            MsgAppendResponse => Self::AppendResponse,
-            MsgHeartbeat => Self::Heartbeat,
-            MsgHeartbeatResponse => Self::HeartbeatResponse,
-            _ => return None,
-        })
-    }
-}
-
-/// Inspectable protocol header and the corresponding cu-bincode frame.
-#[derive(Default, Clone, Debug, Serialize, Deserialize, Encode, Decode, Reflect)]
-pub struct RaftMessage {
-    pub kind: RaftMessageKind,
-    pub term: u64,
-    pub rejected: bool,
-    frame: Vec<u8>,
-}
-
-/// Incoming protocol messages with independent sender metadata.
-pub type RaftInbox<const N: usize> = CuRxBatch<RaftMessage, N>;
-/// Addressed outgoing protocol messages.
-pub type RaftBatch<const N: usize> = CuTxBatch<RaftMessage, N>;
+mod message;
+pub use message::{RaftBatch, RaftInbox, RaftMessage, RaftMessageKind};
 
 /// Request from local policy. A proposal is valid only for its observed term.
 #[derive(Clone, Debug, Serialize, Deserialize, Encode, Decode, Reflect)]
@@ -133,15 +88,6 @@ fn instance(id: u64) -> Option<u32> {
     u32::try_from(id.checked_sub(1)?).ok()
 }
 
-fn role(state: StateRole) -> Role {
-    match state {
-        StateRole::Follower => Role::Follower,
-        StateRole::PreCandidate => Role::PreCandidate,
-        StateRole::Candidate => Role::Candidate,
-        StateRole::Leader => Role::Leader,
-    }
-}
-
 struct Replica {
     node: RawNode<MemStorage>,
     voters: CuInstanceSet,
@@ -151,12 +97,7 @@ struct Replica {
 
 impl Replica {
     fn new(config: &Config, store: MemStorage) -> CuResult<Self> {
-        let node = RawNode::new(
-            config,
-            store,
-            &slog::Logger::root(slog::Discard, slog::o!()),
-        )
-        .map_err(error)?;
+        let node = RawNode::new(config, store).map_err(error)?;
         let mut replica = Self {
             node,
             voters: CuInstanceSet::default(),
@@ -168,10 +109,10 @@ impl Replica {
     }
 
     fn update_voters(&mut self) {
-        let conf = self.node.raft.prs().conf().to_conf_state();
-        self.joint = !conf.voters_outgoing.is_empty();
+        let voters = &self.node.raft.prs().conf().voters;
+        self.joint = !voters.outgoing.is_empty();
         self.voters = CuInstanceSet::default();
-        for id in conf.voters {
+        for &id in voters.incoming.ids() {
             if let Some(id) = instance(id) {
                 self.voters.set(id, true);
             }
@@ -193,19 +134,9 @@ impl Replica {
         {
             return Ok(());
         }
-        let Ok(msg) = Message::parse_from_bytes(&packet.frame) else {
+        let Some(msg) = packet.for_replica(origin.instance_id, ctx.instance_id()) else {
             return Ok(());
         };
-        if msg.from != u64::from(origin.instance_id) + 1
-            || msg.to != self.node.raft.id
-            || RaftMessageKind::from_wire(msg.msg_type) != Some(packet.kind)
-            || msg.term != packet.term
-            || msg.reject != packet.rejected
-            || msg.snapshot.is_some()
-            || msg.request_snapshot != 0
-        {
-            return Ok(());
-        }
         match self.node.step(msg) {
             Ok(()) | Err(engine::Error::StepPeerNotFound) => Ok(()),
             Err(e) => Err(error(e)),
@@ -286,30 +217,22 @@ impl Replica {
         self.node.advance_apply();
         // raft-rs marks a removed leader non-promotable but leaves it in the leader role.
         let raft = &mut self.node.raft;
-        if raft.state == StateRole::Leader && !raft.promotable() {
+        if raft.state == Role::Leader && !raft.promotable() {
             let term = raft.term;
             raft.become_follower(term, 0);
         }
         for msg in messages.chain(light.take_messages()) {
-            let kind = RaftMessageKind::from_wire(msg.msg_type)
-                .ok_or_else(|| CuError::from("Raft: unsupported message"))?;
-            let to = instance(msg.to).ok_or_else(|| CuError::from("Raft: invalid peer"))?;
-            tx.payload_mut().get_or_insert_default().send_to(
-                to,
-                RaftMessage {
-                    kind,
-                    term: msg.term,
-                    rejected: msg.reject,
-                    frame: msg.write_to_bytes().map_err(error)?,
-                },
-            )?;
+            let packet = RaftMessage::try_from(msg)?;
+            tx.payload_mut()
+                .get_or_insert_default()
+                .send_to(packet.to, packet)?;
         }
         Ok(())
     }
 
     fn can_propose(&self) -> bool {
         let raft = &self.node.raft;
-        raft.state == StateRole::Leader
+        raft.state == Role::Leader
             && self.applied_term == raft.term
             && raft.raft_log.applied == raft.raft_log.last_index()
     }
@@ -387,9 +310,6 @@ pub struct Raft<D, const N: usize> {
 impl<D, const N: usize> Raft<D, N> {
     fn configure_instance(&mut self, id: u32) {
         self.config.id = u64::from(id) + 1;
-        // Stagger candidates deterministically. A singleton range makes every reset replayable.
-        self.config.min_election_tick = self.config.election_tick + 2 * id as usize;
-        self.config.max_election_tick = self.config.min_election_tick + 1;
     }
 }
 
@@ -480,7 +400,7 @@ impl<D: CuMsgPayload, const N: usize> CuTask for Raft<D, N> {
         out.2.set_payload(Leadership {
             term: raft.term,
             leader: instance(raft.leader_id),
-            role: role(raft.state),
+            role: raft.state,
             voted_for: instance(raft.vote),
             commit_index: raft.raft_log.committed,
             ready: r.can_propose() && !r.joint,

@@ -17,8 +17,9 @@
 
 use crate::engine::protocol::HardState;
 
+use crate::Role;
 use crate::engine::ProgressTracker;
-use crate::engine::raft::{Raft, SoftState, StateRole};
+use crate::engine::raft::{Raft, SoftState};
 use crate::engine::storage::Storage;
 
 /// Represents the current status of the raft
@@ -46,7 +47,7 @@ impl<'a> Status<'a> {
         s.hs = raft.hard_state();
         s.ss = raft.soft_state();
         s.applied = raft.raft_log.applied;
-        if s.ss.raft_state == StateRole::Leader {
+        if s.ss.raft_state == Role::Leader {
             s.progress = Some(raft.prs());
         }
         s

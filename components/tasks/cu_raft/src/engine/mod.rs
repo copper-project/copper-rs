@@ -27,21 +27,6 @@ pub mod protocol;
 pub use change_types::*;
 pub use confstate::conf_state_eq;
 
-macro_rules! fatal {
-    ($logger:expr, $msg:expr) => {{
-        let owned_kv = ($logger).list();
-        let s = crate::engine::util::format_kv_list(&owned_kv);
-        if s.is_empty() {
-            panic!("{}", $msg)
-        } else {
-            panic!("{}, {}", $msg, s)
-        }
-    }};
-    ($logger:expr, $fmt:expr, $($arg:tt)+) => {{
-        fatal!($logger, format_args!($fmt, $($arg)+))
-    }};
-}
-
 mod confchange;
 mod config;
 mod errors;
@@ -59,7 +44,7 @@ pub mod storage;
 mod tracker;
 pub mod util;
 
-pub use crate::engine::raft::{INVALID_ID, INVALID_INDEX, Raft, SoftState, StateRole};
+pub use crate::engine::raft::{INVALID_ID, INVALID_INDEX, Raft, SoftState};
 pub use config::Config;
 pub use errors::{Error, Result};
 pub use quorum::joint::Configuration as JointConfig;
@@ -70,11 +55,6 @@ pub use status::Status;
 pub use storage::{GetEntriesContext, Storage};
 pub use tracker::{Inflights, Progress, ProgressState, ProgressTracker};
 pub use util::majority;
-
-#[cfg(test)]
-fn default_logger() -> slog::Logger {
-    slog::Logger::root(slog::Discard, slog::o!())
-}
 
 type DefaultHashBuilder = std::hash::BuildHasherDefault<rustc_hash::FxHasher>;
 type HashMap<K, V> = std::collections::HashMap<K, V, DefaultHashBuilder>;

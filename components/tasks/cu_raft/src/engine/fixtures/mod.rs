@@ -14,7 +14,6 @@ use std::fs::read_dir;
 use std::io;
 use std::path::PathBuf;
 
-use crate::engine::default_logger;
 fn get_dirs_or_file(path: &str) -> Result<Vec<PathBuf>> {
     match read_dir(path) {
         Ok(dir) => Ok(dir

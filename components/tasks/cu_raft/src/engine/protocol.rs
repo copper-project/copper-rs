@@ -184,35 +184,6 @@ impl Snapshot {
         self.metadata.index == 0
     }
 }
-impl SnapshotMetadata {
-    pub fn get_conf_state(&self) -> &ConfState {
-        &self.conf_state
-    }
-}
-impl Message {
-    pub fn take_entries(&mut self) -> Vec<Entry> {
-        std::mem::take(&mut self.entries)
-    }
-}
-impl Entry {
-    pub fn take_data(&mut self) -> Buffer {
-        std::mem::take(&mut self.data)
-    }
-}
-impl ConfState {
-    pub fn get_voters(&self) -> &[u64] {
-        &self.voters
-    }
-    pub fn get_learners(&self) -> &[u64] {
-        &self.learners
-    }
-    pub fn get_voters_outgoing(&self) -> &[u64] {
-        &self.voters_outgoing
-    }
-    pub fn get_learners_next(&self) -> &[u64] {
-        &self.learners_next
-    }
-}
 impl<A: IntoIterator<Item = u64>, B: IntoIterator<Item = u64>> From<(A, B)> for ConfState {
     fn from((voters, learners): (A, B)) -> Self {
         Self {

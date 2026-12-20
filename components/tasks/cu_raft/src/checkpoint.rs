@@ -2,7 +2,7 @@
 use super::*;
 use bincode::error::{DecodeError, EncodeError};
 use engine::ProgressState;
-use engine::protocol::HardState;
+use engine::protocol::{HardState, Message};
 
 #[derive(Encode, Decode)]
 struct Peer {
@@ -72,7 +72,7 @@ impl<D, const N: usize> Freezable for Raft<D, N> {
             hard_state: raft.hard_state(),
             configuration: conf,
             entries: raft.raft_log.all_entries(),
-            role: role(raft.state),
+            role: raft.state,
             leader: raft.leader_id,
             election_elapsed: raft.election_elapsed,
             heartbeat_elapsed: raft.heartbeat_elapsed(),
@@ -120,12 +120,7 @@ impl<D, const N: usize> Freezable for Raft<D, N> {
             Replica::new(&config, store).map_err(|e| DecodeError::OtherString(e.to_string()))?;
         replica.applied_term = saved.applied_term;
         let raft = &mut replica.node.raft;
-        raft.state = match saved.role {
-            Role::Leader => StateRole::Leader,
-            Role::Follower => StateRole::Follower,
-            Role::Candidate => StateRole::Candidate,
-            Role::PreCandidate => StateRole::PreCandidate,
-        };
+        raft.state = saved.role;
         // The private heartbeat counter is advanced without crossing either timeout.
         if saved.role == Role::Leader {
             for _ in 0..saved.heartbeat_elapsed {

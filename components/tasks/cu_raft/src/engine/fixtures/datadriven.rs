@@ -4,14 +4,10 @@ use super::{TestData, get_dirs_or_file, test_data_reader::TestDataReader};
 use anyhow::Result;
 use std::path::Path;
 
-pub fn run_test(
-    path: &str,
-    mut run: impl FnMut(&TestData) -> String,
-    logger: &slog::Logger,
-) -> Result<()> {
+pub fn run_test(path: &str, mut run: impl FnMut(&TestData) -> String) -> Result<()> {
     for file in get_dirs_or_file(path)? {
         let content = std::fs::read_to_string(&file)?;
-        let mut reader = TestDataReader::new(&file, &content, logger);
+        let mut reader = TestDataReader::new(&file, &content);
         while reader.next()? {
             let mut actual = run(&reader.data);
             if !actual.is_empty() && !actual.ends_with('\n') {

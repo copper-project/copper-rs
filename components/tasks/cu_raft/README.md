@@ -81,13 +81,15 @@ retries. Internal Raft entries can create gaps in the reported indices.
   alone never changes quorum.
 * One process call advances one tick. Defaults are `heartbeat_ticks: 8`,
   `election_ticks: 32`, `pre_vote: true` and `check_quorum: true`. Election
-  timeouts add two ticks per instance ID for deterministic staggering.
+  timeouts add two ticks per lower-numbered voter in the applied membership.
+  Joint configurations count each voter in either set once. Removing voters
+  closes gaps in the schedule without changing Copper instance IDs.
 * Size the batch for bursts in both directions. It must fit at least the
   initial voter count. A full transmit batch returns an error. The task
   applies up to four log entries per cycle and retains the rest for catch-up.
 * The bus connects one trusted subsystem. The task checks the Copper origin,
-  frame sender, destination and protocol header. These checks assume trusted
-  peers and do not authenticate traffic.
+  sender and destination instance IDs before decoding append entries.
+  These checks assume trusted peers and do not authenticate traffic.
 
 ## Lifetime
 
@@ -107,7 +109,11 @@ under [Apache-2.0](LICENSE-raft). The crate includes the engine, native protocol
 types and upstream unit and data-driven tests. It needs no code generator.
 Copper uses deterministic election timeouts and only the V2 membership protocol.
 
-Frames, membership changes and keyframes use cu-bincode. Upgrade every replica
-together and start a new session. Earlier development builds used incompatible
-protobuf frames and keyframes. The decoder rejects trailing bytes and limits
-allocation claims for a frame or membership change to 64 MiB.
+Copper records the message kind, instance IDs, term, log position, commit
+position and rejection information as typed fields. Votes, heartbeats and
+responses carry no nested frame. Only nonempty appends encode log entries.
+Peer messages, membership changes and keyframes use cu-bincode. Upgrade
+every replica together and start a new session. Earlier development builds
+used incompatible protobuf or opaque cu-bincode frames. The decoder rejects
+trailing bytes and limits allocation claims for an append batch or membership
+change to 64 MiB.

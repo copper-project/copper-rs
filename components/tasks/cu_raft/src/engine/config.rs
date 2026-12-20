@@ -68,15 +68,6 @@ pub struct Config {
     /// rejoins the cluster.
     pub pre_vote: bool,
 
-    /// The range of election timeout. In some cases, we hope some nodes has less possibility
-    /// to become leader. This configuration ensures that the randomized election_timeout
-    /// will always be suit in [min_election_tick, max_election_tick).
-    /// If it is 0, then election_tick will be chosen.
-    pub min_election_tick: usize,
-
-    /// If it is 0, then 2 * election_tick will be chosen.
-    pub max_election_tick: usize,
-
     /// Choose the linearizability mode or the lease mode to read data. If you don’t care about the read consistency and want a higher read performance, you can use the lease mode.
     ///
     /// Setting this to `LeaseBased` requires `check_quorum = true`.
@@ -113,8 +104,6 @@ impl Default for Config {
             max_inflight_msgs: 256,
             check_quorum: false,
             pre_vote: false,
-            min_election_tick: 0,
-            max_election_tick: 0,
             read_only_option: ReadOnlyOption::Safe,
             skip_bcast_commit: false,
             batch_append: false,
@@ -134,26 +123,6 @@ impl Config {
         }
     }
 
-    /// The minimum number of ticks before an election.
-    #[inline]
-    pub fn min_election_tick(&self) -> usize {
-        if self.min_election_tick == 0 {
-            self.election_tick
-        } else {
-            self.min_election_tick
-        }
-    }
-
-    /// The maximum number of ticks before an election.
-    #[inline]
-    pub fn max_election_tick(&self) -> usize {
-        if self.max_election_tick == 0 {
-            2 * self.election_tick
-        } else {
-            self.max_election_tick
-        }
-    }
-
     /// Runs validations against the config.
     pub fn validate(&self) -> Result<()> {
         if self.id == INVALID_ID {
@@ -170,22 +139,6 @@ impl Config {
             return Err(Error::ConfigInvalid(
                 "election tick must be greater than heartbeat tick".to_owned(),
             ));
-        }
-
-        let min_timeout = self.min_election_tick();
-        let max_timeout = self.max_election_tick();
-        if min_timeout < self.election_tick {
-            return Err(Error::ConfigInvalid(format!(
-                "min election tick {} must not be less than election_tick {}",
-                min_timeout, self.election_tick
-            )));
-        }
-
-        if min_timeout >= max_timeout {
-            return Err(Error::ConfigInvalid(format!(
-                "min election tick {} should be less than max election tick {}",
-                min_timeout, max_timeout
-            )));
         }
 
         if self.max_inflight_msgs == 0 {

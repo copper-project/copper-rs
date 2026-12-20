@@ -5,7 +5,6 @@ use regex::Regex;
 
 use anyhow::{anyhow, bail};
 use lazy_static::lazy_static;
-use slog::debug;
 
 // Token
 // (1) argument (no value)
@@ -17,23 +16,17 @@ use slog::debug;
 //
 // parse_line parses a line of datadriven input language and returns
 // the parsed command and CmdArgs.
-pub fn parse_line(line: &str, logger: &slog::Logger) -> Result<(String, Vec<CmdArg>)> {
-    debug!(logger, "line pass to split_directives: {:?}", line);
-
+pub fn parse_line(line: &str) -> Result<(String, Vec<CmdArg>)> {
     let fields = split_directives(line)?;
     if fields.is_empty() {
         return Ok((String::new(), vec![]));
     }
-
-    debug!(logger, "argument after split: {:?}", fields);
 
     let cmd = fields[0].clone();
     let mut cmd_args = vec![];
 
     for arg in &fields[1..] {
         let key_value = arg.splitn(2, '=').collect::<Vec<&str>>();
-
-        debug!(logger, "keyvalue: {:?}", key_value);
 
         match key_value.len() {
             1 => {
@@ -45,8 +38,6 @@ pub fn parse_line(line: &str, logger: &slog::Logger) -> Result<(String, Vec<CmdA
             }
             2 => {
                 let (key, val) = (key_value[0].to_string(), key_value[1]);
-
-                debug!(logger, "val: {:?}", val);
 
                 if val.starts_with('(') && val.ends_with(')') {
                     // trim because white space is allow.
@@ -99,15 +90,14 @@ fn split_directives(line: &str) -> Result<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
-    use crate::engine::fixtures::default_logger;
+
     use crate::engine::fixtures::line_sparser::{parse_line, split_directives};
     use anyhow::Result;
 
     #[test]
     fn test_parse_line() -> Result<()> {
-        let logger = default_logger();
         let line = "cmd a=1 b=(2,3) c= d";
-        let (cmd, cmd_args) = parse_line(line, &logger)?;
+        let (cmd, cmd_args) = parse_line(line)?;
         assert_eq!(cmd, "cmd");
         assert_eq!(format!("{:?}", cmd_args), "[a=1, b=(2,3), c=, d]");
 

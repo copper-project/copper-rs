@@ -25,17 +25,15 @@ use std::{collections::VecDeque, mem};
 
 use crate::engine::protocol::ConfChangeV2;
 use crate::engine::protocol::Wire;
-use slog::Logger;
 
+use crate::Role;
+use crate::engine::config::Config;
 use crate::engine::errors::{Error, Result};
 use crate::engine::protocol::{
     ConfState, Entry, EntryType, HardState, Message, MessageType, Snapshot,
 };
 use crate::engine::read_only::ReadState;
 use crate::engine::{GetEntriesContext, Raft, SoftState, Status, Storage, storage::GetEntriesFor};
-use crate::engine::{StateRole, config::Config};
-
-use slog::info;
 
 /// Represents a Peer node in the cluster.
 #[derive(Debug, Default)]
@@ -303,9 +301,9 @@ pub struct RawNode<T: Storage> {
 impl<T: Storage> RawNode<T> {
     #[allow(clippy::new_ret_no_self)]
     /// Create a new RawNode given some [`Config`].
-    pub fn new(config: &Config, store: T, logger: &Logger) -> Result<Self> {
+    pub fn new(config: &Config, store: T) -> Result<Self> {
         assert_ne!(config.id, 0, "config.id must not be zero");
-        let r = Raft::new(config, store, logger)?;
+        let r = Raft::new(config, store)?;
         let mut rn = RawNode {
             raft: r,
             prev_hs: Default::default(),
@@ -316,11 +314,7 @@ impl<T: Storage> RawNode<T> {
         };
         rn.prev_hs = rn.raft.hard_state();
         rn.prev_ss = rn.raft.soft_state();
-        info!(
-            rn.raft.logger,
-            "RawNode created with id {id}.",
-            id = rn.raft.id
-        );
+
         Ok(rn)
     }
 
@@ -414,7 +408,7 @@ impl<T: Storage> RawNode<T> {
                 term,
                 aggressively,
             } => {
-                if self.raft.term != term || self.raft.state != StateRole::Leader {
+                if self.raft.term != term || self.raft.state != Role::Leader {
                     // term or leadership has changed
                     return;
                 }
@@ -478,7 +472,7 @@ impl<T: Storage> RawNode<T> {
             ..Default::default()
         };
 
-        if self.prev_ss.raft_state != StateRole::Leader && raft.state == StateRole::Leader {
+        if self.prev_ss.raft_state != Role::Leader && raft.state == Role::Leader {
             // The vote msg which makes this peer become leader has been sent after persisting.
             // So the remaining records must be generated during being candidate which can not
             // have last_entry and snapshot(if so, it should become follower).
@@ -530,7 +524,7 @@ impl<T: Storage> RawNode<T> {
 
         // Leader can send messages immediately to make replication concurrently.
         // For more details, check raft thesis 10.2.1.
-        rd.is_persisted_msg = raft.state != StateRole::Leader;
+        rd.is_persisted_msg = raft.state != Role::Leader;
         rd.light = self.gen_light_ready();
         self.records.push_back(rd_record);
         rd
@@ -657,8 +651,8 @@ impl<T: Storage> RawNode<T> {
         self.commit_ready(rd);
         self.on_persist_ready(self.max_number);
         let mut light_rd = self.gen_light_ready();
-        if self.raft.state != StateRole::Leader && !light_rd.messages().is_empty() {
-            fatal!(self.raft.logger, "not leader but has new msg after advance");
+        if self.raft.state != Role::Leader && !light_rd.messages().is_empty() {
+            panic!("not leader but has new msg after advance");
         }
         // Set commit index if it's updated
         let hard_state = self.raft.hard_state();
