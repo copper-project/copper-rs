@@ -1,4 +1,4 @@
-<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `core/cu29_clock/src/sync.rs`."><title>sync.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-1e18a8e7.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="cu29_clock" data-themes="" data-resource-suffix="" data-rustdoc-version="1.102.0-nightly (781473635 2026-12-17)" data-channel="nightly" data-search-js="search-085293d4.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-9b351432.js" ><script src="../../static.files/storage-41dd4d93.js"></script><script defer src="../../static.files/src-script-813739b1.js"></script><script defer src="../../src-files.js"></script><script defer src="../../static.files/main-419f3a3f.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-101b5a15.css"></noscript><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">cu29_clock/</div>sync.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-3"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="doccomment">//! Transport-independent reference discipline with fixed storage.
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `core/cu29_clock/src/sync.rs`."><title>sync.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-1e18a8e7.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="cu29_clock" data-themes="" data-resource-suffix="" data-rustdoc-version="1.103.0-nightly (f80689d74 2026-12-18)" data-channel="nightly" data-search-js="search-085293d4.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-9b351432.js" ><script src="../../static.files/storage-41dd4d93.js"></script><script defer src="../../static.files/src-script-813739b1.js"></script><script defer src="../../src-files.js"></script><script defer src="../../static.files/main-419f3a3f.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-101b5a15.css"></noscript><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">cu29_clock/</div>sync.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-3"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="doccomment">//! Transport-independent reference discipline with fixed storage.
 <a href=#2 id=2 data-nosnippet>2</a>//!
 <a href=#3 id=3 data-nosnippet>3</a>//! One controller owns a clock's curve. Reference I/O belongs to the caller;
 <a href=#4 id=4 data-nosnippet>4</a>//! readers only evaluate a published integer affine mapping.
@@ -186,52 +186,76 @@
 <a href=#186 id=186 data-nosnippet>186</a>        .map(CuTime)
 <a href=#187 id=187 data-nosnippet>187</a>    }
 <a href=#188 id=188 data-nosnippet>188</a>
-<a href=#189 id=189 data-nosnippet>189</a>    <span class="doccomment">/// Ages the recorded quality against an undisciplined counter time.
-<a href=#190 id=190 data-nosnippet>190</a>    </span><span class="kw">pub fn </span>status(<span class="kw-2">&amp;</span><span class="self">self</span>, raw: CuInstant) -&gt; <span class="prelude-ty">Option</span>&lt;SyncStatus&gt; {
-<a href=#191 id=191 data-nosnippet>191</a>        <span class="kw">let </span>q = <span class="self">self</span>.quality<span class="question-mark">?</span>;
-<a href=#192 id=192 data-nosnippet>192</a>        <span class="kw">let </span><span class="kw-2">mut </span>result = SyncStatus {
-<a href=#193 id=193 data-nosnippet>193</a>            state: q.state,
-<a href=#194 id=194 data-nosnippet>194</a>            domain: q.domain,
-<a href=#195 id=195 data-nosnippet>195</a>            sample_age: CuDuration(<span class="number">0</span>),
-<a href=#196 id=196 data-nosnippet>196</a>            estimated_error: CuDuration::MAX,
-<a href=#197 id=197 data-nosnippet>197</a>            max_error: q.config.max_error,
-<a href=#198 id=198 data-nosnippet>198</a>            phase_offset_ns: <span class="number">0</span>,
-<a href=#199 id=199 data-nosnippet>199</a>            drift_ppb: q.drift_ppb,
-<a href=#200 id=200 data-nosnippet>200</a>            drift_bound_ppb: q.config.drift_bound_ppb,
-<a href=#201 id=201 data-nosnippet>201</a>        };
-<a href=#202 id=202 data-nosnippet>202</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(sample) = q.sample {
-<a href=#203 id=203 data-nosnippet>203</a>            <span class="kw">let </span>age = raw.as_nanos().saturating_sub(sample.raw_local.as_nanos());
-<a href=#204 id=204 data-nosnippet>204</a>            <span class="kw">let </span>parent = i128::from(sample.parent_ns) + scaled(i128::from(age), q.drift_ppb);
-<a href=#205 id=205 data-nosnippet>205</a>            <span class="kw">let </span>phase = <span class="self">self</span>.at(raw).map(|now| parent - i128::from(now.as_nanos()));
-<a href=#206 id=206 data-nosnippet>206</a>            result.sample_age = CuDuration(age);
-<a href=#207 id=207 data-nosnippet>207</a>            <span class="kw">if let </span><span class="prelude-val">Ok</span>(phase) = phase
-<a href=#208 id=208 data-nosnippet>208</a>                &amp;&amp; <span class="kw">let </span><span class="prelude-val">Ok</span>(offset) = i64::try_from(phase)
-<a href=#209 id=209 data-nosnippet>209</a>            {
-<a href=#210 id=210 data-nosnippet>210</a>                result.phase_offset_ns = offset;
-<a href=#211 id=211 data-nosnippet>211</a>                result.estimated_error = CuDuration(
-<a href=#212 id=212 data-nosnippet>212</a>                    sample
-<a href=#213 id=213 data-nosnippet>213</a>                        .uncertainty
-<a href=#214 id=214 data-nosnippet>214</a>                        .<span class="number">0
-<a href=#215 id=215 data-nosnippet>215</a>                        </span>.saturating_add(ceil_drift(age, q.config.drift_bound_ppb))
-<a href=#216 id=216 data-nosnippet>216</a>                        .saturating_add(offset.unsigned_abs()),
-<a href=#217 id=217 data-nosnippet>217</a>                );
-<a href=#218 id=218 data-nosnippet>218</a>            }
-<a href=#219 id=219 data-nosnippet>219</a>            <span class="kw">if </span>age &gt; q.config.max_age.<span class="number">0 </span>|| result.estimated_error &gt; q.config.max_error {
-<a href=#220 id=220 data-nosnippet>220</a>                <span class="comment">// Acquisition is allowed to slew a large initial phase error.
-<a href=#221 id=221 data-nosnippet>221</a>                </span><span class="kw">if </span>q.state != SyncState::Acquiring || age &gt; q.config.max_age.<span class="number">0 </span>{
-<a href=#222 id=222 data-nosnippet>222</a>                    result.state = SyncState::Expired;
-<a href=#223 id=223 data-nosnippet>223</a>                }
-<a href=#224 id=224 data-nosnippet>224</a>            }
-<a href=#225 id=225 data-nosnippet>225</a>        }
-<a href=#226 id=226 data-nosnippet>226</a>        <span class="prelude-val">Some</span>(result)
-<a href=#227 id=227 data-nosnippet>227</a>    }
-<a href=#228 id=228 data-nosnippet>228</a>}
-<a href=#229 id=229 data-nosnippet>229</a>
-<a href=#230 id=230 data-nosnippet>230</a><span class="attr">#[cfg(feature = <span class="string">"clock-sync"</span>)]
-<a href=#231 id=231 data-nosnippet>231</a></span><span class="kw">mod </span>live;
-<a href=#232 id=232 data-nosnippet>232</a>
-<a href=#233 id=233 data-nosnippet>233</a><span class="attr">#[cfg(feature = <span class="string">"clock-sync"</span>)]
-<a href=#234 id=234 data-nosnippet>234</a></span><span class="kw">pub use </span>live::ClockSync;
-<a href=#235 id=235 data-nosnippet>235</a><span class="attr">#[cfg(feature = <span class="string">"clock-sync"</span>)]
-<a href=#236 id=236 data-nosnippet>236</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">use </span>live::SharedClock;
+<a href=#189 id=189 data-nosnippet>189</a>    <span class="attr">#[cfg(feature = <span class="string">"clock-sync"</span>)]
+<a href=#190 id=190 data-nosnippet>190</a>    </span><span class="kw">fn </span>counter_at(<span class="kw-2">&amp;</span><span class="self">self</span>, time: CuTime) -&gt; <span class="prelude-ty">Result</span>&lt;CuInstant, SyncError&gt; {
+<a href=#191 id=191 data-nosnippet>191</a>        <span class="kw">let </span>delta = i128::from(time.<span class="number">0</span>) - i128::from(<span class="self">self</span>.time_anchor);
+<a href=#192 id=192 data-nosnippet>192</a>        <span class="kw">let </span>rate = BILLION + i128::from(<span class="self">self</span>.rate_ppb);
+<a href=#193 id=193 data-nosnippet>193</a>        <span class="kw">if </span>rate &lt;= <span class="number">0 </span>{
+<a href=#194 id=194 data-nosnippet>194</a>            <span class="kw">return </span><span class="prelude-val">Err</span>(SyncError::InvalidConfig);
+<a href=#195 id=195 data-nosnippet>195</a>        }
+<a href=#196 id=196 data-nosnippet>196</a>        <span class="kw">let </span>scaled = delta * BILLION;
+<a href=#197 id=197 data-nosnippet>197</a>        <span class="kw">let </span>ticks =
+<a href=#198 id=198 data-nosnippet>198</a>            scaled.div_euclid(rate) + i128::from(delta &gt;= <span class="number">0 </span>&amp;&amp; scaled.rem_euclid(rate) != <span class="number">0</span>);
+<a href=#199 id=199 data-nosnippet>199</a>        <span class="kw">let </span>raw = checked_time(i128::from(<span class="self">self</span>.raw_anchor) + ticks)<span class="question-mark">?</span>;
+<a href=#200 id=200 data-nosnippet>200</a>        <span class="prelude-val">Ok</span>(CuInstant::from_nanos(raw))
+<a href=#201 id=201 data-nosnippet>201</a>    }
+<a href=#202 id=202 data-nosnippet>202</a>
+<a href=#203 id=203 data-nosnippet>203</a>    <span class="doccomment">/// Age a published snapshot at an execution timestamp. For a nanosecond
+<a href=#204 id=204 data-nosnippet>204</a>    /// skipped by a fast curve, use the next counter tick.
+<a href=#205 id=205 data-nosnippet>205</a>    </span><span class="attr">#[cfg(feature = <span class="string">"clock-sync"</span>)]
+<a href=#206 id=206 data-nosnippet>206</a>    </span><span class="kw">pub fn </span>status_at_execution(<span class="kw-2">&amp;</span><span class="self">self</span>, time: CuTime) -&gt; <span class="prelude-ty">Option</span>&lt;SyncStatus&gt; {
+<a href=#207 id=207 data-nosnippet>207</a>        <span class="kw">if </span>time.as_nanos() &lt; <span class="self">self</span>.time_anchor {
+<a href=#208 id=208 data-nosnippet>208</a>            <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#209 id=209 data-nosnippet>209</a>        }
+<a href=#210 id=210 data-nosnippet>210</a>        <span class="self">self</span>.status(<span class="self">self</span>.counter_at(time).ok()<span class="question-mark">?</span>)
+<a href=#211 id=211 data-nosnippet>211</a>    }
+<a href=#212 id=212 data-nosnippet>212</a>
+<a href=#213 id=213 data-nosnippet>213</a>    <span class="doccomment">/// Ages the recorded quality against an undisciplined counter time.
+<a href=#214 id=214 data-nosnippet>214</a>    </span><span class="kw">pub fn </span>status(<span class="kw-2">&amp;</span><span class="self">self</span>, raw: CuInstant) -&gt; <span class="prelude-ty">Option</span>&lt;SyncStatus&gt; {
+<a href=#215 id=215 data-nosnippet>215</a>        <span class="kw">let </span>q = <span class="self">self</span>.quality<span class="question-mark">?</span>;
+<a href=#216 id=216 data-nosnippet>216</a>        <span class="kw">let </span><span class="kw-2">mut </span>result = SyncStatus {
+<a href=#217 id=217 data-nosnippet>217</a>            state: q.state,
+<a href=#218 id=218 data-nosnippet>218</a>            domain: q.domain,
+<a href=#219 id=219 data-nosnippet>219</a>            sample_age: CuDuration(<span class="number">0</span>),
+<a href=#220 id=220 data-nosnippet>220</a>            estimated_error: CuDuration::MAX,
+<a href=#221 id=221 data-nosnippet>221</a>            max_error: q.config.max_error,
+<a href=#222 id=222 data-nosnippet>222</a>            phase_offset_ns: <span class="number">0</span>,
+<a href=#223 id=223 data-nosnippet>223</a>            drift_ppb: q.drift_ppb,
+<a href=#224 id=224 data-nosnippet>224</a>            drift_bound_ppb: q.config.drift_bound_ppb,
+<a href=#225 id=225 data-nosnippet>225</a>        };
+<a href=#226 id=226 data-nosnippet>226</a>        <span class="kw">if let </span><span class="prelude-val">Some</span>(sample) = q.sample {
+<a href=#227 id=227 data-nosnippet>227</a>            <span class="kw">let </span>age = raw.as_nanos().saturating_sub(sample.raw_local.as_nanos());
+<a href=#228 id=228 data-nosnippet>228</a>            <span class="kw">let </span>parent = i128::from(sample.parent_ns) + scaled(i128::from(age), q.drift_ppb);
+<a href=#229 id=229 data-nosnippet>229</a>            <span class="kw">let </span>phase = <span class="self">self</span>.at(raw).map(|now| parent - i128::from(now.as_nanos()));
+<a href=#230 id=230 data-nosnippet>230</a>            result.sample_age = CuDuration(age);
+<a href=#231 id=231 data-nosnippet>231</a>            <span class="kw">if let </span><span class="prelude-val">Ok</span>(phase) = phase
+<a href=#232 id=232 data-nosnippet>232</a>                &amp;&amp; <span class="kw">let </span><span class="prelude-val">Ok</span>(offset) = i64::try_from(phase)
+<a href=#233 id=233 data-nosnippet>233</a>            {
+<a href=#234 id=234 data-nosnippet>234</a>                result.phase_offset_ns = offset;
+<a href=#235 id=235 data-nosnippet>235</a>                result.estimated_error = CuDuration(
+<a href=#236 id=236 data-nosnippet>236</a>                    sample
+<a href=#237 id=237 data-nosnippet>237</a>                        .uncertainty
+<a href=#238 id=238 data-nosnippet>238</a>                        .<span class="number">0
+<a href=#239 id=239 data-nosnippet>239</a>                        </span>.saturating_add(ceil_drift(age, q.config.drift_bound_ppb))
+<a href=#240 id=240 data-nosnippet>240</a>                        .saturating_add(offset.unsigned_abs()),
+<a href=#241 id=241 data-nosnippet>241</a>                );
+<a href=#242 id=242 data-nosnippet>242</a>            }
+<a href=#243 id=243 data-nosnippet>243</a>            <span class="kw">if </span>age &gt; q.config.max_age.<span class="number">0 </span>|| result.estimated_error &gt; q.config.max_error {
+<a href=#244 id=244 data-nosnippet>244</a>                <span class="comment">// Acquisition is allowed to slew a large initial phase error.
+<a href=#245 id=245 data-nosnippet>245</a>                </span><span class="kw">if </span>q.state != SyncState::Acquiring || age &gt; q.config.max_age.<span class="number">0 </span>{
+<a href=#246 id=246 data-nosnippet>246</a>                    result.state = SyncState::Expired;
+<a href=#247 id=247 data-nosnippet>247</a>                }
+<a href=#248 id=248 data-nosnippet>248</a>            }
+<a href=#249 id=249 data-nosnippet>249</a>        }
+<a href=#250 id=250 data-nosnippet>250</a>        <span class="prelude-val">Some</span>(result)
+<a href=#251 id=251 data-nosnippet>251</a>    }
+<a href=#252 id=252 data-nosnippet>252</a>}
+<a href=#253 id=253 data-nosnippet>253</a>
+<a href=#254 id=254 data-nosnippet>254</a><span class="attr">#[cfg(feature = <span class="string">"clock-sync"</span>)]
+<a href=#255 id=255 data-nosnippet>255</a></span><span class="kw">mod </span>live;
+<a href=#256 id=256 data-nosnippet>256</a>
+<a href=#257 id=257 data-nosnippet>257</a><span class="attr">#[cfg(feature = <span class="string">"clock-sync"</span>)]
+<a href=#258 id=258 data-nosnippet>258</a></span><span class="kw">pub use </span>live::ClockSync;
+<a href=#259 id=259 data-nosnippet>259</a><span class="attr">#[cfg(feature = <span class="string">"clock-sync"</span>)]
+<a href=#260 id=260 data-nosnippet>260</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">use </span>live::SharedClock;
 </code></pre></div></section></main></body></html>
