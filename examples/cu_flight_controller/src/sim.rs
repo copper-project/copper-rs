@@ -3233,6 +3233,12 @@ fn sync_loading_overlay(
 
 fn sim_app(split_monitor: bool, zed_store: sim_zed::SimZedFrameStore) -> App {
     let mut app = App::new();
+    // Advance physics and Copper once per frame. Cap virtual time
+    // so slow frames cannot exceed the IMU's 30 ms calibration gap.
+    app.insert_resource(Time::<bevy::time::Virtual>::from_max_delta(
+        std::time::Duration::from_secs_f64(1.0 / 60.0),
+    ));
+    app.add_systems(bevy::prelude::PreUpdate, match_sim_timestep_to_frame);
     app.insert_resource(SimState::default())
         .insert_resource(SimMotorCommands::default())
         .insert_resource(SimRcInput::default())
@@ -3280,13 +3286,6 @@ fn build_world(
         );
     #[cfg(not(target_arch = "wasm32"))]
     app.add_systems(Update, windowing::set_copper_window_icon);
-    // On the web, keep a slow render frame from creating a gap in the simulated IMU.
-    #[cfg(target_arch = "wasm32")]
-    app.world_mut()
-        .resource_mut::<Time<bevy::time::Virtual>>()
-        .set_max_delta(std::time::Duration::from_secs_f64(1.0 / 60.0));
-    // Advance physics and Copper together once per rendered update.
-    app.add_systems(bevy::prelude::PreUpdate, match_sim_timestep_to_frame);
     app.add_plugins(PhysicsPlugins::default())
         .insert_resource(Gravity(Vec3::new(0.0, -9.81, 0.0)))
         .insert_resource(Time::<Physics>::default())
@@ -3627,6 +3626,34 @@ mod tests {
     fn sim_world_starts() {
         let mut app = sim_app(false, sim_zed::SimZedFrameStore::default());
         app.add_plugins(MinimalPlugins);
+        app.update();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn stationary_imu_calibrates_on_slow_render_frames() {
+        let _guard = copper_runtime_test_lock().lock().unwrap();
+        let store = sim_zed::SimZedFrameStore::default();
+        let mut app = sim_app(false, store.clone());
+        app.add_plugins((MinimalPlugins, PhysicsSchedulePlugin::default()))
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(58),
+            ))
+            .insert_resource(unlogged_copper_state(store))
+            .insert_resource(SceneLoadState { ready: true })
+            .add_systems(FixedUpdate, run_copper)
+            .add_systems(PostUpdate, stop_copper_on_exit);
+
+        // The stationary default vehicle still needs 50 consecutive IMU samples.
+        app.update();
+        for _ in 0..60 {
+            app.update();
+        }
+        let motors = app.world().resource::<SimMotorCommands>();
+        assert!(motors.imu_ready);
+        assert_eq!(motors.dshot, [0; 4]);
+
+        app.world_mut().write_message(AppExit::Success);
         app.update();
     }
 

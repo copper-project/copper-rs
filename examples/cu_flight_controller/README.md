@@ -147,6 +147,10 @@ just textlogs log=logs/embedded.copper
 
 From `examples/cu_flight_controller`, run `just run` or `cargo run -r` to fly without recording.
 
+Physics and Copper advance once per rendered frame, by at most 1/60 second.
+Below 60 FPS, simulated time runs slower than wall time so the IMU can still
+calibrate without extra physics or controller steps per frame.
+
 1. Run `just record` (`cargo run -r --features record`) and fly the simulator.
 2. Close the window to finish writing `logs/flight_controller_sim.copper` and `logs/flight_compute_sim.copper`.
 3. Run `just debug`. In TimeTraveler, open **Connect**, refresh and attach to `quad-system-resim`.
