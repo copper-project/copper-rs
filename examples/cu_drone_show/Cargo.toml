@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+clap.workspace = true
 cu-rerun = { path = "../../components/libs/cu_rerun", version = "~1.5.0-dev", optional = true }
 fc = { package = "cu-flight-control", path = "../../components/tasks/cu_flight_control" }
 cu-bdshot = { path = "../../components/bridges/cu_bdshot", default-features = false, features = [

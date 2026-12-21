@@ -216,38 +216,7 @@ impl Drop for Screen {
     }
 }
 
-/// Keep Bevy and Copper log output out of the alternate terminal screen.
-pub fn run_with_preview(recording: Option<String>) -> io::Result<()> {
-    use std::{
-        fs,
-        process::{Command, Stdio},
-    };
-    let logs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("logs");
-    fs::create_dir_all(&logs)?;
-    let path = logs.join("preview.log");
-    let log = fs::File::create(&path)?;
-    let mut preview = Command::new(std::env::current_exe()?);
-    if let Some(dir) = recording {
-        preview.arg("--record").arg(dir);
-    } else {
-        preview.arg("--sim");
-    }
-    let mut child = preview
-        .stdin(Stdio::null())
-        .stdout(log.try_clone()?)
-        .stderr(log)
-        .spawn()?;
-    run(|| match child.try_wait()? {
-        None => Ok(true),
-        Some(status) if status.success() => Ok(false),
-        Some(status) => Err(io::Error::other(format!(
-            "preview exited with {status}, see {}",
-            path.display()
-        ))),
-    })
-}
-
-pub fn run(mut running: impl FnMut() -> io::Result<bool>) -> io::Result<()> {
+pub fn run(mut running: impl FnMut() -> bool) -> io::Result<()> {
     let socket = radio::endpoint(radio::TUI, radio::SIM)?;
     // Lamp colors carry fleet state even when the launcher suppresses colored logs.
     crossterm::style::force_color_output(true);
@@ -262,7 +231,7 @@ pub fn run(mut running: impl FnMut() -> io::Result<bool>) -> io::Result<()> {
     )?;
     let mut terminal = ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(out))?;
     let mut console = Console::default();
-    while running()? {
+    while running() {
         console.read(&socket)?;
         console.submit();
         terminal.draw(|frame| console.draw(frame))?;

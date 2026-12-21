@@ -73,12 +73,22 @@ pub struct RcJoystick {
     state: RcFrame,
 }
 
+#[derive(clap::Parser, bevy_ecs::resource::Resource)]
+pub struct JoystickOptions {
+    /// Prefer a device whose name contains this text.
+    #[arg(long)]
+    joystick: Option<String>,
+    /// Include non-radio joystick devices.
+    #[arg(long)]
+    allow_generic_joystick: bool,
+}
+
 impl RcJoystick {
     /// Create a joystick reader. When `preferred_name` is provided it will match the
     /// device name (case insensitive). Otherwise the best joystick-like device is picked.
-    pub fn open(preferred_name: Option<&str>) -> io::Result<Self> {
-        let allow_generic = env_flag_true("CU_SIM_ALLOW_GENERIC_JOYSTICK");
-        let (_path, device) = discover_device(preferred_name, allow_generic)?;
+    pub fn open(options: &JoystickOptions) -> io::Result<Self> {
+        let (_path, device) =
+            discover_device(options.joystick.as_deref(), options.allow_generic_joystick)?;
 
         let axis_map = build_axis_map(&device);
         if axis_map.is_empty() {
@@ -678,14 +688,4 @@ fn axis_code_label(code: u16) -> String {
         x if x == AbsoluteAxisCode::ABS_WHEEL.0 => "ABS_WHEEL".to_string(),
         _ => format!("ABS_0x{code:02X}"),
     }
-}
-
-fn env_flag_true(name: &str) -> bool {
-    std::env::var(name).is_ok_and(|v| {
-        let v = v.trim();
-        v == "1"
-            || v.eq_ignore_ascii_case("true")
-            || v.eq_ignore_ascii_case("yes")
-            || v.eq_ignore_ascii_case("on")
-    })
 }

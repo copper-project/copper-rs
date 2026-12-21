@@ -1749,13 +1749,13 @@ where
     /// cursor and schema are separate from the system cursor.
     pub fn with_local_replay<A, T, C, F, Storage, Log, Factory>(
         mut self,
-        subsystem: &str,
         factory: Factory,
         callback: C,
         time_of: F,
     ) -> CuResult<Self>
     where
         A: CuSimApplication<Storage, Log>
+            + crate::app::CuSubsystemMetadata
             + ReflectTaskIntrospection
             + CurrentRuntimeCopperList<T>
             + 'static,
@@ -1774,6 +1774,9 @@ where
         Factory: Fn(&Participant, &SessionOpenParams) -> CuResult<(A, RobotClock, RobotClockMock)>
             + 'static,
     {
+        let subsystem = A::subsystem()
+            .id()
+            .ok_or_else(|| CuError::from("Local replay requires a subsystem"))?;
         let paths = self.handler.paths.clone();
         let events = self.handler.event_publishers.clone();
         let info = self.handler.process_info.clone();

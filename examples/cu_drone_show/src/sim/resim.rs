@@ -15,14 +15,21 @@ fn callback(
 pub(super) fn plan(root: &Path) -> CuResult<DistributedReplayBuilder> {
     Ok(DistributedReplayPlan::builder("multi_copper.ron")?
         .discover_logs_under(root)?
-        .register_debug::<Controller>("drone")?
-        .project::<default::CuStampedDataSet, _>("drone", |cl| {
-            cl.msgs
-                .get_traffic_output_1()
-                .payload()
-                .map(|obs| obs.motion.metres().to_array())
-        })?
-        .register_debug::<crate::link::GroundReplay>("ground")?
+        .register_debug::<Controller>(Controller::subsystem().id().expect("configured subsystem"))?
+        .project::<default::CuStampedDataSet, _>(
+            Controller::subsystem().id().expect("configured subsystem"),
+            |cl| {
+                cl.msgs
+                    .get_traffic_output_1()
+                    .payload()
+                    .map(|obs| obs.motion.metres().to_array())
+            },
+        )?
+        .register_debug::<crate::link::GroundReplay>(
+            crate::link::GroundReplay::subsystem()
+                .id()
+                .expect("configured subsystem"),
+        )?
         .inventory(Inventory::Declared))
 }
 
@@ -37,14 +44,16 @@ fn drone_replay(id: u32) -> CuResult<(Controller, RobotClock, RobotClockMock)> {
     Ok((app, clock, mock))
 }
 
-pub fn serve(dir: &Path, base: &str) -> CuResult<()> {
-    cu29::replay::ensure_log_family_exists(&dir.join("ground-0.copper"))?;
+pub fn serve() -> CuResult<()> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("logs");
+    cu29::replay::ensure_log_family_exists(&dir.join("ground-0.copper"))
+        .map_err(|err| err.add_cause("Run `just record` first"))?;
     let root = dir
         .canonicalize()
         .map_err(|e| CuError::new_with_cause("Cannot resolve show directory", e))?;
     let mut server =
         RemoteDebugZenohServer::<Controller, _, _, _, NoopSectionStorage, NoopLogger, _>::new(
-            RemoteDebugPaths::new(base),
+            RemoteDebugPaths::new("copper/examples/cu_drone_show/system/debug/v1"),
             |params| {
                 let path = Path::new(&params.log_base);
                 let id = (0..COUNT)
@@ -59,13 +68,11 @@ pub fn serve(dir: &Path, base: &str) -> CuResult<()> {
         )?
         .with_distributed_log_root(&root)
         .with_local_replay::<Controller, _, _, _, NoopSectionStorage, NoopLogger, _>(
-            "drone",
             |participant, _| drone_replay(participant.instance_id),
             callback,
             cu29::simulation::recorded_copperlist_timestamp,
         )?
         .with_local_replay::<crate::link::GroundReplay, _, _, _, NoopSectionStorage, NoopLogger, _>(
-            "ground",
             |_, _| crate::link::ground_replay(),
             crate::link::ground_callback,
             cu29::simulation::recorded_copperlist_timestamp,
@@ -93,15 +100,18 @@ pub fn serve(dir: &Path, base: &str) -> CuResult<()> {
 fn formation(scene: &mut cu29::remote_debug::SystemScene) -> CuResult<()> {
     use cu_rerun::rerun;
     scene.log("", &rerun::ViewCoordinates::RIGHT_HAND_Y_UP())?;
-    scene.each("drone", |vehicle| {
-        if let Some(&xyz) = vehicle.latest::<[f32; 3]>(200_000_000) {
-            vehicle.log(
-                "position",
-                &rerun::Points3D::new([xyz])
-                    .with_radii([rerun::Radius::new_ui_points(4.)])
-                    .with_colors([[185, 194, 245]]),
-            )?;
-        }
-        Ok(())
-    })
+    scene.each(
+        Controller::subsystem().id().expect("configured subsystem"),
+        |vehicle| {
+            if let Some(&xyz) = vehicle.latest::<[f32; 3]>(200_000_000) {
+                vehicle.log(
+                    "position",
+                    &rerun::Points3D::new([xyz])
+                        .with_radii([rerun::Radius::new_ui_points(4.)])
+                        .with_colors([[185, 194, 245]]),
+                )?;
+            }
+            Ok(())
+        },
+    )
 }

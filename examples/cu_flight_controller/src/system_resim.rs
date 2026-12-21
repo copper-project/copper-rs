@@ -49,24 +49,20 @@ fn callback(
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args = std::env::args().skip(1).collect::<Vec<_>>();
-    let root = Path::new(args.first().map(String::as_str).unwrap_or("logs")).canonicalize()?;
-    if args.len() > 2 {
-        return Err("usage: quad-system-resim [ROOT [DEBUG_BASE]]".into());
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("logs");
+    for name in ["flight_controller_sim.copper", "flight_compute_sim.copper"] {
+        cu29::replay::ensure_log_family_exists(&root.join(name))
+            .map_err(|err| format!("{err}. Run `just record` first."))?;
     }
+    let root = root.canonicalize()?;
     let mut server =
         RemoteDebugZenohServer::<Flight, _, _, _, NoopSectionStorage, NoopLogger, _>::new(
-            RemoteDebugPaths::new(
-                args.get(1)
-                    .map(String::as_str)
-                    .unwrap_or("copper/examples/cu_flight_controller/system/debug/v1"),
-            ),
+            RemoteDebugPaths::new("copper/examples/cu_flight_controller/system/debug/v1"),
             |_| Err("Open this recording with distributed.open".into()),
             callback,
             cu29::simulation::recorded_copperlist_timestamp,
         )?
         .with_local_replay::<Flight, _, _, _, NoopSectionStorage, NoopLogger, _>(
-            "mcu",
             |participant, _| {
                 let (clock, mock) = RobotClock::mock();
                 let app = Flight::builder()
@@ -81,7 +77,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             cu29::simulation::recorded_copperlist_timestamp,
         )?
         .with_local_replay::<compute::Replay, _, _, _, NoopSectionStorage, NoopLogger, _>(
-            "compute",
             |participant, _| {
                 let (clock, mock) = RobotClock::mock();
                 let app = compute::Replay::builder()
@@ -105,8 +100,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     root.join("flight_controller_sim.copper"),
                     root.join("flight_compute_sim.copper"),
                 ])?
-                .register_debug::<Flight>("mcu")?
-                .register_debug::<compute::Replay>("compute")
+                .register_debug::<Flight>(Flight::subsystem().id().expect("configured subsystem"))?
+                .register_debug::<compute::Replay>(
+                    compute::Replay::subsystem()
+                        .id()
+                        .expect("configured subsystem"),
+                )
         })
         .with_system_view(SystemView::spatial_3d("airframe", "Airframe"), airframe)?;
     server.serve_until_stopped()?;
@@ -260,6 +259,16 @@ fn airframe(scene: &mut SystemScene) -> CuResult<()> {
     }
     scene.log("", &rerun::ViewCoordinates::RIGHT_HAND_Z_UP())?;
     scene.log("frame", &chassis.mesh())?;
-    scene.part("mcu", "flight_controller", &fc.mesh())?;
-    scene.part("compute", "companion", &computer.mesh())
+    scene.part(
+        Flight::subsystem().id().expect("configured subsystem"),
+        "flight_controller",
+        &fc.mesh(),
+    )?;
+    scene.part(
+        compute::Replay::subsystem()
+            .id()
+            .expect("configured subsystem"),
+        "companion",
+        &computer.mesh(),
+    )
 }
