@@ -69,6 +69,16 @@ sim-mkl:
   cd "{{ROOT}}"
   cargo --config examples/cu_flight_controller/.cargo/config.toml run --release -p cu-flight-controller --no-default-features --features vitfly-mkl,forest-world --bin quad-sim
 
+# Debug the MCU and companion together. Optionally reuse a paired recording.
+debug root="":
+  #!/usr/bin/env bash
+  source ../../support/just/debug.sh
+  cargo --config profile.dev.package.cu29-runtime.opt-level=2 build -p cu-flight-controller \
+    --no-default-features --features cu-flight-controller/rerun,cu-flight-controller/forest-world \
+    --bin quad-sim --bin quad-system-resim
+  prepare_recording quad-sim {{quote(root)}}
+  exec "$bin/quad-system-resim" "$root"
+
 # Run the replay-backed remote debug server for the flight controller log.
 resim-mcu-debug debug_base="copper/examples/cu_flight_controller/debug/v1" log="logs/flight_controller_sim.copper" replay_log="logs/flight_controller_resim.copper" recording="sim":
   #!/usr/bin/env bash

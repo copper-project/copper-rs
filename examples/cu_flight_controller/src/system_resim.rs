@@ -22,6 +22,14 @@ mod compute {
     )]
     struct Companion {}
     pub(super) type Replay = Companion;
+
+    pub(super) fn callback(
+        cl: &default::CuList,
+        _: RobotClock,
+        _: RobotClockMock,
+    ) -> Box<dyn for<'a> FnMut(default::SimStep<'a>) -> SimOverride + '_> {
+        Box::new(move |step| default::recorded_debug_replay_step(step, cl))
+    }
 }
 
 #[copper_runtime(
@@ -43,6 +51,9 @@ fn callback(
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let root = Path::new(args.first().map(String::as_str).unwrap_or("logs")).canonicalize()?;
+    if args.len() > 2 {
+        return Err("usage: quad-system-resim [ROOT [DEBUG_BASE]]".into());
+    }
     let mut server =
         RemoteDebugZenohServer::<Flight, _, _, _, NoopSectionStorage, NoopLogger, _>::new(
             RemoteDebugPaths::new(
@@ -54,6 +65,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             callback,
             cu29::simulation::recorded_copperlist_timestamp,
         )?
+        .with_local_replay::<Flight, _, _, _, NoopSectionStorage, NoopLogger, _>(
+            "mcu",
+            |participant, _| {
+                let (clock, mock) = RobotClock::mock();
+                let app = Flight::builder()
+                    .with_clock(clock.clone())
+                    .with_instance_id(participant.instance_id)
+                    .with_sim_callback(&mut |_| SimOverride::ExecuteByRuntime)
+                    .build()?
+                    .into_inner();
+                Ok((app, clock, mock))
+            },
+            callback,
+            cu29::simulation::recorded_copperlist_timestamp,
+        )?
+        .with_local_replay::<compute::Replay, _, _, _, NoopSectionStorage, NoopLogger, _>(
+            "compute",
+            |participant, _| {
+                let (clock, mock) = RobotClock::mock();
+                let app = compute::Replay::builder()
+                    .with_clock(clock.clone())
+                    .with_instance_id(participant.instance_id)
+                    .with_sim_callback(&mut |_| SimOverride::ExecuteByRuntime)
+                    .build()?
+                    .into_inner();
+                Ok((app, clock, mock))
+            },
+            compute::callback,
+            cu29::simulation::recorded_copperlist_timestamp,
+        )?
+        .with_distributed_log_root(&root)
         .with_distributed_replay(move |dir| {
             if dir.canonicalize().ok().as_ref() != Some(&root) {
                 return Err("Expected the simulation logs directory".into());
@@ -67,11 +109,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .register_debug::<compute::Replay>("compute")
         })
         .with_system_view(SystemView::spatial_3d("airframe", "Airframe"), airframe)?;
-    if let [_, _, mcu, compute] = args.as_slice() {
-        server = server
-            .with_subsystem_replay("mcu", mcu)
-            .with_subsystem_replay("compute", compute);
-    }
     server.serve_until_stopped()?;
     Ok(())
 }

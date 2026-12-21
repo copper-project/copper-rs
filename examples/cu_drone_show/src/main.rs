@@ -64,10 +64,27 @@ fn main() -> std::io::Result<()> {
         None if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() => {
             return console::run_with_preview(None);
         }
+        #[cfg(feature = "record")]
+        Some("--record-system") if args.len() == 1 => {
+            let dir = std::path::PathBuf::from(args.next().unwrap());
+            std::fs::create_dir(&dir)?;
+            let (mut fleet, mut network) =
+                epoch::Network::preview(42, Some(&dir)).map_err(std::io::Error::other)?;
+            let mut show = Show::default();
+            // Exercise the same launch request, telemetry and flight loop as the preview.
+            for tick in 0..2 * flight::HZ {
+                if tick.is_multiple_of(flight::HZ / 10) && show.epoch == 0 {
+                    network.request(Some((Cue::Cube, 0)));
+                }
+                network
+                    .receive_status()
+                    .ok_or_else(|| std::io::Error::other("Ground station unavailable"))?;
+                show.fly(&mut fleet);
+            }
+            return Ok(());
+        }
         #[cfg(feature = "resim")]
-        Some(mode @ ("--resim" | "--resim-linked" | "--resim-ground")) if args.len() == 3 => {
-            let ground = mode == "--resim-ground";
-            let linked = mode == "--resim-linked";
+        Some("--resim") if args.len() == 3 => {
             let dir = std::path::PathBuf::from(args.next().unwrap());
             if args.next().as_deref() != Some("--debug-base") {
                 return Err(std::io::Error::other("expected --debug-base BASE"));
@@ -76,13 +93,7 @@ fn main() -> std::io::Result<()> {
             // Decoding fixed-capacity radio batches needs a larger stack.
             return std::thread::Builder::new()
                 .stack_size(32 * 1024 * 1024)
-                .spawn(move || {
-                    if ground {
-                        link::serve_ground(&dir, &base)
-                    } else {
-                        sim::resim::serve(&dir, &base, linked)
-                    }
-                })?
+                .spawn(move || sim::resim::serve(&dir, &base))?
                 .join()
                 .expect("debug server panicked")
                 .map_err(std::io::Error::other);
@@ -108,7 +119,7 @@ fn main() -> std::io::Result<()> {
         }
         _ => {
             return Err(std::io::Error::other(
-                "usage: cu-drone-show [--console | --sim | --record DIR | --record-show DIR | --resim DIR --debug-base BASE]",
+                "usage: cu-drone-show [--console | --sim | --record DIR | --record-show DIR | --record-system NEW_DIR | --resim DIR --debug-base BASE]",
             ));
         }
     };

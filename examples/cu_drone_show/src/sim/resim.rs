@@ -1,7 +1,7 @@
 //! Serve one recorded show through the single-drone and distributed debug APIs.
 use super::*;
 use cu29::distributed_replay::{DistributedReplayBuilder, DistributedReplayPlan, Inventory};
-use cu29::remote_debug::{RemoteDebugPaths, RemoteDebugShmConfig, RemoteDebugZenohServer};
+use cu29::remote_debug::{RemoteDebugPaths, RemoteDebugZenohServer};
 use std::path::Path;
 
 fn callback(
@@ -26,67 +26,67 @@ pub(super) fn plan(root: &Path) -> CuResult<DistributedReplayBuilder> {
         .inventory(Inventory::Declared))
 }
 
-pub fn serve(dir: &Path, base: &str, linked: bool) -> CuResult<()> {
+fn drone_replay(id: u32) -> CuResult<(Controller, RobotClock, RobotClockMock)> {
+    let (clock, mock) = RobotClock::mock();
+    let app = Controller::builder()
+        .with_clock(clock.clone())
+        .with_instance_id(id)
+        .with_sim_callback(&mut lifecycle)
+        .build()?
+        .into_inner();
+    Ok((app, clock, mock))
+}
+
+pub fn serve(dir: &Path, base: &str) -> CuResult<()> {
     cu29::replay::ensure_log_family_exists(&dir.join("ground-0.copper"))?;
     let root = dir
         .canonicalize()
         .map_err(|e| CuError::new_with_cause("Cannot resolve show directory", e))?;
-    // The viewer maps both the group and the selected replay server. Leave
-    // room for Zenoh metadata within the normal two-GiB locked-memory limit.
-    let mut shm = RemoteDebugShmConfig::default();
-    if linked {
-        shm.pool_size_bytes = shm.pool_size_bytes.min(64 * 1024 * 1024);
-    }
-    let mut server = RemoteDebugZenohServer::<
-        Controller,
-        _,
-        _,
-        _,
-        NoopSectionStorage,
-        NoopLogger,
-        _,
-    >::new_with_shm_config(
-        RemoteDebugPaths::new(base),
-        |params| {
-            let path = Path::new(&params.log_base);
-            let id = (0..COUNT)
-                .find(|id| path == root.join(format!("drone-{id}.copper")))
-                .ok_or_else(|| CuError::from("Expected an absolute drone log base in this show"))?;
-            let (clock, mock) = RobotClock::mock();
-            let app = Controller::builder()
-                .with_clock(clock.clone())
-                .with_instance_id(id as u32)
-                .with_sim_callback(&mut lifecycle)
-                .build()?
-                .into_inner();
-            Ok((app, clock, mock))
-        },
-        callback,
-        cu29::simulation::recorded_copperlist_timestamp,
-        shm,
-    )?
-    .with_distributed_replay({
-        let root = root.clone();
-        move |requested| {
-            if requested
-                .canonicalize()
-                .map_err(|e| CuError::new_with_cause("Cannot resolve show directory", e))?
-                != root
-            {
-                return Err(CuError::from("Expected the selected show directory"));
+    let mut server =
+        RemoteDebugZenohServer::<Controller, _, _, _, NoopSectionStorage, NoopLogger, _>::new(
+            RemoteDebugPaths::new(base),
+            |params| {
+                let path = Path::new(&params.log_base);
+                let id = (0..COUNT)
+                    .find(|id| path == root.join(format!("drone-{id}.copper")))
+                    .ok_or_else(|| {
+                        CuError::from("Expected an absolute drone log base in this show")
+                    })?;
+                drone_replay(id as u32)
+            },
+            callback,
+            cu29::simulation::recorded_copperlist_timestamp,
+        )?
+        .with_distributed_log_root(&root)
+        .with_local_replay::<Controller, _, _, _, NoopSectionStorage, NoopLogger, _>(
+            "drone",
+            |participant, _| drone_replay(participant.instance_id),
+            callback,
+            cu29::simulation::recorded_copperlist_timestamp,
+        )?
+        .with_local_replay::<crate::link::GroundReplay, _, _, _, NoopSectionStorage, NoopLogger, _>(
+            "ground",
+            |_, _| crate::link::ground_replay(),
+            crate::link::ground_callback,
+            cu29::simulation::recorded_copperlist_timestamp,
+        )?
+        .with_distributed_replay({
+            let root = root.clone();
+            move |requested| {
+                if requested
+                    .canonicalize()
+                    .map_err(|e| CuError::new_with_cause("Cannot resolve show directory", e))?
+                    != root
+                {
+                    return Err(CuError::from("Expected the selected show directory"));
+                }
+                plan(&root)
             }
-            plan(&root)
-        }
-    })
-    .with_system_view(
-        cu29::remote_debug::SystemView::spatial_3d("formation", "Formation"),
-        formation,
-    )?;
-    if linked {
-        server = server
-            .with_subsystem_replay("drone", format!("{base}/vehicle"))
-            .with_subsystem_replay("ground", format!("{base}/station"));
-    }
+        })
+        .with_system_view(
+            cu29::remote_debug::SystemView::spatial_3d("formation", "Formation"),
+            formation,
+        )?;
     server.serve_until_stopped()
 }
 

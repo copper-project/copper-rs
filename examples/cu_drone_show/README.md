@@ -107,11 +107,17 @@ each point to its owner. The same local name works across the entire fleet.
 An instance can draw several parts, each with its own local name.
 The backend builds the pick map and encodes a single scene per revision.
 
-For simultaneous group and single-log replay, start the show binary with
-`--resim-linked logs --debug-base BASE`, another with
-`--resim logs --debug-base BASE/vehicle` and a third with
-`--resim-ground logs --debug-base BASE/station`. Replace BASE with a shared
-debug namespace. TimeTraveler's `just swarm drone/127` starts these together.
+## Debug the full system
+
+Run `just debug` to record two simulated seconds of the 200 drones and
+ground station without opening the preview. For a longer interactive show,
+record it as described below and run `just debug logs`.
+
+One debugger process serves the system, all 200 drones and the station.
+Open **Connect** in TimeTraveler on the same host, refresh, and attach to
+the system. The debugger stays available until you press Ctrl+C in the
+example terminal. Recordings are build-dependent. Record a new show if
+payload formats change.
 
 ## Record and debug a show
 

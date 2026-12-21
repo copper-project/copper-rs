@@ -9,3 +9,12 @@ sim-logs:
 # Serve the recording in logs/ through the local debug.v1 API.
 resim:
     cargo run -r --features resim -- --resim logs --debug-base copper/examples/cu_drone_show/debug/v1
+
+# Debug the fleet and ground station together. Optionally reuse a recorded show.
+debug root="":
+    #!/usr/bin/env bash
+    source ../../support/just/debug.sh
+    cargo --config profile.dev.package.cu-drone-show.opt-level=2 \
+      --config profile.dev.package.cu29-runtime.opt-level=2 build --features resim
+    prepare_recording cu-drone-show {{quote(root)}}
+    exec "$bin/cu-drone-show" --resim "$root" --debug-base copper/examples/cu_drone_show/system/debug/v1

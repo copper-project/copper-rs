@@ -215,11 +215,14 @@ The frame is decorative. Copper resolves the boards against the recording,
 generates entity paths and sends the pick map alongside the geometry. Use
 `scene.each` when a subsystem has multiple instances.
 
-For an existing paired recording, start both replay servers above and run
-`quad-system-resim ROOT GROUP_BASE MCU_BASE COMPUTE_BASE` with the same
-simulation logs. The group server registers one endpoint per subsystem.
-TimeTraveler's `just flight mcu/0 ROOT` starts all three processes. To create
-a fresh pair without flying the simulator, use `quad-sim --record-system NEW_DIR`.
+Run `just debug` to record 32 iterations of the simulated MCU and companion
+computer and serve both through the system debugger. For an existing paired
+recording, use `just debug PATH` with the directory containing
+`flight_controller_sim.copper` and `flight_compute_sim.copper`.
+
+Open **Connect** in TimeTraveler on the same host, refresh, and attach to
+the system. Select a board to inspect its replay. Press Ctrl+C in the
+example terminal to stop the debugger.
 
 ### Embedded payload catalogs
 

@@ -104,8 +104,22 @@ pub(super) type Render = fn(&mut SystemScene) -> CuResult<()>;
 
 type Factory = Box<dyn Fn(&Path) -> CuResult<DistributedReplayBuilder> + Send + Sync>;
 
+// The transport and attachment collection are shared. Only the typed replay
+// state changes when the selected participant belongs to a different graph.
+type Dispatch = Box<dyn FnMut(&DebugRpcRequest, WireCodec) -> DebugRpcResponse>;
+pub(super) type OpenLocal =
+    Box<dyn Fn(&Participant, &DebugRpcRequest, u64) -> (DebugRpcResponse, Dispatch)>;
+
+struct LocalSession {
+    id: String,
+    touched: Instant,
+    dispatch: Dispatch,
+}
+
 #[derive(Default)]
 pub(crate) struct Groups {
+    pub(super) local: HashMap<String, OpenLocal>,
+    pub(super) log_root: Option<PathBuf>,
     pub(super) replays: HashMap<String, String>,
     pub(super) views: Vec<(SystemView, Render)>,
     pub(super) factory: Option<Factory>,
@@ -113,6 +127,7 @@ pub(crate) struct Groups {
 }
 
 pub(super) struct Group {
+    participant: Option<LocalSession>,
     session: DistributedDebugSession,
     inventory: Value,
     pub(super) touched: Instant,
@@ -125,8 +140,94 @@ struct Open {
     allow_partial: bool,
 }
 
+impl Group {
+    fn resolve_local<'a, 'b>(
+        &'a self,
+        params: &Value,
+        local: &'b HashMap<String, OpenLocal>,
+    ) -> Option<(&'a Participant, &'b OpenLocal)> {
+        let path = Path::new(params.get("log_base")?.as_str()?);
+        let (participant, _) = self.session.replay_logs().find(|(_, log)| *log == path)?;
+        Some((participant, local.get(&participant.subsystem_id)?))
+    }
+}
+
 impl Groups {
-    pub(super) fn methods(&self) -> Vec<&'static str> {
+    pub(super) fn cleanup_expired(&mut self, limits: SessionLifecycleLimits, now: Instant) {
+        self.sessions.retain(|_, group| {
+            if group
+                .participant
+                .as_ref()
+                .is_some_and(|p| limits.is_expired(p.touched, now))
+            {
+                group.participant = None;
+            }
+            !limits.is_expired(group.touched, now)
+        });
+    }
+
+    pub(super) fn dispatch_local(
+        &mut self,
+        request: &DebugRpcRequest,
+        codec: WireCodec,
+        next_id: &mut u64,
+    ) -> Option<DebugRpcResponse> {
+        // MAX_ACTIVE_SESSIONS permits a single group. It owns the child so
+        // closing or expiring the group also drops the selected application.
+        let group = self.sessions.values_mut().next()?;
+        if let Some(active) = &mut group.participant
+            && request.session_id.as_ref() == Some(&active.id)
+        {
+            let response = (active.dispatch)(request, codec);
+            active.touched = Instant::now();
+            group.touched = active.touched;
+            if request.method == "session.close" {
+                group.participant = None;
+            }
+            return Some(response);
+        }
+        if request.method != "session.open" || self.local.is_empty() {
+            return None;
+        }
+        if group.participant.is_some() {
+            return Some(err_response(
+                request.request_id.clone(),
+                "SessionBusy",
+                "Close the current participant replay first",
+            ));
+        }
+        let Some((participant, open)) = group.resolve_local(&request.params, &self.local) else {
+            return Some(err_response(
+                request.request_id.clone(),
+                "InvalidParams",
+                "Expected a registered participant log from the active group",
+            ));
+        };
+        let next = *next_id;
+        *next_id += 1;
+        let (response, dispatch) = open(participant, request, next);
+        // Indexing blocks this same RPC loop, including group heartbeats.
+        group.touched = Instant::now();
+        if response.ok {
+            group.participant = Some(LocalSession {
+                id: format!("s{next}"),
+                touched: group.touched,
+                dispatch,
+            });
+        }
+        Some(response)
+    }
+
+    pub(super) fn describe(&self, process: &mut Value) {
+        if self.factory.is_some() {
+            process["distributed_methods"] = json!(self.methods());
+            if let Some(root) = &self.log_root {
+                process["log_root"] = json!(root);
+            }
+        }
+    }
+
+    fn methods(&self) -> Vec<&'static str> {
         let mut methods = METHODS.to_vec();
         if !self.views.is_empty() {
             methods.push("distributed.representation");
@@ -206,6 +307,7 @@ impl Groups {
             self.sessions.insert(
                 sid,
                 Group {
+                    participant: None,
                     session,
                     inventory,
                     touched: Instant::now(),
@@ -398,6 +500,112 @@ fn frame(session: &DistributedDebugSession) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discovery_only_advertises_configured_systems() {
+        let mut groups = Groups::default();
+        let mut process = json!({});
+        groups.describe(&mut process);
+        assert_eq!(process, json!({}));
+        groups.factory = Some(Box::new(crate::distributed_replay::tests::debug_pair));
+        groups.describe(&mut process);
+        assert!(process["distributed_methods"].is_array());
+        assert!(process.get("log_root").is_none());
+        groups.log_root = Some("recordings".into());
+        groups.replays.insert("ping".into(), "test/endpoint".into());
+        groups.describe(&mut process);
+        assert_eq!(process["log_root"], "recordings");
+    }
+
+    #[test]
+    fn participant_replay_belongs_to_the_group_and_can_switch_logs() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut groups = Groups {
+            factory: Some(Box::new(crate::distributed_replay::tests::debug_pair)),
+            ..Groups::default()
+        };
+        groups.replays.insert("ping".into(), "system".into());
+        groups.local.insert(
+            "ping".into(),
+            Box::new(|participant, request, id| {
+                let instance = participant.instance_id;
+                (
+                    ok_response(
+                        request.request_id.clone(),
+                        json!({"session_id":format!("s{id}")}),
+                        None,
+                        None,
+                    ),
+                    Box::new(move |request, _| {
+                        ok_response(request.request_id.clone(), json!(instance), None, None)
+                    }),
+                )
+            }),
+        );
+        let request = |method: &str, sid: Option<&str>, params| DebugRpcRequest {
+            api: API_VERSION.into(),
+            request_id: "test".into(),
+            reply_to: "reply".into(),
+            session_id: sid.map(str::to_owned),
+            method: method.into(),
+            params,
+        };
+        let mut next = 1;
+        let limits = SessionLifecycleLimits::default();
+        let open = request("distributed.open", None, json!({"log_root":dir.path()}));
+        let inventory = groups
+            .dispatch(&open, limits, 0, &mut next, |_| {})
+            .result
+            .unwrap();
+        let logs = &inventory["replays"];
+        let mut call = |method, sid, params| {
+            groups.dispatch_local(&request(method, sid, params), WireCodec::Cbor, &mut next)
+        };
+        let invalid = call("session.open", None, json!({"log_base":"unrelated"})).unwrap();
+        assert_eq!(invalid.error.unwrap().code, "InvalidParams");
+        assert_eq!(
+            call("session.open", None, logs[0].clone())
+                .unwrap()
+                .result
+                .unwrap()["session_id"],
+            "s2"
+        );
+        assert_eq!(
+            call("session.open", None, logs[1].clone())
+                .unwrap()
+                .error
+                .unwrap()
+                .code,
+            "SessionBusy"
+        );
+        assert!(call("health.ping", Some("s1"), json!({})).is_none());
+        assert_eq!(
+            call("session.close", Some("s2"), json!({}))
+                .unwrap()
+                .result
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            call("session.open", None, logs[1].clone())
+                .unwrap()
+                .result
+                .unwrap()["session_id"],
+            "s3"
+        );
+        assert!(call("health.ping", Some("s2"), json!({})).is_none());
+        assert_eq!(
+            call("health.ping", Some("s3"), json!({}))
+                .unwrap()
+                .result
+                .unwrap(),
+            1
+        );
+        let group = groups.sessions.get_mut("s1").unwrap();
+        group.participant.as_mut().unwrap().touched -= limits.lease_timeout;
+        groups.cleanup_expired(limits, Instant::now());
+        assert!(groups.sessions["s1"].participant.is_none());
+    }
 
     #[test]
     fn distributed_rpc_is_optional_and_scopes_inspection_by_focus_and_revision() {
