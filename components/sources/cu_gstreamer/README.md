@@ -32,6 +32,10 @@ The optional `"frame_mode"` parameter controls how buffered frames are drained o
 
 Dropped frames can be inspected via `CuGStreamer::dropped_frames()` (and through `Reflect`). The counter resets on `start()` and is preserved across `stop()`. While the drop count is non-zero, `process()` also reports `dropped: <count>` in the output message metadata status.
 
+### Frame timestamps
+
+Each message's `tov` is the time the frame was captured, on the robot clock. The source takes the running time of the buffer's PTS, subtracts it from the pipeline's current running time to get the frame's age, and subtracts that age from the robot clock's `now`. Frames queued in the ring keep the time they were captured, not the time `process()` picked them up. Buffers without a PTS, buffers outside a `TIME` segment, and frames read while the pipeline has no clock are stamped with the robot clock's `now`.
+
 ### Stream error reporting and reconnect
 
 Each frame-delivery tick handles up to eight GStreamer bus messages before checking for a frame.
