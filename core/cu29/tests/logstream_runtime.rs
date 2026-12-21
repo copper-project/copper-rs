@@ -11,10 +11,7 @@ use cu29::logstream::{
 };
 use cu29::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::sync::{Arc, Mutex};
-
-// Starting and dropping a generated runtime replaces the process-wide structured log sink.
-static RUNTIME_LOGGER: Mutex<()> = Mutex::new(());
+use std::sync::Arc;
 
 const SYMBOL_SIZE: usize = 256;
 const WINDOW_SYMBOLS: usize = 64;
@@ -41,6 +38,7 @@ impl CuSrcTask for StreamSource {
 
     fn process(&mut self, ctx: &CuContext, output: &mut Self::Output<'_>) -> CuResult<()> {
         info!(ctx, "Logstream source iteration {}", self.next);
+        info!("Context-free iteration {}", u64::MAX - self.next);
         output.set_payload(StreamMsg(self.next));
         self.next += 1;
         Ok(())
@@ -86,9 +84,77 @@ impl CuStreamTx for CapturingTx {
 #[copper_runtime(config = "tests/logstream_runtime_config.ron")]
 struct LogstreamRuntimeApp {}
 
+fn structured_logs(identity: StreamIdentity, datagrams: &[Vec<u8>]) -> Vec<CuLogEntry> {
+    let mut log_decoder = FiniteObjectDecoder::new(
+        identity,
+        Lane::StructuredLog,
+        FiniteObjectLimits::new(4096, SYMBOL_SIZE as u16, 4),
+    )
+    .unwrap();
+    let mut logs = Vec::new();
+    for packet in datagrams {
+        log_decoder
+            .receive_datagram(packet, |record| {
+                let (entry, used): (CuLogEntry, usize) = bincode::decode_from_slice(
+                    record.decoded().payload,
+                    bincode::config::standard(),
+                )
+                .unwrap();
+                assert_eq!(used, record.decoded().payload.len());
+                logs.push(entry);
+                Ok::<(), ()>(())
+            })
+            .unwrap();
+    }
+    logs
+}
+
+#[test]
+fn overlapping_runtimes_keep_their_own_task_logs() -> CuResult<()> {
+    let identity = StreamIdentity {
+        session_id: *b"runtime-stream02",
+        sender_id: 7,
+    };
+    let first = CapturingTx::default();
+    let second = CapturingTx::default();
+    // Even identical instance metadata must not alias two runtime owners.
+    let start = |tx| -> CuResult<_> {
+        Ok(LogstreamRuntimeApp::builder()
+            .with_instance_id(identity.sender_id)
+            .with_logstream(tx, sender_config(identity)?)
+            .build()?
+            .start()?)
+    };
+    let mut a = start(first.clone())?;
+    let mut b = start(second.clone())?;
+    a.run_one_iteration()?;
+    b.run_one_iteration()?;
+    drop(a.stop()?);
+    b.run_one_iteration()?;
+    drop(b.stop()?);
+
+    let task_logs = |tx: CapturingTx| {
+        let logs = structured_logs(identity, &tx.drain());
+        let marker = to_value(u64::MAX).unwrap();
+        assert_eq!(
+            logs.iter()
+                .filter(|entry| entry.origin.culistid.is_none()
+                    && entry.params.first() == Some(&marker))
+                .count(),
+            1
+        );
+        logs.into_iter()
+            .filter(|entry| entry.origin.task_index == Some(0) && entry.level == CuLogLevel::Info)
+            .map(|entry| entry.origin.culistid)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(task_logs(first), [Some(0)]);
+    assert_eq!(task_logs(second), [Some(0), Some(1)]);
+    Ok(())
+}
+
 #[test]
 fn generated_runtime_streams_without_local_copperlist_logging() -> CuResult<()> {
-    let _logger = RUNTIME_LOGGER.lock().unwrap();
     const ITERATIONS: usize = 4;
     let transport = CapturingTx::default();
     let captured = transport.clone();
@@ -115,27 +181,7 @@ fn generated_runtime_streams_without_local_copperlist_logging() -> CuResult<()> 
         "expected source and repair datagrams, got {}",
         datagrams.len()
     );
-    let mut log_decoder = FiniteObjectDecoder::new(
-        identity,
-        Lane::StructuredLog,
-        FiniteObjectLimits::new(4096, SYMBOL_SIZE as u16, 4),
-    )
-    .unwrap();
-    let mut logs = Vec::new();
-    for packet in &datagrams {
-        log_decoder
-            .receive_datagram(packet, |record| {
-                let (entry, used): (CuLogEntry, usize) = bincode::decode_from_slice(
-                    record.decoded().payload,
-                    bincode::config::standard(),
-                )
-                .unwrap();
-                assert_eq!(used, record.decoded().payload.len());
-                logs.push(entry);
-                Ok::<(), ()>(())
-            })
-            .unwrap();
-    }
+    let logs = structured_logs(identity, &datagrams);
     assert!(
         logs.iter()
             .any(|entry| entry.level == CuLogLevel::Info && entry.origin.task_index == Some(0))
@@ -474,7 +520,6 @@ impl CuTelemetryTx for Recorder {
 
 #[test]
 fn native_session_streams_ordinary_records_with_zero_keyframes() -> CuResult<()> {
-    let _logger = RUNTIME_LOGGER.lock().unwrap();
     let (tx, rx) = mpsc::channel();
     let builder = LogstreamRuntimeApp::builder()
         .with_instance_id(24)
@@ -515,7 +560,6 @@ mod local_keyframes {
 
     #[test]
     fn local_keyframes_survive_native_opt_out() -> CuResult<()> {
-        let _logger = super::RUNTIME_LOGGER.lock().unwrap();
         let dir =
             tempfile::tempdir_in(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target")).unwrap();
         let path = dir.path().join("local.copper");

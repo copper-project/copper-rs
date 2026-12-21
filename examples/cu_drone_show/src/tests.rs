@@ -6,16 +6,7 @@ pub(super) fn test_fleet() -> Fleet {
 }
 
 fn parked_network() -> (Fleet, epoch::Network) {
-    open_network(epoch::Network::open)
-}
-
-fn open_network(
-    open: fn(u64) -> zenoh::Result<(Fleet, epoch::Network)>,
-) -> (Fleet, epoch::Network) {
-    // Copper initializes a process-wide logger when the first controller starts.
-    static START: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _guard = START.lock().unwrap();
-    open(42).unwrap()
+    epoch::Network::open(42).unwrap()
 }
 
 pub(super) fn test_network() -> (Fleet, epoch::Network) {
@@ -29,7 +20,7 @@ fn trajectory(run: fn((Fleet, epoch::Network))) {
         .num_threads(1)
         .build()
         .unwrap()
-        .install(|| run(open_network(epoch::Network::local)));
+        .install(|| run(epoch::Network::local(42).unwrap()));
 }
 
 fn cheetah((mut fleet, net): (Fleet, epoch::Network)) -> (Fleet, epoch::Network) {

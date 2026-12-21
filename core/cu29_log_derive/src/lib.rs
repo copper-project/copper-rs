@@ -347,9 +347,13 @@ fn create_log_entry(input: TokenStream, level: CuLogLevel) -> TokenStream {
         }
     }
 
-    // Runtime logging path (unchanged)
+    // Explicit contexts retain their recording even when moved to another thread.
     #[cfg(not(debug_assertions))]
-    let log_stmt = quote! { let r = log(&mut log_entry); };
+    let log_stmt = if parsed.context_expr.is_some() {
+        quote! { let r = __cu29_log_ctx.logger().log(&mut log_entry, "", &[]); }
+    } else {
+        quote! { let r = log(&mut log_entry); }
+    };
 
     #[cfg(debug_assertions)]
     let log_stmt: TokenStream2 = {
@@ -360,8 +364,10 @@ fn create_log_entry(input: TokenStream, level: CuLogLevel) -> TokenStream {
                 syn::LitStr::new(&name_str, name.span())
             })
             .collect();
-        quote! {
-            let r = log_debug_mode(&mut log_entry, #msg_str, &[#(#keys),*]);
+        if parsed.context_expr.is_some() {
+            quote! { let r = __cu29_log_ctx.logger().log(&mut log_entry, #msg_str, &[#(#keys),*]); }
+        } else {
+            quote! { let r = log_debug_mode(&mut log_entry, #msg_str, &[#(#keys),*]); }
         }
     };
 

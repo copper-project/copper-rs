@@ -510,6 +510,7 @@ where
             let state = self.state.clone();
             let completion = self.completion.clone();
             move || {
+                let _log_scope = ctx.logger().enter();
                 let mut worker_output = CuMsg::default();
                 let typed_dispatch =
                     if let Some(slot) = dispatch.as_any().downcast_ref::<DispatchSlot<I>>() {
@@ -781,6 +782,7 @@ where
             let state = self.state.clone();
             let completion = self.completion.clone();
             move || {
+                let _log_scope = ctx.logger().enter();
                 let mut worker_output = CuMsg::default();
                 let mut task_guard = match task.lock() {
                     Ok(guard) => guard,
