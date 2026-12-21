@@ -143,7 +143,22 @@ just fsck log=logs/embedded.copper
 just textlogs log=logs/embedded.copper
 ```
 
-### Replay Debug Server
+### Record and debug a flight
+
+From `examples/cu_flight_controller`, run `just run` or `cargo run -r` to fly without recording.
+
+Physics and Copper advance once per rendered frame, by at most 1/60 second.
+Below 60 FPS, simulated time runs slower than wall time so the IMU can still
+calibrate without extra physics or controller steps per frame.
+
+1. Run `just record` (`cargo run -r --features record`) and fly the simulator.
+2. Close the window to finish writing `logs/flight_controller_sim.copper` and `logs/flight_compute_sim.copper`.
+3. Run `just debug`. In TimeTraveler, open **Connect**, refresh and attach to `quad-system-resim`.
+
+Select a board to inspect its replay. Press Ctrl+C in the terminal to stop the server.
+Save any flight you want to keep before recording again. The simulator reuses the same log paths.
+
+### Debug a single subsystem
 
 To replay a recorded simulation log through the remote debug API:
 
@@ -178,7 +193,7 @@ that was actually passed to ViTFly—run:
 
 ```bash
 # Generate a flight_compute_sim.copper log, then exit the simulator.
-just sim
+just record
 
 # Serve that compute-side log to Time Traveler.
 just resim-compute-debug
@@ -215,12 +230,6 @@ The frame is decorative. Copper resolves the boards against the recording,
 generates entity paths and sends the pick map alongside the geometry. Use
 `scene.each` when a subsystem has multiple instances.
 
-For an existing paired recording, start both replay servers above and run
-`quad-system-resim ROOT GROUP_BASE MCU_BASE COMPUTE_BASE` with the same
-simulation logs. The group server registers one endpoint per subsystem.
-TimeTraveler's `just flight mcu/0 ROOT` starts all three processes. To create
-a fresh pair without flying the simulator, use `quad-sim --record-system NEW_DIR`.
-
 ### Embedded payload catalogs
 
 The `self-describing-logs` feature records a compressed payload catalog automatically
@@ -246,7 +255,7 @@ Use `just logtool-catalog <log> <subcommand> [flags]` for the full catalog-backe
 Run these commands from this directory. `demo` exits cleanly and finalizes both logs.
 
 ```bash
-just demo
+just record
 just catalog
 just catalog logs/flight_compute_sim.copper
 just logextract-catalog > logs/mcu.jsonl
@@ -330,7 +339,7 @@ Maintainers can run `just deploy` locally to build both bundles and publish them
 
 The forest browser bundle enables the compile-time `autonomous-demo` profile: it arms in Angle mode and
 engages AUTO once the IMU passes its stationary calibration, then keeps running. The native `just demo` profile uses
-the same autonomous start and exits cleanly after 45 simulated seconds to finalize its logs.
+the same autonomous start and exits after 45 simulated seconds. Record that flight with `cargo run -r --features autonomous-demo,record`.
 
 The split BevyMon path reuses the same `cu_bevymon::spawn_split_layout(...)` shell as
 `cu_rp_balancebot` and `cu_bevymon_demo`, but the left panel still runs the real flight-controller
@@ -342,13 +351,13 @@ publishes depth and confidence maps, calibration and rig transforms, plus IMU, m
 barometer, and frame metadata. Bevy performs the camera rendering and GPU depth readback; the
 simulator injects those buffers into the preempted `cu_zed::Zed` source. The compute graph runs
 ViTFly inference on the CPU by default and draws its predicted velocity over the top-right depth
-inset. From this directory, `cargo run -r` builds with the NVIDIA CUDA toolkit and tries GPU inference first. If CUDA device initialization fails, ViTFly uses the CPU. Use `just sim` for a build without CUDA dependencies.
+inset. Use `just sim-cuda` for GPU inference with the NVIDIA CUDA toolkit.
 With Intel oneAPI MKL installed, use `just sim-mkl` for accelerated CPU inference. It defaults
 to `MKLROOT=/opt/intel/oneapi` and `MKL_NUM_THREADS=1`; both can be overridden in the environment.
 For a direct Cargo launch, use `cargo run --release --features vitfly-mkl`.
 
 The simulator has mutually exclusive `forest-world` and `urban-world` features. `forest-world` is
-the default for `cargo run` and `just sim`; use `just sim-urban` for the original city scene. The
+the default for `cargo run` and `just run`. Use `just sim-urban` for the original city scene. The
 equivalent Cargo commands are:
 
 ```bash
@@ -378,14 +387,11 @@ Bevy and Avian. The setting is scoped to this example, and an existing shell val
 The simulator reads RC input from a host joystick device (`evdev`). By default it only auto-connects to
 radio-style joystick profiles, to avoid false positives from keyboards/mice/gamepads that also expose joystick interfaces.
 
-Environment variables:
+To prefer a device by name or allow generic joysticks, pass a simulator option.
 
 ```bash
-# Prefer a specific device name substring (case-insensitive)
-CU_SIM_JOYSTICK="radiomaster" just sim
-
-# Allow generic/non-radio joystick devices as RC input
-CU_SIM_ALLOW_GENERIC_JOYSTICK=1 just sim
+cargo run -r -- --joystick radiomaster
+cargo run -r -- --allow-generic-joystick
 ```
 
 Notes:

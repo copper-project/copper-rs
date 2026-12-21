@@ -1,10 +1,16 @@
-import "../../support/just/viewers.just"
-set allow-duplicate-recipes
-
-ROOT := shell('cd "$1/../.." && pwd', justfile_directory())
+ROOT := justfile_directory() / "../.."
 
 # Run the Bevy + Copper simulation loop.
-default: sim
+run:
+  cargo run -r
+
+# Record the MCU and companion during an interactive flight.
+record:
+  cargo run -r --features record
+
+# Serve the recorded flight to TimeTraveler.
+debug:
+  cargo run -r --features rerun --bin quad-system-resim
 
 # Render the complete simulated deployment graph.
 graph config="flight_controller.ron" output="graph.svg" mission="default" features="sim":
@@ -27,38 +33,19 @@ end2end:
 
 # A quick test to see if the sim can pick up your RC.
 rc:
-  #!/usr/bin/env bash
-  set -euo pipefail
-  cd "{{ROOT}}"
-  cargo run -p cu-flight-controller --no-default-features --features sim --bin rc-tester
+  cargo run --bin rc-tester
 
-# Run the Bevy + Copper simulation loop.
-sim:
-  #!/usr/bin/env bash
-  set -euo pipefail
-  cd "{{ROOT}}"
-  cargo --config examples/cu_flight_controller/.cargo/config.toml run -r -p cu-flight-controller --no-default-features --features sim,forest-world --bin quad-sim
-
-# Run a self-starting autonomous demo and exit cleanly so logs are finalized.
+# Run the autonomous demo for 45 simulated seconds.
 demo:
-  #!/usr/bin/env bash
-  set -euo pipefail
-  cd "{{ROOT}}"
-  cargo --config examples/cu_flight_controller/.cargo/config.toml run -r -p cu-flight-controller --no-default-features --features sim,forest-world,autonomous-demo --bin quad-sim
+  cargo run -r --features autonomous-demo
 
-# Run the Bevy + Copper simulation loop in the urban world.
+# Fly in the urban world.
 sim-urban:
-  #!/usr/bin/env bash
-  set -euo pipefail
-  cd "{{ROOT}}"
-  cargo --config examples/cu_flight_controller/.cargo/config.toml run -r -p cu-flight-controller --no-default-features --features sim,urban-world --bin quad-sim
+  cargo run -r --no-default-features --features sim,urban-world
 
-# Run the simulator with ViTFly inference on NVIDIA CUDA.
+# Run ViTFly on NVIDIA CUDA.
 sim-cuda:
-  #!/usr/bin/env bash
-  set -euo pipefail
-  cd "{{ROOT}}"
-  cargo run --release -p cu-flight-controller --no-default-features --features vitfly-cuda,forest-world --bin quad-sim
+  cargo run -r --features vitfly-cuda
 
 # Run the simulator with ViTFly CPU inference accelerated by Intel MKL.
 sim-mkl:
@@ -69,56 +56,19 @@ sim-mkl:
   cd "{{ROOT}}"
   cargo --config examples/cu_flight_controller/.cargo/config.toml run --release -p cu-flight-controller --no-default-features --features vitfly-mkl,forest-world --bin quad-sim
 
-# Run the replay-backed remote debug server for the flight controller log.
+# Debug an MCU simulation or firmware recording.
 resim-mcu-debug debug_base="copper/examples/cu_flight_controller/debug/v1" log="logs/flight_controller_sim.copper" replay_log="logs/flight_controller_resim.copper" recording="sim":
-  #!/usr/bin/env bash
-  set -euo pipefail
-  example_dir="{{justfile_directory()}}"
-  log="{{log}}"
-  replay_log="{{replay_log}}"
-  if [[ "$log" != /* ]]; then
-    log="${example_dir}/${log}"
-  fi
-  if [[ "$replay_log" != /* ]]; then
-    replay_log="${example_dir}/${replay_log}"
-  fi
-  case "{{recording}}" in
-    firmware) features=firmware-replay ;;
-    sim) features=rerun ;;
-    *) echo "recording must be sim or firmware" >&2; exit 2 ;;
-  esac
-  cd "{{ROOT}}"
-  cargo --config examples/cu_flight_controller/.cargo/config.toml run --profile debug-optimized -p cu-flight-controller --no-default-features --features "$features" --bin quad-resim -- \
-    --debug-base "{{debug_base}}" \
-    --log-base "$log" \
-    --replay-log-base "$replay_log"
+  cargo run -r --no-default-features --features {{if recording == "firmware" { "firmware-replay" } else if recording == "sim" { "rerun" } else { error("Choose sim or firmware") }}} --bin quad-resim -- \
+    --debug-base {{quote(debug_base)}} --log-base {{quote(log)}} --replay-log-base {{quote(replay_log)}}
 
-# Run the replay-backed debugger for the compute log, including the depth
-# images that were actually presented to ViTFly.
+# Debug the compute log with the depth images sent to ViTFly.
 resim-compute-debug debug_base="copper/examples/cu_flight_controller/compute/debug/v1" log="logs/flight_compute_sim.copper" replay_log="logs/flight_compute_resim.copper":
-  #!/usr/bin/env bash
-  set -euo pipefail
-  example_dir="{{justfile_directory()}}"
-  log="{{log}}"
-  replay_log="{{replay_log}}"
-  if [[ "$log" != /* ]]; then
-    log="${example_dir}/${log}"
-  fi
-  if [[ "$replay_log" != /* ]]; then
-    replay_log="${example_dir}/${replay_log}"
-  fi
-  cd "{{ROOT}}"
-  cargo --config examples/cu_flight_controller/.cargo/config.toml run --profile debug-optimized -p cu-flight-controller --no-default-features --features rerun --bin quad-compute-resim -- \
-    --debug-base "{{debug_base}}" \
-    --log-base "$log" \
-    --replay-log-base "$replay_log"
+  cargo run -r --features rerun --bin quad-compute-resim -- \
+    --debug-base {{quote(debug_base)}} --log-base {{quote(log)}} --replay-log-base {{quote(replay_log)}}
 
 # Run the Bevy + Copper simulation loop with cu_bevymon embedded in the window.
 bevy:
-  #!/usr/bin/env bash
-  set -euo pipefail
-  cd "{{ROOT}}"
-  cargo run -p cu-flight-controller --no-default-features --features bevymon,forest-world --bin quad-bevymon
+  cargo run --no-default-features --features bevymon,forest-world --bin quad-bevymon
 
 # Rebuild the local prototype-world GLB, editable Blender scene, and spawn-point preview.
 forest-assets:
@@ -182,48 +132,19 @@ deep-fsck log="logs/flight_controller_sim.copper":
 
 # Catalog-backed CLI for inspection, run selection and validation.
 logtool-catalog log="logs/flight_controller_sim.copper" *args:
-  #!/usr/bin/env bash
-  set -euo pipefail
-  log="{{log}}"
-  if [[ "$log" != /* ]]; then
-    log="{{justfile_directory()}}/${log}"
-  fi
-  cd "{{ROOT}}"
-  cargo run --quiet -p cu29-export --features self-describing-logs --bin cu29-logextract -- "$log" {{args}}
+  cargo run --quiet -p cu29-export --features self-describing-logs --bin cu29-logextract -- {{quote(log)}} {{args}}
 
 # Decode MCU CopperLists using compiled Rust types (JSON export).
 logextract-native log="logs/flight_controller_sim.copper":
-  #!/usr/bin/env bash
-  set -euo pipefail
-  example_dir="{{justfile_directory()}}"
-  log="{{log}}"
-  if [[ "$log" != /* ]]; then
-    log="${example_dir}/${log}"
-  fi
-  cd "{{ROOT}}"
-  RUST_BACKTRACE=1 cargo run -p cu-flight-controller --no-default-features --features logreader --bin quad-logreader -- "$log" extract-copperlists --export-format json
+  cargo run --no-default-features --features logreader --bin quad-logreader -- {{quote(log)}} extract-copperlists --export-format json
 
 # Decode compute CopperLists using compiled Rust types (JSON export).
 compute-logextract-native log="logs/flight_compute_sim.copper":
-  #!/usr/bin/env bash
-  set -euo pipefail
-  log="{{log}}"
-  if [[ "$log" != /* ]]; then
-    log="{{justfile_directory()}}/${log}"
-  fi
-  cd "{{ROOT}}"
-  RUST_BACKTRACE=1 cargo run -p cu-flight-controller --no-default-features --features compute-logreader --bin quad-compute-logreader -- "$log" extract-copperlists --export-format json
+  cargo run --no-default-features --features compute-logreader --bin quad-compute-logreader -- {{quote(log)}} extract-copperlists --export-format json
 
 # Run the compute-subsystem log reader fsck.
 compute-fsck log="logs/flight_compute_sim.copper":
-  #!/usr/bin/env bash
-  set -euo pipefail
-  log="{{log}}"
-  if [[ "$log" != /* ]]; then
-    log="{{justfile_directory()}}/${log}"
-  fi
-  cd "{{ROOT}}"
-  RUST_BACKTRACE=1 cargo run -p cu-flight-controller --no-default-features --features compute-logreader --bin quad-compute-logreader -- "$log" fsck
+  cargo run --no-default-features --features compute-logreader --bin quad-compute-logreader -- {{quote(log)}} fsck
 
 # Build the cu_flight_controller Python extension module.
 py-build:
@@ -246,32 +167,11 @@ py log="logs/flight_controller_sim.copper": py-build
 
 # Run log reader fsck against a log file.
 fsck log="logs/flight_controller_sim.copper":
-  #!/usr/bin/env bash
-  set -euo pipefail
-  example_dir="{{justfile_directory()}}"
-  log="{{log}}"
-  if [[ "$log" != /* ]]; then
-    log="${example_dir}/${log}"
-  fi
-  cd "{{ROOT}}"
-  RUST_BACKTRACE=1 cargo run -p cu-flight-controller --no-default-features --features logreader --bin quad-logreader -- "$log" fsck
+  cargo run --no-default-features --features logreader --bin quad-logreader -- {{quote(log)}} fsck
 
 # Extract text logs with a specified log index directory.
 textlogs log="logs/embedded.copper" index="../../target/debug/cu29_log_index":
-  #!/usr/bin/env bash
-  set -euo pipefail
-  example_dir="{{justfile_directory()}}"
-  log="{{log}}"
-  index="{{index}}"
-  if [[ "$log" != /* ]]; then
-    log="${example_dir}/${log}"
-  fi
-  if [[ "$index" != /* ]]; then
-    index="${example_dir}/${index}"
-  fi
-  [[ -e "$index" ]] || { echo "log index not found: $index" >&2; exit 1; }
-  cd "{{ROOT}}"
-  RUST_BACKTRACE=1 cargo run -p cu-flight-controller --no-default-features --features logreader --bin quad-logreader -- "$log" extract-text-log "$index"
+  cargo run --no-default-features --features logreader --bin quad-logreader -- {{quote(log)}} extract-text-log {{quote(index)}}
 
 # `just fw [features] [profile]` defaults to rotating ESC telemetry, no diagnostics, and the `screaming` profile.
 #

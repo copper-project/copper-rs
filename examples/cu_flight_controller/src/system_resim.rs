@@ -22,6 +22,14 @@ mod compute {
     )]
     struct Companion {}
     pub(super) type Replay = Companion;
+
+    pub(super) fn callback(
+        cl: &default::CuList,
+        _: RobotClock,
+        _: RobotClockMock,
+    ) -> Box<dyn for<'a> FnMut(default::SimStep<'a>) -> SimOverride + '_> {
+        Box::new(move |step| default::recorded_debug_replay_step(step, cl))
+    }
 }
 
 #[copper_runtime(
@@ -41,19 +49,48 @@ fn callback(
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let args = std::env::args().skip(1).collect::<Vec<_>>();
-    let root = Path::new(args.first().map(String::as_str).unwrap_or("logs")).canonicalize()?;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("logs");
+    for name in ["flight_controller_sim.copper", "flight_compute_sim.copper"] {
+        cu29::replay::ensure_log_family_exists(&root.join(name))
+            .map_err(|err| format!("{err}. Run `just record` first."))?;
+    }
+    let root = root.canonicalize()?;
     let mut server =
         RemoteDebugZenohServer::<Flight, _, _, _, NoopSectionStorage, NoopLogger, _>::new(
-            RemoteDebugPaths::new(
-                args.get(1)
-                    .map(String::as_str)
-                    .unwrap_or("copper/examples/cu_flight_controller/system/debug/v1"),
-            ),
+            RemoteDebugPaths::new("copper/examples/cu_flight_controller/system/debug/v1"),
             |_| Err("Open this recording with distributed.open".into()),
             callback,
             cu29::simulation::recorded_copperlist_timestamp,
         )?
+        .with_local_replay::<Flight, _, _, _, NoopSectionStorage, NoopLogger, _>(
+            |participant, _| {
+                let (clock, mock) = RobotClock::mock();
+                let app = Flight::builder()
+                    .with_clock(clock.clone())
+                    .with_instance_id(participant.instance_id)
+                    .with_sim_callback(&mut |_| SimOverride::ExecuteByRuntime)
+                    .build()?
+                    .into_inner();
+                Ok((app, clock, mock))
+            },
+            callback,
+            cu29::simulation::recorded_copperlist_timestamp,
+        )?
+        .with_local_replay::<compute::Replay, _, _, _, NoopSectionStorage, NoopLogger, _>(
+            |participant, _| {
+                let (clock, mock) = RobotClock::mock();
+                let app = compute::Replay::builder()
+                    .with_clock(clock.clone())
+                    .with_instance_id(participant.instance_id)
+                    .with_sim_callback(&mut |_| SimOverride::ExecuteByRuntime)
+                    .build()?
+                    .into_inner();
+                Ok((app, clock, mock))
+            },
+            compute::callback,
+            cu29::simulation::recorded_copperlist_timestamp,
+        )?
+        .with_distributed_log_root(&root)
         .with_distributed_replay(move |dir| {
             if dir.canonicalize().ok().as_ref() != Some(&root) {
                 return Err("Expected the simulation logs directory".into());
@@ -63,15 +100,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     root.join("flight_controller_sim.copper"),
                     root.join("flight_compute_sim.copper"),
                 ])?
-                .register_debug::<Flight>("mcu")?
-                .register_debug::<compute::Replay>("compute")
+                .register_debug::<Flight>(Flight::subsystem().id().expect("configured subsystem"))?
+                .register_debug::<compute::Replay>(
+                    compute::Replay::subsystem()
+                        .id()
+                        .expect("configured subsystem"),
+                )
         })
         .with_system_view(SystemView::spatial_3d("airframe", "Airframe"), airframe)?;
-    if let [_, _, mcu, compute] = args.as_slice() {
-        server = server
-            .with_subsystem_replay("mcu", mcu)
-            .with_subsystem_replay("compute", compute);
-    }
     server.serve_until_stopped()?;
     Ok(())
 }
@@ -223,6 +259,16 @@ fn airframe(scene: &mut SystemScene) -> CuResult<()> {
     }
     scene.log("", &rerun::ViewCoordinates::RIGHT_HAND_Z_UP())?;
     scene.log("frame", &chassis.mesh())?;
-    scene.part("mcu", "flight_controller", &fc.mesh())?;
-    scene.part("compute", "companion", &computer.mesh())
+    scene.part(
+        Flight::subsystem().id().expect("configured subsystem"),
+        "flight_controller",
+        &fc.mesh(),
+    )?;
+    scene.part(
+        compute::Replay::subsystem()
+            .id()
+            .expect("configured subsystem"),
+        "companion",
+        &computer.mesh(),
+    )
 }

@@ -26,11 +26,20 @@
 //! Use `register_debug::<App>` for reflected tasks or `register::<App>` for
 //! recorded messages alone. The factory controls which directories are allowed.
 //!
+//! A linked server can advertise its default `log_root` with
+//! [`RemoteDebugZenohServer::with_distributed_log_root`].
 //! Call `process.describe` without a session. If `distributed_methods` is
 //! present, call `distributed.open` with `{"log_root":"show"}`. Set
 //! `allow_partial` to true to accept missing logs or unresolved origins.
 //! The reply includes `session_id`, `capabilities` and the inventory. The
 //! whole group uses one lease. Use `health.ping` and `session.close` as usual.
+//!
+//! Register [`RemoteDebugZenohServer::with_local_replay`] once per subsystem
+//! to inspect different application types on the same endpoint. Each entry
+//! in `replays` contains a participant, debug base and log base. Open the
+//! selected log with `session.open` and use that session ID for the ordinary
+//! debugger methods. Close it before switching participants. The distributed
+//! cursor and selection remain available throughout.
 //!
 //! All other `distributed.*` methods take that session ID. A participant is
 //! `{"subsystem_id":"drone","instance_id":42}`. Times are nanoseconds.
@@ -156,7 +165,11 @@
 //!
 //! Session lease:
 //!
-//! - Exactly one replay session may be active at a time.
+//! - Exactly one replay session may be active at a time. A distributed
+//!   session may additionally host one local participant replay using
+//!   [`RemoteDebugZenohServer::with_local_replay`]. Open it with the exact
+//!   `log_base` from the group inventory. Close the participant lease before
+//!   switching logs. Closing the group also releases its participant.
 //! - The client should send a session-scoped `health.ping` every second while otherwise idle.
 //! - Any request carrying the active `session_id` renews its lease.
 //! - The session is automatically closed after 3 seconds without session activity.
@@ -309,6 +322,7 @@
 use crate::app::{CuSimApplication, CurrentRuntimeCopperList};
 use crate::config::{BridgeChannelConfigRepresentation, Flavor, read_configuration_str};
 use crate::debug::{CuDebugSession, IndexedResolveMode, JumpOutcome};
+use crate::distributed_replay::Participant;
 use crate::pool::{
     CollectedDebugHandleAttachment, CuSharedMemoryElementType, DebugHandleEncoding,
     collect_debug_handle_attachments, with_debug_handle_contents,
@@ -340,7 +354,6 @@ use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
-#[cfg(target_os = "linux")]
 use std::sync::Arc;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -1043,7 +1056,7 @@ fn remote_debug_registry_entry_path(debug_base: &str) -> PathBuf {
     remote_debug_registry_dir().join(format!("{id:016x}.json"))
 }
 
-fn capture_current_process_info(default_debug_base: &str) -> RemoteDebugProcessInfo {
+fn capture_current_process_info(debug_base: &str) -> RemoteDebugProcessInfo {
     let argv = std::env::args_os()
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect::<Vec<_>>();
@@ -1053,8 +1066,8 @@ fn capture_current_process_info(default_debug_base: &str) -> RemoteDebugProcessI
             .unwrap_or_else(|| PathBuf::from("unknown"))
     });
     let working_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let debug_base =
-        extract_flag_value(&argv, "--debug-base").unwrap_or_else(|| default_debug_base.to_owned());
+    // One process may serve multiple endpoints under the same command line.
+    let debug_base = debug_base.to_owned();
     let log_base = extract_flag_value(&argv, "--log-base")
         .map(PathBuf::from)
         .map(|path| {
@@ -1537,6 +1550,34 @@ impl EventPublishers {
     }
 }
 
+struct ReplayHandler<App, P, CB, TF, S, L>
+where
+    App: CuSimApplication<S, L> + ReflectTaskIntrospection + CurrentRuntimeCopperList<P>,
+    L: UnifiedLogWrite<S> + 'static,
+    S: SectionStorage,
+    P: CopperListTuple + 'static,
+    CB: for<'a> Fn(
+            &'a crate::copperlist::CopperList<P>,
+            RobotClock,
+            RobotClockMock,
+        )
+            -> Box<dyn for<'z> FnMut(App::Step<'z>) -> crate::simulation::SimOverride + 'a>
+        + Clone,
+    TF: Fn(&crate::copperlist::CopperList<P>) -> Option<CuTime> + Clone,
+{
+    paths: RemoteDebugPaths,
+    event_publishers: Arc<EventPublishers>,
+    build_callback: CB,
+    time_of: TF,
+    sessions: HashMap<String, SessionState<App, P, CB, TF, S, L>>,
+    groups: distributed::Groups,
+    next_session_id: u64,
+    next_watch_id: u64,
+    next_op_id: u64,
+    session_lifecycle: SessionLifecycleLimits,
+    process_info: RemoteDebugProcessInfo,
+}
+
 pub struct RemoteDebugZenohServer<App, P, CB, TF, S, L, AF>
 where
     App: CuSimApplication<S, L> + ReflectTaskIntrospection + CurrentRuntimeCopperList<P>,
@@ -1553,7 +1594,6 @@ where
     TF: Fn(&crate::copperlist::CopperList<P>) -> Option<CuTime> + Clone,
     AF: Fn(&SessionOpenParams) -> CuResult<(App, RobotClock, RobotClockMock)>,
 {
-    paths: RemoteDebugPaths,
     session: zenoh::Session,
     #[cfg(target_os = "linux")]
     shm_provider: Arc<RemoteDebugShmProvider>,
@@ -1562,18 +1602,9 @@ where
     request_sub: ZenohSubscriber,
     #[cfg(target_os = "linux")]
     reply_publishers: HashMap<String, zenoh::pubsub::Publisher<'static>>,
-    event_publishers: EventPublishers,
     app_factory: AF,
-    build_callback: CB,
-    time_of: TF,
-    sessions: HashMap<String, SessionState<App, P, CB, TF, S, L>>,
-    groups: distributed::Groups,
-    next_session_id: u64,
-    next_watch_id: u64,
-    next_op_id: u64,
+    handler: ReplayHandler<App, P, CB, TF, S, L>,
     stop_requested: bool,
-    session_lifecycle: SessionLifecycleLimits,
-    process_info: RemoteDebugProcessInfo,
     _registry_registration: Option<RemoteDebugRegistryRegistration>,
 }
 
@@ -1665,7 +1696,6 @@ where
         };
 
         Ok(Self {
-            paths,
             session,
             #[cfg(target_os = "linux")]
             shm_provider,
@@ -1674,23 +1704,20 @@ where
             request_sub,
             #[cfg(target_os = "linux")]
             reply_publishers: HashMap::new(),
-            event_publishers: EventPublishers {
-                cursor: cursor_pub,
-                run: run_pub,
-                watch: watch_pub,
-                health: health_pub,
-            },
+            handler: ReplayHandler::new(
+                paths,
+                process_info,
+                Arc::new(EventPublishers {
+                    cursor: cursor_pub,
+                    run: run_pub,
+                    watch: watch_pub,
+                    health: health_pub,
+                }),
+                build_callback,
+                time_of,
+            ),
             app_factory,
-            build_callback,
-            time_of,
-            sessions: HashMap::new(),
-            groups: distributed::Groups::default(),
-            next_session_id: 1,
-            next_watch_id: 1,
-            next_op_id: 1,
             stop_requested: false,
-            session_lifecycle: SessionLifecycleLimits::default(),
-            process_info,
             _registry_registration: registry_registration,
         })
     }
@@ -1705,14 +1732,92 @@ where
         + Sync
         + 'static,
     ) -> Self {
-        self.groups.factory = Some(Box::new(factory));
+        self.handler.groups.factory = Some(Box::new(factory));
         self
+    }
+
+    /// Advertise the default recording directory for distributed.open in
+    /// process.describe. The replay factory still validates each requested root.
+    pub fn with_distributed_log_root(mut self, root: impl Into<PathBuf>) -> Self {
+        self.handler.groups.log_root = Some(root.into());
+        self
+    }
+
+    /// Register a typed participant replay on this server's existing transport.
+    /// The server resolves the participant from the open group inventory before
+    /// invoking the factory. Only the selected app is instantiated. Its lease,
+    /// cursor and schema are separate from the system cursor.
+    pub fn with_local_replay<A, T, C, F, Storage, Log, Factory>(
+        mut self,
+        factory: Factory,
+        callback: C,
+        time_of: F,
+    ) -> CuResult<Self>
+    where
+        A: CuSimApplication<Storage, Log>
+            + crate::app::CuSubsystemMetadata
+            + ReflectTaskIntrospection
+            + CurrentRuntimeCopperList<T>
+            + 'static,
+        T: CopperListTuple + 'static,
+        Storage: SectionStorage + 'static,
+        Log: UnifiedLogWrite<Storage> + 'static,
+        C: for<'a> Fn(
+                &'a crate::copperlist::CopperList<T>,
+                RobotClock,
+                RobotClockMock,
+            )
+                -> Box<dyn for<'z> FnMut(A::Step<'z>) -> crate::simulation::SimOverride + 'a>
+            + Clone
+            + 'static,
+        F: Fn(&crate::copperlist::CopperList<T>) -> Option<CuTime> + Clone + 'static,
+        Factory: Fn(&Participant, &SessionOpenParams) -> CuResult<(A, RobotClock, RobotClockMock)>
+            + 'static,
+    {
+        let subsystem = A::subsystem()
+            .id()
+            .ok_or_else(|| CuError::from("Local replay requires a subsystem"))?;
+        let paths = self.handler.paths.clone();
+        let events = self.handler.event_publishers.clone();
+        let info = self.handler.process_info.clone();
+        if subsystem.is_empty() || self.handler.groups.replays.contains_key(subsystem) {
+            return Err("Missing or duplicate subsystem replay".into());
+        }
+        self.handler
+            .groups
+            .replays
+            .insert(subsystem.to_owned(), paths.base.clone());
+        self.handler.groups.local.insert(
+            subsystem.to_owned(),
+            Box::new(move |participant, request, next| {
+                let mut handler = ReplayHandler::<A, T, C, F, Storage, Log>::new(
+                    paths.clone(),
+                    info.clone(),
+                    events.clone(),
+                    callback.clone(),
+                    time_of.clone(),
+                );
+                handler.next_session_id = next;
+                let response = handler.handle_session_open(
+                    request.request_id.clone(),
+                    &request.params,
+                    |params| factory(participant, params),
+                );
+                (
+                    response,
+                    Box::new(move |request, codec| handler.dispatch_request(request, codec)),
+                )
+            }),
+        );
+        Ok(self)
     }
 
     /// Route ordinary replay for every instance of a subsystem to an
     /// independent debug endpoint. The run inventory supplies the log paths.
     pub fn with_subsystem_replay(mut self, subsystem: &str, debug_base: impl Into<String>) -> Self {
-        self.groups
+        self.handler.groups.local.remove(subsystem);
+        self.handler
+            .groups
             .replays
             .insert(subsystem.to_owned(), debug_base.into());
         self
@@ -1729,6 +1834,7 @@ where
             || !view.root.starts_with('/')
             || view.root.len() < 2
             || self
+                .handler
                 .groups
                 .views
                 .iter()
@@ -1736,7 +1842,7 @@ where
         {
             return Err("Invalid or duplicate system view".into());
         }
-        self.groups.views.push((view, render));
+        self.handler.groups.views.push((view, render));
         Ok(self)
     }
 
@@ -1780,7 +1886,7 @@ where
         let sample = match maybe_sample {
             Some(sample) => sample,
             None => {
-                self.cleanup_expired_sessions();
+                self.handler.cleanup_expired_sessions();
                 return Ok(false);
             }
         };
@@ -1843,9 +1949,183 @@ where
             );
         }
 
-        self.cleanup_expired_sessions();
+        self.handler.cleanup_expired_sessions();
         let (mut response, attachments) =
             collect_debug_handle_attachments(|| self.dispatch_request(&request, codec));
+        response.attachments = attachments
+            .into_iter()
+            .map(DebugRpcAttachment::from)
+            .collect();
+        response
+    }
+
+    #[cfg(target_os = "linux")]
+    fn allocate_shm_reply(&self, size: usize) -> Result<ZShmMut, String> {
+        if size >= self.shm_config.pool_size_bytes {
+            return Err(format!(
+                "{} reply is not smaller than the configured {} SHM pool",
+                format_bytes(size),
+                format_bytes(self.shm_config.pool_size_bytes),
+            ));
+        }
+
+        let started = Instant::now();
+        loop {
+            self.shm_provider.garbage_collect();
+            self.shm_provider.defragment();
+            match zenoh::Wait::wait(self.shm_provider.alloc(size)) {
+                Ok(buffer) => return Ok(buffer),
+                Err(_) if started.elapsed() < SHM_REPLY_ALLOC_TIMEOUT => {
+                    std::thread::sleep(SHM_REPLY_ALLOC_POLL_INTERVAL);
+                }
+                Err(err) => {
+                    return Err(format!(
+                        "allocation remained unavailable for {:?}: {err}",
+                        SHM_REPLY_ALLOC_TIMEOUT
+                    ));
+                }
+            }
+        }
+    }
+
+    fn publish_reply(
+        &mut self,
+        topic: &str,
+        response: &DebugRpcResponse,
+        codec: WireCodec,
+    ) -> CuResult<()> {
+        let payload = encode_payload(response, codec, "RemoteDebug: failed to serialize response")?;
+
+        #[cfg(not(target_os = "linux"))]
+        {
+            let publisher = zenoh::Wait::wait(self.session.declare_publisher(keyexpr(topic)?))
+                .map_err(cu_error_map(
+                    "RemoteDebug: failed to declare reply publisher",
+                ))?;
+            zenoh::Wait::wait(publisher.put(payload).encoding(codec.encoding()))
+                .map_err(cu_error_map("RemoteDebug: failed to publish reply"))?;
+            zenoh::Wait::wait(publisher.undeclare()).map_err(cu_error_map(
+                "RemoteDebug: failed to undeclare reply publisher",
+            ))?;
+            Ok(())
+        }
+
+        #[cfg(target_os = "linux")]
+        {
+            if !self.reply_publishers.contains_key(topic) {
+                let publisher = zenoh::Wait::wait(self.session.declare_publisher(keyexpr(topic)?))
+                    .map_err(cu_error_map(
+                        "RemoteDebug: failed to declare reply publisher",
+                    ))?;
+                self.reply_publishers.insert(topic.to_owned(), publisher);
+            }
+            let publisher = self
+                .reply_publishers
+                .get(topic)
+                .ok_or_else(|| CuError::from("RemoteDebug: reply publisher cache miss"))?;
+            if payload.len() < self.shm_config.message_size_threshold_bytes {
+                return zenoh::Wait::wait(publisher.put(payload).encoding(codec.encoding()))
+                    .map_err(cu_error_map("RemoteDebug: failed to publish reply"));
+            }
+
+            let mut shm_payload = match self.allocate_shm_reply(payload.len()) {
+                Ok(shm_payload) => shm_payload,
+                Err(err) => {
+                    let allocation_error = err_response(
+                        response.request_id.clone(),
+                        "SharedMemoryCapacity",
+                        &format!(
+                            "RemoteDebug refused to copy a {} reply over the socket because its \
+                             mandatory {} SHM pool could not allocate it: {err}",
+                            format_bytes(payload.len()),
+                            format_bytes(self.shm_config.pool_size_bytes),
+                        ),
+                    );
+                    let error_payload = encode_payload(
+                        &allocation_error,
+                        codec,
+                        "RemoteDebug: failed to serialize SHM allocation error",
+                    )?;
+                    return zenoh::Wait::wait(
+                        publisher.put(error_payload).encoding(codec.encoding()),
+                    )
+                    .map_err(cu_error_map(
+                        "RemoteDebug: failed to publish SHM allocation error",
+                    ));
+                }
+            };
+            shm_payload[..].copy_from_slice(&payload);
+            zenoh::Wait::wait(publisher.put(shm_payload).encoding(codec.encoding()))
+                .map_err(cu_error_map("RemoteDebug: failed to publish SHM reply"))
+        }
+    }
+
+    fn dispatch_request(
+        &mut self,
+        request: &DebugRpcRequest,
+        codec: WireCodec,
+    ) -> DebugRpcResponse {
+        if let Some(response) =
+            self.handler
+                .groups
+                .dispatch_local(request, codec, &mut self.handler.next_session_id)
+        {
+            return response;
+        }
+        if request.method == "session.open" {
+            return self.handler.handle_session_open(
+                request.request_id.clone(),
+                &request.params,
+                &self.app_factory,
+            );
+        }
+        self.handler.dispatch_request(request, codec)
+    }
+}
+
+impl<App, P, CB, TF, S, L> ReplayHandler<App, P, CB, TF, S, L>
+where
+    App: CuSimApplication<S, L> + ReflectTaskIntrospection + CurrentRuntimeCopperList<P>,
+    L: UnifiedLogWrite<S> + 'static,
+    S: SectionStorage,
+    P: CopperListTuple + 'static,
+    CB: for<'a> Fn(
+            &'a crate::copperlist::CopperList<P>,
+            RobotClock,
+            RobotClockMock,
+        )
+            -> Box<dyn for<'z> FnMut(App::Step<'z>) -> crate::simulation::SimOverride + 'a>
+        + Clone,
+    TF: Fn(&crate::copperlist::CopperList<P>) -> Option<CuTime> + Clone,
+{
+    fn new(
+        paths: RemoteDebugPaths,
+        process_info: RemoteDebugProcessInfo,
+        event_publishers: Arc<EventPublishers>,
+        build_callback: CB,
+        time_of: TF,
+    ) -> Self {
+        Self {
+            paths,
+            process_info,
+            event_publishers,
+            build_callback,
+            time_of,
+            sessions: HashMap::new(),
+            groups: distributed::Groups::default(),
+            next_session_id: 1,
+            next_watch_id: 1,
+            next_op_id: 1,
+            session_lifecycle: SessionLifecycleLimits::default(),
+        }
+    }
+
+    fn dispatch_request(
+        &mut self,
+        request: &DebugRpcRequest,
+        codec: WireCodec,
+    ) -> DebugRpcResponse {
+        let response = self.dispatch_method(request, codec);
         if let Some(session_id) = request.session_id.as_deref()
             && let Some(state) = self.sessions.get_mut(session_id)
         {
@@ -1856,18 +2136,10 @@ where
         {
             group.touched = Instant::now();
         }
-        response.attachments = attachments
-            .into_iter()
-            .map(DebugRpcAttachment::from)
-            .collect();
         response
     }
 
-    fn dispatch_request(
-        &mut self,
-        request: &DebugRpcRequest,
-        codec: WireCodec,
-    ) -> DebugRpcResponse {
+    fn dispatch_method(&mut self, request: &DebugRpcRequest, codec: WireCodec) -> DebugRpcResponse {
         let request_id = request.request_id.clone();
 
         match request.method.as_str() {
@@ -1880,7 +2152,6 @@ where
             ),
             "representation.list" => self.handle_representation_list(request),
             "representation.read" => self.handle_representation_read(request),
-            "session.open" => self.handle_session_open(request_id, &request.params),
             "session.close" => self.handle_session_close(request_id, request.session_id.as_deref()),
             "session.capabilities" => {
                 self.handle_session_capabilities(request_id, request.session_id.as_deref())
@@ -1979,7 +2250,12 @@ where
         }
     }
 
-    fn handle_session_open(&mut self, request_id: String, params: &Value) -> DebugRpcResponse {
+    fn handle_session_open(
+        &mut self,
+        request_id: String,
+        params: &Value,
+        factory: impl FnOnce(&SessionOpenParams) -> CuResult<(App, RobotClock, RobotClockMock)>,
+    ) -> DebugRpcResponse {
         let parsed: SessionOpenParams = match from_params(params) {
             Ok(v) => v,
             Err(err) => return param_err_response(request_id, err),
@@ -1998,7 +2274,7 @@ where
         let wire_codec = negotiate_codec(parsed.codecs.as_deref()).unwrap_or(WireCodec::Cbor);
 
         let path = PathBuf::from(&parsed.log_base);
-        let (app, clock, clock_mock) = match (self.app_factory)(&parsed) {
+        let (app, clock, clock_mock) = match factory(&parsed) {
             Ok(v) => v,
             Err(e) => return err_response(request_id, "SessionOpenFailed", &e.to_string()),
         };
@@ -3291,107 +3567,6 @@ where
         )
     }
 
-    #[cfg(target_os = "linux")]
-    fn allocate_shm_reply(&self, size: usize) -> Result<ZShmMut, String> {
-        if size >= self.shm_config.pool_size_bytes {
-            return Err(format!(
-                "{} reply is not smaller than the configured {} SHM pool",
-                format_bytes(size),
-                format_bytes(self.shm_config.pool_size_bytes),
-            ));
-        }
-
-        let started = Instant::now();
-        loop {
-            self.shm_provider.garbage_collect();
-            self.shm_provider.defragment();
-            match zenoh::Wait::wait(self.shm_provider.alloc(size)) {
-                Ok(buffer) => return Ok(buffer),
-                Err(_) if started.elapsed() < SHM_REPLY_ALLOC_TIMEOUT => {
-                    std::thread::sleep(SHM_REPLY_ALLOC_POLL_INTERVAL);
-                }
-                Err(err) => {
-                    return Err(format!(
-                        "allocation remained unavailable for {:?}: {err}",
-                        SHM_REPLY_ALLOC_TIMEOUT
-                    ));
-                }
-            }
-        }
-    }
-
-    fn publish_reply(
-        &mut self,
-        topic: &str,
-        response: &DebugRpcResponse,
-        codec: WireCodec,
-    ) -> CuResult<()> {
-        let payload = encode_payload(response, codec, "RemoteDebug: failed to serialize response")?;
-
-        #[cfg(not(target_os = "linux"))]
-        {
-            let publisher = zenoh::Wait::wait(self.session.declare_publisher(keyexpr(topic)?))
-                .map_err(cu_error_map(
-                    "RemoteDebug: failed to declare reply publisher",
-                ))?;
-            zenoh::Wait::wait(publisher.put(payload).encoding(codec.encoding()))
-                .map_err(cu_error_map("RemoteDebug: failed to publish reply"))?;
-            zenoh::Wait::wait(publisher.undeclare()).map_err(cu_error_map(
-                "RemoteDebug: failed to undeclare reply publisher",
-            ))?;
-            Ok(())
-        }
-
-        #[cfg(target_os = "linux")]
-        {
-            if !self.reply_publishers.contains_key(topic) {
-                let publisher = zenoh::Wait::wait(self.session.declare_publisher(keyexpr(topic)?))
-                    .map_err(cu_error_map(
-                        "RemoteDebug: failed to declare reply publisher",
-                    ))?;
-                self.reply_publishers.insert(topic.to_owned(), publisher);
-            }
-            let publisher = self
-                .reply_publishers
-                .get(topic)
-                .ok_or_else(|| CuError::from("RemoteDebug: reply publisher cache miss"))?;
-            if payload.len() < self.shm_config.message_size_threshold_bytes {
-                return zenoh::Wait::wait(publisher.put(payload).encoding(codec.encoding()))
-                    .map_err(cu_error_map("RemoteDebug: failed to publish reply"));
-            }
-
-            let mut shm_payload = match self.allocate_shm_reply(payload.len()) {
-                Ok(shm_payload) => shm_payload,
-                Err(err) => {
-                    let allocation_error = err_response(
-                        response.request_id.clone(),
-                        "SharedMemoryCapacity",
-                        &format!(
-                            "RemoteDebug refused to copy a {} reply over the socket because its \
-                             mandatory {} SHM pool could not allocate it: {err}",
-                            format_bytes(payload.len()),
-                            format_bytes(self.shm_config.pool_size_bytes),
-                        ),
-                    );
-                    let error_payload = encode_payload(
-                        &allocation_error,
-                        codec,
-                        "RemoteDebug: failed to serialize SHM allocation error",
-                    )?;
-                    return zenoh::Wait::wait(
-                        publisher.put(error_payload).encoding(codec.encoding()),
-                    )
-                    .map_err(cu_error_map(
-                        "RemoteDebug: failed to publish SHM allocation error",
-                    ));
-                }
-            };
-            shm_payload[..].copy_from_slice(&payload);
-            zenoh::Wait::wait(publisher.put(shm_payload).encoding(codec.encoding()))
-                .map_err(cu_error_map("RemoteDebug: failed to publish SHM reply"))
-        }
-    }
-
     #[allow(dead_code)]
     fn publish_event(
         &self,
@@ -3482,9 +3657,7 @@ where
     fn cleanup_expired_sessions(&mut self) {
         let now = Instant::now();
         let session_lifecycle = self.session_lifecycle;
-        self.groups
-            .sessions
-            .retain(|_, group| !session_lifecycle.is_expired(group.touched, now));
+        self.groups.cleanup_expired(session_lifecycle, now);
         self.sessions
             .retain(|_, state| !session_lifecycle.is_expired(state.last_touched_at, now));
     }
@@ -3504,9 +3677,7 @@ where
 
         match serde_json::to_value(&self.process_info) {
             Ok(mut value) => {
-                if self.groups.factory.is_some() {
-                    value["distributed_methods"] = json!(self.groups.methods());
-                }
+                self.groups.describe(&mut value);
                 ok_response(request_id, value, None, None)
             }
             Err(err) => err_response(

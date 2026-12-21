@@ -67,7 +67,7 @@ struct ReadParams {
     field_path: Vec<String>,
 }
 
-impl<App, P, CB, TF, S, L, AF> RemoteDebugZenohServer<App, P, CB, TF, S, L, AF>
+impl<App, P, CB, TF, S, L> ReplayHandler<App, P, CB, TF, S, L>
 where
     App: CuSimApplication<S, L> + ReflectTaskIntrospection + CurrentRuntimeCopperList<P>,
     L: UnifiedLogWrite<S> + 'static,
@@ -81,7 +81,6 @@ where
             -> Box<dyn for<'z> FnMut(App::Step<'z>) -> crate::simulation::SimOverride + 'a>
         + Clone,
     TF: Fn(&crate::copperlist::CopperList<P>) -> Option<CuTime> + Clone,
-    AF: Fn(&SessionOpenParams) -> CuResult<(App, RobotClock, RobotClockMock)>,
 {
     pub(super) fn handle_representation_list(
         &mut self,

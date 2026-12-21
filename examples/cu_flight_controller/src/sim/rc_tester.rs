@@ -2,8 +2,8 @@
 
 mod rc_joystick;
 
+use clap::Parser;
 use rc_joystick::RcJoystick;
-use std::env;
 use std::io;
 use std::process;
 use std::thread;
@@ -18,8 +18,8 @@ fn main() -> io::Result<()> {
         process::exit(1);
     }
 
-    let preferred = env::args().nth(1);
-    let mut joystick = RcJoystick::open(preferred.as_deref()).map_err(|e| {
+    let options = rc_joystick::JoystickOptions::parse();
+    let mut joystick = RcJoystick::open(&options).map_err(|e| {
         eprintln!("Failed to open RC joystick: {e}");
         e
     })?;

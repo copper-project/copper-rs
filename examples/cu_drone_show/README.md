@@ -6,9 +6,7 @@ You can watch the gap close as the helix keeps spinning.
 
 ![200 simulated drones flying a violet and green double helix above a mountain valley](doc/helix.png)
 
-```sh
-cargo run -r
-```
+Run `just run` or `cargo run -r` from this directory to open the preview and console without recording.
 
 Press **Q** to disconnect the console. The preview keeps running until you close its window.
 Reconnect with `cargo run -r -- --console`.
@@ -107,29 +105,14 @@ each point to its owner. The same local name works across the entire fleet.
 An instance can draw several parts, each with its own local name.
 The backend builds the pick map and encodes a single scene per revision.
 
-For simultaneous group and single-log replay, start the show binary with
-`--resim-linked logs --debug-base BASE`, another with
-`--resim logs --debug-base BASE/vehicle` and a third with
-`--resim-ground logs --debug-base BASE/station`. Replace BASE with a shared
-debug namespace. TimeTraveler's `just swarm drone/127` starts these together.
-
 ## Record and debug a show
 
-1. Run `just sim-logs` in this directory to start the preview and console.
+1. Run `just record` (`cargo run -r --features record`) and press **A** to launch.
 2. Close the preview window to finish recording. **Q** only disconnects the console.
-3. Run `just resim` to serve the recording over the local Zenoh debug API.
+3. Run `just debug`. In TimeTraveler, open **Connect**, refresh and attach to `cu-drone-show`.
 
-The server waits for debugger requests. Connect to
-`copper/examples/cu_drone_show/debug/v1` and call `distributed.open` with
-`{"log_root":"logs"}`. Use the returned session ID to call
-`distributed.goto_cl` with, for example,
-`{"participant":{"subsystem_id":"drone","instance_id":42},"cl":3}`.
-For single-drone replay, call `session.open` with the absolute `log_base`
-of that drone. See the [debug.v1 API](../../core/cu29_runtime/src/remote_debug.rs).
-
-Before recording another show, move the previous `.copper` files out of `logs/`.
-The console redirects preview stdout and stderr to `logs/preview.log` on
-each launch. This text file is separate from the replay data.
+One process serves all 200 drones and the ground station. Press Ctrl+C in the terminal to stop it.
+Save any show you want to keep before recording again. The simulator reuses the same log paths.
 
 Allow several GiB for even a short run.
 Each of the 200 drones and the station writes its own
@@ -145,7 +128,7 @@ queues stay outside replay. Use [`sim::replay_step`](src/sim.rs) for drone
 state replay so paused tasks stay paused. The station uses the generated
 debug callback. The display and its delay queue live outside the graph.
 
-Run the headless recording checks with
+Run the recording tests with
 
 ```sh
 cargo test --features record sim::recording -- --test-threads=1

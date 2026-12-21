@@ -56,67 +56,52 @@ impl Default for Show {
 #[derive(Component)]
 struct Drone(DroneId);
 
+#[derive(clap::Parser)]
+struct Options {
+    /// Reconnect the terminal to a running show.
+    #[arg(long)]
+    console: bool,
+    /// Serve the last recorded show to TimeTraveler.
+    #[cfg(feature = "resim")]
+    #[arg(long, conflicts_with = "console")]
+    debug: bool,
+}
+
 fn main() -> std::io::Result<()> {
+    use clap::Parser;
     use std::io::IsTerminal;
-    let mut args = std::env::args().skip(1);
-    let recording = match args.next().as_deref() {
-        Some("--console") => return console::run(|| Ok(true)),
-        None if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() => {
-            return console::run_with_preview(None);
-        }
-        #[cfg(feature = "resim")]
-        Some(mode @ ("--resim" | "--resim-linked" | "--resim-ground")) if args.len() == 3 => {
-            let ground = mode == "--resim-ground";
-            let linked = mode == "--resim-linked";
-            let dir = std::path::PathBuf::from(args.next().unwrap());
-            if args.next().as_deref() != Some("--debug-base") {
-                return Err(std::io::Error::other("expected --debug-base BASE"));
-            }
-            let base = args.next().unwrap();
-            // Decoding fixed-capacity radio batches needs a larger stack.
-            return std::thread::Builder::new()
-                .stack_size(32 * 1024 * 1024)
-                .spawn(move || {
-                    if ground {
-                        link::serve_ground(&dir, &base)
-                    } else {
-                        sim::resim::serve(&dir, &base, linked)
-                    }
-                })?
-                .join()
-                .expect("debug server panicked")
-                .map_err(std::io::Error::other);
-        }
-        None | Some("--sim") => None,
-        Some(mode @ ("--record" | "--record-show"))
-            if cfg!(feature = "record") && args.len() == 1 =>
-        {
-            let dir = args.next().unwrap();
-            let path = std::path::PathBuf::from(&dir);
-            std::fs::create_dir_all(&path)?;
-            for entry in std::fs::read_dir(&path)? {
-                if entry?.path().extension().is_some_and(|ext| ext == "copper") {
-                    return Err(std::io::Error::other(format!(
-                        "Move existing .copper files out of {dir} before recording another show"
-                    )));
-                }
-            }
-            if mode == "--record-show" {
-                return console::run_with_preview(Some(dir));
-            }
-            Some(path)
-        }
-        _ => {
-            return Err(std::io::Error::other(
-                "usage: cu-drone-show [--console | --sim | --record DIR | --record-show DIR | --resim DIR --debug-base BASE]",
-            ));
-        }
+    let options = Options::parse();
+    if options.console {
+        return console::run(|| true);
+    }
+    #[cfg(feature = "resim")]
+    if options.debug {
+        // Decoding fixed-capacity radio batches needs a larger stack.
+        return std::thread::Builder::new()
+            .stack_size(32 * 1024 * 1024)
+            .spawn(sim::resim::serve)?
+            .join()
+            .expect("debug server panicked")
+            .map_err(std::io::Error::other);
+    }
+
+    let recording = if cfg!(feature = "record") {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("logs");
+        std::fs::create_dir_all(&dir)?;
+        Some(dir)
+    } else {
+        None
     };
     let (fleet, network) =
         epoch::Network::preview(42, recording.as_deref()).map_err(std::io::Error::other)?;
-    App::new()
-        .insert_resource(radio::Radio::open()?)
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
+    let interactive = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    let mut plugins = DefaultPlugins.build();
+    if interactive {
+        plugins = plugins.disable::<bevy::log::LogPlugin>();
+    }
+    let mut app = App::new();
+    app.insert_resource(radio::Radio::open()?)
+        .add_plugins(plugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "Copper  /  Autonomous Drone Swarm".into(),
                 resolution: (1280, 800).into(),
@@ -157,9 +142,21 @@ fn main() -> std::io::Result<()> {
                 rotors::animate,
             )
                 .chain(),
-        )
-        .run();
-    Ok(())
+        );
+    if !interactive {
+        app.run();
+        return Ok(());
+    }
+    // Bevy owns the main thread. Dropping the sender also stops the console on unwind.
+    std::thread::scope(|scope| {
+        let (done, closed) = std::sync::mpsc::channel::<()>();
+        let console = scope.spawn(move || {
+            console::run(|| matches!(closed.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)))
+        });
+        app.run();
+        drop(done);
+        console.join().expect("console panicked")
+    })
 }
 
 fn advance(mut show: ResMut<Show>, mut fleet: NonSendMut<Fleet>) {

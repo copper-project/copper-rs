@@ -47,11 +47,11 @@ use bevy::prelude::{
     App, AssetPlugin, AssetServer, Assets, ButtonInput, Camera, Camera3d, Color, Commands,
     Component, ComputedNode, DefaultPlugins, Dir3, DirectionalLight, Entity, EnvironmentMapLight,
     FixedUpdate, FontSize, GlobalAmbientLight, GlobalTransform, GltfAssetLabel, Handle, Has, Image,
-    ImageNode, IsDefaultUiCamera, KeyCode, MessageReader, MessageWriter, MinimalPlugins, Msaa,
-    Name, Node, On, PerspectiveProjection, Pickable, PluginGroup, PositionType, PostUpdate,
-    Projection, Quat, Query, Res, ResMut, Resource, Startup, Text, TextColor, TextFont,
-    TextureAtlasLayout, Time, Transform, UVec2, UiRect, Update, Val, Vec2, Vec3, Visibility,
-    Window, WindowPlugin, With, Without, WorldAsset, WorldAssetRoot, default,
+    ImageNode, IsDefaultUiCamera, KeyCode, MessageReader, MessageWriter, Msaa, Name, Node, On,
+    PerspectiveProjection, Pickable, PluginGroup, PositionType, PostUpdate, Projection, Quat,
+    Query, Res, ResMut, Resource, Startup, Text, TextColor, TextFont, TextureAtlasLayout, Time,
+    Transform, UVec2, UiRect, Update, Val, Vec2, Vec3, Visibility, Window, WindowPlugin, With,
+    Without, WorldAsset, WorldAssetRoot, default,
 };
 use bevy::render::RenderApp;
 use bevy::render::camera::ExtractedCamera;
@@ -136,6 +136,7 @@ mod mcu_copper {
 
     impl Runtime {
         #[cfg(all(not(target_arch = "wasm32"), feature = "sim"))]
+        #[cfg(any(test, feature = "record"))]
         pub(super) fn with_log_path(
             clock: &RobotClock,
             logger_path: &Path,
@@ -152,7 +153,10 @@ mod mcu_copper {
             Self { app }
         }
 
-        #[cfg(test)]
+        #[cfg(any(
+            test,
+            all(feature = "sim", not(feature = "record"), not(target_arch = "wasm32"))
+        ))]
         pub(super) fn without_logger(clock: &RobotClock) -> Self {
             let app = default::FlightControllerSim::builder()
                 .with_clock(clock.clone())
@@ -373,6 +377,7 @@ mod compute_copper {
 
     impl Runtime {
         #[cfg(all(not(target_arch = "wasm32"), feature = "sim"))]
+        #[cfg(any(test, feature = "record"))]
         pub(super) fn with_log_path(
             clock: &RobotClock,
             zed_store: sim_zed::SimZedFrameStore,
@@ -394,7 +399,7 @@ mod compute_copper {
             }
         }
 
-        #[cfg(any(test, feature = "bevymon"))]
+        #[cfg(any(test, feature = "bevymon", not(feature = "record")))]
         pub(super) fn new(clock: &RobotClock, zed_store: sim_zed::SimZedFrameStore) -> Self {
             let app = default::FlightComputeSim::builder()
                 .with_clock(clock.clone())
@@ -1240,18 +1245,21 @@ type BevyMonUnifiedLogger = UnifiedLoggerWrite;
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "sim"))]
 fn setup_copper(mut commands: Commands, zed_store: Res<sim_zed::SimZedFrameStore>) {
-    #[allow(clippy::identity_op)]
-    const LOG_SLAB_SIZE: Option<usize> = Some(128 * 1024 * 1024);
-    let (mcu_logger_path, compute_logger_path) = sim_log_paths();
-    commands.insert_resource(build_sim_copper_state(
-        &mcu_logger_path,
-        &compute_logger_path,
-        LOG_SLAB_SIZE,
-        zed_store.clone(),
-    ));
+    #[cfg(feature = "record")]
+    let state = {
+        let (mcu, compute) = sim_log_paths();
+        build_sim_copper_state(&mcu, &compute, Some(128 * 1024 * 1024), zed_store.clone())
+    };
+    #[cfg(not(feature = "record"))]
+    let state = unlogged_copper_state(zed_store.clone());
+    commands.insert_resource(state);
 }
 
-#[cfg(all(not(target_arch = "wasm32"), feature = "sim"))]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    feature = "sim",
+    any(test, feature = "record")
+))]
 fn sim_log_paths() -> (PathBuf, PathBuf) {
     let log_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("logs");
     (
@@ -1261,6 +1269,7 @@ fn sim_log_paths() -> (PathBuf, PathBuf) {
 }
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "sim"))]
+#[cfg(any(test, feature = "record"))]
 fn build_sim_copper_state(
     mcu_logger_path: &Path,
     compute_logger_path: &Path,
@@ -1283,6 +1292,25 @@ fn build_sim_copper_state(
         compute_logger_path,
         log_slab_size,
     );
+
+    mcu.start().expect("failed to start tasks");
+    compute.start().expect("failed to start compute tasks");
+
+    CopperState {
+        clock,
+        clock_mock,
+        mcu,
+        compute,
+        autonomy_link: SimAutonomyLink::default(),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "sim", any(test, not(feature = "record"))))]
+fn unlogged_copper_state(zed_store: sim_zed::SimZedFrameStore) -> CopperState {
+    let (clock, clock_mock) = RobotClock::mock();
+    let mut mcu = mcu_copper::Runtime::without_logger(&clock);
+    let mut compute = compute_copper::Runtime::new(&clock, zed_store);
 
     mcu.start().expect("failed to start tasks");
     compute.start().expect("failed to start compute tasks");
@@ -2168,26 +2196,23 @@ fn spawn_zed_overlay(
 
 #[cfg(not(target_arch = "wasm32"))]
 fn setup_joystick(
+    options: Res<rc_joystick::JoystickOptions>,
     mut rc_input: ResMut<SimRcInput>,
     mut rc_source: ResMut<RcInputSource>,
     mut joystick_state: ResMut<SimJoystickState>,
 ) {
-    let preferred = std::env::var("CU_SIM_JOYSTICK").ok();
-    match RcJoystick::open(preferred.as_deref()) {
+    match RcJoystick::open(&options) {
         Ok(joystick) => {
             apply_joystick_frame(&joystick.current_frame(), &mut rc_input);
             *rc_source = RcInputSource::Joystick;
-            info!(
-                "sim rc: joystick source active: {} (set CU_SIM_JOYSTICK=<name> to target a device)",
-                joystick.device_name()
-            );
+            info!("sim rc: joystick source active: {}", joystick.device_name());
             joystick_state.reader = Some(joystick);
         }
         Err(err) => {
             *rc_source = RcInputSource::Keyboard;
             init_keyboard_rc(&mut rc_input);
             info!(
-                "sim rc: joystick unavailable ({}), using keyboard controls (disarmed start, Space arms Angle mode) (set CU_SIM_ALLOW_GENERIC_JOYSTICK=1 to allow non-radio joysticks)",
+                "sim rc: joystick unavailable ({}), using keyboard controls (disarmed start, Space arms Angle mode)",
                 err.to_string()
             );
             joystick_state.reader = None;
@@ -3206,22 +3231,14 @@ fn sync_loading_overlay(
     }
 }
 
-pub fn build_world(headless: bool, split_monitor: bool) -> App {
-    build_world_with_assets(
-        headless,
-        split_monitor,
-        None,
-        sim_zed::SimZedFrameStore::default(),
-    )
-}
-
-fn build_world_with_assets(
-    headless: bool,
-    split_monitor: bool,
-    scene_assets: Option<SceneAssetPaths>,
-    zed_store: sim_zed::SimZedFrameStore,
-) -> App {
+fn sim_app(split_monitor: bool, zed_store: sim_zed::SimZedFrameStore) -> App {
     let mut app = App::new();
+    // Advance physics and Copper once per frame. Cap virtual time
+    // so slow frames cannot exceed the IMU's 30 ms calibration gap.
+    app.insert_resource(Time::<bevy::time::Virtual>::from_max_delta(
+        std::time::Duration::from_secs_f64(1.0 / 60.0),
+    ));
+    app.add_systems(bevy::prelude::PreUpdate, match_sim_timestep_to_frame);
     app.insert_resource(SimState::default())
         .insert_resource(SimMotorCommands::default())
         .insert_resource(SimRcInput::default())
@@ -3238,15 +3255,18 @@ fn build_world_with_assets(
         .init_resource::<SceneLoadState>()
         .init_resource::<SimHudSpawnState>();
 
-    if !headless {
-        app.insert_resource(scene_assets.unwrap_or_else(prepare_scene_assets));
-    }
+    app
+}
 
-    if headless {
-        app.add_plugins(MinimalPlugins);
-        return app;
-    }
-
+fn build_world(
+    split_monitor: bool,
+    scene_assets: SceneAssetPaths,
+    zed_store: sim_zed::SimZedFrameStore,
+) -> App {
+    let mut app = sim_app(split_monitor, zed_store);
+    #[cfg(not(target_arch = "wasm32"))]
+    app.insert_resource(<rc_joystick::JoystickOptions as clap::Parser>::parse());
+    app.insert_resource(scene_assets);
     app.add_plugins(
         DefaultPlugins
             .set(WindowPlugin {
@@ -3266,13 +3286,6 @@ fn build_world_with_assets(
         );
     #[cfg(not(target_arch = "wasm32"))]
     app.add_systems(Update, windowing::set_copper_window_icon);
-    // On the web, keep a slow render frame from creating a gap in the simulated IMU.
-    #[cfg(target_arch = "wasm32")]
-    app.world_mut()
-        .resource_mut::<Time<bevy::time::Virtual>>()
-        .set_max_delta(std::time::Duration::from_secs_f64(1.0 / 60.0));
-    // Advance physics and Copper together once per rendered update.
-    app.add_systems(bevy::prelude::PreUpdate, match_sim_timestep_to_frame);
     app.add_plugins(PhysicsPlugins::default())
         .insert_resource(Gravity(Vec3::new(0.0, -9.81, 0.0)))
         .insert_resource(Time::<Physics>::default())
@@ -3336,7 +3349,7 @@ fn match_sim_timestep_to_frame(
 pub fn run_sim() {
     let scene_assets = prepare_scene_assets();
     let zed_store = sim_zed::SimZedFrameStore::default();
-    let mut app = build_world_with_assets(false, false, Some(scene_assets), zed_store);
+    let mut app = build_world(false, scene_assets, zed_store);
     #[cfg(not(target_arch = "wasm32"))]
     {
         app.add_systems(Startup, setup_copper);
@@ -3357,7 +3370,7 @@ pub fn run_bevymon() {
     let zed_store = sim_zed::SimZedFrameStore::default();
     let (monitor_model, copper) = build_bevymon_copper(zed_store.clone());
 
-    let mut app = build_world_with_assets(false, true, Some(scene_assets), zed_store);
+    let mut app = build_world(true, scene_assets, zed_store);
     app.insert_resource(copper)
         .init_resource::<LayoutSpawned>()
         .add_plugins(
@@ -3379,68 +3392,8 @@ pub fn run_bevymon() {
     app.run();
 }
 
-#[cfg(all(feature = "sim", not(target_arch = "wasm32")))]
-fn record_system(mcu_log_base: &Path, compute_log_base: &Path, iterations: u64) {
-    let zed_store = sim_zed::SimZedFrameStore::default();
-    let pixel_count = (sim_zed::ZED_SIM_WIDTH * sim_zed::ZED_SIM_HEIGHT) as usize;
-    zed_store.set_depth(vec![3_500; pixel_count], vec![0.0; pixel_count]);
-
-    let mut copper = build_sim_copper_state(
-        mcu_log_base,
-        compute_log_base,
-        Some(128 * 1024 * 1024),
-        zed_store,
-    );
-    let mut motors = SimMotorCommands::default();
-    let mut osd_overlay = SimOsdOverlay::default();
-    let rc = SimRcInput {
-        armed: true,
-        auto: true,
-        mode: messages::FlightMode::PositionHold,
-        ..SimRcInput::default()
-    };
-    for elapsed_ns in (1..=iterations).map(|i| i * 1_000_000) {
-        run_copper_iteration(
-            &mut copper,
-            elapsed_ns,
-            SimVehicleState::default(),
-            rc.clone(),
-            &mut motors,
-            &mut osd_overlay,
-        )
-        .expect("failed to run logged subsystem iteration");
-    }
-    copper.mcu.stop().expect("failed to stop MCU tasks");
-    copper
-        .mcu
-        .log_shutdown_completed()
-        .expect("failed to log MCU shutdown");
-    copper.compute.stop().expect("failed to stop compute tasks");
-    copper
-        .compute
-        .log_shutdown_completed()
-        .expect("failed to log compute shutdown");
-    drop(copper);
-}
-
 #[cfg(feature = "sim")]
 fn main() {
-    #[cfg(not(target_arch = "wasm32"))]
-    if std::env::args().nth(1).as_deref() == Some("--record-system") {
-        let dir = std::path::PathBuf::from(
-            std::env::args_os()
-                .nth(2)
-                .expect("--record-system requires a new directory"),
-        );
-        std::fs::create_dir(&dir).expect("recording requires a new directory");
-        record_system(
-            &dir.join("flight_controller_sim.copper"),
-            &dir.join("flight_compute_sim.copper"),
-            32,
-        );
-        return;
-    }
-
     #[cfg(feature = "bevymon")]
     run_bevymon();
     #[cfg(not(feature = "bevymon"))]
@@ -3450,6 +3403,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::prelude::MinimalPlugins;
     use std::sync::{Mutex, OnceLock};
 
     fn heading_from_mag_xy_deg(mag: [f32; 3]) -> f32 {
@@ -3616,25 +3570,6 @@ mod tests {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn build_test_copper_state() -> CopperState {
-        let (clock, clock_mock) = RobotClock::mock();
-        let mut mcu = mcu_copper::Runtime::without_logger(&clock);
-        let mut compute =
-            compute_copper::Runtime::new(&clock, sim_zed::SimZedFrameStore::default());
-
-        mcu.start().expect("failed to start tasks");
-        compute.start().expect("failed to start compute tasks");
-
-        CopperState {
-            clock,
-            clock_mock,
-            mcu,
-            compute,
-            autonomy_link: SimAutonomyLink::default(),
-        }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
     fn build_scene_asset_test_app(register_reflect_types: bool) -> App {
         let mut app = App::new();
         app.add_plugins((
@@ -3689,7 +3624,36 @@ mod tests {
 
     #[test]
     fn sim_world_starts() {
-        let mut app = build_world(true, false);
+        let mut app = sim_app(false, sim_zed::SimZedFrameStore::default());
+        app.add_plugins(MinimalPlugins);
+        app.update();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn stationary_imu_calibrates_on_slow_render_frames() {
+        let _guard = copper_runtime_test_lock().lock().unwrap();
+        let store = sim_zed::SimZedFrameStore::default();
+        let mut app = sim_app(false, store.clone());
+        app.add_plugins((MinimalPlugins, PhysicsSchedulePlugin::default()))
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+                std::time::Duration::from_millis(58),
+            ))
+            .insert_resource(unlogged_copper_state(store))
+            .insert_resource(SceneLoadState { ready: true })
+            .add_systems(FixedUpdate, run_copper)
+            .add_systems(PostUpdate, stop_copper_on_exit);
+
+        // The stationary default vehicle still needs 50 consecutive IMU samples.
+        app.update();
+        for _ in 0..60 {
+            app.update();
+        }
+        let motors = app.world().resource::<SimMotorCommands>();
+        assert!(motors.imu_ready);
+        assert_eq!(motors.dshot, [0; 4]);
+
+        app.world_mut().write_message(AppExit::Success);
         app.update();
     }
 
@@ -3697,7 +3661,7 @@ mod tests {
     #[test]
     fn sim_copper_runs_one_iteration() {
         let _guard = copper_runtime_test_lock().lock().unwrap();
-        let mut copper = build_test_copper_state();
+        let mut copper = unlogged_copper_state(sim_zed::SimZedFrameStore::default());
         let mut motors = SimMotorCommands::default();
         let mut osd_overlay = SimOsdOverlay::default();
 
@@ -3736,7 +3700,7 @@ mod tests {
     #[test]
     fn simulated_sc_auto_switch_reaches_vtx_osd() {
         let _guard = copper_runtime_test_lock().lock().unwrap();
-        let mut copper = build_test_copper_state();
+        let mut copper = unlogged_copper_state(sim_zed::SimZedFrameStore::default());
         let mut motors = SimMotorCommands::default();
         let mut osd_overlay = SimOsdOverlay::default();
         let rc = SimRcInput {
@@ -3972,7 +3936,46 @@ mod tests {
         let temp_dir = tempfile::tempdir().expect("failed to create temporary log directory");
         let mcu_log_base = temp_dir.path().join("flight_controller_sim.copper");
         let compute_log_base = temp_dir.path().join("flight_compute_sim.copper");
-        record_system(&mcu_log_base, &compute_log_base, 2);
+        let zed_store = sim_zed::SimZedFrameStore::default();
+        let pixel_count = (sim_zed::ZED_SIM_WIDTH * sim_zed::ZED_SIM_HEIGHT) as usize;
+        zed_store.set_depth(vec![3_500; pixel_count], vec![0.0; pixel_count]);
+
+        let mut copper = build_sim_copper_state(
+            &mcu_log_base,
+            &compute_log_base,
+            Some(128 * 1024 * 1024),
+            zed_store,
+        );
+        let mut motors = SimMotorCommands::default();
+        let mut osd_overlay = SimOsdOverlay::default();
+        let rc = SimRcInput {
+            armed: true,
+            auto: true,
+            mode: messages::FlightMode::PositionHold,
+            ..SimRcInput::default()
+        };
+        for elapsed_ns in (1..=2).map(|i| i * 1_000_000) {
+            run_copper_iteration(
+                &mut copper,
+                elapsed_ns,
+                SimVehicleState::default(),
+                rc.clone(),
+                &mut motors,
+                &mut osd_overlay,
+            )
+            .expect("failed to run logged subsystem iteration");
+        }
+        copper.mcu.stop().expect("failed to stop MCU tasks");
+        copper
+            .mcu
+            .log_shutdown_completed()
+            .expect("failed to log MCU shutdown");
+        copper.compute.stop().expect("failed to stop compute tasks");
+        copper
+            .compute
+            .log_shutdown_completed()
+            .expect("failed to log compute shutdown");
+        drop(copper);
 
         for log_base in [&mcu_log_base, &compute_log_base] {
             let catalog = cu29_export::catalog::read_value_decode_catalog(log_base)

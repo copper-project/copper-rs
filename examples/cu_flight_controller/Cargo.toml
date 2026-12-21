@@ -108,6 +108,7 @@ cortex-m = { workspace = true, features = [
 ], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+clap = { workspace = true, optional = true }
 cu-zenoh-bridge = { path = "../../components/bridges/cu_zenoh_bridge", version = "~1.5.0-dev", optional = true }
 # Use CUDA 13.4 bindings with newer CUDA 13 toolkits. Candle enables dynamic-linking.
 cudarc = { version = "0.19.10", default-features = false, features = [
@@ -183,12 +184,14 @@ multi-build-log-append = [
   "sdcard-logging",
   "cu-micoairh743/multi-build-log-append",
 ]
-default = ["vitfly-cuda", "forest-world"]
+default = ["sim", "forest-world"]
+record = []
 self-describing-logs = ["cu29?/self-describing-logs"]
 forest-world = []
 urban-world = []
 autonomous-demo = []
 sim_core = [
+  "dep:clap",
   "cu29/log-level-debug",
   "self-describing-logs",
   "dep:cu29",
