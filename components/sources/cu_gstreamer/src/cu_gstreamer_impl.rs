@@ -7,7 +7,7 @@ use bincode::error::{DecodeError, EncodeError};
 use bincode::{BorrowDecode, Decode, Encode};
 use circular_buffer::FixedCircularBuffer;
 use gstreamer::buffer::{BufferMap, Readable};
-use gstreamer::{Buffer, BufferRef, Caps, FlowSuccess, Pipeline, parse};
+use gstreamer::{Buffer, BufferRef, Caps, ClockTime, FlowSuccess, Pipeline, parse};
 use gstreamer_app::{AppSink, AppSinkCallbacks};
 use serde::{Deserialize, Serialize};
 use std::fmt::Debug;
@@ -128,8 +128,29 @@ impl Encode for CuGstBuffer {
     }
 }
 
+/// A buffer pulled from the appsink, with the pipeline running time of its PTS.
 struct Frame {
     buffer: CuGstBuffer,
+    running_time: Option<ClockTime>,
+}
+
+/// Returns the robot time at which a frame was captured.
+///
+/// The frame's age is the pipeline running time now minus the running time of
+/// its PTS. Frames without a running time (no PTS, or not in a `TIME` segment),
+/// or read while the pipeline has no clock, fall back to `now`.
+fn capture_time(
+    now: CuTime,
+    pipeline_running_time: Option<ClockTime>,
+    frame_running_time: Option<ClockTime>,
+) -> CuTime {
+    match pipeline_running_time.zip(frame_running_time) {
+        Some((pipeline, frame)) => {
+            let age = pipeline.saturating_sub(frame);
+            now.saturating_sub(CuTime::from_nanos(age.nseconds()))
+        }
+        None => now,
+    }
 }
 
 pub type CuDefaultGStreamer = CuGStreamer<8>;
@@ -210,8 +231,15 @@ impl<const N: usize> CuSrcTask for CuGStreamer<N> {
                             .map_err(|_| gstreamer::FlowError::Eos)?;
                         let buffer: &BufferRef =
                             sample.buffer().ok_or(gstreamer::FlowError::Error)?;
+                        let running_time = buffer.pts().and_then(|pts| {
+                            sample
+                                .segment()?
+                                .downcast_ref::<ClockTime>()?
+                                .to_running_time(pts)
+                        });
                         circular_buffer.lock().unwrap().push_back(Frame {
                             buffer: CuGstBuffer::Live(buffer.to_owned()),
+                            running_time,
                         });
                         Ok(FlowSuccess::Ok)
                     }
@@ -242,8 +270,12 @@ impl<const N: usize> CuSrcTask for CuGStreamer<N> {
     fn process(&mut self, ctx: &CuContext, new_msg: &mut Self::Output<'_>) -> CuResult<()> {
         let frame = self.circular_buffer.lock().unwrap().pop_front();
         if let Some(frame) = frame {
-            // TODO: do precise timing metadata from gstreamer
-            new_msg.tov = ctx.now().into();
+            new_msg.tov = capture_time(
+                ctx.now(),
+                self.pipeline.current_running_time(),
+                frame.running_time,
+            )
+            .into();
             new_msg.set_payload(frame.buffer);
             self.idle = false;
         } else {
@@ -265,4 +297,66 @@ impl<const N: usize> CuSrcTask for CuGStreamer<N> {
     }
 }
 
-// No test here, see the integration tests.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::thread;
+    use std::time::Duration;
+
+    #[test]
+    fn capture_time_subtracts_frame_age_from_robot_now() {
+        let now = CuTime::from_secs(10);
+        let ms = ClockTime::from_mseconds;
+
+        assert_eq!(
+            capture_time(now, Some(ms(500)), Some(ms(470))),
+            now - CuDuration::from_millis(30)
+        );
+        // Untimestamped frames and pipelines without a clock fall back to now.
+        assert_eq!(capture_time(now, Some(ms(500)), None), now);
+        assert_eq!(capture_time(now, None, Some(ms(470))), now);
+        // A frame stamped ahead of the pipeline clock is not placed in the future.
+        assert_eq!(capture_time(now, Some(ms(500)), Some(ms(600))), now);
+        // An age larger than the robot time saturates at zero.
+        assert_eq!(
+            capture_time(CuTime::from_millis(5), Some(ms(500)), Some(ms(0))),
+            CuTime::MIN
+        );
+    }
+
+    #[test]
+    fn queued_frames_keep_their_capture_time() {
+        // 16-byte buffers at 800 B/s: one frame every 20 ms.
+        let mut config = ComponentConfig::new();
+        config.set("pipeline", "fakesrc is-live=true do-timestamp=true format=time sizetype=fixed sizemax=16 datarate=800 ! appsink name=copper".to_string());
+        config.set("caps", "ANY".to_string());
+        let mut src = CuGStreamer::<8>::new(Some(&config), ()).unwrap();
+        let (ctx, clock) = CuContext::new_mock_clock();
+        clock.set_value(CuTime::from_secs(10).as_nanos());
+        src.start(&ctx).unwrap();
+
+        // The robot clock is frozen, so only the GStreamer timestamps can
+        // separate frames that were queued before process() ran.
+        thread::sleep(Duration::from_millis(200));
+        let mut tovs = Vec::new();
+        let mut msg = CuMsg::<CuGstBuffer>::default();
+        loop {
+            src.process(&ctx, &mut msg).unwrap();
+            if msg.payload().is_none() {
+                break;
+            }
+            match msg.tov {
+                Tov::Time(tov) => tovs.push(tov),
+                other => panic!("expected a single capture time, got {other:?}"),
+            }
+        }
+        src.stop(&ctx).unwrap();
+
+        assert!(tovs.len() >= 2, "expected queued frames, got {tovs:?}");
+        assert!(tovs[0] < ctx.now(), "oldest frame must predate now");
+        assert!(
+            tovs.windows(2).all(|pair| pair[0] < pair[1]),
+            "capture times must increase in FIFO order: {tovs:?}"
+        );
+    }
+}

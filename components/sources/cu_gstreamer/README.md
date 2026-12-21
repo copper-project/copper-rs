@@ -30,3 +30,7 @@ When you connect this driver to the rest of the system you need to use the `cu_g
 ```
 
 You can see a small test application in the `tests/` folder on github.
+
+### Frame timestamps
+
+The source uses the buffer presentation timestamp and pipeline clock to estimate capture time on the robot clock. Queued frames retain their capture time. If the timestamp, TIME segment or pipeline clock is missing, the source uses the current robot time.
