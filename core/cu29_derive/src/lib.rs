@@ -6727,7 +6727,7 @@ fn build_lane_executor_tokens(
                                 ctx: cu29::context::CuContext::from_runtime_metadata(
                                     clock.clone(), clid, instance_id, subsystem_code,
                                     #mission_mod::TASK_IDS,
-                                ),
+                                ).with_logger(logger_runtime),
                             };
                             #stage_ident(&mut step_rt)
                         })) {
@@ -6764,6 +6764,7 @@ fn build_lane_executor_tokens(
                 let task_ptrs = task_ptrs;
                 let bridge_ptrs = bridge_ptrs;
                 lane_handles.push(scope.spawn(move || {
+                    let _log_scope = logger_runtime.enter();
                     lanes.register_worker(#worker_index);
                     let first_clid = lanes.first_clid();
                     let spec = #spec;

@@ -49,7 +49,7 @@ struct StructuredInbox {
 
 /// A bounded destination for bytes produced by the local structured-log encoder.
 /// It does not own the sender thread: dropping the CL and keyframe sinks still
-/// drains and joins that worker, even while the global logger holds this sink.
+/// drains and joins that worker, even while the runtime logger holds this sink.
 pub struct ScheduledStructuredLogSink {
     inbox: Arc<StructuredInbox>,
     status: Arc<Shared>,

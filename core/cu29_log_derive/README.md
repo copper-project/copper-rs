@@ -19,6 +19,23 @@ logging efficiency.
 If you are using this crate as part of a Copper project, no additional setup is required. The logs will automatically
 integrate with the Unified Logger (`cu29_unifiedlog`), storing logs in the binary format.
 
+### Multiple runtimes in one process
+
+Prefer `info!(ctx, "iteration {}", n)` in callbacks. The context selects the
+runtime's recording and clock, including when a worker uses a cloned context.
+Stopping a runtime closes its own recording. Late calls through that context
+cannot write to another app.
+
+With `std`, calls such as `info!("ready")` inherit the runtime executing the
+callback on that thread. Nested calls restore the previous runtime on return
+or panic. Threads you spawn yourself need an explicit context to select a
+recording reliably.
+
+Outside a scope, including on `no_std`, context-free calls use the sole active
+logger. If several are active, live listeners still receive the event and
+no recording is selected. The low-level `log` function returns an error in
+that case. Live listeners are process-wide.
+
 ### Standalone Usage
 
 For those using this crate independently of Copper, follow the example setup provided

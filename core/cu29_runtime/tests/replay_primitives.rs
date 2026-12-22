@@ -20,8 +20,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
-/// The logger runtime is a process-wide singleton: serialize the tests that
-/// each build a full application so they do not race its initialization.
+/// The codec count assertion shares CUSTOM_CODEC_ENCODE_CALLS with replay runs.
 static TEST_MUTEX: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
 #[derive(Default, Debug, Clone, PartialEq, Encode, Decode, Serialize, Deserialize, Reflect)]
