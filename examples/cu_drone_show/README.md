@@ -87,14 +87,28 @@ disabled by default.
 ## Define a fleet view
 
 The [formation renderer](src/sim/resim.rs) registers
-`SystemView::spatial_3d("formation", "Formation")`. During indexing, the
-application projects each logged traffic observation to a position in metres.
-The view chooses the axes, marker style and a 200 ms age limit.
+`SystemView::spatial_3d("formation", "Formation")`. The grid is at pad height.
+A ground ring with a 30 m radius gives Rerun a consistent footprint for automatic framing
+while leaving orbit and zoom under viewer control.
+
+The yellow point is the drone that reports itself as leader in the latest
+observed election term. Other live drones are lavender. Red points line up
+in ID order in front of the pads. These are selectable markers for departed
+drones. Their positions are illustrative.
+
+The renderer reads the ground station's recorded membership and the drones'
+traffic observations. A stopped controller's local clock can freeze at its
+last transmission. When the ground cursor still precedes the departure,
+the renderer also checks each observation against the newest flight tick
+in the selected frame. A gap of more than 200 ms (two report periods)
+puts that drone in the red row. Seeking back rebuilds the markers from
+the selected observations.
 
 ```rust
 scene.each("drone", |vehicle| {
-    if let Some(&position) = vehicle.latest::<[f32; 3]>(200_000_000) {
-        vehicle.log("position", &rerun::Points3D::new([position]))?;
+    if let Some((position, color)) = frame.marker(vehicle.instance_id() as usize) {
+        let point = rerun::Points3D::new([position.to_array()]).with_colors([color]);
+        vehicle.log("position", &point)?;
     }
     Ok(())
 })
