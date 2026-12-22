@@ -1250,6 +1250,15 @@ pub struct CuLoopTick {
     pub overran: bool,
 }
 
+impl CuLoopTick {
+    /// True if the loop missed its deadline or skipped a period.
+    ///
+    /// A late wake-up can skip periods with `overran` false.
+    pub const fn is_overrun(&self) -> bool {
+        self.overran || self.skipped_periods > 0
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PayloadIoStats {
     pub resident_bytes: usize,
@@ -2632,6 +2641,20 @@ mod tests {
             two.process_error(ComponentId::new(0), CuComponentState::Process, &err),
             Decision::Abort
         ));
+    }
+
+    #[test]
+    fn loop_tick_is_an_overrun_if_late_work_or_a_skipped_period() {
+        for (overran, skipped_periods, expected) in
+            [(false, 0, false), (true, 0, true), (false, 1, true)]
+        {
+            let tick = CuLoopTick {
+                lateness: CuDuration::from_millis(1),
+                skipped_periods,
+                overran,
+            };
+            assert_eq!(tick.is_overrun(), expected);
+        }
     }
 
     #[test]

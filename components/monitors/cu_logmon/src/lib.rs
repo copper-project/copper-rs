@@ -45,6 +45,8 @@ fn format_timestamp(time: CuTime) -> String {
 struct WindowState {
     total_copperlists: u64,
     window_copperlists: u32,
+    window_overruns: u64,
+    window_skipped_periods: u64,
     last_report_at: Option<CuTime>,
     last_log_duration: CuDuration,
     end_to_end: CuDurationStatistics,
@@ -70,6 +72,8 @@ impl WindowState {
         Self {
             total_copperlists: 0,
             window_copperlists: 0,
+            window_overruns: 0,
+            window_skipped_periods: 0,
             last_report_at: None,
             last_log_duration: CuDuration::MIN,
             end_to_end,
@@ -79,6 +83,8 @@ impl WindowState {
 
     fn reset_window(&mut self, now: CuTime) {
         self.window_copperlists = 0;
+        self.window_overruns = 0;
+        self.window_skipped_periods = 0;
         self.last_report_at = Some(now);
         self.end_to_end.reset();
         self.per_component.fill(None);
@@ -131,6 +137,8 @@ struct Snapshot {
     e2e_max_us: u64,
     top4: String,
     overhead_us: u64,
+    overruns: u64,
+    skipped_periods: u64,
 }
 
 pub struct CuLogMon {
@@ -189,6 +197,8 @@ impl CuLogMon {
             e2e_max_us: e2e_max,
             top4,
             overhead_us: state.last_log_duration.as_micros(),
+            overruns: state.window_overruns,
+            skipped_periods: state.window_skipped_periods,
         })
     }
 }
@@ -228,6 +238,22 @@ fn find_top_components_by_max(
     });
     ranked.truncate(limit);
     ranked
+}
+
+/// Appends the loop overruns of the window, if there are any.
+fn push_overruns(report: &mut String, overruns: u64, skipped_periods: u64, use_color: bool) {
+    if overruns == 0 {
+        return;
+    }
+    let (color, reset) = if use_color {
+        ("\x1b[1;91m", "\x1b[0m") // bold red
+    } else {
+        ("", "")
+    };
+    let _ = write!(
+        report,
+        " | {color}LOOP OVERRUN {overruns} (skipped periods {skipped_periods}){reset}"
+    );
 }
 
 fn component_state_label(state: &CuComponentState) -> &'static str {
@@ -361,7 +387,7 @@ impl CuMonitor for CuLogMon {
                 snapshot.e2e_max_us,
                 snapshot.overhead_us,
             );
-            let report = if use_color {
+            let mut report = if use_color {
                 // Colored labels for readability (values stay uncolored).
                 const CL_COLOR: &str = "\x1b[94m"; // blue
                 const LABEL_COLOR: &str = "\x1b[92m"; // green for main labels
@@ -388,6 +414,12 @@ impl CuMonitor for CuLogMon {
             } else {
                 base
             };
+            push_overruns(
+                &mut report,
+                snapshot.overruns,
+                snapshot.skipped_periods,
+                use_color,
+            );
             #[cfg(all(
                 target_os = "none",
                 feature = "probe-report",
@@ -405,6 +437,17 @@ impl CuMonitor for CuLogMon {
         }
 
         Ok(())
+    }
+
+    fn observe_loop_tick(&self, _culistid: u64, tick: CuLoopTick) {
+        if !tick.is_overrun() {
+            return;
+        }
+        let mut window = lock_window(&self.window);
+        window.window_overruns = window.window_overruns.saturating_add(1);
+        window.window_skipped_periods = window
+            .window_skipped_periods
+            .saturating_add(tick.skipped_periods);
     }
 
     fn process_error(
@@ -450,4 +493,13 @@ fn ranks_zero_duration_samples_and_clears_window_maxima() {
     );
     window.reset_window(CuTime(1));
     assert!(find_top_components_by_max(&window.per_component, 4).is_empty());
+}
+
+#[test]
+fn reports_overruns_only_when_there_are_some() {
+    let mut report = String::from("[CL 1]");
+    push_overruns(&mut report, 0, 0, true);
+    assert_eq!(report, "[CL 1]");
+    push_overruns(&mut report, 3, 5, false);
+    assert_eq!(report, "[CL 1] | LOOP OVERRUN 3 (skipped periods 5)");
 }

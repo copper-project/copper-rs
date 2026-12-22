@@ -1709,6 +1709,8 @@ pub fn usize::from(value: cu29_runtime::monitoring::CuListSlot) -> Self
 pub cu29_runtime::monitoring::CuLoopTick::lateness: cu29_clock::CuDuration
 pub cu29_runtime::monitoring::CuLoopTick::overran: bool
 pub cu29_runtime::monitoring::CuLoopTick::skipped_periods: u64
+impl cu29_runtime::monitoring::CuLoopTick
+pub const fn cu29_runtime::monitoring::CuLoopTick::is_overrun(&self) -> bool
 pub struct cu29_runtime::monitoring::CuMonitoringMetadata
 impl cu29_runtime::monitoring::CuMonitoringMetadata
 pub fn cu29_runtime::monitoring::CuMonitoringMetadata::component(&self, component_id: cu29_runtime::monitoring::ComponentId) -> &'static cu29_runtime::monitoring::MonitorComponentMetadata

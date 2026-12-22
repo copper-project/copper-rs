@@ -7,6 +7,7 @@ It is designed to work both on `std` targets and in bare-metal builds that route
 - Copperlist index and windowed rate (Hz)
 - End-to-end latency percentiles (p50/p90/p99 + max) in microseconds
 - The slowest task in the last window (p99) and the time spent logging the previous report
+- With a `rate_target_hz`, the loop overruns and skipped periods of the last window, if there are any
 
 ## Usage
 
