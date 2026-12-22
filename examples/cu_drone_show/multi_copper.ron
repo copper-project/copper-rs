@@ -42,6 +42,7 @@
         ),
         (
             id: "colors",
+            batch_rx: true,
             publishers: ["drone/zenoh/color_tx"],
             subscribers: ["ground/zenoh/color_rx"],
             msg: "crate::epoch::Report",
