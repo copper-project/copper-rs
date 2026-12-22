@@ -516,6 +516,17 @@ pub trait ErasedCuStampedData {
 /// Trait to get a vector of type-erased CuStampedDataSet
 /// This is used for generic serialization of the copperlists
 pub trait ErasedCuStampedDataSet {
+    /// Optional in-place decoder for indexing large batches. Discard scratch on error.
+    #[doc(hidden)]
+    #[allow(clippy::type_complexity)]
+    fn index_decoder<D: Decoder<Context = ()>>()
+    -> Option<fn(&mut Self, &mut D) -> Result<(), DecodeError>>
+    where
+        Self: Sized,
+    {
+        None
+    }
+
     /// Visit remote origins contained within batched bridge slots during replay.
     #[doc(hidden)]
     fn visit_batch_origins(&self, visit: &mut dyn FnMut(&CuMsgOrigin)) {
