@@ -346,8 +346,20 @@ impl Groups {
                         "Seek and supply the current revision",
                     );
                 }
-                view.render(session, *render)
-                    .map(|snapshot| json!({"id":view.id,"revision":revision,"snapshot":snapshot}))
+                let snapshot = match view.render(session, *render) {
+                    Ok(snapshot) => snapshot,
+                    Err(e) => return err_response(id, "DistributedDebugFailed", &e.to_string()),
+                };
+                // Keep the RRD in the CBOR byte string field. Passing it through
+                // serde_json::Value would allocate a separate value per byte.
+                let mut response = ok_response(
+                    id,
+                    json!({"id":view.id,"revision":revision,"picks":snapshot.picks}),
+                    Some(revision),
+                    None,
+                );
+                response.representation = Some(snapshot.rrd);
+                return response;
             }
             "distributed.list" => Ok(group.inventory.clone()),
             "distributed.frontier" => Ok(frame(session)),
@@ -704,18 +716,14 @@ mod tests {
         let seek = call("distributed.goto_cl", json!({"participant":b,"cl":1}));
         assert_eq!(seek.cursor_rev, Some(1));
         let params = json!({"id":"assembly","revision":1});
-        let snapshot = call("distributed.representation", params.clone())
-            .result
-            .unwrap();
+        let response = call("distributed.representation", params.clone());
+        assert!(!response.representation.unwrap().bytes.is_empty());
+        let snapshot = response.result.unwrap();
+        assert_eq!(snapshot["id"], "assembly");
+        assert!(snapshot.get("snapshot").is_none());
         assert_eq!(snapshot["revision"], 1);
-        assert_eq!(
-            snapshot["snapshot"]["picks"]["/parts/ping/1/joint"],
-            json!(b)
-        );
-        assert_eq!(
-            snapshot["snapshot"]["picks"]["/parts/ping/0/joint"],
-            json!(a)
-        );
+        assert_eq!(snapshot["picks"]["/parts/ping/1/joint"], json!(b));
+        assert_eq!(snapshot["picks"]["/parts/ping/0/joint"], json!(a));
         assert_eq!(result["replays"].as_array().unwrap().len(), 2);
         assert_eq!(result["replays"][0]["debug_base"], "test/endpoint");
         assert_eq!(

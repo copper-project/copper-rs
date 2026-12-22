@@ -3063,6 +3063,15 @@ pub(crate) mod tests {
                                 Some(origin(drone_code, 127, 872)),
                             ]
                         }
+                        // A delayed delivery must not shrink the required sender prefix.
+                        (42, 1531) => data.0.metadata.set_origin(origin(drone_code, 127, 820)),
+                        // Cross a four-participant checkpoint inside this batch.
+                        (42, 1543) => {
+                            data.1 = vec![
+                                Some(origin(drone_code, 127, 881)),
+                                Some(origin(drone_code, 127, 860)),
+                            ]
+                        }
                         (127, 870) => data.0.metadata.set_origin(origin(ground_code, 0, 51)),
                         _ => {}
                     }
@@ -3103,6 +3112,44 @@ pub(crate) mod tests {
             assert!(rewound.participants[&a].cursor.is_none());
             assert!(rewound.participants[&ground].cursor.is_none());
         }
+        session.goto_cl(&a, 1530)?;
+        // Extending the same anchor must match a fresh seek, even if focus
+        // changed. A rewind before the delivery must discard both dependencies.
+        let direct = session.frontier().unwrap().clone();
+        session.goto_cl(&a, 1529)?;
+        let before = session.frontier().unwrap();
+        assert!(before.participants[&b].cursor.is_none());
+        assert!(before.participants[&ground].cursor.is_none());
+        session.step(1)?;
+        assert_eq!(
+            session.frontier().unwrap().participants,
+            direct.participants
+        );
+        session.focus(&b)?;
+        session.goto_cl(&a, 1531)?;
+        let advanced = session.frontier().unwrap();
+        assert_eq!(advanced.participants[&b], direct.participants[&b]);
+        assert_eq!(advanced.participants[&ground], direct.participants[&ground]);
+        session.goto_cl(&a, 1543)?;
+        assert_eq!(
+            session.frontier().unwrap().participants[&b]
+                .cursor
+                .as_ref()
+                .unwrap()
+                .cl_id,
+            881
+        );
+        session.step(-13)?;
+        assert_eq!(
+            session.frontier().unwrap().participants,
+            direct.participants
+        );
+        session.goto_cl(&b, 881)?;
+        assert!(
+            session.frontier().unwrap().participants[&a]
+                .cursor
+                .is_none()
+        );
         session.goto_cl(&a, 1530)?;
         let delayed = session.origin(&a, 1, 1)?;
         assert_eq!(delayed.cl_id, 872);
@@ -3170,6 +3217,8 @@ pub(crate) mod tests {
         assert!(session.goto_cl(&a, 3).is_err());
         assert_eq!(session.frontier(), Some(&frame));
         assert_eq!(state(&mut session)?, 2);
+        session.step(1)?;
+        assert!(!session.frontier().unwrap().complete);
         session.goto_cl(&a, 5)?;
         assert_eq!(
             session.frontier().unwrap().participants[&a].recovery,
@@ -3184,6 +3233,7 @@ pub(crate) mod tests {
         );
         assert_eq!(state(&mut session)?, 8);
         session.goto_cl(&a, 0)?;
+        assert!(session.frontier().unwrap().complete);
         assert_eq!(
             session.frontier().unwrap().participants[&a].recovery,
             Recovery::ReplayFromStart
