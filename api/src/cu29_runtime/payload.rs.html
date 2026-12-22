@@ -187,447 +187,459 @@
 <a href=#187 id=187 data-nosnippet>187</a>    </span>T: Clone + Decode&lt;Context&gt; + <span class="lifetime">'static</span>,
 <a href=#188 id=188 data-nosnippet>188</a>{
 <a href=#189 id=189 data-nosnippet>189</a>    <span class="kw">fn </span>decode&lt;D: Decoder&lt;Context = Context&gt;&gt;(decoder: <span class="kw-2">&amp;mut </span>D) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, DecodeError&gt; {
-<a href=#190 id=190 data-nosnippet>190</a>        <span class="kw">let </span>len = decode_array_vec_len::&lt;D, N&gt;(decoder)<span class="question-mark">?</span>;
-<a href=#191 id=191 data-nosnippet>191</a>        <span class="kw">let </span><span class="kw-2">mut </span>array_vec = ArrayVec::new();
-<a href=#192 id=192 data-nosnippet>192</a>        <span class="kw">for _ in </span><span class="number">0</span>..len {
-<a href=#193 id=193 data-nosnippet>193</a>            array_vec.push(T::decode(decoder)<span class="question-mark">?</span>);
-<a href=#194 id=194 data-nosnippet>194</a>        }
-<a href=#195 id=195 data-nosnippet>195</a>        <span class="prelude-val">Ok</span>(CuArrayVec(array_vec))
-<a href=#196 id=196 data-nosnippet>196</a>    }
-<a href=#197 id=197 data-nosnippet>197</a>}
-<a href=#198 id=198 data-nosnippet>198</a>
-<a href=#199 id=199 data-nosnippet>199</a><span class="kw">impl</span>&lt;<span class="lifetime">'de</span>, Context, T, <span class="kw">const </span>N: usize&gt; BorrowDecode&lt;<span class="lifetime">'de</span>, Context&gt; <span class="kw">for </span>CuArrayVec&lt;T, N&gt;
-<a href=#200 id=200 data-nosnippet>200</a><span class="kw">where
-<a href=#201 id=201 data-nosnippet>201</a>    </span>T: Clone + BorrowDecode&lt;<span class="lifetime">'de</span>, Context&gt; + <span class="lifetime">'static</span>,
-<a href=#202 id=202 data-nosnippet>202</a>{
-<a href=#203 id=203 data-nosnippet>203</a>    <span class="kw">fn </span>borrow_decode&lt;D: BorrowDecoder&lt;<span class="lifetime">'de</span>, Context = Context&gt;&gt;(
-<a href=#204 id=204 data-nosnippet>204</a>        decoder: <span class="kw-2">&amp;mut </span>D,
-<a href=#205 id=205 data-nosnippet>205</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, DecodeError&gt; {
-<a href=#206 id=206 data-nosnippet>206</a>        <span class="kw">let </span>len = decode_array_vec_len::&lt;D, N&gt;(decoder)<span class="question-mark">?</span>;
-<a href=#207 id=207 data-nosnippet>207</a>        <span class="kw">let </span><span class="kw-2">mut </span>array_vec = ArrayVec::new();
-<a href=#208 id=208 data-nosnippet>208</a>        <span class="kw">for _ in </span><span class="number">0</span>..len {
-<a href=#209 id=209 data-nosnippet>209</a>            array_vec.push(T::borrow_decode(decoder)<span class="question-mark">?</span>);
-<a href=#210 id=210 data-nosnippet>210</a>        }
-<a href=#211 id=211 data-nosnippet>211</a>        <span class="prelude-val">Ok</span>(CuArrayVec(array_vec))
-<a href=#212 id=212 data-nosnippet>212</a>    }
-<a href=#213 id=213 data-nosnippet>213</a>}
-<a href=#214 id=214 data-nosnippet>214</a>
-<a href=#215 id=215 data-nosnippet>215</a><span class="doccomment">/// Size a [`CuMembership`] by the number of participant IDs it must cover.
-<a href=#216 id=216 data-nosnippet>216</a>///
-<a href=#217 id=217 data-nosnippet>217</a>/// The argument is a constant `usize` expression. Storage rounds up to whole
-<a href=#218 id=218 data-nosnippet>218</a>/// bytes, so `cu_membership!(9)` can represent IDs 0 through 15.
-<a href=#219 id=219 data-nosnippet>219</a>///
-<a href=#220 id=220 data-nosnippet>220</a>/// ```
-<a href=#221 id=221 data-nosnippet>221</a>/// use cu29_runtime::cu_membership;
-<a href=#222 id=222 data-nosnippet>222</a>///
-<a href=#223 id=223 data-nosnippet>223</a>/// const COUNT: usize = 200;
-<a href=#224 id=224 data-nosnippet>224</a>/// type Fleet = cu_membership!(COUNT);
-<a href=#225 id=225 data-nosnippet>225</a>/// assert_eq!(size_of::&lt;Fleet&gt;(), 25);
-<a href=#226 id=226 data-nosnippet>226</a>/// assert_eq!(Fleet::CAPACITY, 200);
-<a href=#227 id=227 data-nosnippet>227</a>/// ```
-<a href=#228 id=228 data-nosnippet>228</a></span><span class="attr">#[macro_export]
-<a href=#229 id=229 data-nosnippet>229</a></span><span class="macro">macro_rules!</span> cu_membership {
-<a href=#230 id=230 data-nosnippet>230</a>    (<span class="macro-nonterminal">$capacity</span>:expr $(,)<span class="question-mark">?</span>) =&gt; {
-<a href=#231 id=231 data-nosnippet>231</a>        <span class="macro-nonterminal">$crate::payload::CuMembership</span>&lt;{ ::core::primitive::usize::div_ceil(<span class="macro-nonterminal">$capacity</span>, <span class="number">8</span>) }&gt;
-<a href=#232 id=232 data-nosnippet>232</a>    };
-<a href=#233 id=233 data-nosnippet>233</a>}
-<a href=#234 id=234 data-nosnippet>234</a>
-<a href=#235 id=235 data-nosnippet>235</a><span class="doccomment">/// Snapshot of participants currently visible to this instance.
-<a href=#236 id=236 data-nosnippet>236</a></span><span class="kw">pub type </span>CuMembership&lt;<span class="kw">const </span>BYTES: usize = <span class="number">32</span>&gt; = CuInstanceSet&lt;BYTES&gt;;
-<a href=#237 id=237 data-nosnippet>237</a>
-<a href=#238 id=238 data-nosnippet>238</a><span class="doccomment">/// A bounded set with one bit per numeric instance ID.
-<a href=#239 id=239 data-nosnippet>239</a>///
-<a href=#240 id=240 data-nosnippet>240</a>/// The const parameter is storage in bytes. The default covers IDs 0 through 255.
-<a href=#241 id=241 data-nosnippet>241</a>/// Use [`cu_membership!`](crate::cu_membership) to specify a participant count instead.
-<a href=#242 id=242 data-nosnippet>242</a>/// A source can send a full snapshot initially and on changes only. Consumers
-<a href=#243 id=243 data-nosnippet>243</a>/// retain the last snapshot in a [`CuLatchedState`] when the message has no
-<a href=#244 id=244 data-nosnippet>244</a>/// payload. A present but empty snapshot means nobody is visible.
-<a href=#245 id=245 data-nosnippet>245</a>///
-<a href=#246 id=246 data-nosnippet>246</a>/// ```
-<a href=#247 id=247 data-nosnippet>247</a>/// use cu29_runtime::payload::CuInstanceSet;
-<a href=#248 id=248 data-nosnippet>248</a>///
-<a href=#249 id=249 data-nosnippet>249</a>/// let mut previous = CuInstanceSet::&lt;32&gt;::default();
-<a href=#250 id=250 data-nosnippet>250</a>/// previous.set(7, true);
-<a href=#251 id=251 data-nosnippet>251</a>/// let mut current = previous;
-<a href=#252 id=252 data-nosnippet>252</a>/// current.set(7, false);
-<a href=#253 id=253 data-nosnippet>253</a>/// current.set(42, true);
-<a href=#254 id=254 data-nosnippet>254</a>/// assert!(current.joined_since(&amp;previous).eq([42]));
-<a href=#255 id=255 data-nosnippet>255</a>/// assert!(current.left_since(&amp;previous).eq([7]));
-<a href=#256 id=256 data-nosnippet>256</a>/// ```
-<a href=#257 id=257 data-nosnippet>257</a></span><span class="attr">#[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
-<a href=#258 id=258 data-nosnippet>258</a>#[reflect(opaque, from_reflect = <span class="bool-val">false</span>)]
-<a href=#259 id=259 data-nosnippet>259</a></span><span class="kw">pub struct </span>CuInstanceSet&lt;<span class="kw">const </span>BYTES: usize = <span class="number">32</span>&gt;([u8; BYTES]);
-<a href=#260 id=260 data-nosnippet>260</a>
-<a href=#261 id=261 data-nosnippet>261</a><span class="kw">impl</span>&lt;<span class="kw">const </span>BYTES: usize&gt; Default <span class="kw">for </span>CuInstanceSet&lt;BYTES&gt; {
-<a href=#262 id=262 data-nosnippet>262</a>    <span class="kw">fn </span>default() -&gt; <span class="self">Self </span>{
-<a href=#263 id=263 data-nosnippet>263</a>        <span class="self">Self</span>([<span class="number">0</span>; BYTES])
-<a href=#264 id=264 data-nosnippet>264</a>    }
-<a href=#265 id=265 data-nosnippet>265</a>}
-<a href=#266 id=266 data-nosnippet>266</a>
-<a href=#267 id=267 data-nosnippet>267</a><span class="kw">impl</span>&lt;<span class="kw">const </span>BYTES: usize&gt; CuInstanceSet&lt;BYTES&gt; {
-<a href=#268 id=268 data-nosnippet>268</a>    <span class="doccomment">/// Number of representable IDs, starting at zero.
-<a href=#269 id=269 data-nosnippet>269</a>    </span><span class="kw">pub const </span>CAPACITY: usize = BYTES * <span class="number">8</span>;
-<a href=#270 id=270 data-nosnippet>270</a>
-<a href=#271 id=271 data-nosnippet>271</a>    <span class="doccomment">/// Set presence and return whether a bit changed. Out-of-range IDs are ignored.
-<a href=#272 id=272 data-nosnippet>272</a>    </span><span class="kw">pub fn </span>set(<span class="kw-2">&amp;mut </span><span class="self">self</span>, id: u32, present: bool) -&gt; bool {
-<a href=#273 id=273 data-nosnippet>273</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(byte) = <span class="self">self</span>.<span class="number">0</span>.get_mut((id / <span class="number">8</span>) <span class="kw">as </span>usize) <span class="kw">else </span>{
-<a href=#274 id=274 data-nosnippet>274</a>            <span class="kw">return </span><span class="bool-val">false</span>;
-<a href=#275 id=275 data-nosnippet>275</a>        };
-<a href=#276 id=276 data-nosnippet>276</a>        <span class="kw">let </span>bit = <span class="number">1 </span>&lt;&lt; (id % <span class="number">8</span>);
-<a href=#277 id=277 data-nosnippet>277</a>        <span class="kw">let </span>old = <span class="kw-2">*</span>byte;
-<a href=#278 id=278 data-nosnippet>278</a>        <span class="kw">if </span>present {
-<a href=#279 id=279 data-nosnippet>279</a>            <span class="kw-2">*</span>byte |= bit;
-<a href=#280 id=280 data-nosnippet>280</a>        } <span class="kw">else </span>{
-<a href=#281 id=281 data-nosnippet>281</a>            <span class="kw-2">*</span>byte &amp;= !bit;
-<a href=#282 id=282 data-nosnippet>282</a>        }
-<a href=#283 id=283 data-nosnippet>283</a>        old != <span class="kw-2">*</span>byte
-<a href=#284 id=284 data-nosnippet>284</a>    }
-<a href=#285 id=285 data-nosnippet>285</a>
-<a href=#286 id=286 data-nosnippet>286</a>    <span class="doccomment">/// Is this participant visible? Out-of-range IDs are absent.
-<a href=#287 id=287 data-nosnippet>287</a>    </span><span class="kw">pub fn </span>contains(<span class="kw-2">&amp;</span><span class="self">self</span>, id: u32) -&gt; bool {
-<a href=#288 id=288 data-nosnippet>288</a>        <span class="self">self</span>.<span class="number">0
-<a href=#289 id=289 data-nosnippet>289</a>            </span>.get((id / <span class="number">8</span>) <span class="kw">as </span>usize)
-<a href=#290 id=290 data-nosnippet>290</a>            .is_some_and(|byte| byte &amp; (<span class="number">1 </span>&lt;&lt; (id % <span class="number">8</span>)) != <span class="number">0</span>)
-<a href=#291 id=291 data-nosnippet>291</a>    }
-<a href=#292 id=292 data-nosnippet>292</a>
-<a href=#293 id=293 data-nosnippet>293</a>    <span class="doccomment">/// Number of visible participants.
-<a href=#294 id=294 data-nosnippet>294</a>    </span><span class="kw">pub fn </span>count(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; usize {
-<a href=#295 id=295 data-nosnippet>295</a>        <span class="self">self</span>.<span class="number">0</span>.iter().map(|byte| byte.count_ones() <span class="kw">as </span>usize).sum()
+<a href=#190 id=190 data-nosnippet>190</a>        <span class="kw">let </span><span class="kw-2">mut </span>batch = <span class="self">Self</span>::default();
+<a href=#191 id=191 data-nosnippet>191</a>        batch.decode_into(decoder)<span class="question-mark">?</span>;
+<a href=#192 id=192 data-nosnippet>192</a>        <span class="prelude-val">Ok</span>(batch)
+<a href=#193 id=193 data-nosnippet>193</a>    }
+<a href=#194 id=194 data-nosnippet>194</a>}
+<a href=#195 id=195 data-nosnippet>195</a>
+<a href=#196 id=196 data-nosnippet>196</a><span class="kw">impl</span>&lt;T: Clone + <span class="lifetime">'static</span>, <span class="kw">const </span>N: usize&gt; CuArrayVec&lt;T, N&gt; {
+<a href=#197 id=197 data-nosnippet>197</a>    <span class="attr">#[doc(hidden)]
+<a href=#198 id=198 data-nosnippet>198</a>    </span><span class="kw">pub fn </span>decode_into&lt;D: Decoder&gt;(<span class="kw-2">&amp;mut </span><span class="self">self</span>, decoder: <span class="kw-2">&amp;mut </span>D) -&gt; <span class="prelude-ty">Result</span>&lt;(), DecodeError&gt;
+<a href=#199 id=199 data-nosnippet>199</a>    <span class="kw">where
+<a href=#200 id=200 data-nosnippet>200</a>        </span>T: Decode&lt;D::Context&gt;,
+<a href=#201 id=201 data-nosnippet>201</a>    {
+<a href=#202 id=202 data-nosnippet>202</a>        <span class="kw">let </span>len = decode_array_vec_len::&lt;D, N&gt;(decoder)<span class="question-mark">?</span>;
+<a href=#203 id=203 data-nosnippet>203</a>        <span class="self">self</span>.<span class="number">0</span>.clear();
+<a href=#204 id=204 data-nosnippet>204</a>        <span class="kw">for _ in </span><span class="number">0</span>..len {
+<a href=#205 id=205 data-nosnippet>205</a>            <span class="self">self</span>.<span class="number">0</span>.push(T::decode(decoder)<span class="question-mark">?</span>);
+<a href=#206 id=206 data-nosnippet>206</a>        }
+<a href=#207 id=207 data-nosnippet>207</a>        <span class="prelude-val">Ok</span>(())
+<a href=#208 id=208 data-nosnippet>208</a>    }
+<a href=#209 id=209 data-nosnippet>209</a>}
+<a href=#210 id=210 data-nosnippet>210</a>
+<a href=#211 id=211 data-nosnippet>211</a><span class="kw">impl</span>&lt;<span class="lifetime">'de</span>, Context, T, <span class="kw">const </span>N: usize&gt; BorrowDecode&lt;<span class="lifetime">'de</span>, Context&gt; <span class="kw">for </span>CuArrayVec&lt;T, N&gt;
+<a href=#212 id=212 data-nosnippet>212</a><span class="kw">where
+<a href=#213 id=213 data-nosnippet>213</a>    </span>T: Clone + BorrowDecode&lt;<span class="lifetime">'de</span>, Context&gt; + <span class="lifetime">'static</span>,
+<a href=#214 id=214 data-nosnippet>214</a>{
+<a href=#215 id=215 data-nosnippet>215</a>    <span class="kw">fn </span>borrow_decode&lt;D: BorrowDecoder&lt;<span class="lifetime">'de</span>, Context = Context&gt;&gt;(
+<a href=#216 id=216 data-nosnippet>216</a>        decoder: <span class="kw-2">&amp;mut </span>D,
+<a href=#217 id=217 data-nosnippet>217</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, DecodeError&gt; {
+<a href=#218 id=218 data-nosnippet>218</a>        <span class="kw">let </span>len = decode_array_vec_len::&lt;D, N&gt;(decoder)<span class="question-mark">?</span>;
+<a href=#219 id=219 data-nosnippet>219</a>        <span class="kw">let </span><span class="kw-2">mut </span>array_vec = ArrayVec::new();
+<a href=#220 id=220 data-nosnippet>220</a>        <span class="kw">for _ in </span><span class="number">0</span>..len {
+<a href=#221 id=221 data-nosnippet>221</a>            array_vec.push(T::borrow_decode(decoder)<span class="question-mark">?</span>);
+<a href=#222 id=222 data-nosnippet>222</a>        }
+<a href=#223 id=223 data-nosnippet>223</a>        <span class="prelude-val">Ok</span>(CuArrayVec(array_vec))
+<a href=#224 id=224 data-nosnippet>224</a>    }
+<a href=#225 id=225 data-nosnippet>225</a>}
+<a href=#226 id=226 data-nosnippet>226</a>
+<a href=#227 id=227 data-nosnippet>227</a><span class="doccomment">/// Size a [`CuMembership`] by the number of participant IDs it must cover.
+<a href=#228 id=228 data-nosnippet>228</a>///
+<a href=#229 id=229 data-nosnippet>229</a>/// The argument is a constant `usize` expression. Storage rounds up to whole
+<a href=#230 id=230 data-nosnippet>230</a>/// bytes, so `cu_membership!(9)` can represent IDs 0 through 15.
+<a href=#231 id=231 data-nosnippet>231</a>///
+<a href=#232 id=232 data-nosnippet>232</a>/// ```
+<a href=#233 id=233 data-nosnippet>233</a>/// use cu29_runtime::cu_membership;
+<a href=#234 id=234 data-nosnippet>234</a>///
+<a href=#235 id=235 data-nosnippet>235</a>/// const COUNT: usize = 200;
+<a href=#236 id=236 data-nosnippet>236</a>/// type Fleet = cu_membership!(COUNT);
+<a href=#237 id=237 data-nosnippet>237</a>/// assert_eq!(size_of::&lt;Fleet&gt;(), 25);
+<a href=#238 id=238 data-nosnippet>238</a>/// assert_eq!(Fleet::CAPACITY, 200);
+<a href=#239 id=239 data-nosnippet>239</a>/// ```
+<a href=#240 id=240 data-nosnippet>240</a></span><span class="attr">#[macro_export]
+<a href=#241 id=241 data-nosnippet>241</a></span><span class="macro">macro_rules!</span> cu_membership {
+<a href=#242 id=242 data-nosnippet>242</a>    (<span class="macro-nonterminal">$capacity</span>:expr $(,)<span class="question-mark">?</span>) =&gt; {
+<a href=#243 id=243 data-nosnippet>243</a>        <span class="macro-nonterminal">$crate::payload::CuMembership</span>&lt;{ ::core::primitive::usize::div_ceil(<span class="macro-nonterminal">$capacity</span>, <span class="number">8</span>) }&gt;
+<a href=#244 id=244 data-nosnippet>244</a>    };
+<a href=#245 id=245 data-nosnippet>245</a>}
+<a href=#246 id=246 data-nosnippet>246</a>
+<a href=#247 id=247 data-nosnippet>247</a><span class="doccomment">/// Snapshot of participants currently visible to this instance.
+<a href=#248 id=248 data-nosnippet>248</a></span><span class="kw">pub type </span>CuMembership&lt;<span class="kw">const </span>BYTES: usize = <span class="number">32</span>&gt; = CuInstanceSet&lt;BYTES&gt;;
+<a href=#249 id=249 data-nosnippet>249</a>
+<a href=#250 id=250 data-nosnippet>250</a><span class="doccomment">/// A bounded set with one bit per numeric instance ID.
+<a href=#251 id=251 data-nosnippet>251</a>///
+<a href=#252 id=252 data-nosnippet>252</a>/// The const parameter is storage in bytes. The default covers IDs 0 through 255.
+<a href=#253 id=253 data-nosnippet>253</a>/// Use [`cu_membership!`](crate::cu_membership) to specify a participant count instead.
+<a href=#254 id=254 data-nosnippet>254</a>/// A source can send a full snapshot initially and on changes only. Consumers
+<a href=#255 id=255 data-nosnippet>255</a>/// retain the last snapshot in a [`CuLatchedState`] when the message has no
+<a href=#256 id=256 data-nosnippet>256</a>/// payload. A present but empty snapshot means nobody is visible.
+<a href=#257 id=257 data-nosnippet>257</a>///
+<a href=#258 id=258 data-nosnippet>258</a>/// ```
+<a href=#259 id=259 data-nosnippet>259</a>/// use cu29_runtime::payload::CuInstanceSet;
+<a href=#260 id=260 data-nosnippet>260</a>///
+<a href=#261 id=261 data-nosnippet>261</a>/// let mut previous = CuInstanceSet::&lt;32&gt;::default();
+<a href=#262 id=262 data-nosnippet>262</a>/// previous.set(7, true);
+<a href=#263 id=263 data-nosnippet>263</a>/// let mut current = previous;
+<a href=#264 id=264 data-nosnippet>264</a>/// current.set(7, false);
+<a href=#265 id=265 data-nosnippet>265</a>/// current.set(42, true);
+<a href=#266 id=266 data-nosnippet>266</a>/// assert!(current.joined_since(&amp;previous).eq([42]));
+<a href=#267 id=267 data-nosnippet>267</a>/// assert!(current.left_since(&amp;previous).eq([7]));
+<a href=#268 id=268 data-nosnippet>268</a>/// ```
+<a href=#269 id=269 data-nosnippet>269</a></span><span class="attr">#[derive(Clone, Copy, Debug, PartialEq, Eq, Reflect)]
+<a href=#270 id=270 data-nosnippet>270</a>#[reflect(opaque, from_reflect = <span class="bool-val">false</span>)]
+<a href=#271 id=271 data-nosnippet>271</a></span><span class="kw">pub struct </span>CuInstanceSet&lt;<span class="kw">const </span>BYTES: usize = <span class="number">32</span>&gt;([u8; BYTES]);
+<a href=#272 id=272 data-nosnippet>272</a>
+<a href=#273 id=273 data-nosnippet>273</a><span class="kw">impl</span>&lt;<span class="kw">const </span>BYTES: usize&gt; Default <span class="kw">for </span>CuInstanceSet&lt;BYTES&gt; {
+<a href=#274 id=274 data-nosnippet>274</a>    <span class="kw">fn </span>default() -&gt; <span class="self">Self </span>{
+<a href=#275 id=275 data-nosnippet>275</a>        <span class="self">Self</span>([<span class="number">0</span>; BYTES])
+<a href=#276 id=276 data-nosnippet>276</a>    }
+<a href=#277 id=277 data-nosnippet>277</a>}
+<a href=#278 id=278 data-nosnippet>278</a>
+<a href=#279 id=279 data-nosnippet>279</a><span class="kw">impl</span>&lt;<span class="kw">const </span>BYTES: usize&gt; CuInstanceSet&lt;BYTES&gt; {
+<a href=#280 id=280 data-nosnippet>280</a>    <span class="doccomment">/// Number of representable IDs, starting at zero.
+<a href=#281 id=281 data-nosnippet>281</a>    </span><span class="kw">pub const </span>CAPACITY: usize = BYTES * <span class="number">8</span>;
+<a href=#282 id=282 data-nosnippet>282</a>
+<a href=#283 id=283 data-nosnippet>283</a>    <span class="doccomment">/// Set presence and return whether a bit changed. Out-of-range IDs are ignored.
+<a href=#284 id=284 data-nosnippet>284</a>    </span><span class="kw">pub fn </span>set(<span class="kw-2">&amp;mut </span><span class="self">self</span>, id: u32, present: bool) -&gt; bool {
+<a href=#285 id=285 data-nosnippet>285</a>        <span class="kw">let </span><span class="prelude-val">Some</span>(byte) = <span class="self">self</span>.<span class="number">0</span>.get_mut((id / <span class="number">8</span>) <span class="kw">as </span>usize) <span class="kw">else </span>{
+<a href=#286 id=286 data-nosnippet>286</a>            <span class="kw">return </span><span class="bool-val">false</span>;
+<a href=#287 id=287 data-nosnippet>287</a>        };
+<a href=#288 id=288 data-nosnippet>288</a>        <span class="kw">let </span>bit = <span class="number">1 </span>&lt;&lt; (id % <span class="number">8</span>);
+<a href=#289 id=289 data-nosnippet>289</a>        <span class="kw">let </span>old = <span class="kw-2">*</span>byte;
+<a href=#290 id=290 data-nosnippet>290</a>        <span class="kw">if </span>present {
+<a href=#291 id=291 data-nosnippet>291</a>            <span class="kw-2">*</span>byte |= bit;
+<a href=#292 id=292 data-nosnippet>292</a>        } <span class="kw">else </span>{
+<a href=#293 id=293 data-nosnippet>293</a>            <span class="kw-2">*</span>byte &amp;= !bit;
+<a href=#294 id=294 data-nosnippet>294</a>        }
+<a href=#295 id=295 data-nosnippet>295</a>        old != <span class="kw-2">*</span>byte
 <a href=#296 id=296 data-nosnippet>296</a>    }
 <a href=#297 id=297 data-nosnippet>297</a>
-<a href=#298 id=298 data-nosnippet>298</a>    <span class="doccomment">/// Visible IDs in ascending order.
-<a href=#299 id=299 data-nosnippet>299</a>    </span><span class="kw">pub fn </span>members(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="kw">impl </span>Iterator&lt;Item = u32&gt; + <span class="lifetime">'_ </span>{
-<a href=#300 id=300 data-nosnippet>300</a>        <span class="self">Self</span>::ids(<span class="self">self</span>.<span class="number">0</span>.iter().copied())
-<a href=#301 id=301 data-nosnippet>301</a>    }
-<a href=#302 id=302 data-nosnippet>302</a>
-<a href=#303 id=303 data-nosnippet>303</a>    <span class="doccomment">/// IDs visible now but absent in the previous snapshot, in ascending order.
-<a href=#304 id=304 data-nosnippet>304</a>    </span><span class="kw">pub fn </span>joined_since&lt;<span class="lifetime">'a</span>&gt;(<span class="kw-2">&amp;</span><span class="lifetime">'a </span><span class="self">self</span>, previous: <span class="kw-2">&amp;</span><span class="lifetime">'a </span><span class="self">Self</span>) -&gt; <span class="kw">impl </span>Iterator&lt;Item = u32&gt; + <span class="lifetime">'a </span>{
-<a href=#305 id=305 data-nosnippet>305</a>        <span class="self">Self</span>::ids(
-<a href=#306 id=306 data-nosnippet>306</a>            <span class="self">self</span>.<span class="number">0
-<a href=#307 id=307 data-nosnippet>307</a>                </span>.iter()
-<a href=#308 id=308 data-nosnippet>308</a>                .zip(<span class="kw-2">&amp;</span>previous.<span class="number">0</span>)
-<a href=#309 id=309 data-nosnippet>309</a>                .map(|(<span class="kw-2">&amp;</span>now, <span class="kw-2">&amp;</span>old)| now &amp; !old),
-<a href=#310 id=310 data-nosnippet>310</a>        )
-<a href=#311 id=311 data-nosnippet>311</a>    }
-<a href=#312 id=312 data-nosnippet>312</a>
-<a href=#313 id=313 data-nosnippet>313</a>    <span class="doccomment">/// IDs absent now but visible in the previous snapshot, in ascending order.
-<a href=#314 id=314 data-nosnippet>314</a>    </span><span class="kw">pub fn </span>left_since&lt;<span class="lifetime">'a</span>&gt;(<span class="kw-2">&amp;</span><span class="lifetime">'a </span><span class="self">self</span>, previous: <span class="kw-2">&amp;</span><span class="lifetime">'a </span><span class="self">Self</span>) -&gt; <span class="kw">impl </span>Iterator&lt;Item = u32&gt; + <span class="lifetime">'a </span>{
-<a href=#315 id=315 data-nosnippet>315</a>        previous.joined_since(<span class="self">self</span>)
-<a href=#316 id=316 data-nosnippet>316</a>    }
-<a href=#317 id=317 data-nosnippet>317</a>
-<a href=#318 id=318 data-nosnippet>318</a>    <span class="kw">fn </span>ids(bytes: <span class="kw">impl </span>Iterator&lt;Item = u8&gt;) -&gt; <span class="kw">impl </span>Iterator&lt;Item = u32&gt; {
-<a href=#319 id=319 data-nosnippet>319</a>        bytes.enumerate().flat_map(|(index, <span class="kw-2">mut </span>bits)| {
-<a href=#320 id=320 data-nosnippet>320</a>            core::iter::from_fn(<span class="kw">move </span>|| {
-<a href=#321 id=321 data-nosnippet>321</a>                <span class="kw">if </span>bits == <span class="number">0 </span>{
-<a href=#322 id=322 data-nosnippet>322</a>                    <span class="kw">return </span><span class="prelude-val">None</span>;
-<a href=#323 id=323 data-nosnippet>323</a>                }
-<a href=#324 id=324 data-nosnippet>324</a>                <span class="kw">let </span>bit = bits.trailing_zeros();
-<a href=#325 id=325 data-nosnippet>325</a>                bits &amp;= bits - <span class="number">1</span>;
-<a href=#326 id=326 data-nosnippet>326</a>                <span class="prelude-val">Some</span>(index <span class="kw">as </span>u32 * <span class="number">8 </span>+ bit)
-<a href=#327 id=327 data-nosnippet>327</a>            })
-<a href=#328 id=328 data-nosnippet>328</a>        })
-<a href=#329 id=329 data-nosnippet>329</a>    }
-<a href=#330 id=330 data-nosnippet>330</a>}
-<a href=#331 id=331 data-nosnippet>331</a>
-<a href=#332 id=332 data-nosnippet>332</a><span class="comment">// Serde's array implementations stop at 32 elements. Keep larger rosters bounded too.
-<a href=#333 id=333 data-nosnippet>333</a></span><span class="kw">impl</span>&lt;<span class="kw">const </span>BYTES: usize&gt; serde::Serialize <span class="kw">for </span>CuInstanceSet&lt;BYTES&gt; {
-<a href=#334 id=334 data-nosnippet>334</a>    <span class="kw">fn </span>serialize&lt;S: serde::Serializer&gt;(<span class="kw-2">&amp;</span><span class="self">self</span>, serializer: S) -&gt; <span class="prelude-ty">Result</span>&lt;S::Ok, S::Error&gt; {
-<a href=#335 id=335 data-nosnippet>335</a>        <span class="self">self</span>.<span class="number">0</span>.as_slice().serialize(serializer)
-<a href=#336 id=336 data-nosnippet>336</a>    }
-<a href=#337 id=337 data-nosnippet>337</a>}
-<a href=#338 id=338 data-nosnippet>338</a>
-<a href=#339 id=339 data-nosnippet>339</a><span class="kw">impl</span>&lt;<span class="lifetime">'de</span>, <span class="kw">const </span>BYTES: usize&gt; serde::Deserialize&lt;<span class="lifetime">'de</span>&gt; <span class="kw">for </span>CuInstanceSet&lt;BYTES&gt; {
-<a href=#340 id=340 data-nosnippet>340</a>    <span class="kw">fn </span>deserialize&lt;D: serde::Deserializer&lt;<span class="lifetime">'de</span>&gt;&gt;(deserializer: D) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, D::Error&gt; {
-<a href=#341 id=341 data-nosnippet>341</a>        <span class="kw">let </span>bytes = ArrayVec::&lt;u8, BYTES&gt;::deserialize(deserializer)<span class="question-mark">?</span>;
-<a href=#342 id=342 data-nosnippet>342</a>        bytes
-<a href=#343 id=343 data-nosnippet>343</a>            .into_inner()
-<a href=#344 id=344 data-nosnippet>344</a>            .map(<span class="self">Self</span>)
-<a href=#345 id=345 data-nosnippet>345</a>            .map_err(|<span class="kw">_</span>| serde::de::Error::custom(<span class="string">"incorrect instance bitmap length"</span>))
-<a href=#346 id=346 data-nosnippet>346</a>    }
-<a href=#347 id=347 data-nosnippet>347</a>}
-<a href=#348 id=348 data-nosnippet>348</a>
-<a href=#349 id=349 data-nosnippet>349</a><span class="comment">// Encode the fixed array directly, without a length prefix.
-<a href=#350 id=350 data-nosnippet>350</a></span><span class="kw">impl</span>&lt;<span class="kw">const </span>BYTES: usize&gt; Encode <span class="kw">for </span>CuInstanceSet&lt;BYTES&gt; {
-<a href=#351 id=351 data-nosnippet>351</a>    <span class="kw">fn </span>encode&lt;E: Encoder&gt;(<span class="kw-2">&amp;</span><span class="self">self</span>, encoder: <span class="kw-2">&amp;mut </span>E) -&gt; <span class="prelude-ty">Result</span>&lt;(), EncodeError&gt; {
-<a href=#352 id=352 data-nosnippet>352</a>        <span class="self">self</span>.<span class="number">0</span>.encode(encoder)
-<a href=#353 id=353 data-nosnippet>353</a>    }
-<a href=#354 id=354 data-nosnippet>354</a>}
-<a href=#355 id=355 data-nosnippet>355</a>
-<a href=#356 id=356 data-nosnippet>356</a><span class="kw">impl</span>&lt;Context, <span class="kw">const </span>BYTES: usize&gt; Decode&lt;Context&gt; <span class="kw">for </span>CuInstanceSet&lt;BYTES&gt; {
-<a href=#357 id=357 data-nosnippet>357</a>    <span class="kw">fn </span>decode&lt;D: Decoder&lt;Context = Context&gt;&gt;(decoder: <span class="kw-2">&amp;mut </span>D) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, DecodeError&gt; {
-<a href=#358 id=358 data-nosnippet>358</a>        Decode::decode(decoder).map(<span class="self">Self</span>)
-<a href=#359 id=359 data-nosnippet>359</a>    }
-<a href=#360 id=360 data-nosnippet>360</a>}
-<a href=#361 id=361 data-nosnippet>361</a>
-<a href=#362 id=362 data-nosnippet>362</a><span class="kw">impl</span>&lt;<span class="lifetime">'de</span>, Context, <span class="kw">const </span>BYTES: usize&gt; BorrowDecode&lt;<span class="lifetime">'de</span>, Context&gt; <span class="kw">for </span>CuInstanceSet&lt;BYTES&gt; {
-<a href=#363 id=363 data-nosnippet>363</a>    <span class="kw">fn </span>borrow_decode&lt;D: BorrowDecoder&lt;<span class="lifetime">'de</span>, Context = Context&gt;&gt;(
-<a href=#364 id=364 data-nosnippet>364</a>        decoder: <span class="kw-2">&amp;mut </span>D,
-<a href=#365 id=365 data-nosnippet>365</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, DecodeError&gt; {
-<a href=#366 id=366 data-nosnippet>366</a>        <span class="self">Self</span>::decode(decoder)
-<a href=#367 id=367 data-nosnippet>367</a>    }
-<a href=#368 id=368 data-nosnippet>368</a>}
-<a href=#369 id=369 data-nosnippet>369</a>
-<a href=#370 id=370 data-nosnippet>370</a><span class="kw">impl</span>&lt;<span class="kw">const </span>BYTES: usize&gt; bincode::ValueDecode <span class="kw">for </span>CuInstanceSet&lt;BYTES&gt; {
-<a href=#371 id=371 data-nosnippet>371</a>    <span class="kw">const </span>DECODE: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>bincode::ValueDecodeSpec = &lt;[u8; BYTES] <span class="kw">as </span>bincode::ValueDecode&gt;::DECODE;
+<a href=#298 id=298 data-nosnippet>298</a>    <span class="doccomment">/// Is this participant visible? Out-of-range IDs are absent.
+<a href=#299 id=299 data-nosnippet>299</a>    </span><span class="kw">pub fn </span>contains(<span class="kw-2">&amp;</span><span class="self">self</span>, id: u32) -&gt; bool {
+<a href=#300 id=300 data-nosnippet>300</a>        <span class="self">self</span>.<span class="number">0
+<a href=#301 id=301 data-nosnippet>301</a>            </span>.get((id / <span class="number">8</span>) <span class="kw">as </span>usize)
+<a href=#302 id=302 data-nosnippet>302</a>            .is_some_and(|byte| byte &amp; (<span class="number">1 </span>&lt;&lt; (id % <span class="number">8</span>)) != <span class="number">0</span>)
+<a href=#303 id=303 data-nosnippet>303</a>    }
+<a href=#304 id=304 data-nosnippet>304</a>
+<a href=#305 id=305 data-nosnippet>305</a>    <span class="doccomment">/// Number of visible participants.
+<a href=#306 id=306 data-nosnippet>306</a>    </span><span class="kw">pub fn </span>count(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; usize {
+<a href=#307 id=307 data-nosnippet>307</a>        <span class="self">self</span>.<span class="number">0</span>.iter().map(|byte| byte.count_ones() <span class="kw">as </span>usize).sum()
+<a href=#308 id=308 data-nosnippet>308</a>    }
+<a href=#309 id=309 data-nosnippet>309</a>
+<a href=#310 id=310 data-nosnippet>310</a>    <span class="doccomment">/// Visible IDs in ascending order.
+<a href=#311 id=311 data-nosnippet>311</a>    </span><span class="kw">pub fn </span>members(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="kw">impl </span>Iterator&lt;Item = u32&gt; + <span class="lifetime">'_ </span>{
+<a href=#312 id=312 data-nosnippet>312</a>        <span class="self">Self</span>::ids(<span class="self">self</span>.<span class="number">0</span>.iter().copied())
+<a href=#313 id=313 data-nosnippet>313</a>    }
+<a href=#314 id=314 data-nosnippet>314</a>
+<a href=#315 id=315 data-nosnippet>315</a>    <span class="doccomment">/// IDs visible now but absent in the previous snapshot, in ascending order.
+<a href=#316 id=316 data-nosnippet>316</a>    </span><span class="kw">pub fn </span>joined_since&lt;<span class="lifetime">'a</span>&gt;(<span class="kw-2">&amp;</span><span class="lifetime">'a </span><span class="self">self</span>, previous: <span class="kw-2">&amp;</span><span class="lifetime">'a </span><span class="self">Self</span>) -&gt; <span class="kw">impl </span>Iterator&lt;Item = u32&gt; + <span class="lifetime">'a </span>{
+<a href=#317 id=317 data-nosnippet>317</a>        <span class="self">Self</span>::ids(
+<a href=#318 id=318 data-nosnippet>318</a>            <span class="self">self</span>.<span class="number">0
+<a href=#319 id=319 data-nosnippet>319</a>                </span>.iter()
+<a href=#320 id=320 data-nosnippet>320</a>                .zip(<span class="kw-2">&amp;</span>previous.<span class="number">0</span>)
+<a href=#321 id=321 data-nosnippet>321</a>                .map(|(<span class="kw-2">&amp;</span>now, <span class="kw-2">&amp;</span>old)| now &amp; !old),
+<a href=#322 id=322 data-nosnippet>322</a>        )
+<a href=#323 id=323 data-nosnippet>323</a>    }
+<a href=#324 id=324 data-nosnippet>324</a>
+<a href=#325 id=325 data-nosnippet>325</a>    <span class="doccomment">/// IDs absent now but visible in the previous snapshot, in ascending order.
+<a href=#326 id=326 data-nosnippet>326</a>    </span><span class="kw">pub fn </span>left_since&lt;<span class="lifetime">'a</span>&gt;(<span class="kw-2">&amp;</span><span class="lifetime">'a </span><span class="self">self</span>, previous: <span class="kw-2">&amp;</span><span class="lifetime">'a </span><span class="self">Self</span>) -&gt; <span class="kw">impl </span>Iterator&lt;Item = u32&gt; + <span class="lifetime">'a </span>{
+<a href=#327 id=327 data-nosnippet>327</a>        previous.joined_since(<span class="self">self</span>)
+<a href=#328 id=328 data-nosnippet>328</a>    }
+<a href=#329 id=329 data-nosnippet>329</a>
+<a href=#330 id=330 data-nosnippet>330</a>    <span class="kw">fn </span>ids(bytes: <span class="kw">impl </span>Iterator&lt;Item = u8&gt;) -&gt; <span class="kw">impl </span>Iterator&lt;Item = u32&gt; {
+<a href=#331 id=331 data-nosnippet>331</a>        bytes.enumerate().flat_map(|(index, <span class="kw-2">mut </span>bits)| {
+<a href=#332 id=332 data-nosnippet>332</a>            core::iter::from_fn(<span class="kw">move </span>|| {
+<a href=#333 id=333 data-nosnippet>333</a>                <span class="kw">if </span>bits == <span class="number">0 </span>{
+<a href=#334 id=334 data-nosnippet>334</a>                    <span class="kw">return </span><span class="prelude-val">None</span>;
+<a href=#335 id=335 data-nosnippet>335</a>                }
+<a href=#336 id=336 data-nosnippet>336</a>                <span class="kw">let </span>bit = bits.trailing_zeros();
+<a href=#337 id=337 data-nosnippet>337</a>                bits &amp;= bits - <span class="number">1</span>;
+<a href=#338 id=338 data-nosnippet>338</a>                <span class="prelude-val">Some</span>(index <span class="kw">as </span>u32 * <span class="number">8 </span>+ bit)
+<a href=#339 id=339 data-nosnippet>339</a>            })
+<a href=#340 id=340 data-nosnippet>340</a>        })
+<a href=#341 id=341 data-nosnippet>341</a>    }
+<a href=#342 id=342 data-nosnippet>342</a>}
+<a href=#343 id=343 data-nosnippet>343</a>
+<a href=#344 id=344 data-nosnippet>344</a><span class="comment">// Serde's array implementations stop at 32 elements. Keep larger rosters bounded too.
+<a href=#345 id=345 data-nosnippet>345</a></span><span class="kw">impl</span>&lt;<span class="kw">const </span>BYTES: usize&gt; serde::Serialize <span class="kw">for </span>CuInstanceSet&lt;BYTES&gt; {
+<a href=#346 id=346 data-nosnippet>346</a>    <span class="kw">fn </span>serialize&lt;S: serde::Serializer&gt;(<span class="kw-2">&amp;</span><span class="self">self</span>, serializer: S) -&gt; <span class="prelude-ty">Result</span>&lt;S::Ok, S::Error&gt; {
+<a href=#347 id=347 data-nosnippet>347</a>        <span class="self">self</span>.<span class="number">0</span>.as_slice().serialize(serializer)
+<a href=#348 id=348 data-nosnippet>348</a>    }
+<a href=#349 id=349 data-nosnippet>349</a>}
+<a href=#350 id=350 data-nosnippet>350</a>
+<a href=#351 id=351 data-nosnippet>351</a><span class="kw">impl</span>&lt;<span class="lifetime">'de</span>, <span class="kw">const </span>BYTES: usize&gt; serde::Deserialize&lt;<span class="lifetime">'de</span>&gt; <span class="kw">for </span>CuInstanceSet&lt;BYTES&gt; {
+<a href=#352 id=352 data-nosnippet>352</a>    <span class="kw">fn </span>deserialize&lt;D: serde::Deserializer&lt;<span class="lifetime">'de</span>&gt;&gt;(deserializer: D) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, D::Error&gt; {
+<a href=#353 id=353 data-nosnippet>353</a>        <span class="kw">let </span>bytes = ArrayVec::&lt;u8, BYTES&gt;::deserialize(deserializer)<span class="question-mark">?</span>;
+<a href=#354 id=354 data-nosnippet>354</a>        bytes
+<a href=#355 id=355 data-nosnippet>355</a>            .into_inner()
+<a href=#356 id=356 data-nosnippet>356</a>            .map(<span class="self">Self</span>)
+<a href=#357 id=357 data-nosnippet>357</a>            .map_err(|<span class="kw">_</span>| serde::de::Error::custom(<span class="string">"incorrect instance bitmap length"</span>))
+<a href=#358 id=358 data-nosnippet>358</a>    }
+<a href=#359 id=359 data-nosnippet>359</a>}
+<a href=#360 id=360 data-nosnippet>360</a>
+<a href=#361 id=361 data-nosnippet>361</a><span class="comment">// Encode the fixed array directly, without a length prefix.
+<a href=#362 id=362 data-nosnippet>362</a></span><span class="kw">impl</span>&lt;<span class="kw">const </span>BYTES: usize&gt; Encode <span class="kw">for </span>CuInstanceSet&lt;BYTES&gt; {
+<a href=#363 id=363 data-nosnippet>363</a>    <span class="kw">fn </span>encode&lt;E: Encoder&gt;(<span class="kw-2">&amp;</span><span class="self">self</span>, encoder: <span class="kw-2">&amp;mut </span>E) -&gt; <span class="prelude-ty">Result</span>&lt;(), EncodeError&gt; {
+<a href=#364 id=364 data-nosnippet>364</a>        <span class="self">self</span>.<span class="number">0</span>.encode(encoder)
+<a href=#365 id=365 data-nosnippet>365</a>    }
+<a href=#366 id=366 data-nosnippet>366</a>}
+<a href=#367 id=367 data-nosnippet>367</a>
+<a href=#368 id=368 data-nosnippet>368</a><span class="kw">impl</span>&lt;Context, <span class="kw">const </span>BYTES: usize&gt; Decode&lt;Context&gt; <span class="kw">for </span>CuInstanceSet&lt;BYTES&gt; {
+<a href=#369 id=369 data-nosnippet>369</a>    <span class="kw">fn </span>decode&lt;D: Decoder&lt;Context = Context&gt;&gt;(decoder: <span class="kw-2">&amp;mut </span>D) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, DecodeError&gt; {
+<a href=#370 id=370 data-nosnippet>370</a>        Decode::decode(decoder).map(<span class="self">Self</span>)
+<a href=#371 id=371 data-nosnippet>371</a>    }
 <a href=#372 id=372 data-nosnippet>372</a>}
 <a href=#373 id=373 data-nosnippet>373</a>
-<a href=#374 id=374 data-nosnippet>374</a><span class="doccomment">/// Destination instances within one subsystem.
-<a href=#375 id=375 data-nosnippet>375</a></span><span class="attr">#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode, Serialize, Deserialize, Reflect)]
-<a href=#376 id=376 data-nosnippet>376</a>#[reflect(opaque, from_reflect = <span class="bool-val">false</span>, no_field_bounds)]
-<a href=#377 id=377 data-nosnippet>377</a></span><span class="kw">pub enum </span>CuRecipients&lt;<span class="kw">const </span>BYTES: usize&gt; {
-<a href=#378 id=378 data-nosnippet>378</a>    <span class="doccomment">/// One zero-based instance ID.
-<a href=#379 id=379 data-nosnippet>379</a>    </span>One(u32),
-<a href=#380 id=380 data-nosnippet>380</a>    <span class="doccomment">/// Fan out the same value to the set bits, in ascending order.
-<a href=#381 id=381 data-nosnippet>381</a>    </span>Many(CuInstanceSet&lt;BYTES&gt;),
-<a href=#382 id=382 data-nosnippet>382</a>    <span class="doccomment">/// Broadcast once to every instance in the destination subsystem, including self.
-<a href=#383 id=383 data-nosnippet>383</a>    </span>All,
+<a href=#374 id=374 data-nosnippet>374</a><span class="kw">impl</span>&lt;<span class="lifetime">'de</span>, Context, <span class="kw">const </span>BYTES: usize&gt; BorrowDecode&lt;<span class="lifetime">'de</span>, Context&gt; <span class="kw">for </span>CuInstanceSet&lt;BYTES&gt; {
+<a href=#375 id=375 data-nosnippet>375</a>    <span class="kw">fn </span>borrow_decode&lt;D: BorrowDecoder&lt;<span class="lifetime">'de</span>, Context = Context&gt;&gt;(
+<a href=#376 id=376 data-nosnippet>376</a>        decoder: <span class="kw-2">&amp;mut </span>D,
+<a href=#377 id=377 data-nosnippet>377</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;<span class="self">Self</span>, DecodeError&gt; {
+<a href=#378 id=378 data-nosnippet>378</a>        <span class="self">Self</span>::decode(decoder)
+<a href=#379 id=379 data-nosnippet>379</a>    }
+<a href=#380 id=380 data-nosnippet>380</a>}
+<a href=#381 id=381 data-nosnippet>381</a>
+<a href=#382 id=382 data-nosnippet>382</a><span class="kw">impl</span>&lt;<span class="kw">const </span>BYTES: usize&gt; bincode::ValueDecode <span class="kw">for </span>CuInstanceSet&lt;BYTES&gt; {
+<a href=#383 id=383 data-nosnippet>383</a>    <span class="kw">const </span>DECODE: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>bincode::ValueDecodeSpec = &lt;[u8; BYTES] <span class="kw">as </span>bincode::ValueDecode&gt;::DECODE;
 <a href=#384 id=384 data-nosnippet>384</a>}
 <a href=#385 id=385 data-nosnippet>385</a>
-<a href=#386 id=386 data-nosnippet>386</a><span class="kw">impl</span>&lt;<span class="kw">const </span>BYTES: usize&gt; From&lt;u32&gt; <span class="kw">for </span>CuRecipients&lt;BYTES&gt; {
-<a href=#387 id=387 data-nosnippet>387</a>    <span class="kw">fn </span>from(id: u32) -&gt; <span class="self">Self </span>{
-<a href=#388 id=388 data-nosnippet>388</a>        <span class="self">Self</span>::One(id)
-<a href=#389 id=389 data-nosnippet>389</a>    }
-<a href=#390 id=390 data-nosnippet>390</a>}
-<a href=#391 id=391 data-nosnippet>391</a>
-<a href=#392 id=392 data-nosnippet>392</a><span class="kw">impl</span>&lt;<span class="kw">const </span>BYTES: usize&gt; From&lt;<span class="kw-2">&amp;</span>CuInstanceSet&lt;BYTES&gt;&gt; <span class="kw">for </span>CuRecipients&lt;BYTES&gt; {
-<a href=#393 id=393 data-nosnippet>393</a>    <span class="kw">fn </span>from(set: <span class="kw-2">&amp;</span>CuInstanceSet&lt;BYTES&gt;) -&gt; <span class="self">Self </span>{
-<a href=#394 id=394 data-nosnippet>394</a>        <span class="self">Self</span>::Many(<span class="kw-2">*</span>set)
-<a href=#395 id=395 data-nosnippet>395</a>    }
+<a href=#386 id=386 data-nosnippet>386</a><span class="doccomment">/// Destination instances within one subsystem.
+<a href=#387 id=387 data-nosnippet>387</a></span><span class="attr">#[derive(Clone, Copy, Debug, PartialEq, Eq, Encode, Decode, Serialize, Deserialize, Reflect)]
+<a href=#388 id=388 data-nosnippet>388</a>#[reflect(opaque, from_reflect = <span class="bool-val">false</span>, no_field_bounds)]
+<a href=#389 id=389 data-nosnippet>389</a></span><span class="kw">pub enum </span>CuRecipients&lt;<span class="kw">const </span>BYTES: usize&gt; {
+<a href=#390 id=390 data-nosnippet>390</a>    <span class="doccomment">/// One zero-based instance ID.
+<a href=#391 id=391 data-nosnippet>391</a>    </span>One(u32),
+<a href=#392 id=392 data-nosnippet>392</a>    <span class="doccomment">/// Fan out the same value to the set bits, in ascending order.
+<a href=#393 id=393 data-nosnippet>393</a>    </span>Many(CuInstanceSet&lt;BYTES&gt;),
+<a href=#394 id=394 data-nosnippet>394</a>    <span class="doccomment">/// Broadcast once to every instance in the destination subsystem, including self.
+<a href=#395 id=395 data-nosnippet>395</a>    </span>All,
 <a href=#396 id=396 data-nosnippet>396</a>}
 <a href=#397 id=397 data-nosnippet>397</a>
-<a href=#398 id=398 data-nosnippet>398</a><span class="kw">impl</span>&lt;<span class="kw">const </span>BYTES: usize&gt; CuRecipients&lt;BYTES&gt; {
-<a href=#399 id=399 data-nosnippet>399</a>    <span class="doccomment">/// Expand `All` using the destination inventory. Explicit IDs are never truncated,
-<a href=#400 id=400 data-nosnippet>400</a>    /// so transports can reject out-of-range destinations before sending.
-<a href=#401 id=401 data-nosnippet>401</a>    </span><span class="kw">pub fn </span>members(<span class="kw-2">&amp;</span><span class="self">self</span>, instance_count: u32) -&gt; <span class="kw">impl </span>Iterator&lt;Item = u32&gt; + <span class="lifetime">'_ </span>{
-<a href=#402 id=402 data-nosnippet>402</a>        <span class="kw">let </span>(one, many, count) = <span class="kw">match </span><span class="self">self </span>{
-<a href=#403 id=403 data-nosnippet>403</a>            <span class="self">Self</span>::One(id) =&gt; (<span class="prelude-val">Some</span>(<span class="kw-2">*</span>id), <span class="prelude-val">None</span>, <span class="number">0</span>),
-<a href=#404 id=404 data-nosnippet>404</a>            <span class="self">Self</span>::Many(set) =&gt; (<span class="prelude-val">None</span>, <span class="prelude-val">Some</span>(set), <span class="number">0</span>),
-<a href=#405 id=405 data-nosnippet>405</a>            <span class="self">Self</span>::All =&gt; (<span class="prelude-val">None</span>, <span class="prelude-val">None</span>, instance_count),
-<a href=#406 id=406 data-nosnippet>406</a>        };
-<a href=#407 id=407 data-nosnippet>407</a>        one.into_iter()
-<a href=#408 id=408 data-nosnippet>408</a>            .chain(many.into_iter().flat_map(CuInstanceSet::members))
-<a href=#409 id=409 data-nosnippet>409</a>            .chain(<span class="number">0</span>..count)
-<a href=#410 id=410 data-nosnippet>410</a>    }
-<a href=#411 id=411 data-nosnippet>411</a>}
-<a href=#412 id=412 data-nosnippet>412</a>
-<a href=#413 id=413 data-nosnippet>413</a><span class="doccomment">/// Outgoing message with routing information local to the sending bridge.
-<a href=#414 id=414 data-nosnippet>414</a></span><span class="attr">#[derive(Clone, Debug, Encode, Decode, Serialize, Deserialize, Reflect)]
-<a href=#415 id=415 data-nosnippet>415</a>#[reflect(opaque, from_reflect = <span class="bool-val">false</span>, no_field_bounds)]
-<a href=#416 id=416 data-nosnippet>416</a></span><span class="kw">pub struct </span>CuAddressed&lt;T: Clone, <span class="kw">const </span>BYTES: usize&gt; {
-<a href=#417 id=417 data-nosnippet>417</a>    <span class="doccomment">/// Inferred when the bus has a single subscriber subsystem.
-<a href=#418 id=418 data-nosnippet>418</a>    </span><span class="kw">pub </span>subsystem: <span class="prelude-ty">Option</span>&lt;u16&gt;,
-<a href=#419 id=419 data-nosnippet>419</a>    <span class="kw">pub </span>to: CuRecipients&lt;BYTES&gt;,
-<a href=#420 id=420 data-nosnippet>420</a>    <span class="kw">pub </span>payload: T,
-<a href=#421 id=421 data-nosnippet>421</a>}
-<a href=#422 id=422 data-nosnippet>422</a>
-<a href=#423 id=423 data-nosnippet>423</a><span class="doccomment">/// Ordered publications for an addressed bus. Each entry may target a different set.
-<a href=#424 id=424 data-nosnippet>424</a></span><span class="kw">pub type </span>CuTxBatch&lt;T, <span class="kw">const </span>N: usize, <span class="kw">const </span>BYTES: usize = <span class="number">32</span>&gt; =
-<a href=#425 id=425 data-nosnippet>425</a>    CuArrayVec&lt;CuAddressed&lt;T, BYTES&gt;, N&gt;;
-<a href=#426 id=426 data-nosnippet>426</a>
-<a href=#427 id=427 data-nosnippet>427</a><span class="doccomment">/// Ordered samples received in one graph iteration, with independent metadata.
-<a href=#428 id=428 data-nosnippet>428</a></span><span class="kw">pub type </span>CuRxBatch&lt;T, <span class="kw">const </span>N: usize&gt; = CuArrayVec&lt;<span class="kw">crate</span>::cutask::CuMsg&lt;T&gt;, N&gt;;
-<a href=#429 id=429 data-nosnippet>429</a>
-<a href=#430 id=430 data-nosnippet>430</a><span class="kw">impl</span>&lt;T: Clone, <span class="kw">const </span>N: usize, <span class="kw">const </span>BYTES: usize&gt; CuTxBatch&lt;T, N, BYTES&gt; {
-<a href=#431 id=431 data-nosnippet>431</a>    <span class="doccomment">/// Queue one publication on a single-subsystem bus. A full batch is unchanged.
-<a href=#432 id=432 data-nosnippet>432</a>    </span><span class="kw">pub fn </span>send_to(
-<a href=#433 id=433 data-nosnippet>433</a>        <span class="kw-2">&amp;mut </span><span class="self">self</span>,
-<a href=#434 id=434 data-nosnippet>434</a>        to: <span class="kw">impl </span>Into&lt;CuRecipients&lt;BYTES&gt;&gt;,
-<a href=#435 id=435 data-nosnippet>435</a>        payload: T,
-<a href=#436 id=436 data-nosnippet>436</a>    ) -&gt; cu29_traits::CuResult&lt;()&gt; {
-<a href=#437 id=437 data-nosnippet>437</a>        <span class="self">self</span>.push_addressed(<span class="prelude-val">None</span>, to.into(), payload)
-<a href=#438 id=438 data-nosnippet>438</a>    }
-<a href=#439 id=439 data-nosnippet>439</a>
-<a href=#440 id=440 data-nosnippet>440</a>    <span class="doccomment">/// Select the subscriber subsystem explicitly on a multi-subsystem bus.
-<a href=#441 id=441 data-nosnippet>441</a>    </span><span class="kw">pub fn </span>send_to_subsystem(
-<a href=#442 id=442 data-nosnippet>442</a>        <span class="kw-2">&amp;mut </span><span class="self">self</span>,
-<a href=#443 id=443 data-nosnippet>443</a>        subsystem: u16,
-<a href=#444 id=444 data-nosnippet>444</a>        to: <span class="kw">impl </span>Into&lt;CuRecipients&lt;BYTES&gt;&gt;,
-<a href=#445 id=445 data-nosnippet>445</a>        payload: T,
-<a href=#446 id=446 data-nosnippet>446</a>    ) -&gt; cu29_traits::CuResult&lt;()&gt; {
-<a href=#447 id=447 data-nosnippet>447</a>        <span class="self">self</span>.push_addressed(<span class="prelude-val">Some</span>(subsystem), to.into(), payload)
-<a href=#448 id=448 data-nosnippet>448</a>    }
-<a href=#449 id=449 data-nosnippet>449</a>
-<a href=#450 id=450 data-nosnippet>450</a>    <span class="kw">fn </span>push_addressed(
-<a href=#451 id=451 data-nosnippet>451</a>        <span class="kw-2">&amp;mut </span><span class="self">self</span>,
-<a href=#452 id=452 data-nosnippet>452</a>        subsystem: <span class="prelude-ty">Option</span>&lt;u16&gt;,
-<a href=#453 id=453 data-nosnippet>453</a>        to: CuRecipients&lt;BYTES&gt;,
-<a href=#454 id=454 data-nosnippet>454</a>        payload: T,
-<a href=#455 id=455 data-nosnippet>455</a>    ) -&gt; cu29_traits::CuResult&lt;()&gt; {
-<a href=#456 id=456 data-nosnippet>456</a>        <span class="self">self</span>.<span class="number">0
-<a href=#457 id=457 data-nosnippet>457</a>            </span>.try_push(CuAddressed {
-<a href=#458 id=458 data-nosnippet>458</a>                subsystem,
-<a href=#459 id=459 data-nosnippet>459</a>                to,
-<a href=#460 id=460 data-nosnippet>460</a>                payload,
-<a href=#461 id=461 data-nosnippet>461</a>            })
-<a href=#462 id=462 data-nosnippet>462</a>            .map_err(|<span class="kw">_</span>| cu29_traits::CuError::from(<span class="string">"Addressed transmit batch full"</span>))
-<a href=#463 id=463 data-nosnippet>463</a>    }
-<a href=#464 id=464 data-nosnippet>464</a>}
-<a href=#465 id=465 data-nosnippet>465</a>
-<a href=#466 id=466 data-nosnippet>466</a><span class="doccomment">/// Producer-side update for a stateful value cached by downstream consumers.
-<a href=#467 id=467 data-nosnippet>467</a>///
-<a href=#468 id=468 data-nosnippet>468</a>/// Use this when a value is logically "sticky" across cycles, but you still want its
-<a href=#469 id=469 data-nosnippet>469</a>/// evolution to be explicit in the message stream. A typical producer pattern is:
-<a href=#470 id=470 data-nosnippet>470</a>///
-<a href=#471 id=471 data-nosnippet>471</a>/// - emit [`Self::Set`] when the value first becomes available or changes
-<a href=#472 id=472 data-nosnippet>472</a>/// - emit [`Self::NoChange`] on cycles where the previously latched value remains valid
-<a href=#473 id=473 data-nosnippet>473</a>/// - emit [`Self::Clear`] when the cached value must be invalidated
-<a href=#474 id=474 data-nosnippet>474</a>///
-<a href=#475 id=475 data-nosnippet>475</a>/// Each consumer that cares about the value should keep a local [`CuLatchedState`] and
-<a href=#476 id=476 data-nosnippet>476</a>/// apply incoming updates to it. Copper does not implicitly retain or replay the previous
-<a href=#477 id=477 data-nosnippet>477</a>/// payload for you; the state transition is part of the payload itself.
-<a href=#478 id=478 data-nosnippet>478</a>///
-<a href=#479 id=479 data-nosnippet>479</a>/// `NoChange` is intentionally the first variant so its bincode discriminant is zero.
-<a href=#480 id=480 data-nosnippet>480</a>///
-<a href=#481 id=481 data-nosnippet>481</a>/// # Examples
+<a href=#398 id=398 data-nosnippet>398</a><span class="kw">impl</span>&lt;<span class="kw">const </span>BYTES: usize&gt; From&lt;u32&gt; <span class="kw">for </span>CuRecipients&lt;BYTES&gt; {
+<a href=#399 id=399 data-nosnippet>399</a>    <span class="kw">fn </span>from(id: u32) -&gt; <span class="self">Self </span>{
+<a href=#400 id=400 data-nosnippet>400</a>        <span class="self">Self</span>::One(id)
+<a href=#401 id=401 data-nosnippet>401</a>    }
+<a href=#402 id=402 data-nosnippet>402</a>}
+<a href=#403 id=403 data-nosnippet>403</a>
+<a href=#404 id=404 data-nosnippet>404</a><span class="kw">impl</span>&lt;<span class="kw">const </span>BYTES: usize&gt; From&lt;<span class="kw-2">&amp;</span>CuInstanceSet&lt;BYTES&gt;&gt; <span class="kw">for </span>CuRecipients&lt;BYTES&gt; {
+<a href=#405 id=405 data-nosnippet>405</a>    <span class="kw">fn </span>from(set: <span class="kw-2">&amp;</span>CuInstanceSet&lt;BYTES&gt;) -&gt; <span class="self">Self </span>{
+<a href=#406 id=406 data-nosnippet>406</a>        <span class="self">Self</span>::Many(<span class="kw-2">*</span>set)
+<a href=#407 id=407 data-nosnippet>407</a>    }
+<a href=#408 id=408 data-nosnippet>408</a>}
+<a href=#409 id=409 data-nosnippet>409</a>
+<a href=#410 id=410 data-nosnippet>410</a><span class="kw">impl</span>&lt;<span class="kw">const </span>BYTES: usize&gt; CuRecipients&lt;BYTES&gt; {
+<a href=#411 id=411 data-nosnippet>411</a>    <span class="doccomment">/// Expand `All` using the destination inventory. Explicit IDs are never truncated,
+<a href=#412 id=412 data-nosnippet>412</a>    /// so transports can reject out-of-range destinations before sending.
+<a href=#413 id=413 data-nosnippet>413</a>    </span><span class="kw">pub fn </span>members(<span class="kw-2">&amp;</span><span class="self">self</span>, instance_count: u32) -&gt; <span class="kw">impl </span>Iterator&lt;Item = u32&gt; + <span class="lifetime">'_ </span>{
+<a href=#414 id=414 data-nosnippet>414</a>        <span class="kw">let </span>(one, many, count) = <span class="kw">match </span><span class="self">self </span>{
+<a href=#415 id=415 data-nosnippet>415</a>            <span class="self">Self</span>::One(id) =&gt; (<span class="prelude-val">Some</span>(<span class="kw-2">*</span>id), <span class="prelude-val">None</span>, <span class="number">0</span>),
+<a href=#416 id=416 data-nosnippet>416</a>            <span class="self">Self</span>::Many(set) =&gt; (<span class="prelude-val">None</span>, <span class="prelude-val">Some</span>(set), <span class="number">0</span>),
+<a href=#417 id=417 data-nosnippet>417</a>            <span class="self">Self</span>::All =&gt; (<span class="prelude-val">None</span>, <span class="prelude-val">None</span>, instance_count),
+<a href=#418 id=418 data-nosnippet>418</a>        };
+<a href=#419 id=419 data-nosnippet>419</a>        one.into_iter()
+<a href=#420 id=420 data-nosnippet>420</a>            .chain(many.into_iter().flat_map(CuInstanceSet::members))
+<a href=#421 id=421 data-nosnippet>421</a>            .chain(<span class="number">0</span>..count)
+<a href=#422 id=422 data-nosnippet>422</a>    }
+<a href=#423 id=423 data-nosnippet>423</a>}
+<a href=#424 id=424 data-nosnippet>424</a>
+<a href=#425 id=425 data-nosnippet>425</a><span class="doccomment">/// Outgoing message with routing information local to the sending bridge.
+<a href=#426 id=426 data-nosnippet>426</a></span><span class="attr">#[derive(Clone, Debug, Encode, Decode, Serialize, Deserialize, Reflect)]
+<a href=#427 id=427 data-nosnippet>427</a>#[reflect(opaque, from_reflect = <span class="bool-val">false</span>, no_field_bounds)]
+<a href=#428 id=428 data-nosnippet>428</a></span><span class="kw">pub struct </span>CuAddressed&lt;T: Clone, <span class="kw">const </span>BYTES: usize&gt; {
+<a href=#429 id=429 data-nosnippet>429</a>    <span class="doccomment">/// Inferred when the bus has a single subscriber subsystem.
+<a href=#430 id=430 data-nosnippet>430</a>    </span><span class="kw">pub </span>subsystem: <span class="prelude-ty">Option</span>&lt;u16&gt;,
+<a href=#431 id=431 data-nosnippet>431</a>    <span class="kw">pub </span>to: CuRecipients&lt;BYTES&gt;,
+<a href=#432 id=432 data-nosnippet>432</a>    <span class="kw">pub </span>payload: T,
+<a href=#433 id=433 data-nosnippet>433</a>}
+<a href=#434 id=434 data-nosnippet>434</a>
+<a href=#435 id=435 data-nosnippet>435</a><span class="doccomment">/// Ordered publications for an addressed bus. Each entry may target a different set.
+<a href=#436 id=436 data-nosnippet>436</a></span><span class="kw">pub type </span>CuTxBatch&lt;T, <span class="kw">const </span>N: usize, <span class="kw">const </span>BYTES: usize = <span class="number">32</span>&gt; =
+<a href=#437 id=437 data-nosnippet>437</a>    CuArrayVec&lt;CuAddressed&lt;T, BYTES&gt;, N&gt;;
+<a href=#438 id=438 data-nosnippet>438</a>
+<a href=#439 id=439 data-nosnippet>439</a><span class="doccomment">/// Ordered samples received in one graph iteration, with independent metadata.
+<a href=#440 id=440 data-nosnippet>440</a></span><span class="kw">pub type </span>CuRxBatch&lt;T, <span class="kw">const </span>N: usize&gt; = CuArrayVec&lt;<span class="kw">crate</span>::cutask::CuMsg&lt;T&gt;, N&gt;;
+<a href=#441 id=441 data-nosnippet>441</a>
+<a href=#442 id=442 data-nosnippet>442</a><span class="kw">impl</span>&lt;T: Clone, <span class="kw">const </span>N: usize, <span class="kw">const </span>BYTES: usize&gt; CuTxBatch&lt;T, N, BYTES&gt; {
+<a href=#443 id=443 data-nosnippet>443</a>    <span class="doccomment">/// Queue one publication on a single-subsystem bus. A full batch is unchanged.
+<a href=#444 id=444 data-nosnippet>444</a>    </span><span class="kw">pub fn </span>send_to(
+<a href=#445 id=445 data-nosnippet>445</a>        <span class="kw-2">&amp;mut </span><span class="self">self</span>,
+<a href=#446 id=446 data-nosnippet>446</a>        to: <span class="kw">impl </span>Into&lt;CuRecipients&lt;BYTES&gt;&gt;,
+<a href=#447 id=447 data-nosnippet>447</a>        payload: T,
+<a href=#448 id=448 data-nosnippet>448</a>    ) -&gt; cu29_traits::CuResult&lt;()&gt; {
+<a href=#449 id=449 data-nosnippet>449</a>        <span class="self">self</span>.push_addressed(<span class="prelude-val">None</span>, to.into(), payload)
+<a href=#450 id=450 data-nosnippet>450</a>    }
+<a href=#451 id=451 data-nosnippet>451</a>
+<a href=#452 id=452 data-nosnippet>452</a>    <span class="doccomment">/// Select the subscriber subsystem explicitly on a multi-subsystem bus.
+<a href=#453 id=453 data-nosnippet>453</a>    </span><span class="kw">pub fn </span>send_to_subsystem(
+<a href=#454 id=454 data-nosnippet>454</a>        <span class="kw-2">&amp;mut </span><span class="self">self</span>,
+<a href=#455 id=455 data-nosnippet>455</a>        subsystem: u16,
+<a href=#456 id=456 data-nosnippet>456</a>        to: <span class="kw">impl </span>Into&lt;CuRecipients&lt;BYTES&gt;&gt;,
+<a href=#457 id=457 data-nosnippet>457</a>        payload: T,
+<a href=#458 id=458 data-nosnippet>458</a>    ) -&gt; cu29_traits::CuResult&lt;()&gt; {
+<a href=#459 id=459 data-nosnippet>459</a>        <span class="self">self</span>.push_addressed(<span class="prelude-val">Some</span>(subsystem), to.into(), payload)
+<a href=#460 id=460 data-nosnippet>460</a>    }
+<a href=#461 id=461 data-nosnippet>461</a>
+<a href=#462 id=462 data-nosnippet>462</a>    <span class="kw">fn </span>push_addressed(
+<a href=#463 id=463 data-nosnippet>463</a>        <span class="kw-2">&amp;mut </span><span class="self">self</span>,
+<a href=#464 id=464 data-nosnippet>464</a>        subsystem: <span class="prelude-ty">Option</span>&lt;u16&gt;,
+<a href=#465 id=465 data-nosnippet>465</a>        to: CuRecipients&lt;BYTES&gt;,
+<a href=#466 id=466 data-nosnippet>466</a>        payload: T,
+<a href=#467 id=467 data-nosnippet>467</a>    ) -&gt; cu29_traits::CuResult&lt;()&gt; {
+<a href=#468 id=468 data-nosnippet>468</a>        <span class="self">self</span>.<span class="number">0
+<a href=#469 id=469 data-nosnippet>469</a>            </span>.try_push(CuAddressed {
+<a href=#470 id=470 data-nosnippet>470</a>                subsystem,
+<a href=#471 id=471 data-nosnippet>471</a>                to,
+<a href=#472 id=472 data-nosnippet>472</a>                payload,
+<a href=#473 id=473 data-nosnippet>473</a>            })
+<a href=#474 id=474 data-nosnippet>474</a>            .map_err(|<span class="kw">_</span>| cu29_traits::CuError::from(<span class="string">"Addressed transmit batch full"</span>))
+<a href=#475 id=475 data-nosnippet>475</a>    }
+<a href=#476 id=476 data-nosnippet>476</a>}
+<a href=#477 id=477 data-nosnippet>477</a>
+<a href=#478 id=478 data-nosnippet>478</a><span class="doccomment">/// Producer-side update for a stateful value cached by downstream consumers.
+<a href=#479 id=479 data-nosnippet>479</a>///
+<a href=#480 id=480 data-nosnippet>480</a>/// Use this when a value is logically "sticky" across cycles, but you still want its
+<a href=#481 id=481 data-nosnippet>481</a>/// evolution to be explicit in the message stream. A typical producer pattern is:
 <a href=#482 id=482 data-nosnippet>482</a>///
-<a href=#483 id=483 data-nosnippet>483</a>/// ```
-<a href=#484 id=484 data-nosnippet>484</a>/// use cu29_runtime::payload::{CuLatchedState, CuLatchedStateUpdate};
-<a href=#485 id=485 data-nosnippet>485</a>///
-<a href=#486 id=486 data-nosnippet>486</a>/// let mut calibration = CuLatchedState::default();
-<a href=#487 id=487 data-nosnippet>487</a>///
-<a href=#488 id=488 data-nosnippet>488</a>/// calibration.update(&amp;CuLatchedStateUpdate::Set(42u32));
-<a href=#489 id=489 data-nosnippet>489</a>/// assert_eq!(calibration.get(), Some(&amp;42));
+<a href=#483 id=483 data-nosnippet>483</a>/// - emit [`Self::Set`] when the value first becomes available or changes
+<a href=#484 id=484 data-nosnippet>484</a>/// - emit [`Self::NoChange`] on cycles where the previously latched value remains valid
+<a href=#485 id=485 data-nosnippet>485</a>/// - emit [`Self::Clear`] when the cached value must be invalidated
+<a href=#486 id=486 data-nosnippet>486</a>///
+<a href=#487 id=487 data-nosnippet>487</a>/// Each consumer that cares about the value should keep a local [`CuLatchedState`] and
+<a href=#488 id=488 data-nosnippet>488</a>/// apply incoming updates to it. Copper does not implicitly retain or replay the previous
+<a href=#489 id=489 data-nosnippet>489</a>/// payload for you; the state transition is part of the payload itself.
 <a href=#490 id=490 data-nosnippet>490</a>///
-<a href=#491 id=491 data-nosnippet>491</a>/// calibration.update(&amp;CuLatchedStateUpdate::NoChange);
-<a href=#492 id=492 data-nosnippet>492</a>/// assert_eq!(calibration.get(), Some(&amp;42));
-<a href=#493 id=493 data-nosnippet>493</a>///
-<a href=#494 id=494 data-nosnippet>494</a>/// calibration.update_owned(CuLatchedStateUpdate::Clear);
-<a href=#495 id=495 data-nosnippet>495</a>/// assert!(calibration.is_unset());
-<a href=#496 id=496 data-nosnippet>496</a>/// ```
-<a href=#497 id=497 data-nosnippet>497</a></span><span class="attr">#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Encode, Decode, Reflect)]
-<a href=#498 id=498 data-nosnippet>498</a>#[reflect(opaque, from_reflect = <span class="bool-val">false</span>, no_field_bounds)]
-<a href=#499 id=499 data-nosnippet>499</a></span><span class="kw">pub enum </span>CuLatchedStateUpdate&lt;T: Clone&gt; {
-<a href=#500 id=500 data-nosnippet>500</a>    <span class="doccomment">/// Leave the consumer-side cache unchanged for this cycle.
-<a href=#501 id=501 data-nosnippet>501</a>    </span><span class="attr">#[default]
-<a href=#502 id=502 data-nosnippet>502</a>    </span>NoChange,
-<a href=#503 id=503 data-nosnippet>503</a>    <span class="doccomment">/// Replace the consumer-side cache with a new value.
-<a href=#504 id=504 data-nosnippet>504</a>    </span>Set(T),
-<a href=#505 id=505 data-nosnippet>505</a>    <span class="doccomment">/// Remove the consumer-side cached value.
-<a href=#506 id=506 data-nosnippet>506</a>    </span>Clear,
-<a href=#507 id=507 data-nosnippet>507</a>}
-<a href=#508 id=508 data-nosnippet>508</a>
-<a href=#509 id=509 data-nosnippet>509</a><span class="kw">impl</span>&lt;T: Clone&gt; CuLatchedStateUpdate&lt;T&gt; {
-<a href=#510 id=510 data-nosnippet>510</a>    <span class="doccomment">/// Returns `true` when this update leaves the cached value unchanged.
-<a href=#511 id=511 data-nosnippet>511</a>    </span><span class="kw">pub fn </span>is_no_change(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
-<a href=#512 id=512 data-nosnippet>512</a>        <span class="macro">matches!</span>(<span class="self">self</span>, <span class="self">Self</span>::NoChange)
-<a href=#513 id=513 data-nosnippet>513</a>    }
-<a href=#514 id=514 data-nosnippet>514</a>
-<a href=#515 id=515 data-nosnippet>515</a>    <span class="doccomment">/// Returns `true` when this update carries a replacement value.
-<a href=#516 id=516 data-nosnippet>516</a>    </span><span class="kw">pub fn </span>is_set(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
-<a href=#517 id=517 data-nosnippet>517</a>        <span class="macro">matches!</span>(<span class="self">self</span>, <span class="self">Self</span>::Set(<span class="kw">_</span>))
-<a href=#518 id=518 data-nosnippet>518</a>    }
-<a href=#519 id=519 data-nosnippet>519</a>
-<a href=#520 id=520 data-nosnippet>520</a>    <span class="doccomment">/// Returns `true` when this update clears the cached value.
-<a href=#521 id=521 data-nosnippet>521</a>    </span><span class="kw">pub fn </span>is_clear(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
-<a href=#522 id=522 data-nosnippet>522</a>        <span class="macro">matches!</span>(<span class="self">self</span>, <span class="self">Self</span>::Clear)
-<a href=#523 id=523 data-nosnippet>523</a>    }
-<a href=#524 id=524 data-nosnippet>524</a>}
-<a href=#525 id=525 data-nosnippet>525</a>
-<a href=#526 id=526 data-nosnippet>526</a><span class="kw">impl</span>&lt;T: Clone&gt; From&lt;T&gt; <span class="kw">for </span>CuLatchedStateUpdate&lt;T&gt; {
-<a href=#527 id=527 data-nosnippet>527</a>    <span class="kw">fn </span>from(value: T) -&gt; <span class="self">Self </span>{
-<a href=#528 id=528 data-nosnippet>528</a>        <span class="self">Self</span>::Set(value)
-<a href=#529 id=529 data-nosnippet>529</a>    }
-<a href=#530 id=530 data-nosnippet>530</a>}
+<a href=#491 id=491 data-nosnippet>491</a>/// `NoChange` is intentionally the first variant so its bincode discriminant is zero.
+<a href=#492 id=492 data-nosnippet>492</a>///
+<a href=#493 id=493 data-nosnippet>493</a>/// # Examples
+<a href=#494 id=494 data-nosnippet>494</a>///
+<a href=#495 id=495 data-nosnippet>495</a>/// ```
+<a href=#496 id=496 data-nosnippet>496</a>/// use cu29_runtime::payload::{CuLatchedState, CuLatchedStateUpdate};
+<a href=#497 id=497 data-nosnippet>497</a>///
+<a href=#498 id=498 data-nosnippet>498</a>/// let mut calibration = CuLatchedState::default();
+<a href=#499 id=499 data-nosnippet>499</a>///
+<a href=#500 id=500 data-nosnippet>500</a>/// calibration.update(&amp;CuLatchedStateUpdate::Set(42u32));
+<a href=#501 id=501 data-nosnippet>501</a>/// assert_eq!(calibration.get(), Some(&amp;42));
+<a href=#502 id=502 data-nosnippet>502</a>///
+<a href=#503 id=503 data-nosnippet>503</a>/// calibration.update(&amp;CuLatchedStateUpdate::NoChange);
+<a href=#504 id=504 data-nosnippet>504</a>/// assert_eq!(calibration.get(), Some(&amp;42));
+<a href=#505 id=505 data-nosnippet>505</a>///
+<a href=#506 id=506 data-nosnippet>506</a>/// calibration.update_owned(CuLatchedStateUpdate::Clear);
+<a href=#507 id=507 data-nosnippet>507</a>/// assert!(calibration.is_unset());
+<a href=#508 id=508 data-nosnippet>508</a>/// ```
+<a href=#509 id=509 data-nosnippet>509</a></span><span class="attr">#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Encode, Decode, Reflect)]
+<a href=#510 id=510 data-nosnippet>510</a>#[reflect(opaque, from_reflect = <span class="bool-val">false</span>, no_field_bounds)]
+<a href=#511 id=511 data-nosnippet>511</a></span><span class="kw">pub enum </span>CuLatchedStateUpdate&lt;T: Clone&gt; {
+<a href=#512 id=512 data-nosnippet>512</a>    <span class="doccomment">/// Leave the consumer-side cache unchanged for this cycle.
+<a href=#513 id=513 data-nosnippet>513</a>    </span><span class="attr">#[default]
+<a href=#514 id=514 data-nosnippet>514</a>    </span>NoChange,
+<a href=#515 id=515 data-nosnippet>515</a>    <span class="doccomment">/// Replace the consumer-side cache with a new value.
+<a href=#516 id=516 data-nosnippet>516</a>    </span>Set(T),
+<a href=#517 id=517 data-nosnippet>517</a>    <span class="doccomment">/// Remove the consumer-side cached value.
+<a href=#518 id=518 data-nosnippet>518</a>    </span>Clear,
+<a href=#519 id=519 data-nosnippet>519</a>}
+<a href=#520 id=520 data-nosnippet>520</a>
+<a href=#521 id=521 data-nosnippet>521</a><span class="kw">impl</span>&lt;T: Clone&gt; CuLatchedStateUpdate&lt;T&gt; {
+<a href=#522 id=522 data-nosnippet>522</a>    <span class="doccomment">/// Returns `true` when this update leaves the cached value unchanged.
+<a href=#523 id=523 data-nosnippet>523</a>    </span><span class="kw">pub fn </span>is_no_change(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
+<a href=#524 id=524 data-nosnippet>524</a>        <span class="macro">matches!</span>(<span class="self">self</span>, <span class="self">Self</span>::NoChange)
+<a href=#525 id=525 data-nosnippet>525</a>    }
+<a href=#526 id=526 data-nosnippet>526</a>
+<a href=#527 id=527 data-nosnippet>527</a>    <span class="doccomment">/// Returns `true` when this update carries a replacement value.
+<a href=#528 id=528 data-nosnippet>528</a>    </span><span class="kw">pub fn </span>is_set(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
+<a href=#529 id=529 data-nosnippet>529</a>        <span class="macro">matches!</span>(<span class="self">self</span>, <span class="self">Self</span>::Set(<span class="kw">_</span>))
+<a href=#530 id=530 data-nosnippet>530</a>    }
 <a href=#531 id=531 data-nosnippet>531</a>
-<a href=#532 id=532 data-nosnippet>532</a><span class="doccomment">/// Consumer-side cache updated by [`CuLatchedStateUpdate`].
-<a href=#533 id=533 data-nosnippet>533</a>///
-<a href=#534 id=534 data-nosnippet>534</a>/// This is typically stored in a task struct and updated as messages arrive. It is not a
-<a href=#535 id=535 data-nosnippet>535</a>/// runtime-managed global store; each consumer keeps its own copy of the latched state so
-<a href=#536 id=536 data-nosnippet>536</a>/// replay and deterministic execution follow the same update sequence as live execution.
-<a href=#537 id=537 data-nosnippet>537</a></span><span class="attr">#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Encode, Decode, Reflect)]
-<a href=#538 id=538 data-nosnippet>538</a>#[reflect(opaque, from_reflect = <span class="bool-val">false</span>, no_field_bounds)]
-<a href=#539 id=539 data-nosnippet>539</a></span><span class="kw">pub enum </span>CuLatchedState&lt;T: Clone&gt; {
-<a href=#540 id=540 data-nosnippet>540</a>    <span class="doccomment">/// No value has been latched yet, or the previous value was cleared.
-<a href=#541 id=541 data-nosnippet>541</a>    </span><span class="attr">#[default]
-<a href=#542 id=542 data-nosnippet>542</a>    </span>Unset,
-<a href=#543 id=543 data-nosnippet>543</a>    <span class="doccomment">/// The most recently latched value.
-<a href=#544 id=544 data-nosnippet>544</a>    </span>Set(T),
-<a href=#545 id=545 data-nosnippet>545</a>}
-<a href=#546 id=546 data-nosnippet>546</a>
-<a href=#547 id=547 data-nosnippet>547</a><span class="kw">impl</span>&lt;T: Clone&gt; CuLatchedState&lt;T&gt; {
-<a href=#548 id=548 data-nosnippet>548</a>    <span class="doccomment">/// Creates an empty latched state.
-<a href=#549 id=549 data-nosnippet>549</a>    </span><span class="kw">pub fn </span>new() -&gt; <span class="self">Self </span>{
-<a href=#550 id=550 data-nosnippet>550</a>        <span class="self">Self</span>::Unset
-<a href=#551 id=551 data-nosnippet>551</a>    }
-<a href=#552 id=552 data-nosnippet>552</a>
-<a href=#553 id=553 data-nosnippet>553</a>    <span class="doccomment">/// Returns `true` when a value is currently latched.
-<a href=#554 id=554 data-nosnippet>554</a>    </span><span class="kw">pub fn </span>is_set(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
-<a href=#555 id=555 data-nosnippet>555</a>        <span class="macro">matches!</span>(<span class="self">self</span>, <span class="self">Self</span>::Set(<span class="kw">_</span>))
-<a href=#556 id=556 data-nosnippet>556</a>    }
-<a href=#557 id=557 data-nosnippet>557</a>
-<a href=#558 id=558 data-nosnippet>558</a>    <span class="doccomment">/// Returns `true` when no value is currently latched.
-<a href=#559 id=559 data-nosnippet>559</a>    </span><span class="kw">pub fn </span>is_unset(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
-<a href=#560 id=560 data-nosnippet>560</a>        <span class="macro">matches!</span>(<span class="self">self</span>, <span class="self">Self</span>::Unset)
-<a href=#561 id=561 data-nosnippet>561</a>    }
-<a href=#562 id=562 data-nosnippet>562</a>
-<a href=#563 id=563 data-nosnippet>563</a>    <span class="doccomment">/// Returns the currently latched value, if any.
-<a href=#564 id=564 data-nosnippet>564</a>    </span><span class="kw">pub fn </span>get(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>T&gt; {
-<a href=#565 id=565 data-nosnippet>565</a>        <span class="kw">match </span><span class="self">self </span>{
-<a href=#566 id=566 data-nosnippet>566</a>            <span class="self">Self</span>::Unset =&gt; <span class="prelude-val">None</span>,
-<a href=#567 id=567 data-nosnippet>567</a>            <span class="self">Self</span>::Set(value) =&gt; <span class="prelude-val">Some</span>(value),
-<a href=#568 id=568 data-nosnippet>568</a>        }
-<a href=#569 id=569 data-nosnippet>569</a>    }
-<a href=#570 id=570 data-nosnippet>570</a>
-<a href=#571 id=571 data-nosnippet>571</a>    <span class="doccomment">/// Returns the currently latched value as a shared reference, if any.
-<a href=#572 id=572 data-nosnippet>572</a>    ///
-<a href=#573 id=573 data-nosnippet>573</a>    /// This is equivalent to [`Self::get`].
-<a href=#574 id=574 data-nosnippet>574</a>    </span><span class="kw">pub fn </span>as_ref(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>T&gt; {
-<a href=#575 id=575 data-nosnippet>575</a>        <span class="self">self</span>.get()
-<a href=#576 id=576 data-nosnippet>576</a>    }
-<a href=#577 id=577 data-nosnippet>577</a>
-<a href=#578 id=578 data-nosnippet>578</a>    <span class="doccomment">/// Replaces the currently latched value.
-<a href=#579 id=579 data-nosnippet>579</a>    </span><span class="kw">pub fn </span>set(<span class="kw-2">&amp;mut </span><span class="self">self</span>, value: T) {
-<a href=#580 id=580 data-nosnippet>580</a>        <span class="kw-2">*</span><span class="self">self </span>= <span class="self">Self</span>::Set(value);
+<a href=#532 id=532 data-nosnippet>532</a>    <span class="doccomment">/// Returns `true` when this update clears the cached value.
+<a href=#533 id=533 data-nosnippet>533</a>    </span><span class="kw">pub fn </span>is_clear(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
+<a href=#534 id=534 data-nosnippet>534</a>        <span class="macro">matches!</span>(<span class="self">self</span>, <span class="self">Self</span>::Clear)
+<a href=#535 id=535 data-nosnippet>535</a>    }
+<a href=#536 id=536 data-nosnippet>536</a>}
+<a href=#537 id=537 data-nosnippet>537</a>
+<a href=#538 id=538 data-nosnippet>538</a><span class="kw">impl</span>&lt;T: Clone&gt; From&lt;T&gt; <span class="kw">for </span>CuLatchedStateUpdate&lt;T&gt; {
+<a href=#539 id=539 data-nosnippet>539</a>    <span class="kw">fn </span>from(value: T) -&gt; <span class="self">Self </span>{
+<a href=#540 id=540 data-nosnippet>540</a>        <span class="self">Self</span>::Set(value)
+<a href=#541 id=541 data-nosnippet>541</a>    }
+<a href=#542 id=542 data-nosnippet>542</a>}
+<a href=#543 id=543 data-nosnippet>543</a>
+<a href=#544 id=544 data-nosnippet>544</a><span class="doccomment">/// Consumer-side cache updated by [`CuLatchedStateUpdate`].
+<a href=#545 id=545 data-nosnippet>545</a>///
+<a href=#546 id=546 data-nosnippet>546</a>/// This is typically stored in a task struct and updated as messages arrive. It is not a
+<a href=#547 id=547 data-nosnippet>547</a>/// runtime-managed global store; each consumer keeps its own copy of the latched state so
+<a href=#548 id=548 data-nosnippet>548</a>/// replay and deterministic execution follow the same update sequence as live execution.
+<a href=#549 id=549 data-nosnippet>549</a></span><span class="attr">#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Encode, Decode, Reflect)]
+<a href=#550 id=550 data-nosnippet>550</a>#[reflect(opaque, from_reflect = <span class="bool-val">false</span>, no_field_bounds)]
+<a href=#551 id=551 data-nosnippet>551</a></span><span class="kw">pub enum </span>CuLatchedState&lt;T: Clone&gt; {
+<a href=#552 id=552 data-nosnippet>552</a>    <span class="doccomment">/// No value has been latched yet, or the previous value was cleared.
+<a href=#553 id=553 data-nosnippet>553</a>    </span><span class="attr">#[default]
+<a href=#554 id=554 data-nosnippet>554</a>    </span>Unset,
+<a href=#555 id=555 data-nosnippet>555</a>    <span class="doccomment">/// The most recently latched value.
+<a href=#556 id=556 data-nosnippet>556</a>    </span>Set(T),
+<a href=#557 id=557 data-nosnippet>557</a>}
+<a href=#558 id=558 data-nosnippet>558</a>
+<a href=#559 id=559 data-nosnippet>559</a><span class="kw">impl</span>&lt;T: Clone&gt; CuLatchedState&lt;T&gt; {
+<a href=#560 id=560 data-nosnippet>560</a>    <span class="doccomment">/// Creates an empty latched state.
+<a href=#561 id=561 data-nosnippet>561</a>    </span><span class="kw">pub fn </span>new() -&gt; <span class="self">Self </span>{
+<a href=#562 id=562 data-nosnippet>562</a>        <span class="self">Self</span>::Unset
+<a href=#563 id=563 data-nosnippet>563</a>    }
+<a href=#564 id=564 data-nosnippet>564</a>
+<a href=#565 id=565 data-nosnippet>565</a>    <span class="doccomment">/// Returns `true` when a value is currently latched.
+<a href=#566 id=566 data-nosnippet>566</a>    </span><span class="kw">pub fn </span>is_set(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
+<a href=#567 id=567 data-nosnippet>567</a>        <span class="macro">matches!</span>(<span class="self">self</span>, <span class="self">Self</span>::Set(<span class="kw">_</span>))
+<a href=#568 id=568 data-nosnippet>568</a>    }
+<a href=#569 id=569 data-nosnippet>569</a>
+<a href=#570 id=570 data-nosnippet>570</a>    <span class="doccomment">/// Returns `true` when no value is currently latched.
+<a href=#571 id=571 data-nosnippet>571</a>    </span><span class="kw">pub fn </span>is_unset(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
+<a href=#572 id=572 data-nosnippet>572</a>        <span class="macro">matches!</span>(<span class="self">self</span>, <span class="self">Self</span>::Unset)
+<a href=#573 id=573 data-nosnippet>573</a>    }
+<a href=#574 id=574 data-nosnippet>574</a>
+<a href=#575 id=575 data-nosnippet>575</a>    <span class="doccomment">/// Returns the currently latched value, if any.
+<a href=#576 id=576 data-nosnippet>576</a>    </span><span class="kw">pub fn </span>get(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>T&gt; {
+<a href=#577 id=577 data-nosnippet>577</a>        <span class="kw">match </span><span class="self">self </span>{
+<a href=#578 id=578 data-nosnippet>578</a>            <span class="self">Self</span>::Unset =&gt; <span class="prelude-val">None</span>,
+<a href=#579 id=579 data-nosnippet>579</a>            <span class="self">Self</span>::Set(value) =&gt; <span class="prelude-val">Some</span>(value),
+<a href=#580 id=580 data-nosnippet>580</a>        }
 <a href=#581 id=581 data-nosnippet>581</a>    }
 <a href=#582 id=582 data-nosnippet>582</a>
-<a href=#583 id=583 data-nosnippet>583</a>    <span class="doccomment">/// Clears the currently latched value.
-<a href=#584 id=584 data-nosnippet>584</a>    </span><span class="kw">pub fn </span>clear(<span class="kw-2">&amp;mut </span><span class="self">self</span>) {
-<a href=#585 id=585 data-nosnippet>585</a>        <span class="kw-2">*</span><span class="self">self </span>= <span class="self">Self</span>::Unset;
-<a href=#586 id=586 data-nosnippet>586</a>    }
-<a href=#587 id=587 data-nosnippet>587</a>
-<a href=#588 id=588 data-nosnippet>588</a>    <span class="doccomment">/// Removes and returns the currently latched value, leaving the state unset.
-<a href=#589 id=589 data-nosnippet>589</a>    </span><span class="kw">pub fn </span>take(<span class="kw-2">&amp;mut </span><span class="self">self</span>) -&gt; <span class="prelude-ty">Option</span>&lt;T&gt; {
-<a href=#590 id=590 data-nosnippet>590</a>        <span class="kw">let </span>previous = core::mem::take(<span class="self">self</span>);
-<a href=#591 id=591 data-nosnippet>591</a>        <span class="kw">match </span>previous {
-<a href=#592 id=592 data-nosnippet>592</a>            <span class="self">Self</span>::Unset =&gt; <span class="prelude-val">None</span>,
-<a href=#593 id=593 data-nosnippet>593</a>            <span class="self">Self</span>::Set(value) =&gt; <span class="prelude-val">Some</span>(value),
-<a href=#594 id=594 data-nosnippet>594</a>        }
-<a href=#595 id=595 data-nosnippet>595</a>    }
-<a href=#596 id=596 data-nosnippet>596</a>
-<a href=#597 id=597 data-nosnippet>597</a>    <span class="doccomment">/// Applies an owned update without cloning the payload value.
-<a href=#598 id=598 data-nosnippet>598</a>    </span><span class="kw">pub fn </span>update_owned(<span class="kw-2">&amp;mut </span><span class="self">self</span>, update: CuLatchedStateUpdate&lt;T&gt;) {
-<a href=#599 id=599 data-nosnippet>599</a>        <span class="kw">match </span>update {
-<a href=#600 id=600 data-nosnippet>600</a>            CuLatchedStateUpdate::NoChange =&gt; {}
-<a href=#601 id=601 data-nosnippet>601</a>            CuLatchedStateUpdate::Set(value) =&gt; <span class="self">self</span>.set(value),
-<a href=#602 id=602 data-nosnippet>602</a>            CuLatchedStateUpdate::Clear =&gt; <span class="self">self</span>.clear(),
-<a href=#603 id=603 data-nosnippet>603</a>        }
-<a href=#604 id=604 data-nosnippet>604</a>    }
-<a href=#605 id=605 data-nosnippet>605</a>}
-<a href=#606 id=606 data-nosnippet>606</a>
-<a href=#607 id=607 data-nosnippet>607</a><span class="kw">impl</span>&lt;T: Clone&gt; CuLatchedState&lt;T&gt; {
-<a href=#608 id=608 data-nosnippet>608</a>    <span class="doccomment">/// Applies a borrowed update, cloning only when the update contains a new value.
-<a href=#609 id=609 data-nosnippet>609</a>    </span><span class="kw">pub fn </span>update(<span class="kw-2">&amp;mut </span><span class="self">self</span>, update: <span class="kw-2">&amp;</span>CuLatchedStateUpdate&lt;T&gt;) {
-<a href=#610 id=610 data-nosnippet>610</a>        <span class="kw">match </span>update {
-<a href=#611 id=611 data-nosnippet>611</a>            CuLatchedStateUpdate::NoChange =&gt; {}
-<a href=#612 id=612 data-nosnippet>612</a>            CuLatchedStateUpdate::Set(value) =&gt; <span class="self">self</span>.set(value.clone()),
-<a href=#613 id=613 data-nosnippet>613</a>            CuLatchedStateUpdate::Clear =&gt; <span class="self">self</span>.clear(),
-<a href=#614 id=614 data-nosnippet>614</a>        }
-<a href=#615 id=615 data-nosnippet>615</a>    }
-<a href=#616 id=616 data-nosnippet>616</a>}
-<a href=#617 id=617 data-nosnippet>617</a>
-<a href=#618 id=618 data-nosnippet>618</a><span class="kw">impl</span>&lt;T: Clone + bincode::ValueDecode, <span class="kw">const </span>N: usize&gt; bincode::ValueDecode <span class="kw">for </span>CuArray&lt;T, N&gt; {
-<a href=#619 id=619 data-nosnippet>619</a>    <span class="kw">const </span>DECODE: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>bincode::ValueDecodeSpec = <span class="kw-2">&amp;</span>bincode::ValueDecodeSpec::Sequence {
-<a href=#620 id=620 data-nosnippet>620</a>        element: bincode::value_decode::ValueDecodeRef::of::&lt;T&gt;(),
-<a href=#621 id=621 data-nosnippet>621</a>        count: bincode::value_decode::Scalar::U32,
-<a href=#622 id=622 data-nosnippet>622</a>        capacity: <span class="prelude-val">Some</span>(N),
-<a href=#623 id=623 data-nosnippet>623</a>    };
-<a href=#624 id=624 data-nosnippet>624</a>}
-<a href=#625 id=625 data-nosnippet>625</a>
-<a href=#626 id=626 data-nosnippet>626</a><span class="kw">impl</span>&lt;T: Clone + bincode::ValueDecode, <span class="kw">const </span>N: usize&gt; bincode::ValueDecode <span class="kw">for </span>CuArrayVec&lt;T, N&gt; {
-<a href=#627 id=627 data-nosnippet>627</a>    <span class="kw">const </span>DECODE: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>bincode::ValueDecodeSpec = <span class="kw-2">&amp;</span>bincode::ValueDecodeSpec::Sequence {
-<a href=#628 id=628 data-nosnippet>628</a>        element: bincode::value_decode::ValueDecodeRef::of::&lt;T&gt;(),
-<a href=#629 id=629 data-nosnippet>629</a>        count: bincode::value_decode::Scalar::U64,
-<a href=#630 id=630 data-nosnippet>630</a>        capacity: <span class="prelude-val">Some</span>(N),
-<a href=#631 id=631 data-nosnippet>631</a>    };
-<a href=#632 id=632 data-nosnippet>632</a>}
+<a href=#583 id=583 data-nosnippet>583</a>    <span class="doccomment">/// Returns the currently latched value as a shared reference, if any.
+<a href=#584 id=584 data-nosnippet>584</a>    ///
+<a href=#585 id=585 data-nosnippet>585</a>    /// This is equivalent to [`Self::get`].
+<a href=#586 id=586 data-nosnippet>586</a>    </span><span class="kw">pub fn </span>as_ref(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>T&gt; {
+<a href=#587 id=587 data-nosnippet>587</a>        <span class="self">self</span>.get()
+<a href=#588 id=588 data-nosnippet>588</a>    }
+<a href=#589 id=589 data-nosnippet>589</a>
+<a href=#590 id=590 data-nosnippet>590</a>    <span class="doccomment">/// Replaces the currently latched value.
+<a href=#591 id=591 data-nosnippet>591</a>    </span><span class="kw">pub fn </span>set(<span class="kw-2">&amp;mut </span><span class="self">self</span>, value: T) {
+<a href=#592 id=592 data-nosnippet>592</a>        <span class="kw-2">*</span><span class="self">self </span>= <span class="self">Self</span>::Set(value);
+<a href=#593 id=593 data-nosnippet>593</a>    }
+<a href=#594 id=594 data-nosnippet>594</a>
+<a href=#595 id=595 data-nosnippet>595</a>    <span class="doccomment">/// Clears the currently latched value.
+<a href=#596 id=596 data-nosnippet>596</a>    </span><span class="kw">pub fn </span>clear(<span class="kw-2">&amp;mut </span><span class="self">self</span>) {
+<a href=#597 id=597 data-nosnippet>597</a>        <span class="kw-2">*</span><span class="self">self </span>= <span class="self">Self</span>::Unset;
+<a href=#598 id=598 data-nosnippet>598</a>    }
+<a href=#599 id=599 data-nosnippet>599</a>
+<a href=#600 id=600 data-nosnippet>600</a>    <span class="doccomment">/// Removes and returns the currently latched value, leaving the state unset.
+<a href=#601 id=601 data-nosnippet>601</a>    </span><span class="kw">pub fn </span>take(<span class="kw-2">&amp;mut </span><span class="self">self</span>) -&gt; <span class="prelude-ty">Option</span>&lt;T&gt; {
+<a href=#602 id=602 data-nosnippet>602</a>        <span class="kw">let </span>previous = core::mem::take(<span class="self">self</span>);
+<a href=#603 id=603 data-nosnippet>603</a>        <span class="kw">match </span>previous {
+<a href=#604 id=604 data-nosnippet>604</a>            <span class="self">Self</span>::Unset =&gt; <span class="prelude-val">None</span>,
+<a href=#605 id=605 data-nosnippet>605</a>            <span class="self">Self</span>::Set(value) =&gt; <span class="prelude-val">Some</span>(value),
+<a href=#606 id=606 data-nosnippet>606</a>        }
+<a href=#607 id=607 data-nosnippet>607</a>    }
+<a href=#608 id=608 data-nosnippet>608</a>
+<a href=#609 id=609 data-nosnippet>609</a>    <span class="doccomment">/// Applies an owned update without cloning the payload value.
+<a href=#610 id=610 data-nosnippet>610</a>    </span><span class="kw">pub fn </span>update_owned(<span class="kw-2">&amp;mut </span><span class="self">self</span>, update: CuLatchedStateUpdate&lt;T&gt;) {
+<a href=#611 id=611 data-nosnippet>611</a>        <span class="kw">match </span>update {
+<a href=#612 id=612 data-nosnippet>612</a>            CuLatchedStateUpdate::NoChange =&gt; {}
+<a href=#613 id=613 data-nosnippet>613</a>            CuLatchedStateUpdate::Set(value) =&gt; <span class="self">self</span>.set(value),
+<a href=#614 id=614 data-nosnippet>614</a>            CuLatchedStateUpdate::Clear =&gt; <span class="self">self</span>.clear(),
+<a href=#615 id=615 data-nosnippet>615</a>        }
+<a href=#616 id=616 data-nosnippet>616</a>    }
+<a href=#617 id=617 data-nosnippet>617</a>}
+<a href=#618 id=618 data-nosnippet>618</a>
+<a href=#619 id=619 data-nosnippet>619</a><span class="kw">impl</span>&lt;T: Clone&gt; CuLatchedState&lt;T&gt; {
+<a href=#620 id=620 data-nosnippet>620</a>    <span class="doccomment">/// Applies a borrowed update, cloning only when the update contains a new value.
+<a href=#621 id=621 data-nosnippet>621</a>    </span><span class="kw">pub fn </span>update(<span class="kw-2">&amp;mut </span><span class="self">self</span>, update: <span class="kw-2">&amp;</span>CuLatchedStateUpdate&lt;T&gt;) {
+<a href=#622 id=622 data-nosnippet>622</a>        <span class="kw">match </span>update {
+<a href=#623 id=623 data-nosnippet>623</a>            CuLatchedStateUpdate::NoChange =&gt; {}
+<a href=#624 id=624 data-nosnippet>624</a>            CuLatchedStateUpdate::Set(value) =&gt; <span class="self">self</span>.set(value.clone()),
+<a href=#625 id=625 data-nosnippet>625</a>            CuLatchedStateUpdate::Clear =&gt; <span class="self">self</span>.clear(),
+<a href=#626 id=626 data-nosnippet>626</a>        }
+<a href=#627 id=627 data-nosnippet>627</a>    }
+<a href=#628 id=628 data-nosnippet>628</a>}
+<a href=#629 id=629 data-nosnippet>629</a>
+<a href=#630 id=630 data-nosnippet>630</a><span class="kw">impl</span>&lt;T: Clone + bincode::ValueDecode, <span class="kw">const </span>N: usize&gt; bincode::ValueDecode <span class="kw">for </span>CuArray&lt;T, N&gt; {
+<a href=#631 id=631 data-nosnippet>631</a>    <span class="kw">const </span>DECODE: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>bincode::ValueDecodeSpec = <span class="kw-2">&amp;</span>bincode::ValueDecodeSpec::Sequence {
+<a href=#632 id=632 data-nosnippet>632</a>        element: bincode::value_decode::ValueDecodeRef::of::&lt;T&gt;(),
+<a href=#633 id=633 data-nosnippet>633</a>        count: bincode::value_decode::Scalar::U32,
+<a href=#634 id=634 data-nosnippet>634</a>        capacity: <span class="prelude-val">Some</span>(N),
+<a href=#635 id=635 data-nosnippet>635</a>    };
+<a href=#636 id=636 data-nosnippet>636</a>}
+<a href=#637 id=637 data-nosnippet>637</a>
+<a href=#638 id=638 data-nosnippet>638</a><span class="kw">impl</span>&lt;T: Clone + bincode::ValueDecode, <span class="kw">const </span>N: usize&gt; bincode::ValueDecode <span class="kw">for </span>CuArrayVec&lt;T, N&gt; {
+<a href=#639 id=639 data-nosnippet>639</a>    <span class="kw">const </span>DECODE: <span class="kw-2">&amp;</span><span class="lifetime">'static </span>bincode::ValueDecodeSpec = <span class="kw-2">&amp;</span>bincode::ValueDecodeSpec::Sequence {
+<a href=#640 id=640 data-nosnippet>640</a>        element: bincode::value_decode::ValueDecodeRef::of::&lt;T&gt;(),
+<a href=#641 id=641 data-nosnippet>641</a>        count: bincode::value_decode::Scalar::U64,
+<a href=#642 id=642 data-nosnippet>642</a>        capacity: <span class="prelude-val">Some</span>(N),
+<a href=#643 id=643 data-nosnippet>643</a>    };
+<a href=#644 id=644 data-nosnippet>644</a>}
 </code></pre></div></section></main></body></html>
