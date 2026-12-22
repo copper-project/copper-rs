@@ -250,8 +250,20 @@ impl Track {
         }
     }
 
+    fn find_index(&self, cl: u64) -> Option<usize> {
+        // Most histories are contiguous, including retained suffixes. Check the
+        // actual ID before trusting the offset because recordings can have gaps.
+        let offset = cl.checked_sub(*self.ids.first()?)?;
+        if let Ok(index) = usize::try_from(offset)
+            && self.ids.get(index) == Some(&cl)
+        {
+            return Some(index);
+        }
+        self.ids.binary_search(&cl).ok()
+    }
+
     fn index(&self, cl: u64) -> CuResult<usize> {
-        self.ids.binary_search(&cl).map_err(|_| {
+        self.find_index(cl).ok_or_else(|| {
             CuError::from(format!(
                 "CopperList {cl} is absent from {}/{}",
                 self.assignment.subsystem_id, self.assignment.instance_id
@@ -294,6 +306,80 @@ impl Drop for Track {
     }
 }
 
+// Dense indices follow the immutable participant order in session.tracks.
+type Sources<'a> = HashMap<(u16, u32), (usize, &'a Track)>;
+
+fn indexed_sources(tracks: &BTreeMap<Participant, Track>) -> Sources<'_> {
+    tracks
+        .iter()
+        .enumerate()
+        .map(|(i, (peer, track))| {
+            (
+                (track.assignment.log.subsystem_code(), peer.instance_id),
+                (i, track),
+            )
+        })
+        .collect()
+}
+
+impl Delivery {
+    fn source(&self, sources: &Sources<'_>) -> Option<(usize, usize)> {
+        let origin = self.origin.as_ref()?;
+        let &(sender, source) = sources.get(&(origin.subsystem_code, origin.instance_id))?;
+        Some((sender, source.find_index(origin.cl_id)?))
+    }
+}
+
+// Save the sender prefix lengths after each block of N deliveries for N
+// participants. This bounds the index to one usize per delivery and lets a
+// seek read one contiguous checkpoint plus a short tail in either direction.
+struct Causes {
+    checkpoints: Vec<usize>,
+    first_unresolved: Option<usize>,
+}
+
+impl Causes {
+    fn index(tracks: &BTreeMap<Participant, Track>) -> Vec<Self> {
+        let sources = indexed_sources(tracks);
+        let mut causes = Vec::with_capacity(tracks.len());
+        for track in tracks.values() {
+            let mut first_unresolved = None;
+            let mut checkpoints = Vec::with_capacity(track.deliveries.len());
+            let mut lengths = vec![0; tracks.len()];
+            for (i, delivery) in track.deliveries.iter().enumerate() {
+                if let Some((sender, index)) = delivery.source(&sources) {
+                    lengths[sender] = lengths[sender].max(index + 1);
+                } else {
+                    first_unresolved.get_or_insert(delivery.receiver);
+                }
+                if (i + 1).is_multiple_of(tracks.len()) {
+                    checkpoints.extend_from_slice(&lengths);
+                }
+            }
+            causes.push(Self {
+                checkpoints,
+                first_unresolved,
+            });
+        }
+        causes
+    }
+
+    fn required(&self, deliveries: &[Delivery], sources: &Sources<'_>, lengths: &mut [usize]) {
+        let n = lengths.len();
+        let base = deliveries.len() / n * n;
+        if base == 0 {
+            lengths.fill(0);
+        } else {
+            lengths.copy_from_slice(&self.checkpoints[base - n..base]);
+        }
+        for delivery in &deliveries[base..] {
+            if let Some((sender, index)) = delivery.source(sources) {
+                lengths[sender] = lengths[sender].max(index + 1);
+            }
+        }
+    }
+}
+
 /// Browse recorded participants without requiring clock sync or running
 /// their apps. Only [materialize](Self::materialize) starts local replay.
 #[cfg_attr(
@@ -313,6 +399,7 @@ pub struct DistributedDebugSession {
     #[cfg(feature = "clock-sync")]
     reference: Option<(cu29_clock::sync::ClockDomain, cu29_clock::ClockEpoch)>,
     tracks: BTreeMap<Participant, Track>,
+    causes: Vec<Causes>,
     senders: BTreeMap<(u16, u32), Participant>,
     missing: Vec<Participant>,
     frame: Option<DistributedFrame>,
@@ -379,6 +466,7 @@ impl DistributedDebugSession {
             coverage: _coverage,
             #[cfg(feature = "clock-sync")]
             reference: None,
+            causes: Causes::index(&tracks),
             tracks,
             senders,
             missing: selection.missing,
@@ -394,9 +482,25 @@ impl DistributedDebugSession {
 
     /// Inspect unresolved deliveries across all recordings without starting replay.
     pub fn unresolved(&self) -> impl Iterator<Item = UnresolvedDelivery> + '_ {
-        self.tracks.values().flat_map(move |track| {
-            track.deliveries.iter().filter_map(move |delivery| {
-                if self.resolve_delivery(delivery).is_some() {
+        // Resolve the participant names once for the full validation pass.
+        let sources: HashMap<_, _> = self
+            .senders
+            .iter()
+            .map(|(&key, name)| (key, &self.tracks[name]))
+            .collect();
+        self.tracks
+            .values()
+            .flat_map(|track| {
+                track
+                    .deliveries
+                    .iter()
+                    .map(move |delivery| (track, delivery))
+            })
+            .filter_map(move |(track, delivery)| {
+                if let Some(origin) = &delivery.origin
+                    && let Some(source) = sources.get(&(origin.subsystem_code, origin.instance_id))
+                    && source.find_index(origin.cl_id).is_some()
+                {
                     return None;
                 }
                 Some(UnresolvedDelivery {
@@ -406,7 +510,6 @@ impl DistributedDebugSession {
                     origin: delivery.origin.clone(),
                 })
             })
-        })
     }
 
     /// No frame exists until the first successful seek.
@@ -499,10 +602,11 @@ impl DistributedDebugSession {
             .get(&(origin.subsystem_code, origin.instance_id))
     }
 
+    #[cfg(feature = "clock-sync")]
     fn resolve_delivery(&self, delivery: &Delivery) -> Option<(&Participant, usize)> {
         let origin = delivery.origin.as_ref()?;
         let sender = self.sender(origin)?;
-        let index = self.tracks[sender].ids.binary_search(&origin.cl_id).ok()?;
+        let index = self.tracks[sender].find_index(origin.cl_id)?;
         Some((sender, index))
     }
 
@@ -516,36 +620,52 @@ impl DistributedDebugSession {
     }
 
     fn select(&mut self, name: &Participant, index: usize) -> CuResult<()> {
+        // Compute the causal closure from the indexed prefixes in either
+        // direction. A sender needs revisiting only if another path extends it.
+        let anchor = self
+            .tracks
+            .keys()
+            .position(|peer| peer == name)
+            .expect("known track");
+        let sources = indexed_sources(&self.tracks);
+        let tracks: Vec<_> = self.tracks.values().collect();
+        let mut lengths = vec![0; tracks.len()];
+        let mut required = vec![0; tracks.len()];
+        let mut queued = vec![false; tracks.len()];
+        let mut pending = VecDeque::from([anchor]);
+        lengths[anchor] = index + 1;
         let mut complete = true;
-        let mut required = BTreeMap::new();
-        // Coalesce multiple deliveries from the same sender. Each newly
-        // required prefix is scanned once, regardless of arrival order.
-        let mut pending = BTreeMap::from([(name, index)]);
-        while let Some((peer, end)) = pending.pop_first() {
-            let start = required.get(peer).map_or(0, |&previous| previous + 1);
-            if start > end {
+        while let Some(peer) = pending.pop_front() {
+            queued[peer] = false;
+            let end = lengths[peer];
+            let causes = &self.causes[peer];
+            complete &= causes.first_unresolved.is_none_or(|first| first >= end);
+            let deliveries = &tracks[peer].deliveries;
+            let count = deliveries.partition_point(|d| d.receiver < end);
+            if count == 0 {
                 continue;
             }
-            if peer == name && end > index {
-                return Err("Causal history requires a later CL than the anchor".into());
-            }
-            required.insert(peer, end);
-            let track = &self.tracks[peer];
-            // IDs increase strictly. Any offset from zero implies a missing prefix or gap.
-            complete &= track.ids[end] == end as u64;
-            let first = track.deliveries.partition_point(|d| d.receiver < start);
-            for delivery in track.deliveries[first..]
-                .iter()
-                .take_while(|d| d.receiver <= end)
-            {
-                if let Some((sender, i)) = self.resolve_delivery(delivery) {
-                    pending
-                        .entry(sender)
-                        .and_modify(|end| *end = (*end).max(i))
-                        .or_insert(i);
-                } else {
-                    complete = false;
+            causes.required(&deliveries[..count], &sources, &mut required);
+            for (sender, &length) in required.iter().enumerate() {
+                if lengths[sender] >= length {
+                    continue;
                 }
+                if sender == anchor {
+                    return Err("Causal history requires a later CL than the anchor".into());
+                }
+                lengths[sender] = length;
+                if !queued[sender] {
+                    queued[sender] = true;
+                    pending.push_back(sender);
+                }
+            }
+        }
+        let mut required = BTreeMap::new();
+        for ((peer, track), length) in self.tracks.iter().zip(lengths) {
+            if let Some(end) = length.checked_sub(1) {
+                // Strictly increasing IDs imply any offset is a missing prefix or gap.
+                complete &= track.ids[end] == end as u64;
+                required.insert(peer, end);
             }
         }
 

@@ -14,9 +14,9 @@ use cu29_clock::RobotClock;
 use cu29_log::CuLogEntry;
 #[allow(unused_imports)]
 use cu29_log::CuLogLevel;
-use cu29_traits::{CuResult, WriteStream};
+use cu29_traits::{CuError, CuResult, WriteStream};
 use log::Log;
-use sync_compat::{Mutex, OnceLock, init_once, lock as lock_mutex};
+use sync_compat::{Mutex, OnceLock, get_or_init, lock as lock_mutex};
 
 #[cfg(not(feature = "std"))]
 mod imp {
@@ -43,18 +43,6 @@ mod imp {
 
 use imp::*;
 
-#[allow(dead_code)] // for no_std
-#[derive(Debug)]
-struct DummyWriteStream;
-
-impl WriteStream<CuLogEntry> for DummyWriteStream {
-    #[allow(unused_variables)] // for no_std
-    fn log(&mut self, obj: &CuLogEntry) -> CuResult<()> {
-        #[cfg(feature = "std")]
-        eprintln!("Pending logs got cut: {obj:?}");
-        Ok(())
-    }
-}
 /// Existing type-erased leaf boundary for structured-log consumers.
 ///
 /// Generated code may place a statically composed semantic-output adapter here
@@ -196,26 +184,105 @@ pub fn format_message_only(
     })
 }
 
-/// Shared logging state reachable from the macro-generated calls.
+/// Only the owner can close the sink. A cloned callback context may outlive it.
 struct LoggerState {
-    sink: Mutex<StructuredLogSink>,
+    sink: Mutex<Option<StructuredLogSink>>,
     clock: RobotClock,
-    live_listeners: Mutex<LiveLogListeners>,
+    bytes: AtomicUsize,
+    #[cfg(all(feature = "std", debug_assertions))]
+    text: Option<SharedLiveLogListener>,
 }
 
-impl core::fmt::Debug for LoggerState {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("LoggerState")
-            .field("clock", &self.clock)
-            .finish_non_exhaustive()
+// Live observers intentionally see the process. They do not select a recording.
+static LISTENERS: OnceLock<Mutex<LiveLogListeners>> = OnceLock::new();
+// Compatibility for standalone calls without a context or an execution scope.
+// Never choose between multiple recordings based on their initialization order.
+static ACTIVE: Mutex<Vec<Arc<LoggerState>>> = Mutex::new(Vec::new());
+
+#[cfg(feature = "std")]
+enum Route {
+    Unscoped,
+    Preparing,
+    Bound(Arc<LoggerState>),
+}
+
+#[cfg(feature = "std")]
+std::thread_local! {
+    static CURRENT: std::cell::RefCell<Route> = const { std::cell::RefCell::new(Route::Unscoped) };
+}
+
+#[doc(hidden)]
+#[must_use]
+pub struct LoggerScope {
+    #[cfg(feature = "std")]
+    previous: Route,
+    _thread_bound: core::marker::PhantomData<*const ()>,
+}
+
+impl LoggerScope {
+    fn bind(_state: &Arc<LoggerState>) -> Self {
+        Self {
+            #[cfg(feature = "std")]
+            previous: CURRENT.replace(Route::Bound(_state.clone())),
+            _thread_bound: core::marker::PhantomData,
+        }
     }
 }
 
-static LOGGER_STATE: OnceLock<LoggerState> = OnceLock::new();
-static STRUCTURED_LOG_BYTES: AtomicUsize = AtomicUsize::new(0);
+impl Drop for LoggerScope {
+    fn drop(&mut self) {
+        #[cfg(feature = "std")]
+        CURRENT.set(core::mem::replace(&mut self.previous, Route::Unscoped));
+    }
+}
 
-fn init_logger_state(state: LoggerState) {
-    init_once(&LOGGER_STATE, state);
+/// A bound context never falls back to a different runtime, even after shutdown.
+#[doc(hidden)]
+#[derive(Clone, Default)]
+pub struct LoggerHandle(Option<Arc<LoggerState>>);
+
+impl core::fmt::Debug for LoggerHandle {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("LoggerHandle")
+            .field("bound", &self.0.is_some())
+            .finish()
+    }
+}
+
+impl LoggerHandle {
+    #[cfg(feature = "std")]
+    pub fn enter(&self) -> Option<LoggerScope> {
+        self.0.as_ref().map(LoggerScope::bind)
+    }
+
+    pub fn log(&self, entry: &mut CuLogEntry, format: &str, names: &[&str]) -> CuResult<()> {
+        match &self.0 {
+            Some(state) => state.write(entry, format, names),
+            None => log_inner(entry, format, names),
+        }
+    }
+}
+
+impl LoggerState {
+    fn write(&self, entry: &mut CuLogEntry, format: &str, names: &[&str]) -> CuResult<()> {
+        entry.time = self.clock.now();
+        {
+            let mut guard = lock_mutex(&self.sink);
+            let sink = guard
+                .as_mut()
+                .ok_or_else(|| CuError::from_static("Structured log runtime has stopped"))?;
+            sink.log(entry)?;
+            if let Some(bytes) = sink.last_log_bytes() {
+                self.bytes.fetch_add(bytes, Ordering::Relaxed);
+            }
+        }
+        #[cfg(all(feature = "std", debug_assertions))]
+        if let Some(text) = &self.text {
+            text(entry, format, names);
+        }
+        notify_live_listeners(entry, format, names);
+        Ok(())
+    }
 }
 
 pub struct NullLog;
@@ -228,8 +295,13 @@ impl Log for NullLog {
     fn flush(&self) {}
 }
 
-/// The lifetime of this struct is the lifetime of the logger.
-pub struct LoggerRuntime {}
+/// Owns a single recording, its clock, and byte accounting.
+///
+/// Dropping this owner closes only its own sink. Contexts retained by background
+/// work cannot extend the recording or redirect late writes to another owner.
+pub struct LoggerRuntime {
+    state: Arc<LoggerState>,
+}
 
 impl LoggerRuntime {
     /// `sink` consumes each semantic structured-log entry.
@@ -242,24 +314,10 @@ impl LoggerRuntime {
         sink: impl WriteStream<CuLogEntry> + 'static,
         #[allow(unused_variables)] extra_text_logger: Option<impl Log + 'static>,
     ) -> Self {
-        STRUCTURED_LOG_BYTES.store(0, Ordering::Relaxed);
-
-        if let Some(state) = LOGGER_STATE.get() {
-            let mut active_sink = lock_mutex(&state.sink);
-            *active_sink = Box::new(sink);
-        } else {
-            let state = LoggerState {
-                sink: Mutex::new(Box::new(sink)),
-                clock,
-                live_listeners: Mutex::new(LiveLogListeners::default()),
-            };
-            init_logger_state(state);
-        }
-
-        // If caller provided a default text logger (std + debug builds), install it as the live listener.
+        get_or_init(&LISTENERS, || Mutex::new(LiveLogListeners::default()));
         #[cfg(all(feature = "std", debug_assertions))]
-        if let Some(logger) = extra_text_logger {
-            register_live_log_listener(move |entry, format_str, param_names| {
+        let text = extra_text_logger.map(|logger| -> SharedLiveLogListener {
+            Arc::new(move |entry, format_str, param_names| {
                 // Build a text line from structured data—no parsing.
                 let params: Vec<String> = entry.params.iter().map(|v| v.to_string()).collect();
                 let mut named_params = HashMap::new();
@@ -291,108 +349,113 @@ impl LoggerRuntime {
                             .build(),
                     );
                 }
-            });
-        }
-
-        LoggerRuntime {}
+            })
+        });
+        let state = Arc::new(LoggerState {
+            sink: Mutex::new(Some(Box::new(sink))),
+            clock,
+            bytes: AtomicUsize::new(0),
+            #[cfg(all(feature = "std", debug_assertions))]
+            text,
+        });
+        lock_mutex(&ACTIVE).push(state.clone());
+        Self { state }
     }
 
-    /// Flush the active structured-log sink, reporting storage failures.
+    #[doc(hidden)]
+    pub fn handle(&self) -> LoggerHandle {
+        LoggerHandle(Some(self.state.clone()))
+    }
+
+    /// Bind context-free calls for this callback, restoring the caller on unwind.
+    #[doc(hidden)]
+    pub fn enter(&self) -> LoggerScope {
+        LoggerScope::bind(&self.state)
+    }
+
+    /// Setup runs before the new sink exists. Never write it into another app.
+    #[doc(hidden)]
+    pub fn preparing() -> LoggerScope {
+        LoggerScope {
+            #[cfg(feature = "std")]
+            previous: CURRENT.replace(Route::Preparing),
+            _thread_bound: core::marker::PhantomData,
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn bytes_total(&self) -> u64 {
+        self.state.bytes.load(Ordering::Relaxed) as u64
+    }
+
     #[doc(hidden)]
     pub fn try_flush(&self) -> CuResult<()> {
-        if let Some(state) = LOGGER_STATE.get() {
-            lock_mutex(&state.sink).flush()?;
+        if let Some(sink) = lock_mutex(&self.state.sink).as_mut() {
+            sink.flush()?;
         }
         Ok(())
     }
 
     pub fn flush(&self) {
-        // no op in no_std TODO(gbin): check if it will be needed in no_std at some point.
-        if let Some(state) = LOGGER_STATE.get() {
-            let mut sink = lock_mutex(&state.sink);
-            let _ = sink.flush(); // ignore errors in no_std
-        } else {
-            #[cfg(feature = "std")]
-            eprintln!("cu29_log: Logger not initialized.");
-        }
+        let _ = self.try_flush();
     }
 }
 
 impl Drop for LoggerRuntime {
     fn drop(&mut self) {
-        self.flush();
-        // Assume on no-std that there is no buffering. TODO(gbin): check if this hold true.
-        if let Some(state) = LOGGER_STATE.get() {
-            let mut sink = lock_mutex(&state.sink);
-            *sink = Box::new(DummyWriteStream);
+        // Flush and destroy outside locks. A sink can join workers that log on exit.
+        let sink = lock_mutex(&self.state.sink).take();
+        if let Some(mut sink) = sink {
+            let _ = sink.flush();
         }
+        lock_mutex(&ACTIVE).retain(|state| !Arc::ptr_eq(state, &self.state));
     }
 }
 
-/// Function called from generated code to log data.
-/// It moves entry by design, it will be absorbed in the queue.
-#[inline(always)]
-fn log_inner(
-    entry: &mut CuLogEntry,
-    notify: bool,
-    format_str: &str,
-    param_names: &[&str],
-) -> CuResult<()> {
-    let Some(state) = LOGGER_STATE.get() else {
-        return Err("Logger not initialized.".into());
-    };
-    entry.time = state.clock.now();
-
-    let mut guard = lock_mutex(&state.sink);
-    guard.log(entry)?;
-    if let Some(bytes) = guard.last_log_bytes() {
-        STRUCTURED_LOG_BYTES.fetch_add(bytes, Ordering::Relaxed);
+fn current_logger() -> Option<Arc<LoggerState>> {
+    #[cfg(feature = "std")]
+    {
+        CURRENT.with_borrow(|route| match route {
+            Route::Unscoped => single_logger(),
+            Route::Preparing => None,
+            Route::Bound(state) => Some(state.clone()),
+        })
     }
-
-    drop(guard);
-    // Basic notification; richer context added in log_debug_mode.
-    if notify {
-        notify_live_listeners(entry, format_str, param_names);
-    }
-    Ok(())
+    #[cfg(not(feature = "std"))]
+    single_logger()
 }
 
-/// Public entry point used in release / no-debug paths.
+fn single_logger() -> Option<Arc<LoggerState>> {
+    match lock_mutex(&ACTIVE).as_slice() {
+        [only] => Some(only.clone()),
+        _ => None,
+    }
+}
+
+fn log_inner(entry: &mut CuLogEntry, format: &str, names: &[&str]) -> CuResult<()> {
+    if let Some(state) = current_logger() {
+        return state.write(entry, format, names);
+    }
+    notify_live_listeners(entry, format, names);
+    Err(CuError::from_static(
+        "Structured logging requires a runtime context or a single active logger",
+    ))
+}
+
+/// Record in the current execution scope or the only active standalone logger.
 #[inline(always)]
 pub fn log(entry: &mut CuLogEntry) -> CuResult<()> {
-    log_inner(entry, true, "", &[])
+    log_inner(entry, "", &[])
 }
 
-/// Returns the total number of bytes written to the structured log stream.
+/// Bytes written in the current scope, or zero when no unique logger exists.
 pub fn structured_log_bytes_total() -> u64 {
-    STRUCTURED_LOG_BYTES.load(Ordering::Relaxed) as u64
-}
-
-/// This version of log is only compiled in debug mode
-/// This allows a normal logging framework to be bridged.
-#[cfg(debug_assertions)]
-pub fn log_debug_mode(
-    entry: &mut CuLogEntry,
-    _format_str: &str, // this is the missing info at runtime.
-    _param_names: &[&str],
-) -> CuResult<()> {
-    // Write structured log but avoid double-notifying live listeners here.
-    log_inner(entry, false, "", &[])?;
-
-    // and the bridging is only available in std.
-    #[cfg(feature = "std")]
-    extra_log(entry, _format_str, _param_names)?;
-
-    Ok(())
+    current_logger().map_or(0, |state| state.bytes.load(Ordering::Relaxed) as u64)
 }
 
 #[cfg(debug_assertions)]
-#[cfg(feature = "std")]
-fn extra_log(entry: &mut CuLogEntry, format_str: &str, param_names: &[&str]) -> CuResult<()> {
-    // Legacy text logging now goes through the live listener; keep this as a thin shim.
-    notify_live_listeners(entry, format_str, param_names);
-
-    Ok(())
+pub fn log_debug_mode(entry: &mut CuLogEntry, format: &str, names: &[&str]) -> CuResult<()> {
+    log_inner(entry, format, names)
 }
 
 /// Register a live log listener; subsequent logs invoke `cb`.
@@ -400,8 +463,8 @@ pub fn register_live_log_listener<F>(cb: F) -> Option<LiveLogListenerId>
 where
     F: Fn(&CuLogEntry, &str, &[&str]) + Send + Sync + 'static,
 {
-    LOGGER_STATE.get().map(|state| {
-        let mut guard = lock_mutex(&state.live_listeners);
+    LISTENERS.get().map(|state| {
+        let mut guard = lock_mutex(state);
         guard.insert(Box::new(cb))
     })
 }
@@ -442,8 +505,8 @@ where
     F: Fn(&CuLogEntry, &str, &[&str]) + Send + Sync + 'static,
 {
     LiveLogListenerGuard {
-        id: LOGGER_STATE.get().map(|state| {
-            let mut guard = lock_mutex(&state.live_listeners);
+        id: LISTENERS.get().map(|state| {
+            let mut guard = lock_mutex(state);
             let id = guard.insert(Box::new(cb));
             if let Some(listener) = Arc::make_mut(&mut guard.listeners).last_mut() {
                 listener.output = output;
@@ -455,16 +518,16 @@ where
 
 /// Remove a live log listener by id. No-op if runtime not initialized.
 pub fn unregister_live_log_listener_id(id: LiveLogListenerId) {
-    if let Some(state) = LOGGER_STATE.get() {
-        let mut guard = lock_mutex(&state.live_listeners);
+    if let Some(state) = LISTENERS.get() {
+        let mut guard = lock_mutex(state);
         guard.remove(id);
     }
 }
 
 /// Remove all registered live log listeners. No-op if runtime not initialized.
 pub fn unregister_live_log_listener() {
-    if let Some(state) = LOGGER_STATE.get() {
-        let mut guard = lock_mutex(&state.live_listeners);
+    if let Some(state) = LISTENERS.get() {
+        let mut guard = lock_mutex(state);
         Arc::make_mut(&mut guard.listeners).clear();
     }
 }
@@ -479,7 +542,7 @@ where
     F: FnOnce() -> R,
 {
     let captured_logs = std::sync::Arc::new(std::sync::Mutex::new(Vec::<CuLogEntry>::new()));
-    let listener_guard = LOGGER_STATE.get().map(|_| {
+    let listener_guard = LISTENERS.get().map(|_| {
         let captured_logs_for_listener = captured_logs.clone();
         scoped_live_log_listener(move |entry, _, _| {
             captured_logs_for_listener
@@ -502,9 +565,9 @@ where
 /// Notify registered listener if any.
 #[allow(clippy::collapsible_if)]
 pub(crate) fn notify_live_listeners(entry: &CuLogEntry, format_str: &str, param_names: &[&str]) {
-    if let Some(state) = LOGGER_STATE.get() {
+    if let Some(state) = LISTENERS.get() {
         let snapshot = {
-            let guard = lock_mutex(&state.live_listeners);
+            let guard = lock_mutex(state);
             Arc::clone(&guard.listeners)
         };
         notify_listener_snapshot(&snapshot, entry, format_str, param_names);
@@ -670,7 +733,7 @@ mod tests {
     #[test]
     fn listener_can_unregister_and_log_again_without_holding_logger_locks() {
         use super::{
-            AtomicUsize, CuResult, LOGGER_STATE, LoggerRuntime, NullLog, Ordering, log,
+            AtomicUsize, CuResult, LISTENERS, LoggerRuntime, NullLog, Ordering, log,
             register_live_log_listener, unregister_live_log_listener_id,
         };
         use cu29_clock::RobotClock;
@@ -695,9 +758,7 @@ mod tests {
         let calls = Arc::new(AtomicUsize::new(0));
         let observed = calls.clone();
         let id = register_live_log_listener(move |entry, _, _| {
-            let state = LOGGER_STATE.get().unwrap();
-            assert!(state.sink.try_lock().is_ok());
-            assert!(state.live_listeners.try_lock().is_ok());
+            assert!(LISTENERS.get().unwrap().try_lock().is_ok());
             unregister_live_log_listener_id(registered_id.load(Ordering::Relaxed));
             observed.fetch_add(1, Ordering::Relaxed);
             log(&mut entry.clone()).unwrap();

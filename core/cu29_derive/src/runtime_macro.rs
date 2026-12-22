@@ -3194,6 +3194,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 let mut exit = cu29::app::CuRunExit::Requested;
                 let result = std::thread::scope(|scope| -> CuResult<()> {
                     #mission_mod::assert_parallel_rt_send_bounds();
+                    let _log_scope = self.logger_runtime.enter();
                     #lane_dispatcher_scheduling
                     #start
 
@@ -3235,6 +3236,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                     // Keep all live leases until the lanes have joined, including
                     // when a dispatcher callback or a thread spawn unwinds.
                     let execution_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> CuResult<()> {
+                        let logger_runtime = &self.logger_runtime;
                         #(#lane_worker_spawns)*
                         let runtime = &mut self.copper_runtime;
                         let monitor = &runtime.monitor;
@@ -3289,7 +3291,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                             let mut commit_ctx = cu29::context::CuContext::from_runtime_metadata(
                                 clock.clone(), clid, instance_id, subsystem_code,
                                 #mission_mod::TASK_IDS,
-                            );
+                            ).with_logger(&self.logger_runtime);
                             commit_ctx.clear_current_component();
                             commit_ctx.clear_current_task();
                             let monitor_result = monitor.process_copperlist(
@@ -3320,7 +3322,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                     handle_bytes: cl_manager.last_handle_bytes,
                                     encoded_culist_bytes: cl_manager.last_encoded_bytes,
                                     keyframe_bytes,
-                                    structured_log_bytes_total: ::cu29::prelude::structured_log_bytes_total(),
+                                    structured_log_bytes_total: self.logger_runtime.bytes_total(),
                                     culistid: clid,
                                     dropped_copperlists_total: cl_manager.dropped_copperlists_total(),
                                     dropped_keyframes_total,
@@ -3628,7 +3630,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                         ctx: cu29::context::CuContext::from_runtime_metadata(
                             clock.clone(), clid, instance_id, subsystem_code,
                             #mission_mod::TASK_IDS,
-                        ),
+                        ).with_logger(&self.logger_runtime),
                     };
                     let outcome = 'steps: {
                         #(
@@ -3675,7 +3677,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                     handle_bytes: cl_manager.last_handle_bytes,
                     encoded_culist_bytes: cl_manager.last_encoded_bytes,
                     keyframe_bytes: cl_manager.last_keyframe_bytes,
-                    structured_log_bytes_total: ::cu29::prelude::structured_log_bytes_total(),
+                    structured_log_bytes_total: self.logger_runtime.bytes_total(),
                     culistid: clid,
                     dropped_copperlists_total: cl_manager.dropped_copperlists_total(),
                     dropped_keyframes_total: cl_manager.dropped_keyframes_total(),
@@ -3701,7 +3703,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 let mut ctx = cu29::context::CuContext::from_runtime_metadata(
                     clock.clone(), iteration_clid, instance_id, subsystem_code,
                     #mission_mod::TASK_IDS,
-                );
+                ).with_logger(&self.logger_runtime);
                 let mut __cu_abort_copperlist = false;
                 #(#preprocess_calls)*
                 #keyframe_poll
@@ -3714,7 +3716,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 let mut ctx = cu29::context::CuContext::from_runtime_metadata(
                     clock.clone(), iteration_clid, instance_id, subsystem_code,
                     #mission_mod::TASK_IDS,
-                );
+                ).with_logger(&self.logger_runtime);
                 {
                     let msgs = &mut culist.msgs.0;
                     #[allow(unused_macros)]
@@ -3767,7 +3769,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                     handle_bytes: cl_manager.last_handle_bytes,
                     encoded_culist_bytes: cl_manager.last_encoded_bytes,
                     keyframe_bytes: #keyframe_bytes,
-                    structured_log_bytes_total: ::cu29::prelude::structured_log_bytes_total(),
+                    structured_log_bytes_total: self.logger_runtime.bytes_total(),
                     culistid: clid,
                     dropped_copperlists_total: cl_manager.dropped_copperlists_total(),
                     dropped_keyframes_total: #dropped_keyframes_total,
@@ -3781,6 +3783,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
         } else { quote! { fn stop_components(&mut self) -> CuResult<()> } };
         let stop_components = quote! {
             #stop_components_sig {
+                let _log_scope = self.logger_runtime.enter();
                 // A panicking iteration can leave an unpublished CopperList active.
                 // Recycle it before draining completed output during shutdown.
                 self.copper_runtime.copperlists_manager.discard_current();
@@ -3793,7 +3796,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                     self.copper_runtime.instance_id(),
                     self.copper_runtime.subsystem_code(),
                     #mission_mod::TASK_IDS,
-                );
+                ).with_logger(&self.logger_runtime);
                 #(#stop_calls)*
                 ctx.clear_current_component();
                 ctx.clear_current_task();
@@ -3854,6 +3857,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
         let run_methods: proc_macro2::TokenStream = quote! {
 
             #run_one_iteration {
+                let _log_scope = self.logger_runtime.enter();
                 let result: CuResult<()> = (|| { #clock_maintain #iteration_body })();
                 #service_between_iterations
                 if let Err(error) = &result {
@@ -3867,6 +3871,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
             }
 
             fn restore_keyframe(&mut self, keyframe: &KeyFrame) -> CuResult<()> {
+                let _log_scope = self.logger_runtime.enter();
                 let runtime = &mut self.copper_runtime;
                 let clock_handle = runtime.clock();
                 let clock = &clock_handle;
@@ -3880,6 +3885,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
             }
 
             #start_all_tasks {
+                let _log_scope = self.logger_runtime.enter();
                 self.lifecycle_running = true;
                 let result: CuResult<()> = (|| {
                 #clock_start
@@ -3890,7 +3896,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                     self.copper_runtime.instance_id(),
                     self.copper_runtime.subsystem_code(),
                     #mission_mod::TASK_IDS,
-                );
+                ).with_logger(&self.logger_runtime);
                 #(#start_calls)*
                 #keyframe_preallocation
                 ctx.clear_current_component();
@@ -3986,6 +3992,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
 
         let prepare_config_fn = quote! {
             #prepare_config_sig {
+                let _setup_scope = ::cu29::prelude::LoggerRuntime::preparing();
                 let config_filename = #config_file;
 
                 #[cfg(target_os = "none")]
@@ -4032,6 +4039,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
 
         let prepare_resources_fn = quote! {
             #prepare_resources_sig {
+                let _setup_scope = ::cu29::prelude::LoggerRuntime::preparing();
                 let (config, config_source) = #prepare_config_call;
 
                 #[cfg(target_os = "none")]
@@ -4471,6 +4479,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
         };
         let build_with_resources_fn = quote! {
             #build_with_resources_sig {
+                let _setup_scope = ::cu29::prelude::LoggerRuntime::preparing();
                 let AppResources {
                     config,
                     config_source,
@@ -4514,6 +4523,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 #copperlist_output_graph
                 #fixed_capture_init
                 #late_structured_logger_init
+                let _log_scope = logger_runtime.enter();
 
                 #[cfg(target_os = "none")]
                 ::cu29::prelude::info!("CuApp new: creating runtime lifecycle stream");

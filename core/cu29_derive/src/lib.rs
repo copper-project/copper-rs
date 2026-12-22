@@ -598,7 +598,12 @@ fn gen_culist_support(
     #[cfg(feature = "macro_debug")]
     eprintln!("[build erasedcumsgs]");
 
-    let erasedmsg_trait_impl = build_culist_erasedcumsgs(&output_packs, distributed, bridge_specs);
+    let erasedmsg_trait_impl = build_culist_erasedcumsgs(
+        &output_packs,
+        distributed,
+        bridge_specs,
+        &decode_helper_names,
+    );
 
     let metadata_accessors: Vec<proc_macro2::TokenStream> = culist_indices_in_plan_order
         .iter()
@@ -3408,7 +3413,9 @@ fn build_culist_erasedcumsgs(
     output_packs: &[OutputPack],
     distributed: bool,
     bridges: &[BridgeSpec],
+    decode_helpers: &[Option<Ident>],
 ) -> ItemImpl {
+    let mut batch_outputs = Vec::new();
     let batches = bridges
         .iter()
         .flat_map(|bridge| &bridge.rx_channels)
@@ -3431,6 +3438,7 @@ fn build_culist_erasedcumsgs(
                 output += port.index as usize;
                 quote!(.#port)
             });
+            batch_outputs.push(output);
             Some(quote! {
                 if let Some(batch) = (#field) #port.payload() {
                     for (index, sample) in batch.0.iter().enumerate() {
@@ -3438,7 +3446,8 @@ fn build_culist_erasedcumsgs(
                     }
                 }
             })
-        });
+        })
+        .collect::<Vec<_>>();
     let mut casted_fields: Vec<proc_macro2::TokenStream> = Vec::new();
     for (idx, pack) in output_packs.iter().enumerate() {
         let slot_index = syn::Index::from(idx);
@@ -3459,8 +3468,11 @@ fn build_culist_erasedcumsgs(
             casted_fields.push(quote! { #slot as &dyn ErasedCuStampedData });
         }
     }
+    let refill = build_index_decoder(output_packs, distributed, decode_helpers, &batch_outputs);
+
     parse_quote! {
         impl ErasedCuStampedDataSet for CuStampedDataSet {
+            #refill
             fn visit_batch_samples(&self, visit: &mut dyn FnMut(usize, usize, Option<&cu29::CuMsgOrigin>)) {
                 #(#batches)*
             }
@@ -3469,6 +3481,63 @@ fn build_culist_erasedcumsgs(
                     #(#casted_fields),*
                 ]
             }
+        }
+    }
+}
+
+// A batch can occupy hundreds of KiB even when only a few samples were received.
+// Keep its backing storage in the indexer's scratch list across records.
+fn build_index_decoder(
+    output_packs: &[OutputPack],
+    distributed: bool,
+    decode_helpers: &[Option<Ident>],
+    batch_outputs: &[usize],
+) -> proc_macro2::TokenStream {
+    if cfg!(feature = "flat-copperlist-encoding") || batch_outputs.is_empty() {
+        return quote! {};
+    }
+    let count = decode_helpers.len();
+    let region = distributed.then(|| quote!(.value));
+    let mut slots = Vec::new();
+    for (idx, pack) in output_packs.iter().enumerate() {
+        let idx = syn::Index::from(idx);
+        let detach = pack.storage.is_some().then(|| quote!(.detach_for_replay()));
+        for (port, ty) in pack.msg_types.iter().enumerate() {
+            let port = pack
+                .is_multi()
+                .then(|| syn::Index::from(port))
+                .map(|p| quote!(.#p));
+            let output = slots.len();
+            let decode = if let Some(helper) = &decode_helpers[output] {
+                quote! { msg.set_payload(#helper(decoder)?); }
+            } else if batch_outputs.contains(&output) {
+                quote! { msg.payload_mut().get_or_insert_default().decode_into(decoder)?; }
+            } else {
+                quote! { msg.set_payload(::cu29::copperlist_codec::decode_payload::<#ty, _>(decoder)?); }
+            };
+            slots.push(quote! {
+                {
+                    let slot = metadata.take_slot(#output);
+                    let msg = &mut data.0.#idx #region #detach #port;
+                    msg.tov = slot.tov;
+                    msg.metadata = slot.metadata;
+                    if slot.captured_payload_present {
+                        #decode
+                    } else {
+                        msg.clear_payload();
+                    }
+                }
+            });
+        }
+    }
+    quote! {
+        fn index_decoder<D: Decoder<Context = ()>>() -> Option<fn(&mut Self, &mut D) -> Result<(), DecodeError>> {
+            Some(|data, decoder| {
+                let mut metadata = ::cu29::copperlist_codec::decode_common_metadata::<#count, _>(decoder)?;
+                #(#slots)*
+                data.1.clear();
+                Ok(())
+            })
         }
     }
 }
@@ -6727,7 +6796,7 @@ fn build_lane_executor_tokens(
                                 ctx: cu29::context::CuContext::from_runtime_metadata(
                                     clock.clone(), clid, instance_id, subsystem_code,
                                     #mission_mod::TASK_IDS,
-                                ),
+                                ).with_logger(logger_runtime),
                             };
                             #stage_ident(&mut step_rt)
                         })) {
@@ -6764,6 +6833,7 @@ fn build_lane_executor_tokens(
                 let task_ptrs = task_ptrs;
                 let bridge_ptrs = bridge_ptrs;
                 lane_handles.push(scope.spawn(move || {
+                    let _log_scope = logger_runtime.enter();
                     lanes.register_worker(#worker_index);
                     let first_clid = lanes.first_clid();
                     let spec = #spec;

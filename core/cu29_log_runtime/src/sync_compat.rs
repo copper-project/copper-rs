@@ -22,15 +22,13 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 #[inline]
-pub(crate) fn init_once<T>(cell: &OnceLock<T>, value: T) {
+pub(crate) fn get_or_init<T>(cell: &OnceLock<T>, init: impl FnOnce() -> T) -> &T {
     #[cfg(feature = "std")]
     {
-        assert!(cell.set(value).is_ok(), "OnceLock already initialized");
+        cell.get_or_init(init)
     }
-
     #[cfg(not(feature = "std"))]
     {
-        assert!(cell.get().is_none(), "OnceLock already initialized");
-        let _ = cell.call_once(|| value);
+        cell.call_once(init)
     }
 }

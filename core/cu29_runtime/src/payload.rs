@@ -187,12 +187,24 @@ where
     T: Clone + Decode<Context> + 'static,
 {
     fn decode<D: Decoder<Context = Context>>(decoder: &mut D) -> Result<Self, DecodeError> {
+        let mut batch = Self::default();
+        batch.decode_into(decoder)?;
+        Ok(batch)
+    }
+}
+
+impl<T: Clone + 'static, const N: usize> CuArrayVec<T, N> {
+    #[doc(hidden)]
+    pub fn decode_into<D: Decoder>(&mut self, decoder: &mut D) -> Result<(), DecodeError>
+    where
+        T: Decode<D::Context>,
+    {
         let len = decode_array_vec_len::<D, N>(decoder)?;
-        let mut array_vec = ArrayVec::new();
+        self.0.clear();
         for _ in 0..len {
-            array_vec.push(T::decode(decoder)?);
+            self.0.push(T::decode(decoder)?);
         }
-        Ok(CuArrayVec(array_vec))
+        Ok(())
     }
 }
 

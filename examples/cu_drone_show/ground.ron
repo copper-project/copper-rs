@@ -3,7 +3,7 @@
         (id: "operator", type: "cu29::simulation::CuSimSrcTask<crate::epoch::Command>"),
         (
             id: "display",
-            type: "cu29::simulation::CuSimSinkTask<(crate::epoch::Report, crate::link::Membership)>",
+            type: "cu29::simulation::CuSimSinkTask<(crate::link::Reports, crate::link::Membership)>",
         ),
     ],
     bridges: [
@@ -19,7 +19,7 @@
     ],
     cnx: [
         (src: "operator", dst: "zenoh/command_out", msg: "crate::epoch::Command"),
-        (src: "zenoh/color_rx", dst: "display", msg: "crate::epoch::Report"),
+        (src: "zenoh/color_rx", dst: "display", msg: "crate::link::Reports"),
         (src: "zenoh/membership", dst: "display", msg: "crate::link::Membership"),
     ],
     includes: [

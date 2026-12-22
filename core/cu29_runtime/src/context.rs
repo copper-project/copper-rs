@@ -24,6 +24,7 @@ use cu29_clock::{RobotClock, RobotClockMock};
 pub struct CuContext {
     /// Runtime clock. Kept as a field for direct access (`context.clock.now()`).
     pub clock: RobotClock,
+    logger: cu29_log_runtime::LoggerHandle,
     cl_id: u64,
     instance_id: u32,
     subsystem_code: u16,
@@ -81,6 +82,7 @@ impl CuContext {
     ) -> Self {
         Self {
             clock,
+            logger: Default::default(),
             cl_id: clid,
             instance_id,
             subsystem_code,
@@ -100,6 +102,17 @@ impl CuContext {
         task_ids: &'static [&'static str],
     ) -> Self {
         Self::new(clock, clid, instance_id, subsystem_code, task_ids)
+    }
+
+    #[doc(hidden)]
+    pub fn with_logger(mut self, logger: &cu29_log_runtime::LoggerRuntime) -> Self {
+        self.logger = logger.handle();
+        self
+    }
+
+    #[doc(hidden)]
+    pub fn logger(&self) -> &cu29_log_runtime::LoggerHandle {
+        &self.logger
     }
 
     /// Sets the currently executing component index.

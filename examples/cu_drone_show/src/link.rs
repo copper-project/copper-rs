@@ -6,6 +6,7 @@ use cu29::prelude::*;
 use std::time::{Duration, Instant};
 use zenoh::Session;
 
+pub type Reports = CuRxBatch<Report, { crate::COUNT * 4 }>;
 pub type Positions = CuRxBatch<Position, { crate::COUNT * 4 }>;
 pub type Motions = CuRxBatch<Observation, { crate::COUNT * 2 }>;
 
@@ -47,6 +48,8 @@ pub type Bridge = ZenohBridge<Tx, Rx, { 16 * 1024 * 1024 }, { size_of::<Membersh
 
 #[copper_runtime(config = "multi_copper.ron", subsystem = "ground", sim_mode = true)]
 struct Station {}
+#[cfg(feature = "resim")]
+pub(crate) use default::CuStampedDataSet as GroundData;
 #[cfg(any(feature = "resim", all(test, feature = "record")))]
 pub(crate) use default::Station as GroundReplay;
 
@@ -126,9 +129,8 @@ impl Ground {
     }
 
     // Both broadcast and poll consume telemetry on the same bridge iteration.
-    fn cycle(&mut self, command: Option<Command>) -> CuResult<bool> {
+    fn cycle(&mut self, command: Option<Command>) -> CuResult<()> {
         let time = self.clock.now();
-        let mut received = false;
         self.app
             .run_one_iteration(&mut |step| match (step, command) {
                 (
@@ -140,26 +142,19 @@ impl Ground {
                     SimOverride::ExecutedBySim
                 }
                 (default::SimStep::Display(CuTaskCallbackState::Process((report, view), _)), _) => {
-                    received = report.payload().is_some();
                     self.display.update(time, report, view);
                     SimOverride::ExecutedBySim
                 }
                 (other, _) => idle(other),
-            })?;
-        Ok(received)
+            })
     }
 
     pub fn broadcast(&mut self, command: Command) -> CuResult<()> {
-        self.cycle(Some(command)).map(|_| ())
+        self.cycle(Some(command))
     }
 
     pub fn poll(&mut self) -> CuResult<&crate::radio::Status> {
-        // Bound each poll by the receive ring even under sustained traffic.
-        for _ in 0..crate::COUNT * 4 {
-            if !self.cycle(None)? {
-                break;
-            }
-        }
+        self.cycle(None)?;
         Ok(self.display.status())
     }
 }

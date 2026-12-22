@@ -275,7 +275,7 @@ impl Display {
     pub fn update(
         &mut self,
         time: CuTime,
-        msg: &CuMsg<Report>,
+        reports: &CuMsg<crate::link::Reports>,
         membership: &CuMsg<crate::link::Membership>,
     ) {
         let now = flight_tick_at(time);
@@ -288,12 +288,13 @@ impl Display {
                 }
             }
         }
-        if let Some((id, &report)) = crate::link::drone_sample(crate::sim::drone_code(), msg)
-            && let Some(ticks) = delay(self.seed, report.tick, 0, id, COUNT)
-        {
-            self.reports.push((now + ticks, id, report));
+        for msg in reports.payload().into_iter().flat_map(|batch| &batch.0) {
+            if let Some((id, &report)) = crate::link::drone_sample(crate::sim::drone_code(), msg)
+                && let Some(ticks) = delay(self.seed, report.tick, 0, id, COUNT)
+            {
+                self.reports.push((now + ticks, id, report));
+            }
         }
-
         // All simulated deliveries take at least one tick. Age the inbox once
         // per clock advance, including ticks with no incoming reports.
         if self.tick == now {
@@ -510,11 +511,17 @@ mod tests {
             instance_id,
             cl_id: 0,
         };
+        let mut batch = crate::link::Reports::default();
         msg.metadata.set_origin(origin(COUNT as u32));
-        console.update(CuTime::default(), &msg, &CuMsg::default());
-        assert!(console.reports.is_empty());
+        batch.0.push(msg.clone());
         msg.metadata.set_origin(origin(3));
-        console.update(CuTime::default(), &msg, &CuMsg::default());
+        batch.0.push(msg);
+        console.update(
+            CuTime::default(),
+            &CuMsg::new(Some(batch)),
+            &CuMsg::default(),
+        );
+        assert_eq!(console.reports.len(), 1);
         assert_eq!(console.status.lights.rgb[3], [0; 3]);
         console.update(
             CuTime::from_nanos(200_000_000),
