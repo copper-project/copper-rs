@@ -1235,6 +1235,21 @@ pub struct CopperListIoStats {
     pub output_slot_wait: CuDuration,
 }
 
+/// Timing of one rate limiter tick, for loops with a `rate_target_hz`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CuLoopTick {
+    /// Time between the deadline and the release of the loop.
+    pub lateness: CuDuration,
+    /// Number of whole periods skipped.
+    pub skipped_periods: u64,
+    /// True if the deadline passed before the loop was ready.
+    ///
+    /// False with a large `lateness` means the loop was already waiting at the
+    /// deadline and was released late.
+    pub overran: bool,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PayloadIoStats {
     pub resident_bytes: usize,
@@ -1723,9 +1738,10 @@ pub fn build_monitor_topology(config: &CuConfig, mission: &str) -> CuResult<Moni
 /// 2. [`CuMonitor::start`] is called once before the first runtime iteration.
 /// 3. For each iteration, [`CuMonitor::process_copperlist`] is called after component execution,
 ///    then [`CuMonitor::observe_copperlist_io`] after serialization accounting.
-/// 4. [`CuMonitor::process_error`] is called synchronously when a monitored component step fails.
-/// 5. [`CuMonitor::process_panic`] is called when the runtime catches a panic (`std` builds).
-/// 6. [`CuMonitor::stop`] is called once during runtime shutdown.
+/// 4. With a `rate_target_hz`, [`CuMonitor::observe_loop_tick`] is called on each rate limiter tick.
+/// 5. [`CuMonitor::process_error`] is called synchronously when a monitored component step fails.
+/// 6. [`CuMonitor::process_panic`] is called when the runtime catches a panic (`std` builds).
+/// 7. [`CuMonitor::stop`] is called once during runtime shutdown.
 ///
 /// Indexing model:
 /// - `process_error(component_id, ..)` uses component indices into `metadata.components()`.
@@ -1755,6 +1771,17 @@ pub trait CuMonitor: Sized {
 
     /// Called when runtime finishes CopperList serialization/IO accounting.
     fn observe_copperlist_io(&self, _stats: CopperListIoStats) {}
+
+    /// Called on each rate limiter tick, including after an aborted CopperList.
+    ///
+    /// `culistid` is the CopperList released by the tick. The runtime only
+    /// reports the values; it does not react to them. This runs on the thread
+    /// that drives the loop, so it must not block.
+    ///
+    /// Only the generated run loops call it, and each run starts a new rate
+    /// limiter. The serial loop runs its first CopperList without a tick.
+    /// Ticks are not recorded, and replay does not reproduce them.
+    fn observe_loop_tick(&self, _culistid: u64, _tick: CuLoopTick) {}
 
     /// Called after each monitored component step with the heap allocation delta
     /// observed by the runtime around the call.
@@ -1877,6 +1904,10 @@ macro_rules! impl_monitor_tuple {
 
             fn observe_copperlist_io(&self, stats: CopperListIoStats) {
                 $(self.$idx.observe_copperlist_io(stats);)+
+            }
+
+            fn observe_loop_tick(&self, culistid: u64, tick: CuLoopTick) {
+                $(self.$idx.observe_loop_tick(culistid, tick);)+
             }
 
             fn observe_alloc(
@@ -2434,6 +2465,8 @@ mod tests {
         alloc_calls: AtomicUsize,
         last_alloc_bytes: AtomicUsize,
         last_dealloc_bytes: AtomicUsize,
+        tick_culistid: AtomicUsize,
+        tick_skipped_periods: AtomicUsize,
     }
 
     impl TestMonitor {
@@ -2445,6 +2478,8 @@ mod tests {
                 alloc_calls: AtomicUsize::new(0),
                 last_alloc_bytes: AtomicUsize::new(0),
                 last_dealloc_bytes: AtomicUsize::new(0),
+                tick_culistid: AtomicUsize::new(0),
+                tick_skipped_periods: AtomicUsize::new(0),
             }
         }
     }
@@ -2507,6 +2542,13 @@ mod tests {
                 .store(allocated_bytes, Ordering::SeqCst);
             self.last_dealloc_bytes
                 .store(deallocated_bytes, Ordering::SeqCst);
+        }
+
+        fn observe_loop_tick(&self, culistid: u64, tick: CuLoopTick) {
+            self.tick_culistid
+                .store(culistid as usize, Ordering::SeqCst);
+            self.tick_skipped_periods
+                .store(tick.skipped_periods as usize, Ordering::SeqCst);
         }
     }
 
@@ -2590,6 +2632,26 @@ mod tests {
             two.process_error(ComponentId::new(0), CuComponentState::Process, &err),
             Decision::Abort
         ));
+    }
+
+    #[test]
+    fn tuple_monitor_forwards_loop_ticks() {
+        let monitors = (
+            TestMonitor::new_with(TestDecision::Ignore),
+            TestMonitor::new_with(TestDecision::Ignore),
+        );
+        let tick = CuLoopTick {
+            lateness: CuDuration::from_millis(25),
+            skipped_periods: 2,
+            overran: true,
+        };
+
+        monitors.observe_loop_tick(7, tick);
+
+        for monitor in [&monitors.0, &monitors.1] {
+            assert_eq!(monitor.tick_culistid.load(Ordering::SeqCst), 7);
+            assert_eq!(monitor.tick_skipped_periods.load(Ordering::SeqCst), 2);
+        }
     }
 
     #[cfg(all(feature = "std", feature = "memory_monitoring"))]

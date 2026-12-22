@@ -1,0 +1,11 @@
+(
+    // The first included `runtime` section wins; they are not merged.
+    includes: [
+        (path: "loop_tick_pipeline.ron", when: Feature("parallel-rt")),
+        (path: "loop_tick_serial.ron"),
+    ],
+    logging: (enable_task_logging: false),
+    monitors: [(type: "TickMonitor")],
+    tasks: [(id: "source", type: "Source"), (id: "sink", type: "Sink")],
+    cnx: [(src: "source", dst: "sink", msg: "u32")],
+)
