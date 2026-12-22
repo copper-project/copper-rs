@@ -300,7 +300,8 @@ mod tests {
         let b = UdpSocket::bind("127.0.0.1:0").unwrap();
         a.connect(b.local_addr().unwrap()).unwrap();
         b.connect(a.local_addr().unwrap()).unwrap();
-        a.set_nonblocking(true).unwrap();
+        a.set_read_timeout(Some(std::time::Duration::from_secs(2)))
+            .unwrap();
         let mut radio = Radio::new(a);
         let mask = [1; COUNT.div_ceil(8)];
         let send = |session, frame| {
@@ -317,18 +318,27 @@ mod tests {
             )
             .unwrap();
         };
+        // UDP delivery can lag send even on loopback. Wait for each datagram
+        // without consuming it, then let receive drain the socket as usual.
+        let receive = |radio: &mut Radio, frame| {
+            radio.socket.set_nonblocking(false).unwrap();
+            radio.socket.peek(&mut [0; MTU + 1]).unwrap();
+            radio.socket.set_nonblocking(true).unwrap();
+            radio.receive(frame)
+        };
         send([0; 16], 8);
+        assert_eq!(receive(&mut radio, 8), Request::default());
         send(radio.session, 3);
-        assert_eq!(radio.receive(8), Request::default());
+        assert_eq!(receive(&mut radio, 8), Request::default());
         send(radio.session, 8);
         assert_eq!(
-            radio.receive(8),
+            receive(&mut radio, 8),
             Request {
                 disable: mask,
                 cue: Some((Cue::Sphere, 0)),
             }
         );
         send(radio.session, 8);
-        assert_eq!(radio.receive(9), Request::default());
+        assert_eq!(receive(&mut radio, 9), Request::default());
     }
 }
