@@ -106,6 +106,11 @@ impl SystemScene<'_> {
 }
 
 impl SceneInstance<'_, '_> {
+    /// Recorded instance ID within the subsystem selected by [`SystemScene::each`].
+    pub fn instance_id(&self) -> u32 {
+        self.owner.instance_id
+    }
+
     /// Read the latest projected value valid at this instance's causal cursor.
     pub fn latest<T: 'static>(&self, max_age_ns: u64) -> Option<&T> {
         self.scene.session.latest_projected(self.owner, max_age_ns)

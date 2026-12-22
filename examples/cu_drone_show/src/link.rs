@@ -47,6 +47,8 @@ pub type Bridge = ZenohBridge<Tx, Rx, { 16 * 1024 * 1024 }, { size_of::<Membersh
 
 #[copper_runtime(config = "multi_copper.ron", subsystem = "ground", sim_mode = true)]
 struct Station {}
+#[cfg(feature = "resim")]
+pub(crate) use default::CuStampedDataSet as GroundData;
 #[cfg(any(feature = "resim", all(test, feature = "record")))]
 pub(crate) use default::Station as GroundReplay;
 
