@@ -3343,9 +3343,13 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                             lanes.stop_admitting();
                         }
                         let mut waiting_for_storage = false;
-                        if !stop_launching && in_flight < max_in_flight
-                            && dispatch_limiter.as_ref().is_none_or(|limiter| limiter.is_ready(clock))
-                        {
+                        // One clock read decides both the launch and the wait timeout. `None`
+                        // allows a launch now, so if none happens, a worker will end the wait.
+                        // A second read could return `None` with nothing in flight.
+                        let until_deadline = dispatch_limiter
+                            .as_ref()
+                            .and_then(|limiter| limiter.remaining(clock));
+                        if !stop_launching && in_flight < max_in_flight && until_deadline.is_none() {
                             let clid = next_launch_clid;
                             if let Some(mut culist) = reservations.try_admit()? {
                                 #parallel_keyframe_reset
@@ -3388,10 +3392,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                         let timeout = if stop_launching {
                             None
                         } else {
-                            dispatch_limiter
-                                .as_ref()
-                                .and_then(|limiter| limiter.remaining(clock))
-                                .map(std::time::Duration::from)
+                            until_deadline.map(std::time::Duration::from)
                         };
                         lanes.wait_for_progress(observed_progress, timeout);
                     }
