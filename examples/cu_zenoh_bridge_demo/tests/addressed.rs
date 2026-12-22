@@ -131,6 +131,42 @@ fn replay_visits_both_senders_after_copperlist_round_trip() {
     assert_eq!(indexed, [(0, 0, 0), (0, 1, 2)]);
 }
 
+#[test]
+fn index_decode_replaces_batches_and_metadata() {
+    use bincode::de::{DecoderImpl, read::SliceReader};
+
+    let cfg = bincode::config::standard();
+    let mut data = default::CuStampedDataSet::default();
+    let mut scratch = default::CuStampedDataSet::default();
+    for len in [Some(2), Some(1), Some(0), None, Some(1)] {
+        let msg = &mut data.0.0;
+        msg.tov = Tov::default();
+        msg.clear_payload();
+        if let Some(len) = len {
+            msg.tov = Tov::Time(CuTime::from_nanos(len));
+            let mut batch = Incoming::default();
+            for id in 0..len {
+                let mut sample = CuMsg::new(Some(id as u32));
+                sample.metadata.set_origin(CuMsgOrigin {
+                    subsystem_code: 1,
+                    instance_id: 2,
+                    cl_id: id,
+                });
+                batch.0.push(sample);
+            }
+            msg.set_payload(batch);
+        }
+        let bytes = bincode::encode_to_vec(&data, cfg).unwrap();
+        let mut decoder = DecoderImpl::new(SliceReader::new(&bytes), cfg, ());
+        let Some(refill) = default::CuStampedDataSet::index_decoder() else {
+            // The flat encoding uses the standard decoder.
+            return;
+        };
+        refill(&mut scratch, &mut decoder).unwrap();
+        assert_eq!(bincode::encode_to_vec(&scratch, cfg).unwrap(), bytes);
+    }
+}
+
 mod simulation {
     use super::local_session;
     use cu29::prelude::*;

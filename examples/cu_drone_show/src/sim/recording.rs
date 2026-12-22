@@ -187,3 +187,26 @@ fn navigate_show() -> CuResult<()> {
     assert_eq!(session.recorded::<default::CuStampedDataSet>(&drone)?.id, 3);
     Ok(())
 }
+
+/// Run with `cargo test -r -p cu-drone-show --features resim profile_show_index -- --ignored --nocapture`.
+#[cfg(feature = "resim")]
+#[test]
+#[ignore = "requires a complete show in logs/"]
+fn profile_show_index() -> CuResult<()> {
+    use std::time::Instant;
+
+    with_radio_stack(|| {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("logs");
+        let start = Instant::now();
+        let builder = resim::plan(&root)?;
+        let discovered = Instant::now();
+        let session = builder.open_debug(Coverage::Strict)?;
+        eprintln!(
+            "Discovery {:?}, indexing {:?}",
+            discovered - start,
+            discovered.elapsed()
+        );
+        std::hint::black_box(&session);
+        Ok(())
+    })
+}

@@ -959,6 +959,32 @@ pub(crate) fn decode_copperlists<
     Ok((entries, timestamps))
 }
 
+// The serialized list is its ID followed by the dataset. Generated batch
+// decoders refill one scratch list without copying its unused capacity.
+fn visit_index_entries<P: CopperListTuple>(
+    section: &[u8],
+    mut visit: impl FnMut(&crate::copperlist::CopperList<P>),
+) -> Result<(), DecodeError> {
+    use crate::copperlist::{CopperList, CopperListState};
+    use bincode::Decode;
+    use bincode::de::{DecoderImpl, read::SliceReader};
+
+    if let Some(refill) = P::index_decoder() {
+        let mut decoder = DecoderImpl::new(SliceReader::new(section), standard(), ());
+        let mut cl = CopperList::<P>::default();
+        cl.change_state(CopperListState::BeingSerialized);
+        loop {
+            cl.id = u64::decode(&mut decoder)?;
+            refill(&mut cl.msgs, &mut decoder)?;
+            visit(&cl);
+        }
+    }
+    let mut cursor = std::io::Cursor::new(section);
+    loop {
+        visit(&decode_from_std_read(&mut cursor, standard())?);
+    }
+}
+
 /// Scan a copperlist section for metadata only.
 #[allow(clippy::type_complexity)]
 fn scan_copperlist_section<
@@ -969,49 +995,41 @@ fn scan_copperlist_section<
     time_of: &mut TF,
     recovery: &mut ReplayRecovery,
 ) -> CuResult<(usize, u64, u64, Option<CuTime>, Option<CuTime>)> {
-    let mut cursor = std::io::Cursor::new(section);
     let mut count = 0usize;
     let mut first_id = None;
     let mut last_id = None;
     let mut first_ts = None;
     let mut last_ts = None;
-    loop {
-        match decode_from_std_read::<crate::copperlist::CopperList<P>, _, _>(
-            &mut cursor,
-            standard(),
-        ) {
-            Ok(cl) => {
-                recovery.record(cl.id);
-                let ts = time_of(&cl);
-                if ts.is_none() {
-                    #[cfg(feature = "std")]
-                    eprintln!(
-                        "CuDebug index warning: missing timestamp on culistid {}; time-based seek may be less accurate",
-                        cl.id
-                    );
-                }
-                if first_id.is_none() {
-                    first_id = Some(cl.id);
-                    first_ts = ts;
-                }
-                // Recover first_ts if the first entry lacked a timestamp but a later one has it.
-                if first_ts.is_none() {
-                    first_ts = ts;
-                }
-                last_id = Some(cl.id);
-                last_ts = ts.or(last_ts);
-                count += 1;
-            }
-            Err(DecodeError::UnexpectedEnd { .. }) => break,
-            Err(DecodeError::Io { inner, .. }) if inner.kind() == io::ErrorKind::UnexpectedEof => {
-                break;
-            }
-            Err(e) => {
-                return Err(CuError::new_with_cause(
-                    "Failed to scan copperlist section",
-                    e,
-                ));
-            }
+    let result = visit_index_entries::<P>(section, |cl| {
+        recovery.record(cl.id);
+        let ts = time_of(cl);
+        if ts.is_none() {
+            #[cfg(feature = "std")]
+            eprintln!(
+                "CuDebug index warning: missing timestamp on culistid {}; time-based seek may be less accurate",
+                cl.id
+            );
+        }
+        if first_id.is_none() {
+            first_id = Some(cl.id);
+            first_ts = ts;
+        }
+        // Recover first_ts if the first entry lacked a timestamp but a later one has it.
+        if first_ts.is_none() {
+            first_ts = ts;
+        }
+        last_id = Some(cl.id);
+        last_ts = ts.or(last_ts);
+        count += 1;
+    });
+    match result {
+        Ok(()) | Err(DecodeError::UnexpectedEnd { .. }) => {}
+        Err(DecodeError::Io { inner, .. }) if inner.kind() == io::ErrorKind::UnexpectedEof => {}
+        Err(e) => {
+            return Err(CuError::new_with_cause(
+                "Failed to scan copperlist section",
+                e,
+            ));
         }
     }
     let first_id = first_id.ok_or_else(|| CuError::from("Empty copperlist section"))?;

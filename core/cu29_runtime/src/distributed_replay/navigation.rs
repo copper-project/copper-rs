@@ -250,8 +250,20 @@ impl Track {
         }
     }
 
+    fn find_index(&self, cl: u64) -> Option<usize> {
+        // Most histories are contiguous, including retained suffixes. Check the
+        // actual ID before trusting the offset because recordings can have gaps.
+        let offset = cl.checked_sub(*self.ids.first()?)?;
+        if let Ok(index) = usize::try_from(offset)
+            && self.ids.get(index) == Some(&cl)
+        {
+            return Some(index);
+        }
+        self.ids.binary_search(&cl).ok()
+    }
+
     fn index(&self, cl: u64) -> CuResult<usize> {
-        self.ids.binary_search(&cl).map_err(|_| {
+        self.find_index(cl).ok_or_else(|| {
             CuError::from(format!(
                 "CopperList {cl} is absent from {}/{}",
                 self.assignment.subsystem_id, self.assignment.instance_id
@@ -394,9 +406,25 @@ impl DistributedDebugSession {
 
     /// Inspect unresolved deliveries across all recordings without starting replay.
     pub fn unresolved(&self) -> impl Iterator<Item = UnresolvedDelivery> + '_ {
-        self.tracks.values().flat_map(move |track| {
-            track.deliveries.iter().filter_map(move |delivery| {
-                if self.resolve_delivery(delivery).is_some() {
+        // Resolve the participant names once for the full validation pass.
+        let sources: HashMap<_, _> = self
+            .senders
+            .iter()
+            .map(|(&key, name)| (key, &self.tracks[name]))
+            .collect();
+        self.tracks
+            .values()
+            .flat_map(|track| {
+                track
+                    .deliveries
+                    .iter()
+                    .map(move |delivery| (track, delivery))
+            })
+            .filter_map(move |(track, delivery)| {
+                if let Some(origin) = &delivery.origin
+                    && let Some(source) = sources.get(&(origin.subsystem_code, origin.instance_id))
+                    && source.find_index(origin.cl_id).is_some()
+                {
                     return None;
                 }
                 Some(UnresolvedDelivery {
@@ -406,7 +434,6 @@ impl DistributedDebugSession {
                     origin: delivery.origin.clone(),
                 })
             })
-        })
     }
 
     /// No frame exists until the first successful seek.
@@ -502,7 +529,7 @@ impl DistributedDebugSession {
     fn resolve_delivery(&self, delivery: &Delivery) -> Option<(&Participant, usize)> {
         let origin = delivery.origin.as_ref()?;
         let sender = self.sender(origin)?;
-        let index = self.tracks[sender].ids.binary_search(&origin.cl_id).ok()?;
+        let index = self.tracks[sender].find_index(origin.cl_id)?;
         Some((sender, index))
     }
 
