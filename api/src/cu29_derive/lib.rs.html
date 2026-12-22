@@ -1,4 +1,4 @@
-<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `core/cu29_derive/src/lib.rs`."><title>lib.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-929047c3.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="cu29_derive" data-themes="" data-resource-suffix="" data-rustdoc-version="1.103.0-nightly (47a8f579a 2026-12-20)" data-channel="nightly" data-search-js="search-085293d4.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-05fad80c.js" ><script src="../../static.files/storage-41dd4d93.js"></script><script defer src="../../static.files/src-script-813739b1.js"></script><script defer src="../../src-files.js"></script><script defer src="../../static.files/main-a32527b5.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-101b5a15.css"></noscript><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">cu29_derive/</div>lib.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-4"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="attr">#[cfg(feature = <span class="string">"clock-sync"</span>)]
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `core/cu29_derive/src/lib.rs`."><title>lib.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-929047c3.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="cu29_derive" data-themes="" data-resource-suffix="" data-rustdoc-version="1.103.0-nightly (bd0fb336e 2026-12-21)" data-channel="nightly" data-search-js="search-085293d4.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-05fad80c.js" ><script src="../../static.files/storage-41dd4d93.js"></script><script defer src="../../static.files/src-script-813739b1.js"></script><script defer src="../../src-files.js"></script><script defer src="../../static.files/main-a32527b5.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-101b5a15.css"></noscript><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">cu29_derive/</div>lib.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-4"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="attr">#[cfg(feature = <span class="string">"clock-sync"</span>)]
 <a href=#2 id=2 data-nosnippet>2</a></span><span class="kw">mod </span>clock_sync;
 <a href=#3 id=3 data-nosnippet>3</a><span class="kw">mod </span>delivery;
 <a href=#4 id=4 data-nosnippet>4</a><span class="kw">mod </span>live_twin;
@@ -6727,7 +6727,7 @@
 <a href=#6727 id=6727 data-nosnippet>6727</a>                                ctx: cu29::context::CuContext::from_runtime_metadata(
 <a href=#6728 id=6728 data-nosnippet>6728</a>                                    clock.clone(), clid, instance_id, subsystem_code,
 <a href=#6729 id=6729 data-nosnippet>6729</a>                                    #mission_mod::TASK_IDS,
-<a href=#6730 id=6730 data-nosnippet>6730</a>                                ),
+<a href=#6730 id=6730 data-nosnippet>6730</a>                                ).with_logger(logger_runtime),
 <a href=#6731 id=6731 data-nosnippet>6731</a>                            };
 <a href=#6732 id=6732 data-nosnippet>6732</a>                            #stage_ident(<span class="kw-2">&amp;mut </span>step_rt)
 <a href=#6733 id=6733 data-nosnippet>6733</a>                        })) {
@@ -6764,225 +6764,226 @@
 <a href=#6764 id=6764 data-nosnippet>6764</a>                <span class="kw">let </span>task_ptrs = task_ptrs;
 <a href=#6765 id=6765 data-nosnippet>6765</a>                <span class="kw">let </span>bridge_ptrs = bridge_ptrs;
 <a href=#6766 id=6766 data-nosnippet>6766</a>                lane_handles.push(scope.spawn(<span class="kw">move </span>|| {
-<a href=#6767 id=6767 data-nosnippet>6767</a>                    lanes.register_worker(#worker_index);
-<a href=#6768 id=6768 data-nosnippet>6768</a>                    <span class="kw">let </span>first_clid = lanes.first_clid();
-<a href=#6769 id=6769 data-nosnippet>6769</a>                    <span class="kw">let </span>spec = #spec;
-<a href=#6770 id=6770 data-nosnippet>6770</a>                    <span class="kw">if let </span><span class="prelude-val">Err</span>(error) = cu29::thread_pool::apply_current_thread_scheduling(<span class="kw-2">&amp;</span>spec, <span class="number">0</span>) {
-<a href=#6771 id=6771 data-nosnippet>6771</a>                        lanes.publish_error(
-<a href=#6772 id=6772 data-nosnippet>6772</a>                            first_clid,
-<a href=#6773 id=6773 data-nosnippet>6773</a>                            CuError::new_with_cause(
-<a href=#6774 id=6774 data-nosnippet>6774</a>                                <span class="kw-2">&amp;</span><span class="macro">format!</span>(<span class="string">"Worker '{}' could not apply its placement"</span>, #worker_id),
-<a href=#6775 id=6775 data-nosnippet>6775</a>                                error,
-<a href=#6776 id=6776 data-nosnippet>6776</a>                            ),
-<a href=#6777 id=6777 data-nosnippet>6777</a>                        );
-<a href=#6778 id=6778 data-nosnippet>6778</a>                        <span class="kw">return</span>;
-<a href=#6779 id=6779 data-nosnippet>6779</a>                    }
-<a href=#6780 id=6780 data-nosnippet>6780</a>                    <span class="kw">let </span><span class="kw-2">mut </span>cycle = <span class="number">0u64</span>;
-<a href=#6781 id=6781 data-nosnippet>6781</a>                    <span class="lifetime">'__cu_worker</span>: <span class="kw">loop </span>{
-<a href=#6782 id=6782 data-nosnippet>6782</a>                        #(#blocks)*
-<a href=#6783 id=6783 data-nosnippet>6783</a>                        cycle += <span class="number">1</span>;
-<a href=#6784 id=6784 data-nosnippet>6784</a>                    }
-<a href=#6785 id=6785 data-nosnippet>6785</a>                }));
-<a href=#6786 id=6786 data-nosnippet>6786</a>            }
-<a href=#6787 id=6787 data-nosnippet>6787</a>        });
-<a href=#6788 id=6788 data-nosnippet>6788</a>    }
-<a href=#6789 id=6789 data-nosnippet>6789</a>
-<a href=#6790 id=6790 data-nosnippet>6790</a>    <span class="kw">let </span>completion_arms = compiled
-<a href=#6791 id=6791 data-nosnippet>6791</a>        .completion
-<a href=#6792 id=6792 data-nosnippet>6792</a>        .iter()
-<a href=#6793 id=6793 data-nosnippet>6793</a>        .enumerate()
-<a href=#6794 id=6794 data-nosnippet>6794</a>        .map(|(offset, entries)| {
-<a href=#6795 id=6795 data-nosnippet>6795</a>            <span class="kw">let </span>checks = entries.iter().map(|(worker, progress)| {
-<a href=#6796 id=6796 data-nosnippet>6796</a>                <span class="kw">let </span>worker_length = compiled.worker_lengths[<span class="kw-2">*</span>worker];
-<a href=#6797 id=6797 data-nosnippet>6797</a>                <span class="macro">quote!</span> {
-<a href=#6798 id=6798 data-nosnippet>6798</a>                    &amp;&amp; lanes.worker_reached(#worker, cycle * #worker_length + #progress)
-<a href=#6799 id=6799 data-nosnippet>6799</a>                }
-<a href=#6800 id=6800 data-nosnippet>6800</a>            });
-<a href=#6801 id=6801 data-nosnippet>6801</a>            <span class="macro">quote!</span> { #offset =&gt; <span class="bool-val">true </span>#(#checks)<span class="kw-2">*</span>, }
-<a href=#6802 id=6802 data-nosnippet>6802</a>        });
-<a href=#6803 id=6803 data-nosnippet>6803</a>    <span class="kw">let </span>copperlist_offset = <span class="kw">if </span>copperlists_per_cycle == <span class="number">1 </span>{
-<a href=#6804 id=6804 data-nosnippet>6804</a>        <span class="macro">quote!</span> { <span class="number">0usize </span>}
-<a href=#6805 id=6805 data-nosnippet>6805</a>    } <span class="kw">else </span>{
-<a href=#6806 id=6806 data-nosnippet>6806</a>        <span class="macro">quote!</span> { ((next_commit_clid - lanes.first_clid()) % #copperlists_per_cycle) <span class="kw">as </span>usize }
-<a href=#6807 id=6807 data-nosnippet>6807</a>    };
-<a href=#6808 id=6808 data-nosnippet>6808</a>    <span class="kw">let </span>completion_ready = <span class="macro">quote!</span> {
-<a href=#6809 id=6809 data-nosnippet>6809</a>        {
-<a href=#6810 id=6810 data-nosnippet>6810</a>            <span class="kw">let </span>cycle = lanes.cycle_of(next_commit_clid);
-<a href=#6811 id=6811 data-nosnippet>6811</a>            <span class="kw">match </span>#copperlist_offset {
-<a href=#6812 id=6812 data-nosnippet>6812</a>                #(#completion_arms)*
-<a href=#6813 id=6813 data-nosnippet>6813</a>                <span class="kw">_ </span>=&gt; <span class="macro">unreachable!</span>(<span class="string">"CopperList offset outside exact schedule cycle"</span>),
-<a href=#6814 id=6814 data-nosnippet>6814</a>            }
-<a href=#6815 id=6815 data-nosnippet>6815</a>        }
-<a href=#6816 id=6816 data-nosnippet>6816</a>    };
-<a href=#6817 id=6817 data-nosnippet>6817</a>    <span class="kw">let </span>dispatcher_scheduling = <span class="kw">match </span><span class="kw-2">&amp;</span>lane_plan.dispatcher {
-<a href=#6818 id=6818 data-nosnippet>6818</a>        <span class="prelude-val">Some</span>(CuPlanThread { cpu, policy }) =&gt; {
-<a href=#6819 id=6819 data-nosnippet>6819</a>            <span class="kw">let </span>spec = plan_thread_spec_tokens(<span class="string">"dispatcher"</span>, <span class="kw-2">*</span>cpu, <span class="kw-2">*</span>policy);
-<a href=#6820 id=6820 data-nosnippet>6820</a>            <span class="macro">quote!</span> {
-<a href=#6821 id=6821 data-nosnippet>6821</a>                {
-<a href=#6822 id=6822 data-nosnippet>6822</a>                    <span class="kw">let </span>spec = #spec;
-<a href=#6823 id=6823 data-nosnippet>6823</a>                    cu29::thread_pool::apply_current_thread_scheduling(<span class="kw-2">&amp;</span>spec, <span class="number">0</span>)<span class="question-mark">?</span>;
-<a href=#6824 id=6824 data-nosnippet>6824</a>                }
-<a href=#6825 id=6825 data-nosnippet>6825</a>            }
-<a href=#6826 id=6826 data-nosnippet>6826</a>        }
-<a href=#6827 id=6827 data-nosnippet>6827</a>        <span class="prelude-val">None </span>=&gt; <span class="macro">quote!</span> {},
-<a href=#6828 id=6828 data-nosnippet>6828</a>    };
-<a href=#6829 id=6829 data-nosnippet>6829</a>
-<a href=#6830 id=6830 data-nosnippet>6830</a>    <span class="prelude-val">Ok</span>(LaneExecutorTokens {
-<a href=#6831 id=6831 data-nosnippet>6831</a>        worker_spawns,
-<a href=#6832 id=6832 data-nosnippet>6832</a>        dispatcher_scheduling,
-<a href=#6833 id=6833 data-nosnippet>6833</a>        completion_ready,
-<a href=#6834 id=6834 data-nosnippet>6834</a>        copperlists_per_cycle: proc_macro2::Literal::u64_unsuffixed(copperlists_per_cycle),
-<a href=#6835 id=6835 data-nosnippet>6835</a>        max_in_flight: proc_macro2::Literal::usize_unsuffixed(lane_plan.max_in_flight <span class="kw">as </span>usize),
-<a href=#6836 id=6836 data-nosnippet>6836</a>        workers: proc_macro2::Literal::usize_unsuffixed(lane_plan.workers.len()),
-<a href=#6837 id=6837 data-nosnippet>6837</a>    })
-<a href=#6838 id=6838 data-nosnippet>6838</a>}
-<a href=#6839 id=6839 data-nosnippet>6839</a>
-<a href=#6840 id=6840 data-nosnippet>6840</a><span class="kw">fn </span>sim_bridge_channel_set_idents(bridge_tuple_index: usize) -&gt; (Ident, Ident, Ident, Ident) {
-<a href=#6841 id=6841 data-nosnippet>6841</a>    (
-<a href=#6842 id=6842 data-nosnippet>6842</a>        <span class="macro">format_ident!</span>(<span class="string">"__CuSimBridge{}TxChannels"</span>, bridge_tuple_index),
-<a href=#6843 id=6843 data-nosnippet>6843</a>        <span class="macro">format_ident!</span>(<span class="string">"__CuSimBridge{}TxId"</span>, bridge_tuple_index),
-<a href=#6844 id=6844 data-nosnippet>6844</a>        <span class="macro">format_ident!</span>(<span class="string">"__CuSimBridge{}RxChannels"</span>, bridge_tuple_index),
-<a href=#6845 id=6845 data-nosnippet>6845</a>        <span class="macro">format_ident!</span>(<span class="string">"__CuSimBridge{}RxId"</span>, bridge_tuple_index),
-<a href=#6846 id=6846 data-nosnippet>6846</a>    )
-<a href=#6847 id=6847 data-nosnippet>6847</a>}
-<a href=#6848 id=6848 data-nosnippet>6848</a>
-<a href=#6849 id=6849 data-nosnippet>6849</a><span class="kw">fn </span>runtime_bridge_type_for_spec(bridge_spec: <span class="kw-2">&amp;</span>BridgeSpec, sim_mode: bool) -&gt; Type {
-<a href=#6850 id=6850 data-nosnippet>6850</a>    <span class="kw">if </span>sim_mode &amp;&amp; !bridge_spec.run_in_sim {
-<a href=#6851 id=6851 data-nosnippet>6851</a>        <span class="kw">let </span>(tx_set_ident, _tx_id_ident, rx_set_ident, _rx_id_ident) =
-<a href=#6852 id=6852 data-nosnippet>6852</a>            sim_bridge_channel_set_idents(bridge_spec.tuple_index);
-<a href=#6853 id=6853 data-nosnippet>6853</a>        <span class="kw">let </span>tx_type: Type = <span class="kw">if </span>bridge_spec.tx_channels.is_empty() {
-<a href=#6854 id=6854 data-nosnippet>6854</a>            <span class="macro">parse_quote!</span>(cu29::simulation::CuNoBridgeChannels)
-<a href=#6855 id=6855 data-nosnippet>6855</a>        } <span class="kw">else </span>{
-<a href=#6856 id=6856 data-nosnippet>6856</a>            <span class="macro">parse_quote!</span>(#tx_set_ident)
-<a href=#6857 id=6857 data-nosnippet>6857</a>        };
-<a href=#6858 id=6858 data-nosnippet>6858</a>        <span class="kw">let </span>rx_type: Type = <span class="kw">if </span>bridge_spec.rx_channels.is_empty() {
-<a href=#6859 id=6859 data-nosnippet>6859</a>            <span class="macro">parse_quote!</span>(cu29::simulation::CuNoBridgeChannels)
-<a href=#6860 id=6860 data-nosnippet>6860</a>        } <span class="kw">else </span>{
-<a href=#6861 id=6861 data-nosnippet>6861</a>            <span class="macro">parse_quote!</span>(#rx_set_ident)
-<a href=#6862 id=6862 data-nosnippet>6862</a>        };
-<a href=#6863 id=6863 data-nosnippet>6863</a>        <span class="macro">parse_quote!</span>(cu29::simulation::CuSimBridge&lt;#tx_type, #rx_type&gt;)
-<a href=#6864 id=6864 data-nosnippet>6864</a>    } <span class="kw">else </span>{
-<a href=#6865 id=6865 data-nosnippet>6865</a>        bridge_spec.type_path.clone()
-<a href=#6866 id=6866 data-nosnippet>6866</a>    }
-<a href=#6867 id=6867 data-nosnippet>6867</a>}
-<a href=#6868 id=6868 data-nosnippet>6868</a>
-<a href=#6869 id=6869 data-nosnippet>6869</a><span class="kw">fn </span>runtime_task_type_for_index(
-<a href=#6870 id=6870 data-nosnippet>6870</a>    task_specs: <span class="kw-2">&amp;</span>CuTaskSpecSet,
-<a href=#6871 id=6871 data-nosnippet>6871</a>    graph: <span class="kw-2">&amp;</span>CuGraph,
-<a href=#6872 id=6872 data-nosnippet>6872</a>    index: usize,
-<a href=#6873 id=6873 data-nosnippet>6873</a>    sim_mode: bool,
-<a href=#6874 id=6874 data-nosnippet>6874</a>) -&gt; Type {
-<a href=#6875 id=6875 data-nosnippet>6875</a>    <span class="kw">let </span>task_id = <span class="kw-2">&amp;</span>task_specs.ids[index];
-<a href=#6876 id=6876 data-nosnippet>6876</a>    <span class="kw">let </span>declared_task_type = <span class="kw-2">&amp;</span>task_specs.sim_task_types[index];
-<a href=#6877 id=6877 data-nosnippet>6877</a>    <span class="kw">let </span>background = task_specs.background_flags[index];
-<a href=#6878 id=6878 data-nosnippet>6878</a>    <span class="kw">let </span>run_in_sim = task_specs.run_in_sim_flags[index];
-<a href=#6879 id=6879 data-nosnippet>6879</a>    <span class="kw">let </span>output_type = <span class="kw-2">&amp;</span>task_specs.output_types[index];
-<a href=#6880 id=6880 data-nosnippet>6880</a>
-<a href=#6881 id=6881 data-nosnippet>6881</a>    <span class="kw">match </span>task_specs.cutypes[index] {
-<a href=#6882 id=6882 data-nosnippet>6882</a>        CuTaskType::Source =&gt; {
-<a href=#6883 id=6883 data-nosnippet>6883</a>            <span class="kw">if </span>sim_mode &amp;&amp; !run_in_sim {
-<a href=#6884 id=6884 data-nosnippet>6884</a>                <span class="kw">let </span>msg_types = graph
-<a href=#6885 id=6885 data-nosnippet>6885</a>                    .get_node_output_msg_types(task_id.as_str())
-<a href=#6886 id=6886 data-nosnippet>6886</a>                    .unwrap_or_else(|| {
-<a href=#6887 id=6887 data-nosnippet>6887</a>                        <span class="macro">panic!</span>(
-<a href=#6888 id=6888 data-nosnippet>6888</a>                            <span class="string">"CuSrcTask {task_id} should have an outgoing connection with a valid output msg type"
-<a href=#6889 id=6889 data-nosnippet>6889</a>                        </span>)
-<a href=#6890 id=6890 data-nosnippet>6890</a>                    });
-<a href=#6891 id=6891 data-nosnippet>6891</a>                <span class="kw">let </span>sim_task_name = <span class="kw">if </span>msg_types.len() == <span class="number">1 </span>{
-<a href=#6892 id=6892 data-nosnippet>6892</a>                    <span class="macro">format!</span>(<span class="string">"CuSimSrcTask&lt;{}&gt;"</span>, msg_types[<span class="number">0</span>])
-<a href=#6893 id=6893 data-nosnippet>6893</a>                } <span class="kw">else </span>{
-<a href=#6894 id=6894 data-nosnippet>6894</a>                    <span class="kw">let </span>messages = msg_types
-<a href=#6895 id=6895 data-nosnippet>6895</a>                        .iter()
-<a href=#6896 id=6896 data-nosnippet>6896</a>                        .map(|msg_type| <span class="macro">format!</span>(<span class="string">"cu29::prelude::CuMsg&lt;{msg_type}&gt;"</span>))
-<a href=#6897 id=6897 data-nosnippet>6897</a>                        .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;()
-<a href=#6898 id=6898 data-nosnippet>6898</a>                        .join(<span class="string">", "</span>);
-<a href=#6899 id=6899 data-nosnippet>6899</a>                    <span class="macro">format!</span>(<span class="string">"CuSimSrcTaskPack&lt;({messages})&gt;"</span>)
-<a href=#6900 id=6900 data-nosnippet>6900</a>                };
-<a href=#6901 id=6901 data-nosnippet>6901</a>                parse_str(sim_task_name.as_str()).unwrap_or_else(|<span class="kw">_</span>| {
-<a href=#6902 id=6902 data-nosnippet>6902</a>                    <span class="macro">panic!</span>(<span class="string">"Could not build the placeholder for simulation: {sim_task_name}"</span>)
-<a href=#6903 id=6903 data-nosnippet>6903</a>                })
-<a href=#6904 id=6904 data-nosnippet>6904</a>            } <span class="kw">else if </span>background {
-<a href=#6905 id=6905 data-nosnippet>6905</a>                <span class="kw">if let </span><span class="prelude-val">Some</span>(out_ty) = output_type {
-<a href=#6906 id=6906 data-nosnippet>6906</a>                    <span class="macro">parse_quote!</span>(CuAsyncSrcTask&lt;#declared_task_type, #out_ty&gt;)
-<a href=#6907 id=6907 data-nosnippet>6907</a>                } <span class="kw">else </span>{
-<a href=#6908 id=6908 data-nosnippet>6908</a>                    <span class="macro">panic!</span>(<span class="string">"{task_id}: If a source is background, it has to have an output"</span>);
-<a href=#6909 id=6909 data-nosnippet>6909</a>                }
-<a href=#6910 id=6910 data-nosnippet>6910</a>            } <span class="kw">else </span>{
-<a href=#6911 id=6911 data-nosnippet>6911</a>                declared_task_type.clone()
-<a href=#6912 id=6912 data-nosnippet>6912</a>            }
-<a href=#6913 id=6913 data-nosnippet>6913</a>        }
-<a href=#6914 id=6914 data-nosnippet>6914</a>        CuTaskType::Regular =&gt; {
-<a href=#6915 id=6915 data-nosnippet>6915</a>            <span class="kw">if </span>background {
-<a href=#6916 id=6916 data-nosnippet>6916</a>                <span class="kw">if </span>output_type.is_some() {
-<a href=#6917 id=6917 data-nosnippet>6917</a>                    task_specs.task_types[index].clone()
-<a href=#6918 id=6918 data-nosnippet>6918</a>                } <span class="kw">else </span>{
-<a href=#6919 id=6919 data-nosnippet>6919</a>                    <span class="macro">panic!</span>(<span class="string">"{task_id}: If a task is background, it has to have an output"</span>);
-<a href=#6920 id=6920 data-nosnippet>6920</a>                }
-<a href=#6921 id=6921 data-nosnippet>6921</a>            } <span class="kw">else </span>{
-<a href=#6922 id=6922 data-nosnippet>6922</a>                <span class="comment">// run_in_sim has no effect for regular tasks; they always run as themselves in sim.
-<a href=#6923 id=6923 data-nosnippet>6923</a>                </span>declared_task_type.clone()
-<a href=#6924 id=6924 data-nosnippet>6924</a>            }
-<a href=#6925 id=6925 data-nosnippet>6925</a>        }
-<a href=#6926 id=6926 data-nosnippet>6926</a>        CuTaskType::Sink =&gt; {
-<a href=#6927 id=6927 data-nosnippet>6927</a>            <span class="kw">if </span>background {
-<a href=#6928 id=6928 data-nosnippet>6928</a>                <span class="macro">panic!</span>(
-<a href=#6929 id=6929 data-nosnippet>6929</a>                    <span class="string">"CuSinkTask {task_id} cannot be a background task, it should be a regular task."
-<a href=#6930 id=6930 data-nosnippet>6930</a>                </span>);
-<a href=#6931 id=6931 data-nosnippet>6931</a>            }
-<a href=#6932 id=6932 data-nosnippet>6932</a>
-<a href=#6933 id=6933 data-nosnippet>6933</a>            <span class="kw">if </span>sim_mode &amp;&amp; !run_in_sim {
-<a href=#6934 id=6934 data-nosnippet>6934</a>                <span class="kw">let </span>msg_types = graph.get_node_input_msg_types(task_id.as_str()).unwrap_or_else(|| {
-<a href=#6935 id=6935 data-nosnippet>6935</a>                    <span class="macro">panic!</span>(
-<a href=#6936 id=6936 data-nosnippet>6936</a>                        <span class="string">"CuSinkTask {task_id} should have an incoming connection with a valid input msg type"
-<a href=#6937 id=6937 data-nosnippet>6937</a>                    </span>)
-<a href=#6938 id=6938 data-nosnippet>6938</a>                });
-<a href=#6939 id=6939 data-nosnippet>6939</a>                <span class="kw">let </span>msg_type = <span class="kw">if </span>msg_types.len() == <span class="number">1 </span>{
-<a href=#6940 id=6940 data-nosnippet>6940</a>                    <span class="macro">format!</span>(<span class="string">"({},)"</span>, msg_types[<span class="number">0</span>])
-<a href=#6941 id=6941 data-nosnippet>6941</a>                } <span class="kw">else </span>{
-<a href=#6942 id=6942 data-nosnippet>6942</a>                    <span class="macro">format!</span>(<span class="string">"({})"</span>, msg_types.join(<span class="string">", "</span>))
-<a href=#6943 id=6943 data-nosnippet>6943</a>                };
-<a href=#6944 id=6944 data-nosnippet>6944</a>                <span class="kw">let </span>sim_task_name = <span class="macro">format!</span>(<span class="string">"CuSimSinkTask&lt;{msg_type}&gt;"</span>);
-<a href=#6945 id=6945 data-nosnippet>6945</a>                parse_str(sim_task_name.as_str()).unwrap_or_else(|<span class="kw">_</span>| {
-<a href=#6946 id=6946 data-nosnippet>6946</a>                    <span class="macro">panic!</span>(<span class="string">"Could not build the placeholder for simulation: {sim_task_name}"</span>)
-<a href=#6947 id=6947 data-nosnippet>6947</a>                })
-<a href=#6948 id=6948 data-nosnippet>6948</a>            } <span class="kw">else </span>{
-<a href=#6949 id=6949 data-nosnippet>6949</a>                declared_task_type.clone()
-<a href=#6950 id=6950 data-nosnippet>6950</a>            }
-<a href=#6951 id=6951 data-nosnippet>6951</a>        }
-<a href=#6952 id=6952 data-nosnippet>6952</a>    }
-<a href=#6953 id=6953 data-nosnippet>6953</a>}
-<a href=#6954 id=6954 data-nosnippet>6954</a>
-<a href=#6955 id=6955 data-nosnippet>6955</a><span class="attr">#[derive(Clone)]
-<a href=#6956 id=6956 data-nosnippet>6956</a></span><span class="kw">struct </span>ExecutionEntity {
-<a href=#6957 id=6957 data-nosnippet>6957</a>    kind: ExecutionEntityKind,
-<a href=#6958 id=6958 data-nosnippet>6958</a>}
-<a href=#6959 id=6959 data-nosnippet>6959</a>
-<a href=#6960 id=6960 data-nosnippet>6960</a><span class="attr">#[derive(Clone)]
-<a href=#6961 id=6961 data-nosnippet>6961</a></span><span class="kw">enum </span>ExecutionEntityKind {
-<a href=#6962 id=6962 data-nosnippet>6962</a>    Task {
-<a href=#6963 id=6963 data-nosnippet>6963</a>        task_index: usize,
-<a href=#6964 id=6964 data-nosnippet>6964</a>    },
-<a href=#6965 id=6965 data-nosnippet>6965</a>    BridgeRx {
-<a href=#6966 id=6966 data-nosnippet>6966</a>        bridge_index: usize,
-<a href=#6967 id=6967 data-nosnippet>6967</a>        channel_index: usize,
-<a href=#6968 id=6968 data-nosnippet>6968</a>    },
-<a href=#6969 id=6969 data-nosnippet>6969</a>    BridgeTx {
-<a href=#6970 id=6970 data-nosnippet>6970</a>        bridge_index: usize,
-<a href=#6971 id=6971 data-nosnippet>6971</a>        channel_index: usize,
-<a href=#6972 id=6972 data-nosnippet>6972</a>    },
-<a href=#6973 id=6973 data-nosnippet>6973</a>}
-<a href=#6974 id=6974 data-nosnippet>6974</a>
-<a href=#6975 id=6975 data-nosnippet>6975</a><span class="attr">#[cfg(test)]
-<a href=#6976 id=6976 data-nosnippet>6976</a></span><span class="kw">mod </span>tests;
-<a href=#6977 id=6977 data-nosnippet>6977</a>
-<a href=#6978 id=6978 data-nosnippet>6978</a><span class="doccomment">/// Declare typed operator inputs for both ends of a telemetry link.
-<a href=#6979 id=6979 data-nosnippet>6979</a></span><span class="attr">#[cfg(feature = <span class="string">"teleops"</span>)]
-<a href=#6980 id=6980 data-nosnippet>6980</a>#[proc_macro_derive(Teleops)]
-<a href=#6981 id=6981 data-nosnippet>6981</a></span><span class="kw">pub fn </span>derive_teleops(input: TokenStream) -&gt; TokenStream {
-<a href=#6982 id=6982 data-nosnippet>6982</a>    teleops::expand(<span class="macro">syn::parse_macro_input!</span>(input <span class="kw">as </span>syn::ItemStruct))
-<a href=#6983 id=6983 data-nosnippet>6983</a>        .unwrap_or_else(|err| err.to_compile_error())
-<a href=#6984 id=6984 data-nosnippet>6984</a>        .into()
-<a href=#6985 id=6985 data-nosnippet>6985</a>}
-<a href=#6986 id=6986 data-nosnippet>6986</a><span class="attr">#[cfg(feature = <span class="string">"teleops"</span>)]
-<a href=#6987 id=6987 data-nosnippet>6987</a></span><span class="kw">mod </span>teleops;
+<a href=#6767 id=6767 data-nosnippet>6767</a>                    <span class="kw">let </span>_log_scope = logger_runtime.enter();
+<a href=#6768 id=6768 data-nosnippet>6768</a>                    lanes.register_worker(#worker_index);
+<a href=#6769 id=6769 data-nosnippet>6769</a>                    <span class="kw">let </span>first_clid = lanes.first_clid();
+<a href=#6770 id=6770 data-nosnippet>6770</a>                    <span class="kw">let </span>spec = #spec;
+<a href=#6771 id=6771 data-nosnippet>6771</a>                    <span class="kw">if let </span><span class="prelude-val">Err</span>(error) = cu29::thread_pool::apply_current_thread_scheduling(<span class="kw-2">&amp;</span>spec, <span class="number">0</span>) {
+<a href=#6772 id=6772 data-nosnippet>6772</a>                        lanes.publish_error(
+<a href=#6773 id=6773 data-nosnippet>6773</a>                            first_clid,
+<a href=#6774 id=6774 data-nosnippet>6774</a>                            CuError::new_with_cause(
+<a href=#6775 id=6775 data-nosnippet>6775</a>                                <span class="kw-2">&amp;</span><span class="macro">format!</span>(<span class="string">"Worker '{}' could not apply its placement"</span>, #worker_id),
+<a href=#6776 id=6776 data-nosnippet>6776</a>                                error,
+<a href=#6777 id=6777 data-nosnippet>6777</a>                            ),
+<a href=#6778 id=6778 data-nosnippet>6778</a>                        );
+<a href=#6779 id=6779 data-nosnippet>6779</a>                        <span class="kw">return</span>;
+<a href=#6780 id=6780 data-nosnippet>6780</a>                    }
+<a href=#6781 id=6781 data-nosnippet>6781</a>                    <span class="kw">let </span><span class="kw-2">mut </span>cycle = <span class="number">0u64</span>;
+<a href=#6782 id=6782 data-nosnippet>6782</a>                    <span class="lifetime">'__cu_worker</span>: <span class="kw">loop </span>{
+<a href=#6783 id=6783 data-nosnippet>6783</a>                        #(#blocks)*
+<a href=#6784 id=6784 data-nosnippet>6784</a>                        cycle += <span class="number">1</span>;
+<a href=#6785 id=6785 data-nosnippet>6785</a>                    }
+<a href=#6786 id=6786 data-nosnippet>6786</a>                }));
+<a href=#6787 id=6787 data-nosnippet>6787</a>            }
+<a href=#6788 id=6788 data-nosnippet>6788</a>        });
+<a href=#6789 id=6789 data-nosnippet>6789</a>    }
+<a href=#6790 id=6790 data-nosnippet>6790</a>
+<a href=#6791 id=6791 data-nosnippet>6791</a>    <span class="kw">let </span>completion_arms = compiled
+<a href=#6792 id=6792 data-nosnippet>6792</a>        .completion
+<a href=#6793 id=6793 data-nosnippet>6793</a>        .iter()
+<a href=#6794 id=6794 data-nosnippet>6794</a>        .enumerate()
+<a href=#6795 id=6795 data-nosnippet>6795</a>        .map(|(offset, entries)| {
+<a href=#6796 id=6796 data-nosnippet>6796</a>            <span class="kw">let </span>checks = entries.iter().map(|(worker, progress)| {
+<a href=#6797 id=6797 data-nosnippet>6797</a>                <span class="kw">let </span>worker_length = compiled.worker_lengths[<span class="kw-2">*</span>worker];
+<a href=#6798 id=6798 data-nosnippet>6798</a>                <span class="macro">quote!</span> {
+<a href=#6799 id=6799 data-nosnippet>6799</a>                    &amp;&amp; lanes.worker_reached(#worker, cycle * #worker_length + #progress)
+<a href=#6800 id=6800 data-nosnippet>6800</a>                }
+<a href=#6801 id=6801 data-nosnippet>6801</a>            });
+<a href=#6802 id=6802 data-nosnippet>6802</a>            <span class="macro">quote!</span> { #offset =&gt; <span class="bool-val">true </span>#(#checks)<span class="kw-2">*</span>, }
+<a href=#6803 id=6803 data-nosnippet>6803</a>        });
+<a href=#6804 id=6804 data-nosnippet>6804</a>    <span class="kw">let </span>copperlist_offset = <span class="kw">if </span>copperlists_per_cycle == <span class="number">1 </span>{
+<a href=#6805 id=6805 data-nosnippet>6805</a>        <span class="macro">quote!</span> { <span class="number">0usize </span>}
+<a href=#6806 id=6806 data-nosnippet>6806</a>    } <span class="kw">else </span>{
+<a href=#6807 id=6807 data-nosnippet>6807</a>        <span class="macro">quote!</span> { ((next_commit_clid - lanes.first_clid()) % #copperlists_per_cycle) <span class="kw">as </span>usize }
+<a href=#6808 id=6808 data-nosnippet>6808</a>    };
+<a href=#6809 id=6809 data-nosnippet>6809</a>    <span class="kw">let </span>completion_ready = <span class="macro">quote!</span> {
+<a href=#6810 id=6810 data-nosnippet>6810</a>        {
+<a href=#6811 id=6811 data-nosnippet>6811</a>            <span class="kw">let </span>cycle = lanes.cycle_of(next_commit_clid);
+<a href=#6812 id=6812 data-nosnippet>6812</a>            <span class="kw">match </span>#copperlist_offset {
+<a href=#6813 id=6813 data-nosnippet>6813</a>                #(#completion_arms)*
+<a href=#6814 id=6814 data-nosnippet>6814</a>                <span class="kw">_ </span>=&gt; <span class="macro">unreachable!</span>(<span class="string">"CopperList offset outside exact schedule cycle"</span>),
+<a href=#6815 id=6815 data-nosnippet>6815</a>            }
+<a href=#6816 id=6816 data-nosnippet>6816</a>        }
+<a href=#6817 id=6817 data-nosnippet>6817</a>    };
+<a href=#6818 id=6818 data-nosnippet>6818</a>    <span class="kw">let </span>dispatcher_scheduling = <span class="kw">match </span><span class="kw-2">&amp;</span>lane_plan.dispatcher {
+<a href=#6819 id=6819 data-nosnippet>6819</a>        <span class="prelude-val">Some</span>(CuPlanThread { cpu, policy }) =&gt; {
+<a href=#6820 id=6820 data-nosnippet>6820</a>            <span class="kw">let </span>spec = plan_thread_spec_tokens(<span class="string">"dispatcher"</span>, <span class="kw-2">*</span>cpu, <span class="kw-2">*</span>policy);
+<a href=#6821 id=6821 data-nosnippet>6821</a>            <span class="macro">quote!</span> {
+<a href=#6822 id=6822 data-nosnippet>6822</a>                {
+<a href=#6823 id=6823 data-nosnippet>6823</a>                    <span class="kw">let </span>spec = #spec;
+<a href=#6824 id=6824 data-nosnippet>6824</a>                    cu29::thread_pool::apply_current_thread_scheduling(<span class="kw-2">&amp;</span>spec, <span class="number">0</span>)<span class="question-mark">?</span>;
+<a href=#6825 id=6825 data-nosnippet>6825</a>                }
+<a href=#6826 id=6826 data-nosnippet>6826</a>            }
+<a href=#6827 id=6827 data-nosnippet>6827</a>        }
+<a href=#6828 id=6828 data-nosnippet>6828</a>        <span class="prelude-val">None </span>=&gt; <span class="macro">quote!</span> {},
+<a href=#6829 id=6829 data-nosnippet>6829</a>    };
+<a href=#6830 id=6830 data-nosnippet>6830</a>
+<a href=#6831 id=6831 data-nosnippet>6831</a>    <span class="prelude-val">Ok</span>(LaneExecutorTokens {
+<a href=#6832 id=6832 data-nosnippet>6832</a>        worker_spawns,
+<a href=#6833 id=6833 data-nosnippet>6833</a>        dispatcher_scheduling,
+<a href=#6834 id=6834 data-nosnippet>6834</a>        completion_ready,
+<a href=#6835 id=6835 data-nosnippet>6835</a>        copperlists_per_cycle: proc_macro2::Literal::u64_unsuffixed(copperlists_per_cycle),
+<a href=#6836 id=6836 data-nosnippet>6836</a>        max_in_flight: proc_macro2::Literal::usize_unsuffixed(lane_plan.max_in_flight <span class="kw">as </span>usize),
+<a href=#6837 id=6837 data-nosnippet>6837</a>        workers: proc_macro2::Literal::usize_unsuffixed(lane_plan.workers.len()),
+<a href=#6838 id=6838 data-nosnippet>6838</a>    })
+<a href=#6839 id=6839 data-nosnippet>6839</a>}
+<a href=#6840 id=6840 data-nosnippet>6840</a>
+<a href=#6841 id=6841 data-nosnippet>6841</a><span class="kw">fn </span>sim_bridge_channel_set_idents(bridge_tuple_index: usize) -&gt; (Ident, Ident, Ident, Ident) {
+<a href=#6842 id=6842 data-nosnippet>6842</a>    (
+<a href=#6843 id=6843 data-nosnippet>6843</a>        <span class="macro">format_ident!</span>(<span class="string">"__CuSimBridge{}TxChannels"</span>, bridge_tuple_index),
+<a href=#6844 id=6844 data-nosnippet>6844</a>        <span class="macro">format_ident!</span>(<span class="string">"__CuSimBridge{}TxId"</span>, bridge_tuple_index),
+<a href=#6845 id=6845 data-nosnippet>6845</a>        <span class="macro">format_ident!</span>(<span class="string">"__CuSimBridge{}RxChannels"</span>, bridge_tuple_index),
+<a href=#6846 id=6846 data-nosnippet>6846</a>        <span class="macro">format_ident!</span>(<span class="string">"__CuSimBridge{}RxId"</span>, bridge_tuple_index),
+<a href=#6847 id=6847 data-nosnippet>6847</a>    )
+<a href=#6848 id=6848 data-nosnippet>6848</a>}
+<a href=#6849 id=6849 data-nosnippet>6849</a>
+<a href=#6850 id=6850 data-nosnippet>6850</a><span class="kw">fn </span>runtime_bridge_type_for_spec(bridge_spec: <span class="kw-2">&amp;</span>BridgeSpec, sim_mode: bool) -&gt; Type {
+<a href=#6851 id=6851 data-nosnippet>6851</a>    <span class="kw">if </span>sim_mode &amp;&amp; !bridge_spec.run_in_sim {
+<a href=#6852 id=6852 data-nosnippet>6852</a>        <span class="kw">let </span>(tx_set_ident, _tx_id_ident, rx_set_ident, _rx_id_ident) =
+<a href=#6853 id=6853 data-nosnippet>6853</a>            sim_bridge_channel_set_idents(bridge_spec.tuple_index);
+<a href=#6854 id=6854 data-nosnippet>6854</a>        <span class="kw">let </span>tx_type: Type = <span class="kw">if </span>bridge_spec.tx_channels.is_empty() {
+<a href=#6855 id=6855 data-nosnippet>6855</a>            <span class="macro">parse_quote!</span>(cu29::simulation::CuNoBridgeChannels)
+<a href=#6856 id=6856 data-nosnippet>6856</a>        } <span class="kw">else </span>{
+<a href=#6857 id=6857 data-nosnippet>6857</a>            <span class="macro">parse_quote!</span>(#tx_set_ident)
+<a href=#6858 id=6858 data-nosnippet>6858</a>        };
+<a href=#6859 id=6859 data-nosnippet>6859</a>        <span class="kw">let </span>rx_type: Type = <span class="kw">if </span>bridge_spec.rx_channels.is_empty() {
+<a href=#6860 id=6860 data-nosnippet>6860</a>            <span class="macro">parse_quote!</span>(cu29::simulation::CuNoBridgeChannels)
+<a href=#6861 id=6861 data-nosnippet>6861</a>        } <span class="kw">else </span>{
+<a href=#6862 id=6862 data-nosnippet>6862</a>            <span class="macro">parse_quote!</span>(#rx_set_ident)
+<a href=#6863 id=6863 data-nosnippet>6863</a>        };
+<a href=#6864 id=6864 data-nosnippet>6864</a>        <span class="macro">parse_quote!</span>(cu29::simulation::CuSimBridge&lt;#tx_type, #rx_type&gt;)
+<a href=#6865 id=6865 data-nosnippet>6865</a>    } <span class="kw">else </span>{
+<a href=#6866 id=6866 data-nosnippet>6866</a>        bridge_spec.type_path.clone()
+<a href=#6867 id=6867 data-nosnippet>6867</a>    }
+<a href=#6868 id=6868 data-nosnippet>6868</a>}
+<a href=#6869 id=6869 data-nosnippet>6869</a>
+<a href=#6870 id=6870 data-nosnippet>6870</a><span class="kw">fn </span>runtime_task_type_for_index(
+<a href=#6871 id=6871 data-nosnippet>6871</a>    task_specs: <span class="kw-2">&amp;</span>CuTaskSpecSet,
+<a href=#6872 id=6872 data-nosnippet>6872</a>    graph: <span class="kw-2">&amp;</span>CuGraph,
+<a href=#6873 id=6873 data-nosnippet>6873</a>    index: usize,
+<a href=#6874 id=6874 data-nosnippet>6874</a>    sim_mode: bool,
+<a href=#6875 id=6875 data-nosnippet>6875</a>) -&gt; Type {
+<a href=#6876 id=6876 data-nosnippet>6876</a>    <span class="kw">let </span>task_id = <span class="kw-2">&amp;</span>task_specs.ids[index];
+<a href=#6877 id=6877 data-nosnippet>6877</a>    <span class="kw">let </span>declared_task_type = <span class="kw-2">&amp;</span>task_specs.sim_task_types[index];
+<a href=#6878 id=6878 data-nosnippet>6878</a>    <span class="kw">let </span>background = task_specs.background_flags[index];
+<a href=#6879 id=6879 data-nosnippet>6879</a>    <span class="kw">let </span>run_in_sim = task_specs.run_in_sim_flags[index];
+<a href=#6880 id=6880 data-nosnippet>6880</a>    <span class="kw">let </span>output_type = <span class="kw-2">&amp;</span>task_specs.output_types[index];
+<a href=#6881 id=6881 data-nosnippet>6881</a>
+<a href=#6882 id=6882 data-nosnippet>6882</a>    <span class="kw">match </span>task_specs.cutypes[index] {
+<a href=#6883 id=6883 data-nosnippet>6883</a>        CuTaskType::Source =&gt; {
+<a href=#6884 id=6884 data-nosnippet>6884</a>            <span class="kw">if </span>sim_mode &amp;&amp; !run_in_sim {
+<a href=#6885 id=6885 data-nosnippet>6885</a>                <span class="kw">let </span>msg_types = graph
+<a href=#6886 id=6886 data-nosnippet>6886</a>                    .get_node_output_msg_types(task_id.as_str())
+<a href=#6887 id=6887 data-nosnippet>6887</a>                    .unwrap_or_else(|| {
+<a href=#6888 id=6888 data-nosnippet>6888</a>                        <span class="macro">panic!</span>(
+<a href=#6889 id=6889 data-nosnippet>6889</a>                            <span class="string">"CuSrcTask {task_id} should have an outgoing connection with a valid output msg type"
+<a href=#6890 id=6890 data-nosnippet>6890</a>                        </span>)
+<a href=#6891 id=6891 data-nosnippet>6891</a>                    });
+<a href=#6892 id=6892 data-nosnippet>6892</a>                <span class="kw">let </span>sim_task_name = <span class="kw">if </span>msg_types.len() == <span class="number">1 </span>{
+<a href=#6893 id=6893 data-nosnippet>6893</a>                    <span class="macro">format!</span>(<span class="string">"CuSimSrcTask&lt;{}&gt;"</span>, msg_types[<span class="number">0</span>])
+<a href=#6894 id=6894 data-nosnippet>6894</a>                } <span class="kw">else </span>{
+<a href=#6895 id=6895 data-nosnippet>6895</a>                    <span class="kw">let </span>messages = msg_types
+<a href=#6896 id=6896 data-nosnippet>6896</a>                        .iter()
+<a href=#6897 id=6897 data-nosnippet>6897</a>                        .map(|msg_type| <span class="macro">format!</span>(<span class="string">"cu29::prelude::CuMsg&lt;{msg_type}&gt;"</span>))
+<a href=#6898 id=6898 data-nosnippet>6898</a>                        .collect::&lt;Vec&lt;<span class="kw">_</span>&gt;&gt;()
+<a href=#6899 id=6899 data-nosnippet>6899</a>                        .join(<span class="string">", "</span>);
+<a href=#6900 id=6900 data-nosnippet>6900</a>                    <span class="macro">format!</span>(<span class="string">"CuSimSrcTaskPack&lt;({messages})&gt;"</span>)
+<a href=#6901 id=6901 data-nosnippet>6901</a>                };
+<a href=#6902 id=6902 data-nosnippet>6902</a>                parse_str(sim_task_name.as_str()).unwrap_or_else(|<span class="kw">_</span>| {
+<a href=#6903 id=6903 data-nosnippet>6903</a>                    <span class="macro">panic!</span>(<span class="string">"Could not build the placeholder for simulation: {sim_task_name}"</span>)
+<a href=#6904 id=6904 data-nosnippet>6904</a>                })
+<a href=#6905 id=6905 data-nosnippet>6905</a>            } <span class="kw">else if </span>background {
+<a href=#6906 id=6906 data-nosnippet>6906</a>                <span class="kw">if let </span><span class="prelude-val">Some</span>(out_ty) = output_type {
+<a href=#6907 id=6907 data-nosnippet>6907</a>                    <span class="macro">parse_quote!</span>(CuAsyncSrcTask&lt;#declared_task_type, #out_ty&gt;)
+<a href=#6908 id=6908 data-nosnippet>6908</a>                } <span class="kw">else </span>{
+<a href=#6909 id=6909 data-nosnippet>6909</a>                    <span class="macro">panic!</span>(<span class="string">"{task_id}: If a source is background, it has to have an output"</span>);
+<a href=#6910 id=6910 data-nosnippet>6910</a>                }
+<a href=#6911 id=6911 data-nosnippet>6911</a>            } <span class="kw">else </span>{
+<a href=#6912 id=6912 data-nosnippet>6912</a>                declared_task_type.clone()
+<a href=#6913 id=6913 data-nosnippet>6913</a>            }
+<a href=#6914 id=6914 data-nosnippet>6914</a>        }
+<a href=#6915 id=6915 data-nosnippet>6915</a>        CuTaskType::Regular =&gt; {
+<a href=#6916 id=6916 data-nosnippet>6916</a>            <span class="kw">if </span>background {
+<a href=#6917 id=6917 data-nosnippet>6917</a>                <span class="kw">if </span>output_type.is_some() {
+<a href=#6918 id=6918 data-nosnippet>6918</a>                    task_specs.task_types[index].clone()
+<a href=#6919 id=6919 data-nosnippet>6919</a>                } <span class="kw">else </span>{
+<a href=#6920 id=6920 data-nosnippet>6920</a>                    <span class="macro">panic!</span>(<span class="string">"{task_id}: If a task is background, it has to have an output"</span>);
+<a href=#6921 id=6921 data-nosnippet>6921</a>                }
+<a href=#6922 id=6922 data-nosnippet>6922</a>            } <span class="kw">else </span>{
+<a href=#6923 id=6923 data-nosnippet>6923</a>                <span class="comment">// run_in_sim has no effect for regular tasks; they always run as themselves in sim.
+<a href=#6924 id=6924 data-nosnippet>6924</a>                </span>declared_task_type.clone()
+<a href=#6925 id=6925 data-nosnippet>6925</a>            }
+<a href=#6926 id=6926 data-nosnippet>6926</a>        }
+<a href=#6927 id=6927 data-nosnippet>6927</a>        CuTaskType::Sink =&gt; {
+<a href=#6928 id=6928 data-nosnippet>6928</a>            <span class="kw">if </span>background {
+<a href=#6929 id=6929 data-nosnippet>6929</a>                <span class="macro">panic!</span>(
+<a href=#6930 id=6930 data-nosnippet>6930</a>                    <span class="string">"CuSinkTask {task_id} cannot be a background task, it should be a regular task."
+<a href=#6931 id=6931 data-nosnippet>6931</a>                </span>);
+<a href=#6932 id=6932 data-nosnippet>6932</a>            }
+<a href=#6933 id=6933 data-nosnippet>6933</a>
+<a href=#6934 id=6934 data-nosnippet>6934</a>            <span class="kw">if </span>sim_mode &amp;&amp; !run_in_sim {
+<a href=#6935 id=6935 data-nosnippet>6935</a>                <span class="kw">let </span>msg_types = graph.get_node_input_msg_types(task_id.as_str()).unwrap_or_else(|| {
+<a href=#6936 id=6936 data-nosnippet>6936</a>                    <span class="macro">panic!</span>(
+<a href=#6937 id=6937 data-nosnippet>6937</a>                        <span class="string">"CuSinkTask {task_id} should have an incoming connection with a valid input msg type"
+<a href=#6938 id=6938 data-nosnippet>6938</a>                    </span>)
+<a href=#6939 id=6939 data-nosnippet>6939</a>                });
+<a href=#6940 id=6940 data-nosnippet>6940</a>                <span class="kw">let </span>msg_type = <span class="kw">if </span>msg_types.len() == <span class="number">1 </span>{
+<a href=#6941 id=6941 data-nosnippet>6941</a>                    <span class="macro">format!</span>(<span class="string">"({},)"</span>, msg_types[<span class="number">0</span>])
+<a href=#6942 id=6942 data-nosnippet>6942</a>                } <span class="kw">else </span>{
+<a href=#6943 id=6943 data-nosnippet>6943</a>                    <span class="macro">format!</span>(<span class="string">"({})"</span>, msg_types.join(<span class="string">", "</span>))
+<a href=#6944 id=6944 data-nosnippet>6944</a>                };
+<a href=#6945 id=6945 data-nosnippet>6945</a>                <span class="kw">let </span>sim_task_name = <span class="macro">format!</span>(<span class="string">"CuSimSinkTask&lt;{msg_type}&gt;"</span>);
+<a href=#6946 id=6946 data-nosnippet>6946</a>                parse_str(sim_task_name.as_str()).unwrap_or_else(|<span class="kw">_</span>| {
+<a href=#6947 id=6947 data-nosnippet>6947</a>                    <span class="macro">panic!</span>(<span class="string">"Could not build the placeholder for simulation: {sim_task_name}"</span>)
+<a href=#6948 id=6948 data-nosnippet>6948</a>                })
+<a href=#6949 id=6949 data-nosnippet>6949</a>            } <span class="kw">else </span>{
+<a href=#6950 id=6950 data-nosnippet>6950</a>                declared_task_type.clone()
+<a href=#6951 id=6951 data-nosnippet>6951</a>            }
+<a href=#6952 id=6952 data-nosnippet>6952</a>        }
+<a href=#6953 id=6953 data-nosnippet>6953</a>    }
+<a href=#6954 id=6954 data-nosnippet>6954</a>}
+<a href=#6955 id=6955 data-nosnippet>6955</a>
+<a href=#6956 id=6956 data-nosnippet>6956</a><span class="attr">#[derive(Clone)]
+<a href=#6957 id=6957 data-nosnippet>6957</a></span><span class="kw">struct </span>ExecutionEntity {
+<a href=#6958 id=6958 data-nosnippet>6958</a>    kind: ExecutionEntityKind,
+<a href=#6959 id=6959 data-nosnippet>6959</a>}
+<a href=#6960 id=6960 data-nosnippet>6960</a>
+<a href=#6961 id=6961 data-nosnippet>6961</a><span class="attr">#[derive(Clone)]
+<a href=#6962 id=6962 data-nosnippet>6962</a></span><span class="kw">enum </span>ExecutionEntityKind {
+<a href=#6963 id=6963 data-nosnippet>6963</a>    Task {
+<a href=#6964 id=6964 data-nosnippet>6964</a>        task_index: usize,
+<a href=#6965 id=6965 data-nosnippet>6965</a>    },
+<a href=#6966 id=6966 data-nosnippet>6966</a>    BridgeRx {
+<a href=#6967 id=6967 data-nosnippet>6967</a>        bridge_index: usize,
+<a href=#6968 id=6968 data-nosnippet>6968</a>        channel_index: usize,
+<a href=#6969 id=6969 data-nosnippet>6969</a>    },
+<a href=#6970 id=6970 data-nosnippet>6970</a>    BridgeTx {
+<a href=#6971 id=6971 data-nosnippet>6971</a>        bridge_index: usize,
+<a href=#6972 id=6972 data-nosnippet>6972</a>        channel_index: usize,
+<a href=#6973 id=6973 data-nosnippet>6973</a>    },
+<a href=#6974 id=6974 data-nosnippet>6974</a>}
+<a href=#6975 id=6975 data-nosnippet>6975</a>
+<a href=#6976 id=6976 data-nosnippet>6976</a><span class="attr">#[cfg(test)]
+<a href=#6977 id=6977 data-nosnippet>6977</a></span><span class="kw">mod </span>tests;
+<a href=#6978 id=6978 data-nosnippet>6978</a>
+<a href=#6979 id=6979 data-nosnippet>6979</a><span class="doccomment">/// Declare typed operator inputs for both ends of a telemetry link.
+<a href=#6980 id=6980 data-nosnippet>6980</a></span><span class="attr">#[cfg(feature = <span class="string">"teleops"</span>)]
+<a href=#6981 id=6981 data-nosnippet>6981</a>#[proc_macro_derive(Teleops)]
+<a href=#6982 id=6982 data-nosnippet>6982</a></span><span class="kw">pub fn </span>derive_teleops(input: TokenStream) -&gt; TokenStream {
+<a href=#6983 id=6983 data-nosnippet>6983</a>    teleops::expand(<span class="macro">syn::parse_macro_input!</span>(input <span class="kw">as </span>syn::ItemStruct))
+<a href=#6984 id=6984 data-nosnippet>6984</a>        .unwrap_or_else(|err| err.to_compile_error())
+<a href=#6985 id=6985 data-nosnippet>6985</a>        .into()
+<a href=#6986 id=6986 data-nosnippet>6986</a>}
+<a href=#6987 id=6987 data-nosnippet>6987</a><span class="attr">#[cfg(feature = <span class="string">"teleops"</span>)]
+<a href=#6988 id=6988 data-nosnippet>6988</a></span><span class="kw">mod </span>teleops;
 </code></pre></div></section></main></body></html>
