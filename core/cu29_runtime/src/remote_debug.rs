@@ -56,6 +56,7 @@
 //! | `goto_origin` | Zero-based `output` and `sample` of the focused CL. Use sample zero for scalar messages. |
 //! | `frontier` | Current frame, null before the first selection. |
 //! | `inspect` | Recorded messages by default. Set `tasks` to true for reconstructed task state. Returns focus, cursor and data. |
+//! | `representation` | Send the view `id` and current `revision` over CBOR. The reply carries the RRD in `representation` and the view `id`, `revision` and entity-to-participant map `picks` in `result`. |
 //!
 //! Navigation returns the same frame as `frontier`, including the anchor,
 //! focus, completeness and participant states. Pass the last `cursor_rev`
@@ -1934,13 +1935,15 @@ where
             .get("include_handle_contents")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let include_representations = request.method == "representation.read"
-            || (request.method == "nav.replay"
-                && request
-                    .params
-                    .get("representation_targets")
-                    .and_then(Value::as_array)
-                    .is_some_and(|targets| !targets.is_empty()));
+        let include_representations = matches!(
+            request.method.as_str(),
+            "representation.read" | "distributed.representation"
+        ) || (request.method == "nav.replay"
+            && request
+                .params
+                .get("representation_targets")
+                .and_then(Value::as_array)
+                .is_some_and(|targets| !targets.is_empty()));
         if (include_handle_contents || include_representations) && codec != WireCodec::Cbor {
             return err_response(
                 request_id,
