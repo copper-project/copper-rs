@@ -1,0 +1,37 @@
+[package]
+name = "cu-bevy-terminal"
+description = "A Ratatui terminal and split-panel layout for Bevy."
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+keywords.workspace = true
+categories.workspace = true
+homepage.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/cu-bevy-terminal"
+
+[package.metadata.copper]
+kind = "lib"
+domains = ["monitor/visualization", "ui/bevy"]
+environments = ["host"]
+
+[dependencies]
+bevy = { workspace = true, features = [
+  "std",
+  "bevy_asset",
+  "bevy_camera",
+  "bevy_color",
+  "bevy_core_pipeline",
+  "bevy_image",
+  "bevy_render",
+  "bevy_ui",
+  "bevy_ui_render",
+  "bevy_window",
+  "keyboard",
+  "mouse",
+] }
+ratatui = { version = "0.30.0", default-features = false }
+rusttype = "0.9.3"
+image = { version = "0.25", default-features = false, features = ["png"] }
