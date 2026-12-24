@@ -9,6 +9,13 @@
 pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
     #[cfg(feature = "macro_debug")]
     eprintln!("[entry]");
+    // Emit only attributes understood by the downstream compiler. Applications
+    // without cu29_build::setup() keep the compiler's default optimization policy.
+    let optimized = rustversion::cfg!(since(1.101))
+        && std::env::var("COPPER_OPT_LEVEL").is_ok_and(|level| level != "0");
+    let optimize_setup = optimized.then(|| quote! { #[optimize(size)] });
+    let optimize_iteration = optimized.then(|| quote! { #[optimize(speed)] });
+
     let mut application_struct = parse_macro_input!(input as ItemStruct);
 
     let application_name = &application_struct.ident;
@@ -3842,6 +3849,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
         };
         let run_methods: proc_macro2::TokenStream = quote! {
 
+            #optimize_iteration
             #run_one_iteration {
                 let _log_scope = self.logger_runtime.enter();
                 let result: CuResult<()> = (|| { #clock_maintain #iteration_body })();
@@ -3870,6 +3878,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 Ok(())
             }
 
+            #optimize_setup
             #start_all_tasks {
                 let _log_scope = self.logger_runtime.enter();
                 self.lifecycle_running = true;
@@ -3905,6 +3914,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 }
             }
 
+            #optimize_setup
             #stop_all_tasks { self.stop_components(#sim_callback_arg) }
 
             #run {
@@ -4464,6 +4474,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
             }
         };
         let build_with_resources_fn = quote! {
+            #optimize_setup
             #build_with_resources_sig {
                 let _setup_scope = ::cu29::prelude::LoggerRuntime::preparing();
                 let AppResources {
@@ -5431,10 +5442,12 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 /// The pre-typestate lifecycle methods remain callable on the
                 /// returned handle (with deprecation warnings) until Copper 2.0.
                 #[allow(dead_code)]
+                #optimize_setup
                 pub fn build(self) -> CuResult<#builder_build_app_return> {
                     Ok(#builder_build_app_wrap::new(self.build_impl()?))
                 }
 
+                #optimize_setup
                 fn build_impl(self) -> CuResult<#application_name> {
 
                     let (config, config_source) = #builder_prepare_config_call;

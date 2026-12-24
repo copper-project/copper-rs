@@ -155,4 +155,5 @@ memory_monitoring = []
 bridge-sim-callbacks = []
 
 [build-dependencies]
+rustversion.workspace = true
 cu29-build = { workspace = true }

@@ -329,6 +329,7 @@ mod lanes {
             }
         }
 
+        #[cfg_attr(cu_optimize_scheduler, optimize(speed))]
         fn wait_until(&self, mut condition: impl FnMut() -> bool) -> bool {
             loop {
                 for _ in 0..SPIN_ROUNDS {
@@ -387,6 +388,7 @@ mod lanes {
             )
         }
 
+        #[cfg_attr(cu_optimize_scheduler, optimize(speed))]
         pub fn admit_with_keyframe(
             &self,
             clid: u64,
@@ -424,6 +426,7 @@ mod lanes {
             self.shutdown.load(Ordering::Acquire)
         }
 
+        #[cfg_attr(cu_optimize_scheduler, optimize(speed))]
         pub fn wait_admitted(&self, clid: u64) -> Option<*mut u8> {
             let ready = self.wait_until(|| {
                 self.admitted.load(Ordering::Acquire) > clid
@@ -435,6 +438,7 @@ mod lanes {
             Some(self.slot(clid).culist.load(Ordering::Acquire))
         }
 
+        #[cfg_attr(cu_optimize_scheduler, optimize(speed))]
         pub fn wait_progress(&self, worker: usize, target: u64) -> bool {
             let progress = &self.worker_progress[worker];
             self.wait_until(|| progress.load(Ordering::Acquire) >= target)
@@ -444,6 +448,7 @@ mod lanes {
             self.worker_progress[worker].load(Ordering::Acquire) >= target
         }
 
+        #[cfg_attr(cu_optimize_scheduler, optimize(speed))]
         pub fn publish_progress(
             &self,
             worker: usize,
