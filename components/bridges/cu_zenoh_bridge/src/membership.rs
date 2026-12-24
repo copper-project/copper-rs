@@ -27,8 +27,11 @@ struct View<const BYTES: usize> {
 
 impl<const BYTES: usize> View<BYTES> {
     fn new() -> Self {
+        let snapshots = Mutex::default();
+        // macOS allocates the native mutex on first lock. Do that before the first tick.
+        drop(snapshots.lock().unwrap_or_else(|e| e.into_inner()));
         Self {
-            snapshots: Mutex::default(),
+            snapshots,
             // Publish the initial view even when no tokens are visible.
             dirty: AtomicBool::new(true),
         }
