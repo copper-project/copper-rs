@@ -45,3 +45,19 @@ jobs:
     with:
       toolchain: stable
       full: true
+
+  drone-show:
+    name: Drone show simulations
+    runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/rust-ci-setup
+        with:
+          toolchain: stable
+          cache_prefix: nightly
+          cache_shared_key: drone-show
+          install_nextest: "true"
+      - name: Run full-fleet simulations
+        run: cargo +stable nextest run --release -p cu-drone-show --bin cu-drone-show --run-ignored only
