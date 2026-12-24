@@ -1,0 +1,20 @@
+# Build the same Raft sources without Copper's native Ctrl+C handler.
+[package]
+name = "cu-raft"
+version = "1.5.0-dev"
+edition = "2024"
+publish = false
+
+[lib]
+path = "../../../../components/tasks/cu_raft/src/lib.rs"
+
+[dependencies]
+cu29 = { path = "../../../../core/cu29", default-features = false, features = [
+  "std",
+] }
+serde = "1"
+bincode = { package = "cu-bincode", path = "../../../../core/cu_bincode" }
+bytes = "1"
+rustc-hash = "1.1"
+getset = "0.1.1"
+thiserror = "1"

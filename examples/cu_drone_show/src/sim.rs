@@ -2,6 +2,7 @@
 //! Only this module supplies sensor truth and reads actuator commands.
 #[cfg(feature = "resim")]
 pub mod resim;
+#[path = "sim/sources.rs"]
 pub mod sources;
 
 use crate::epoch::Position;
@@ -16,8 +17,12 @@ use cu29::prelude::*;
 use cu29::units::si::{f32::Velocity, length::meter, velocity::meter_per_second};
 use fc::ImuPayload;
 use glam::{Quat, Vec3};
+#[cfg(not(target_arch = "wasm32"))]
 use rayon::prelude::*;
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::{Duration, Instant};
+#[cfg(target_arch = "wasm32")]
+use web_time::{Duration, Instant};
 
 const HOVER_RPM: f32 = 5850.;
 // Radians/s² per unit of differential thrust relative to hover.
@@ -79,6 +84,9 @@ impl DroneRuntime {
                     self.ctx.instance_id()
                 )));
             }
+            #[cfg(target_arch = "wasm32")]
+            return Err("Incomplete in-memory fleet at startup".into());
+            #[cfg(not(target_arch = "wasm32"))]
             std::thread::sleep(Duration::from_millis(1));
         }
     }
@@ -141,7 +149,7 @@ fn controller(
     seed: u64,
     config: CuConfig,
     clock: RobotClock,
-    session: &zenoh::Session,
+    #[cfg(not(target_arch = "wasm32"))] session: &zenoh::Session,
     recording: Option<&std::path::Path>,
 ) -> CuResult<DroneRuntime> {
     let mut setup = lifecycle;
@@ -157,9 +165,18 @@ fn controller(
             .into_inner(),
         None => builder.build()?.into_inner(),
     };
-    let runtime = app.copper_runtime_mut();
-    runtime.bridges.0.set_shared_sessions(session, session)?;
-    let ctx = CuContext::from_runtime_metadata(clock, 0, id as u32, runtime.subsystem_code(), &[]);
+    #[cfg(not(target_arch = "wasm32"))]
+    app.copper_runtime_mut()
+        .bridges
+        .0
+        .set_shared_sessions(session, session)?;
+    let ctx = CuContext::from_runtime_metadata(
+        clock,
+        0,
+        id as u32,
+        app.copper_runtime_mut().subsystem_code(),
+        &[],
+    );
     let app = cu29::app::CuSimAppLifecycle::new(app).start(&mut lifecycle)?;
     Ok(DroneRuntime {
         app,
@@ -549,7 +566,7 @@ impl Fleet {
     pub fn new(
         clock: RobotClock,
         mock: RobotClockMock,
-        session: &zenoh::Session,
+        #[cfg(not(target_arch = "wasm32"))] session: &zenoh::Session,
         seed: u64,
         recording: Option<&std::path::Path>,
     ) -> CuResult<Self> {
@@ -562,8 +579,16 @@ impl Fleet {
             bodies: std::array::from_fn(|id| Body::target(Cue::default(), id, 0, COUNT)),
             controllers: (0..COUNT)
                 .map(|id| {
-                    controller(id, seed, config.clone(), clock.clone(), session, recording)
-                        .map(Some)
+                    controller(
+                        id,
+                        seed,
+                        config.clone(),
+                        clock.clone(),
+                        #[cfg(not(target_arch = "wasm32"))]
+                        session,
+                        recording,
+                    )
+                    .map(Some)
                 })
                 .collect::<CuResult<_>>()?,
         };
@@ -571,9 +596,11 @@ impl Fleet {
         // the fleet. Each controller needs a baseline to see first-tick losses.
         let deadline = Instant::now() + Duration::from_secs(3);
         let time = fleet.clock.now();
-        fleet
-            .controllers
-            .par_iter_mut()
+        #[cfg(not(target_arch = "wasm32"))]
+        let controllers = fleet.controllers.par_iter_mut();
+        #[cfg(target_arch = "wasm32")]
+        let controllers = fleet.controllers.iter_mut();
+        controllers
             .zip(&fleet.bodies)
             .zip(&mut fleet.lights)
             .try_for_each(|((drone, &body), light)| -> CuResult<()> {
@@ -609,6 +636,8 @@ impl Fleet {
             if crate::radio::contains(&mask, id) && drone.take().is_some() {
                 // The controller and its bridge are gone. Mark the falling
                 // airframe in red only in the preview.
+                #[cfg(target_arch = "wasm32")]
+                crate::bus::depart(id);
                 self.lights[id] = Light::FAILURE;
                 self.bodies[id].rpm = [0.; 4];
                 self.tracks[id] = None;
@@ -646,8 +675,11 @@ impl Fleet {
         self.clock
             .set_value(self.tick * 1_000_000_000 / u64::from(HZ));
         let time = self.clock.now();
-        self.controllers
-            .par_iter_mut()
+        #[cfg(not(target_arch = "wasm32"))]
+        let controllers = self.controllers.par_iter_mut();
+        #[cfg(target_arch = "wasm32")]
+        let controllers = self.controllers.iter_mut();
+        let errors = controllers
             .zip(&mut self.bodies)
             .zip(&mut self.lights)
             .zip(&mut self.tracks)
@@ -690,8 +722,15 @@ impl Fleet {
                     .distance(next_position)
                     .get::<meter>();
                 Ok(error)
-            })
-            .try_reduce(|| 0., |a, b| Ok(a.max(b)))
+            });
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            errors.try_reduce(|| 0., |a, b| Ok(a.max(b)))
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            errors.into_iter().try_fold(0_f32, |a, b| Ok(a.max(b?)))
+        }
     }
 }
 

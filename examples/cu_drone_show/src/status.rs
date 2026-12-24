@@ -12,8 +12,12 @@ pub struct Request {
     pub cue: Option<(Cue, u64)>,
 }
 
-#[derive(Clone, Copy, cu29::bincode::Encode, cu29::bincode::Decode)]
-#[bincode(crate = "cu29::bincode")]
+#[derive(Clone, Copy)]
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    derive(cu29::bincode::Encode, cu29::bincode::Decode),
+    bincode(crate = "cu29::bincode")
+)]
 pub struct Colors {
     pub rgb: [[u8; 3]; COUNT],
     pub disabled: Mask,
@@ -31,9 +35,14 @@ impl Default for Colors {
     }
 }
 
-#[derive(Clone, Copy, Default, cu29::bincode::Encode, cu29::bincode::Decode)]
-#[bincode(crate = "cu29::bincode")]
+#[derive(Clone, Copy, Default)]
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    derive(cu29::bincode::Encode, cu29::bincode::Decode),
+    bincode(crate = "cu29::bincode")
+)]
 pub struct Status {
+    #[cfg(not(target_arch = "wasm32"))]
     pub session: [u8; 16],
     pub frame: u64,
     pub epoch: u64,

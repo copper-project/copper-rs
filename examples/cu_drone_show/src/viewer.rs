@@ -22,19 +22,28 @@ pub fn navigate(
     buttons: Res<ButtonInput<MouseButton>>,
     motion: Res<AccumulatedMouseMotion>,
     (scroll, conversion): (Res<AccumulatedMouseScroll>, Res<MouseScrollPixelsPerLine>),
-    window: Single<&Window>,
+    #[cfg(not(target_arch = "wasm32"))] window: Single<&Window>,
+    #[cfg(target_arch = "wasm32")] panel: Res<crate::Panel>,
     camera: Single<(&Camera, &GlobalTransform), With<Camera3d>>,
     drones: Query<(Entity, &GlobalTransform), LiveDrone>,
     mut orbit: ResMut<Orbit>,
 ) {
+    #[cfg(target_arch = "wasm32")]
+    if panel.cursor.is_none() {
+        return;
+    }
     if buttons.pressed(MouseButton::Left) {
         orbit.yaw -= motion.delta.x * 0.005;
         orbit.pitch = (orbit.pitch - motion.delta.y * 0.005).clamp(-1.54, 1.54);
     }
     let wheel = scroll.to_lines(&conversion).delta.y;
     let inspect = buttons.just_pressed(MouseButton::Right);
+    #[cfg(not(target_arch = "wasm32"))]
+    let cursor = window.cursor_position();
+    #[cfg(target_arch = "wasm32")]
+    let cursor = panel.cursor;
     if (inspect || (wheel > 0. && orbit.zoom == 0.))
-        && let Some(cursor) = window.cursor_position()
+        && let Some(cursor) = cursor
     {
         let (camera, pose) = *camera;
         orbit.focus = drones
@@ -55,7 +64,8 @@ pub fn navigate(
 
 pub fn frame(
     time: Res<Time>,
-    window: Single<&Window>,
+    #[cfg(not(target_arch = "wasm32"))] window: Single<&Window>,
+    #[cfg(target_arch = "wasm32")] panel: Res<crate::Panel>,
     mut orbit: ResMut<Orbit>,
     drones: Query<&Transform, LiveDrone>,
     mut camera: Single<&mut Transform, (With<Camera3d>, Without<Drone>)>,
@@ -64,6 +74,9 @@ pub fn frame(
         orbit.focus = None;
         orbit.zoom = 0.;
     }
+    #[cfg(target_arch = "wasm32")]
+    let aspect = panel.aspect;
+    #[cfg(not(target_arch = "wasm32"))]
     let aspect = (window.width() / window.height().max(1.)).max(0.1);
     orbit.current += (orbit.zoom - orbit.current) * (1. - (-12. * time.delta_secs()).exp());
     // Look down at the pads and ease back to the audience view during ascent.

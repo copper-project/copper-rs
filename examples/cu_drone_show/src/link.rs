@@ -1,9 +1,14 @@
 //! Zenoh channels shared by the drones and ground station.
 use crate::epoch::{Command, Display, Position, Report};
 use crate::traffic::Observation;
+#[cfg(not(target_arch = "wasm32"))]
 use cu_zenoh_bridge::ZenohBridge;
 use cu29::prelude::*;
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::{Duration, Instant};
+#[cfg(target_arch = "wasm32")]
+use web_time::{Duration, Instant};
+#[cfg(not(target_arch = "wasm32"))]
 use zenoh::Session;
 
 pub type Reports = CuRxBatch<Report, { crate::COUNT * 4 }>;
@@ -44,6 +49,9 @@ rx_channels! {
         color_rx => Report,
     }
 }
+#[cfg(target_arch = "wasm32")]
+pub use crate::bus::Bridge;
+#[cfg(not(target_arch = "wasm32"))]
 pub type Bridge = ZenohBridge<Tx, Rx, { 16 * 1024 * 1024 }, { size_of::<Membership>() }>;
 
 #[copper_runtime(config = "multi_copper.ron", subsystem = "ground", sim_mode = true)]
@@ -83,7 +91,7 @@ pub struct Ground {
 impl Ground {
     pub fn new(
         clock: RobotClock,
-        session: &Session,
+        #[cfg(not(target_arch = "wasm32"))] session: &Session,
         seed: u64,
         recording: Option<&std::path::Path>,
     ) -> CuResult<Self> {
@@ -91,15 +99,22 @@ impl Ground {
         let builder = Station::builder()
             .with_clock(clock.clone())
             .with_sim_callback(&mut setup);
-        let mut app = match recording {
+        let app = match recording {
             Some(dir) => builder
                 .with_log_path(dir.join("ground-0.copper"), None)?
                 .build()?
                 .into_inner(),
             None => builder.build()?.into_inner(),
         };
-        let runtime = app.copper_runtime_mut();
-        runtime.bridges.0.set_shared_sessions(session, session)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let app = {
+            let mut app = app;
+            app.copper_runtime_mut()
+                .bridges
+                .0
+                .set_shared_sessions(session, session)?;
+            app
+        };
 
         let mut app = cu29::app::CuSimAppLifecycle::new(app).start(&mut idle)?;
         // Discovery can arrive in pieces. Establish a baseline before the
@@ -118,6 +133,9 @@ impl Ground {
                 if Instant::now() >= deadline {
                     return Err("Ground station membership discovery timed out".into());
                 }
+                #[cfg(target_arch = "wasm32")]
+                return Err("Incomplete in-memory fleet at startup".into());
+                #[cfg(not(target_arch = "wasm32"))]
                 std::thread::sleep(Duration::from_millis(1));
             }
         }

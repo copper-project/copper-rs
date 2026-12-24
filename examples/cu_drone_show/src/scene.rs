@@ -78,7 +78,10 @@ pub fn setup(
         ..default()
     });
 
+    #[cfg(not(target_arch = "wasm32"))]
     let mut rng = rand::make_rng();
+    #[cfg(target_arch = "wasm32")]
+    let mut rng = <rand::rngs::SmallRng as rand::SeedableRng>::seed_from_u64(42);
     for (id, &light) in fleet.lights.iter().enumerate() {
         commands
             .spawn((

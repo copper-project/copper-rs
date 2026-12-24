@@ -5,6 +5,7 @@ use bevy::prelude::*;
 #[derive(Component)]
 pub struct HelpValues;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn setup(mut commands: Commands) {
     commands.spawn(panel());
 }
@@ -102,7 +103,13 @@ pub fn update(
         Cue::Parked | Cue::Cube => ("Yellow", "Blue / Pink"),
         _ => ("-", "-"),
     };
-    let sound = if show.muted { "Muted (M)" } else { "On (M)" };
+    let sound = if cfg!(target_arch = "wasm32") {
+        "Unavailable"
+    } else if show.muted {
+        "Muted (M)"
+    } else {
+        "On (M)"
+    };
     values.0 = format!(
         "{cue}\n{flight} {}/{COUNT}\n{leader}\n{votes}\n{sound}\n{:?} (G)\n{} (H)\nLeft drag\nScroll\nRight-click\nR",
         show.live,

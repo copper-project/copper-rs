@@ -13,3 +13,14 @@ debug:
 # Render and open the shared buses, drone graph and ground station.
 graph config="multi_copper.ron" output="graph.svg":
     cargo run -p cu29-graph-view -- "{{config}}" --base-dir "{{justfile_directory()}}" --output "{{output}}" --open
+
+# Build the static browser preview in target/web.
+web-dist:
+    cargo build --manifest-path web/Cargo.toml --release --target wasm32-unknown-unknown
+    test -x target/tools/bin/wasm-bindgen || cargo install --locked --root target/tools --target-dir target/bindgen-build wasm-bindgen-cli --version 0.2.130
+    target/tools/bin/wasm-bindgen --target web --out-dir target/web --out-name show --remove-name-section --no-typescript web/target/wasm32-unknown-unknown/release/drone-show-preview.wasm
+    cp web/static/index.html target/web/
+
+# Open the browser preview and serve it until Ctrl+C.
+web port="8083": web-dist
+    python3 web/serve.py "{{port}}"

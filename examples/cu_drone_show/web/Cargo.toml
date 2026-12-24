@@ -1,0 +1,62 @@
+[workspace]
+
+[package]
+name = "drone-show-preview"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+record = []
+resim = []
+
+[build-dependencies]
+cu29-build = { path = "../../../core/cu29_build" }
+
+[dependencies]
+serde = "1"
+getrandom = { version = "0.2", features = ["js"] }
+web-time = "1"
+dodgy_3d = "0.5.2"
+cu-raft = { path = "raft" }
+cu-spatial-payloads = { path = "../../../components/payloads/cu_spatial_payloads" }
+fc = { package = "cu-flight-control", path = "../../../components/tasks/cu_flight_control" }
+cu-bdshot = { path = "../../../components/bridges/cu_bdshot", default-features = false, features = [
+  "messages-only",
+] }
+cu-ahrs = { path = "../../../components/tasks/cu_ahrs", default-features = false }
+cu-gnss-payloads = { path = "../../../components/payloads/cu_gnss_payloads", default-features = false }
+cu-sensor-payloads = { path = "../../../components/payloads/cu_sensor_payloads", default-features = false }
+cu29 = { path = "../../../core/cu29", default-features = false, features = [
+  "std",
+  "units",
+] }
+
+bevy = { version = "0.20.1", default-features = false, features = [
+  "default_app",
+  "bevy_winit",
+  "3d_api",
+  "bevy_pbr",
+  "bevy_post_process",
+  "bevy_core_pipeline",
+  "bevy_render",
+  "bevy_ui",
+  "bevy_ui_render",
+  "default_font",
+  "webgpu",
+  "mouse",
+  "keyboard",
+  "bevy_log",
+  "reflect_auto_register",
+] }
+glam = "0.33"
+pathfinding = "=4.17.0"
+rand = { version = "0.10", default-features = false }
+ratatui = { version = "0.30", default-features = false }
+soft_ratatui = { version = "0.2.0", default-features = false, features = [
+  "embedded-ttf",
+] }
+wasm-bindgen = "=0.2.130"
+
+[profile.release]
+opt-level = 1
