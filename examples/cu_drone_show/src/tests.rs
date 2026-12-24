@@ -210,6 +210,7 @@ fn restarting_a_half_turn_preserves_each_drones_position() {
 }
 
 #[test]
+#[ignore = "expensive full-fleet simulation run nightly in release mode"]
 fn failures_preserve_phase_and_only_replan_once() {
     trajectory(|network| check_repairs(cheetah(network)));
 }
@@ -403,6 +404,7 @@ fn one_cue_survives_ground_loss_before_the_switch() {
 }
 
 #[test]
+#[ignore = "expensive full-fleet simulation run nightly in release mode"]
 fn staged_launch_and_landing() {
     trajectory(check_staged_flight);
 }
@@ -500,6 +502,7 @@ fn cheetah_flies_a_full_stride_in_logo_colors() {
 }
 
 #[test]
+#[ignore = "expensive full-fleet simulation run nightly in release mode"]
 fn transitions_and_midflight_reversal_keep_airframes_clear() {
     trajectory(|network| check_reversals(cheetah(network)));
 }
