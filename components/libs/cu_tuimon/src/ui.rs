@@ -682,7 +682,7 @@ impl MonitorUi {
 
         let table = Table::new(
             rows,
-            &[
+            [
                 Constraint::Length(self.runtime_node_col_width),
                 Constraint::Length(10),
                 Constraint::Length(10),
@@ -798,7 +798,7 @@ impl MonitorUi {
 
         let table = Table::new(
             rows,
-            &[
+            [
                 Constraint::Fill(1),
                 Constraint::Length(36),
                 Constraint::Length(13),

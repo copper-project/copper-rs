@@ -18,7 +18,7 @@ fn scaled(bytes: Option<f64>, rate: bool) -> String {
         .iter()
         .find_map(|(scale, unit)| {
             let divisor = scale.get::<byte>();
-            (bytes >= divisor).then(|| (bytes / divisor, *unit))
+            (bytes >= divisor).then_some((bytes / divisor, *unit))
         })
         .unwrap_or((bytes, "B"));
     format!(
