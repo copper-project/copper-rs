@@ -52,7 +52,7 @@ impl CuBevyMonFocusBorder {
     }
 }
 
-pub(crate) fn update_surface_focus_from_click(
+pub fn update_surface_focus_from_click(
     window: Single<&Window, With<PrimaryWindow>>,
     mouse_buttons: Res<ButtonInput<MouseButton>>,
     mut focus: ResMut<CuBevyMonFocus>,
@@ -82,7 +82,7 @@ pub(crate) fn update_surface_focus_from_click(
     }
 }
 
-pub(crate) fn update_surface_focus_borders(
+pub fn update_surface_focus_borders(
     focus: Res<CuBevyMonFocus>,
     mut nodes: Query<(&CuBevyMonFocusBorder, &mut BorderColor, &mut Node)>,
 ) {
@@ -104,7 +104,7 @@ pub(crate) fn update_surface_focus_borders(
     }
 }
 
-pub(crate) fn local_cursor_position(
+pub fn local_cursor_position(
     window: &Window,
     node: &ComputedNode,
     transform: &UiGlobalTransform,
@@ -119,7 +119,7 @@ pub(crate) fn local_cursor_position(
         .map(|transform| transform.transform_point2(cursor) + 0.5 * node.size())
 }
 
-pub(crate) fn surface_local_rect(node_rect: Rect, transform: &UiGlobalTransform) -> Rect {
+pub fn surface_local_rect(node_rect: Rect, transform: &UiGlobalTransform) -> Rect {
     let (_, _, translation) = transform.to_scale_angle_translation();
     Rect::from_corners(translation + node_rect.min, translation + node_rect.max)
 }

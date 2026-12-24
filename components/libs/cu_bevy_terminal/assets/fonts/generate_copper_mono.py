@@ -68,41 +68,59 @@ def patch_font(
     base.generate(str(output_path))
 
 
-def patch_mascot():
+def patch_symbols():
     from fontTools.pens.boundsPen import BoundsPen
     from fontTools.pens.transformPen import TransformPen
     from fontTools.pens.ttGlyphPen import TTGlyphPen
-    from fontTools.ttLib import TTFont
+    from fontTools.ttLib import TTFont, newTable
+    from fontTools.ttLib.tables.sbixGlyph import Glyph
+    from fontTools.ttLib.tables.sbixStrike import Strike
 
-    # The software backend uses outline fonts with no system emoji fallback.
+    # Keep the original Unicode characters, including an outline fallback for
+    # renderers without OpenType bitmap support.
+    with TTFont(resolve_font_path("NotoColorEmoji.ttf")) as emoji:
+        mascot = emoji.getBestCmap()[0x1F63C]
+        bitmap = emoji["CBDT"].strikeData[0][mascot].imageData
+        ppem = emoji["CBLC"].strikes[0].bitmapSizeTable.ppemY
+
     with TTFont(resolve_font_path("DejaVuSans.ttf")) as source:
-        source_glyph = source.getGlyphSet()[source.getBestCmap()[0x1F63C]]
-        bounds = BoundsPen(source.getGlyphSet())
-        source_glyph.draw(bounds)
-        xmin, ymin, xmax, ymax = bounds.bounds
         for path in sorted(ROOT.glob("CopperMono-*.ttf")):
             with TTFont(path, recalcTimestamp=False) as font:
-                cell_width = font["hmtx"][font.getBestCmap()[ord("M")]][0]
-                # Fit a square cat inside the backend's single-cell glyph clip.
-                scale = cell_width * 0.9 / max(xmax - xmin, ymax - ymin)
-                x = (cell_width - (xmax - xmin) * scale) / 2 - xmin * scale
-                y = (font["OS/2"].sCapHeight - (ymax - ymin) * scale) / 2 - ymin * scale
-                pen = TTGlyphPen(None)
-                source_glyph.draw(TransformPen(pen, (scale, 0, 0, scale, x, y)))
-                name = "copperMascot"
-                if name not in font.getGlyphOrder():
-                    font.setGlyphOrder([*font.getGlyphOrder(), name])
-                font["glyf"][name] = pen.glyph()
-                font["hmtx"][name] = (cell_width, round(cell_width * 0.05))
-                for table in font["cmap"].tables:
-                    if table.isUnicode() and table.format in (12, 13):
-                        table.cmap[0x1F63C] = name
+                cell = font["hmtx"][font.getBestCmap()[ord("M")]][0]
+                for char, name, width in [
+                    ("✣", "copperDrone", cell),
+                    ("♛", "copperQueen", cell),
+                    ("😼", "copperMascot", 2 * cell),
+                ]:
+                    glyph = source.getGlyphSet()[source.getBestCmap()[ord(char)]]
+                    bounds = BoundsPen(source.getGlyphSet())
+                    glyph.draw(bounds)
+                    xmin, ymin, xmax, ymax = bounds.bounds
+                    scale = width * 0.96 / max(xmax - xmin, ymax - ymin)
+                    x = (width - (xmax - xmin) * scale) / 2
+                    y = (font["OS/2"].sCapHeight - (ymax - ymin) * scale) / 2
+                    pen = TTGlyphPen(None)
+                    glyph.draw(TransformPen(pen, (scale, 0, 0, scale, x - xmin * scale, y - ymin * scale)))
+                    if name not in font.getGlyphOrder():
+                        font.setGlyphOrder([*font.getGlyphOrder(), name])
+                    font["glyf"][name] = pen.glyph()
+                    font["hmtx"][name] = (width, round(x))
+                    for table in font["cmap"].tables:
+                        if table.isUnicode() and (ord(char) <= 0xFFFF or table.format in (12, 13)):
+                            table.cmap[ord(char)] = name
+
+                strike = Strike(ppem=ppem)
+                strike.glyphs["copperMascot"] = Glyph(
+                    glyphName="copperMascot", graphicType="png ", imageData=bitmap
+                )
+                font["sbix"] = newTable("sbix")
+                font["sbix"].strikes[ppem] = strike
                 font.save(path)
 
 
 def main() -> int:
-    if sys.argv[1:] == ["--mascot-only"]:
-        patch_mascot()
+    if sys.argv[1:] == ["--symbols-only"]:
+        patch_symbols()
         return 0
 
     patch_font(
@@ -126,7 +144,7 @@ def main() -> int:
         family_name="CopperMono",
         full_name="CopperMono LightItalic",
     )
-    patch_mascot()
+    patch_symbols()
     return 0
 
 

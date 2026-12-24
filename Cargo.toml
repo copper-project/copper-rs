@@ -52,6 +52,7 @@ members = [
   "components/libs/cu_transform",
   "core/cu29_units",
   "components/libs/cu_tuimon",
+  "components/libs/cu_bevy_terminal",
   "components/monitors/cu_consolemon",
   "components/monitors/cu_bevymon",
   "components/monitors/cu_logmon",
@@ -239,7 +240,6 @@ cu-transform = { path = "components/libs/cu_transform" }
 cu29 = { path = "core/cu29" }
 cu-vitfly = { path = "components/tasks/cu_vitfly" }
 cu-zed = { path = "components/sources/cu_zed" }
-soft_ratatui = { path = "vendor/soft_ratatui" }
 
 [workspace.package]
 version = "1.5.0-dev"

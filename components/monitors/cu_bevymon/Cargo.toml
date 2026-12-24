@@ -44,7 +44,4 @@ cu29 = { path = "../../../core/cu29", version = "~1.5.0-dev", default-features =
 cu-tuimon = { path = "../../libs/cu_tuimon", version = "~1.5.0-dev", default-features = false, features = [
   "log_pane",
 ] }
-ratatui = { version = "0.30.0", default-features = false }
-soft_ratatui = { version = "0.2.0", default-features = false, features = [
-  "embedded-ttf",
-] }
+cu-bevy-terminal = { path = "../../libs/cu_bevy_terminal", version = "~1.5.0-dev" }

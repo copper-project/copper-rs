@@ -1,6 +1,6 @@
 # cu_bevymon
 
-`cu_bevymon` is a Copper monitor frontend that renders the shared TUI monitor UI inside Bevy using a `soft_ratatui` backend uploaded into a Bevy texture.
+`cu_bevymon` is a Copper monitor frontend that renders the shared TUI monitor UI inside Bevy using the shared [cu-bevy-terminal renderer](../../libs/cu_bevy_terminal/).
 
 By default, the Bevy windowed monitor uses bundled JetBrains Mono Nerd Font Mono TTF files so the Bevy rendering is much closer to the console monitor than the stock `mono_8x13` backend.
 
@@ -104,6 +104,6 @@ Font behavior:
 - panel resize changes how many rows and columns fit; it does not change the glyph size
 - use `CuBevyMonPlugin::with_font_size(...)` or `CuBevyMonPlugin::with_font_options(...)` to tune the Bevy-side font size
 - use `CuBevyMonPlugin::with_font_options(...)` for full control
-- the bundled font bytes live under `assets/fonts/`
+- the bundled font bytes live in [cu-bevy-terminal](../../libs/cu_bevy_terminal/assets/)
 - this improves glyph coverage for the powerline tabs, symbols, arrows, and box drawing used by `cu_tuimon`
 - OpenType feature selection like Kitty's `+zero` flag is not currently exposed through this backend

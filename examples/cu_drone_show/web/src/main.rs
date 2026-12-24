@@ -1,6 +1,7 @@
 //! Bevy WebGPU front end with in-process preview telemetry.
 use bevy::{camera::RenderTarget, prelude::*, render::render_resource::TextureFormat};
-use focus::{CuBevyMonFocus, CuBevyMonFocusBorder, CuBevyMonSurface, CuBevyMonSurfaceNode};
+use cu_bevy_terminal::{CuBevyMonPanel, focus, split, terminal};
+use focus::{CuBevyMonFocus, CuBevyMonSurface, CuBevyMonSurfaceNode};
 use formation::{COUNT, Cue};
 use sim::{Body, Fleet};
 use split::{CuBevyMonSplitLayoutConfig, CuBevyMonSplitStyle};
@@ -23,17 +24,6 @@ mod scene;
 mod valley;
 #[path = "../../src/viewer.rs"]
 mod viewer;
-
-// BevyMon's plugin owns a MonitorUi. Use its underlying surfaces and terminal
-// directly so the application can draw the drone show's own Ratatui Frame.
-#[path = "../../../../components/monitors/cu_bevymon/src/focus.rs"]
-#[allow(dead_code)]
-mod focus;
-#[path = "../../../../components/monitors/cu_bevymon/src/split.rs"]
-#[allow(dead_code)]
-mod split;
-#[path = "../../../../components/monitors/cu_bevymon/src/terminal.rs"]
-mod terminal;
 
 #[path = "../../src/board.rs"]
 pub mod board;
@@ -64,9 +54,6 @@ use show::Show;
 
 #[derive(Component)]
 struct Drone(usize);
-
-#[derive(Component)]
-struct CuBevyMonPanel;
 
 #[derive(Resource, Default)]
 struct Panel {
@@ -151,7 +138,7 @@ fn layout(
     let texture = images.add(Image::default());
     let panels = split::spawn_split_layout(
         &mut commands,
-        texture.clone(),
+        texture,
         CuBevyMonSplitLayoutConfig::new(*camera)
             .with_ui_camera(ui)
             .with_style(CuBevyMonSplitStyle {
@@ -165,13 +152,10 @@ fn layout(
             }),
     );
     commands
-        .entity(panels.monitor_texture)
-        .insert(ImageNode::new(texture).with_mode(bevy::ui::widget::NodeImageMode::Stretch));
-    commands
         .entity(panels.sim_panel)
         .with_child(legend::panel());
     commands.insert_resource(terminal::CuBevyMonTerminal::from_options(
-        &terminal::CuBevyMonFontOptions::new(14),
+        &terminal::CuBevyMonFontOptions::new(console::FONT_SIZE),
     )?);
     Ok(())
 }

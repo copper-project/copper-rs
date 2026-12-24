@@ -1,13 +1,10 @@
-mod focus;
-mod split;
-mod terminal;
+pub use cu_bevy_terminal::CuBevyMonPanel;
+use cu_bevy_terminal::{focus, split, terminal};
 mod viewport;
 
-use bevy::asset::RenderAssetUsages;
 use bevy::input::mouse::MouseWheel;
 use bevy::input::{ButtonState, keyboard::KeyboardInput};
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::window::PrimaryWindow;
 use cu_tuimon::{MonitorLogCapture, MonitorUi, MonitorUiAction, MonitorUiEvent, MonitorUiKey};
 use cu29::context::CuContext;
@@ -24,7 +21,7 @@ pub use split::{
     CuBevyMonSplitRoot, CuBevyMonSplitSimPanel, CuBevyMonSplitStyle, spawn_split_layout,
 };
 pub use terminal::CuBevyMonFontOptions;
-use terminal::{CuBevyMonTerminal, sync_terminal_to_panel};
+use terminal::CuBevyMonTerminal;
 pub use viewport::CuBevyMonViewportSurface;
 
 pub struct CuBevyMon {
@@ -104,9 +101,6 @@ pub struct CuBevyMonUiState(pub MonitorUi);
 #[derive(Resource, Clone)]
 pub struct CuBevyMonTexture(pub Handle<Image>);
 
-#[derive(Component)]
-pub struct CuBevyMonPanel;
-
 pub struct CuBevyMonPlugin {
     model: MonitorModel,
     options: MonitorUiOptions,
@@ -165,7 +159,7 @@ impl Plugin for CuBevyMonPlugin {
                     handle_monitor_keyboard_input,
                     focus::update_surface_focus_borders,
                     draw_bevymon,
-                    render_terminal_to_handle,
+                    render_terminal_to_handle.after(draw_bevymon),
                 ),
             )
             .add_systems(
@@ -191,22 +185,7 @@ fn setup_terminal_texture(
     context: ResMut<CuBevyMonTerminal>,
     mut images: ResMut<Assets<Image>>,
 ) -> Result {
-    let width = context.backend().get_pixmap_width() as u32;
-    let height = context.backend().get_pixmap_height() as u32;
-    let data = context.backend().get_pixmap_data_as_rgba();
-
-    let image = Image::new(
-        Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        data,
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD,
-    );
-    let handle = images.add(image);
+    let handle = images.add(context.image());
     commands.insert_resource(CuBevyMonTexture(handle));
     Ok(())
 }
@@ -230,31 +209,8 @@ fn render_terminal_to_handle(
         return;
     };
 
-    let width = context.backend().get_pixmap_width() as u32;
-    let height = context.backend().get_pixmap_height() as u32;
-    let Some(mut image) = images.get_mut(&texture.0) else {
-        return;
-    };
-
-    if image.width() != width || image.height() != height {
-        image.resize(Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        });
-        image.data = Some(context.backend().get_pixmap_data_as_rgba());
-        return;
-    }
-
-    let data_in = context.backend().get_pixmap_data();
-    let data_out = image.data.as_mut().expect("image data missing");
-    let (pixels_in, _) = data_in.as_chunks::<3>();
-    let (pixels_out, _) = data_out.as_chunks_mut::<4>();
-    for (px_in, px_out) in pixels_in.iter().zip(pixels_out.iter_mut()) {
-        px_out[0] = px_in[0];
-        px_out[1] = px_in[1];
-        px_out[2] = px_in[2];
-        px_out[3] = 255;
+    if let Some(mut image) = images.get_mut(&texture.0) {
+        context.update_image(&mut image);
     }
 }
 
@@ -274,7 +230,7 @@ fn handle_monitor_pointer_input(
     let Some((node, transform)) = panels.iter().next() else {
         return;
     };
-    let Some((col, row)) = monitor_cell_position(&window, node, transform, &context) else {
+    let Some((col, row)) = context.cell_at(&window, node, transform) else {
         return;
     };
     let event = if mouse_buttons.just_pressed(MouseButton::Left) {
@@ -283,21 +239,6 @@ fn handle_monitor_pointer_input(
         MonitorUiEvent::MouseUp { col, row }
     };
     let _ = ui_state.0.handle_event(event);
-}
-
-fn monitor_cell_position(
-    window: &Window,
-    node: &ComputedNode,
-    transform: &bevy::ui::UiGlobalTransform,
-    context: &CuBevyMonTerminal,
-) -> Option<(u16, u16)> {
-    let point = focus::local_cursor_position(window, node, transform)?;
-    let char_width = context.backend().char_width.max(1) as f32;
-    let char_height = context.backend().char_height.max(1) as f32;
-    Some((
-        (point.x / char_width).floor().max(0.0) as u16,
-        (point.y / char_height).floor().max(0.0) as u16,
-    ))
 }
 
 fn handle_monitor_scroll_input(
@@ -314,7 +255,7 @@ fn handle_monitor_scroll_input(
     let Some((node, transform)) = panels.iter().next() else {
         return;
     };
-    let Some((col, row)) = monitor_cell_position(&window, node, transform, &context) else {
+    let Some((col, row)) = context.cell_at(&window, node, transform) else {
         return;
     };
     for event in wheel_events.read() {
@@ -367,13 +308,14 @@ fn handle_monitor_keyboard_input(
 }
 
 fn resize_terminal_to_panel(
+    font: Res<CuBevyMonFontOptions>,
     mut context: ResMut<CuBevyMonTerminal>,
     panels: Query<&ComputedNode, With<CuBevyMonPanel>>,
 ) {
     let Some(panel) = panels.iter().next() else {
         return;
     };
-    sync_terminal_to_panel(&mut context, panel.size());
+    context.resize(panel.size(), UVec2::ONE, font.size_px);
 }
 
 fn dispatch_monitor_event(

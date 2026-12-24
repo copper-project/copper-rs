@@ -53,9 +53,7 @@ glam = "0.33"
 pathfinding = "=4.17.0"
 rand = { version = "0.10", default-features = false }
 ratatui = { version = "0.30", default-features = false }
-soft_ratatui = { version = "0.2.0", default-features = false, features = [
-  "embedded-ttf",
-] }
+cu-bevy-terminal = { path = "../../../components/libs/cu_bevy_terminal" }
 wasm-bindgen = "=0.2.130"
 
 [profile.release]
