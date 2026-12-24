@@ -3,9 +3,10 @@ use cu29::clock::CuDuration;
 use cu29::cutask::CuMsgMetadata;
 use cu29::monitoring::{
     ComponentId, CopperListInfo, CopperListIoStats, CopperListView, CuDurationStatistics,
-    CuMonitoringMetadata, MonitorComponentMetadata, MonitorTopology,
+    CuLoopTick, CuMonitoringMetadata, MonitorComponentMetadata, MonitorTopology,
 };
 use cu29::prelude::{CuCompactString, CuTime, pools_statistics};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 #[cfg(feature = "log_pane")]
@@ -19,6 +20,9 @@ use std::time::{Duration, Instant};
 use web_time::{Duration, Instant};
 
 const COPPERLIST_RATE_WINDOW: Duration = Duration::from_secs(1);
+/// How long the overrun badge keeps flashing after the last overrun.
+const OVERRUN_FLASH_HOLD: Duration = Duration::from_secs(2);
+const OVERRUN_FLASH_HALF_PERIOD: Duration = Duration::from_millis(250);
 
 #[cfg(feature = "log_pane")]
 const DEFAULT_LOG_CAPACITY: usize = 1_024;
@@ -42,6 +46,7 @@ pub(crate) struct MonitorModelInner {
     pub(crate) component_statuses: Mutex<Vec<ComponentStatus>>,
     pub(crate) pool_stats: Mutex<Vec<PoolStats>>,
     pub(crate) copperlist_stats: Mutex<CopperListStats>,
+    has_loop_ticks: AtomicBool,
 
     #[cfg(feature = "log_pane")]
     pub(crate) log_lines: Mutex<VecDeque<StyledLine>>,
@@ -117,6 +122,7 @@ impl MonitorModel {
                 component_statuses: Mutex::new(vec![ComponentStatus::default(); component_count]),
                 pool_stats: Mutex::new(Vec::new()),
                 copperlist_stats: Mutex::new(copperlist_stats),
+                has_loop_ticks: AtomicBool::new(false),
 
                 #[cfg(feature = "log_pane")]
                 log_lines: Mutex::new(VecDeque::with_capacity(DEFAULT_LOG_CAPACITY)),
@@ -217,6 +223,29 @@ impl MonitorModel {
 
     pub fn observe_copperlist_io(&self, stats: CopperListIoStats) {
         self.inner.copperlist_stats.lock().unwrap().update_io(stats);
+    }
+
+    /// Record a rate limiter tick. Only an overrun takes the lock.
+    pub fn observe_loop_tick(&self, tick: CuLoopTick) {
+        self.inner.has_loop_ticks.store(true, Ordering::Relaxed);
+        if tick.is_overrun() {
+            self.inner
+                .copperlist_stats
+                .lock()
+                .unwrap()
+                .record_overrun(tick, Instant::now());
+        }
+    }
+
+    /// Clear the overrun counters, and with them the badge.
+    pub fn reset_overruns(&self) {
+        self.inner.copperlist_stats.lock().unwrap().reset_overruns();
+    }
+
+    /// False if the loop never reported a tick, so that a missing report does
+    /// not look like a loop on time.
+    pub(crate) fn has_loop_ticks(&self) -> bool {
+        self.inner.has_loop_ticks.load(Ordering::Relaxed)
     }
 
     pub fn update_copperlist_rate(&self, clid: u64) {
@@ -426,6 +455,15 @@ impl PoolStats {
     }
 }
 
+/// Loop overruns to show in the top bar.
+pub(crate) struct OverrunAlert {
+    pub(crate) total: u64,
+    /// Time since the last overrun.
+    pub(crate) age: Duration,
+    /// Set while the badge flashes: true during the bright half.
+    pub(crate) flash: Option<bool>,
+}
+
 #[derive(Clone)]
 pub(crate) struct CopperListStats {
     pub(crate) size_bytes: usize,
@@ -439,6 +477,11 @@ pub(crate) struct CopperListStats {
     pub(crate) dropped_keyframes_total: u64,
     pub(crate) output_stalls_total: u64,
     pub(crate) worst_output_slot_wait: CuDuration,
+    pub(crate) overruns_total: u64,
+    pub(crate) skipped_periods_total: u64,
+    pub(crate) worst_overrun_lateness: CuDuration,
+    /// First and last overrun of the current flash.
+    overrun_flash: Option<(Instant, Instant)>,
     pub(crate) total_copperlists: u64,
     pub(crate) window_copperlists: u64,
     pub(crate) last_seen_clid: Option<u64>,
@@ -460,6 +503,10 @@ impl CopperListStats {
             dropped_keyframes_total: 0,
             output_stalls_total: 0,
             worst_output_slot_wait: CuDuration::MIN,
+            overruns_total: 0,
+            skipped_periods_total: 0,
+            worst_overrun_lateness: CuDuration::MIN,
+            overrun_flash: None,
             total_copperlists: 0,
             window_copperlists: 0,
             last_seen_clid: None,
@@ -486,6 +533,38 @@ impl CopperListStats {
             self.output_stalls_total = self.output_stalls_total.saturating_add(1);
             self.worst_output_slot_wait = self.worst_output_slot_wait.max(stats.output_slot_wait);
         }
+    }
+
+    fn record_overrun(&mut self, tick: CuLoopTick, now: Instant) {
+        self.overruns_total = self.overruns_total.saturating_add(1);
+        self.skipped_periods_total = self
+            .skipped_periods_total
+            .saturating_add(tick.skipped_periods);
+        self.worst_overrun_lateness = self.worst_overrun_lateness.max(tick.lateness);
+        let start = match self.overrun_flash {
+            Some((start, last)) if now.duration_since(last) < OVERRUN_FLASH_HOLD => start,
+            _ => now,
+        };
+        self.overrun_flash = Some((start, now));
+    }
+
+    fn reset_overruns(&mut self) {
+        self.overruns_total = 0;
+        self.skipped_periods_total = 0;
+        self.worst_overrun_lateness = CuDuration::MIN;
+        self.overrun_flash = None;
+    }
+
+    pub(crate) fn overrun_alert(&self, now: Instant) -> Option<OverrunAlert> {
+        let (start, last) = self.overrun_flash?;
+        let age = now.saturating_duration_since(last);
+        let half_periods = now.saturating_duration_since(start).as_millis()
+            / OVERRUN_FLASH_HALF_PERIOD.as_millis();
+        Some(OverrunAlert {
+            total: self.overruns_total,
+            age,
+            flash: (age < OVERRUN_FLASH_HOLD).then_some(half_periods.is_multiple_of(2)),
+        })
     }
 
     fn update_rate(&mut self, clid: u64) {
@@ -633,5 +712,39 @@ mod tests {
         let stats = model.inner.copperlist_stats.lock().unwrap();
         assert_eq!(stats.output_stalls_total, 3);
         assert_eq!(stats.worst_output_slot_wait, CuDuration::from_millis(47));
+    }
+
+    #[test]
+    fn overruns_are_counted_and_flash_until_the_hold_ends() {
+        let tick = |lateness_ms, skipped_periods, overran| {
+            let mut tick = CuLoopTick::default();
+            tick.lateness = CuDuration::from_millis(lateness_ms);
+            tick.skipped_periods = skipped_periods;
+            tick.overran = overran;
+            tick
+        };
+        let model =
+            MonitorModel::from_parts(&[], CopperListInfo::new(0, 0), MonitorTopology::default());
+        assert!(!model.has_loop_ticks());
+
+        model.observe_loop_tick(tick(3, 0, false));
+        assert!(model.has_loop_ticks());
+        let stats = || model.inner.copperlist_stats.lock().unwrap();
+        assert!(stats().overrun_alert(Instant::now()).is_none());
+
+        model.observe_loop_tick(tick(25, 2, true));
+        model.observe_loop_tick(tick(4, 0, true));
+        model.observe_loop_tick(tick(12, 1, false));
+        let stats = stats();
+        assert_eq!(stats.overruns_total, 3);
+        assert_eq!(stats.skipped_periods_total, 3);
+        assert_eq!(stats.worst_overrun_lateness, CuDuration::from_millis(25));
+
+        let (start, last) = stats.overrun_flash.unwrap();
+        let flash = |at| stats.overrun_alert(at).unwrap().flash;
+        assert_eq!(flash(start), Some(true));
+        assert_eq!(flash(start + OVERRUN_FLASH_HALF_PERIOD), Some(false));
+        assert_eq!(flash(start + 2 * OVERRUN_FLASH_HALF_PERIOD), Some(true));
+        assert_eq!(flash(last + OVERRUN_FLASH_HOLD), None);
     }
 }

@@ -207,6 +207,8 @@ uses allocation-free `SyncError`; runtime adapters return `CuError`.
   - `high-precision-limiter`
 - Low-level logging codec registry APIs in `cu29::logcodec`.
 - Low-level monitoring probes and allocation counters.
+- Loop timing reports: `CuMonitor::observe_loop_tick`, `CuLoopTick` and
+  `LoopRateLimiter::wait_for_tick`.
 - Direct unified-log section/header structs, `ApplicationMetadata`, `SectionContext`,
   `CapacityPolicy`, and the metadata-aware unreleased format v3
   ([storage design](log-storage.md)). Lifecycle records

@@ -676,6 +676,119 @@ fn footer_badges_skip_subsystem_when_absent() {
 }
 
 #[test]
+fn overrun_badge_is_in_the_top_bar_of_every_screen() {
+    let model = test_monitor_model();
+    let mut ui = MonitorUi::new(model.clone(), MonitorUiOptions::default());
+    let top_bar = |ui: &mut MonitorUi, width: u16| {
+        let mut terminal = Terminal::new(TestBackend::new(width, 30)).unwrap();
+        terminal.draw(|f| ui.draw(f)).unwrap();
+        terminal.backend().buffer().content[..usize::from(width)].to_vec()
+    };
+    let text = |cells: &[ratatui::buffer::Cell]| -> String {
+        cells.iter().map(|cell| cell.symbol()).collect()
+    };
+    let is_red = |cells: &[ratatui::buffer::Cell], label: &str| {
+        cells
+            .windows(label.len())
+            .any(|cells| text(cells) == label && cells.iter().all(|cell| cell.bg == OVERRUN_RED))
+    };
+    assert!(!text(&top_bar(&mut ui, 200)).contains("OVERRUN"));
+
+    let mut tick = cu29::monitoring::CuLoopTick::default();
+    tick.overran = true;
+    model.observe_loop_tick(tick);
+
+    for tab in TAB_DEFS {
+        ui.set_active_screen(tab.screen);
+        let bar = top_bar(&mut ui, 200);
+        assert!(text(&bar).contains(" LOOP OVERRUN 1 "));
+        // The tab with the details is red until the user opens it.
+        assert_eq!(is_red(&bar, "BW"), tab.screen != MonitorScreen::CopperList);
+        assert!(!is_red(&bar, "MEM"));
+    }
+    for width in [10, 16, 40, 80] {
+        assert!(text(&top_bar(&mut ui, width)).contains("OVERRUN"));
+    }
+
+    ui.set_active_screen(MonitorScreen::CopperList);
+    let details = stream_text(&mut ui, 200, 30);
+    for metric in [
+        "Loop overruns",
+        "Skipped periods",
+        "Worst overrun lateness",
+        "Last overrun",
+    ] {
+        assert!(details.contains(metric));
+    }
+
+    // `r` resets the statistics of the active screen only.
+    ui.set_active_screen(MonitorScreen::Latency);
+    ui.handle_key(MonitorUiKey::Char('r'));
+    assert!(text(&top_bar(&mut ui, 200)).contains("OVERRUN"));
+    ui.set_active_screen(MonitorScreen::CopperList);
+    ui.handle_key(MonitorUiKey::Char('r'));
+    assert!(!text(&top_bar(&mut ui, 200)).contains("OVERRUN"));
+}
+
+#[test]
+fn large_overrun_counts_stay_short_and_leave_the_tabs_visible() {
+    for (count, expected) in [
+        (999, "999"),
+        (1_000, "1.0k"),
+        (12_345, "12.3k"),
+        (999_999, "999.9k"),
+        (4_200_000, "4.2M"),
+        (u64::MAX, "18446744073.7G"),
+    ] {
+        assert_eq!(short_count(count), expected);
+    }
+
+    let model = test_monitor_model();
+    let mut tick = cu29::monitoring::CuLoopTick::default();
+    tick.overran = true;
+    for _ in 0..12_345 {
+        model.observe_loop_tick(tick);
+    }
+    let mut ui = MonitorUi::new(model, MonitorUiOptions::default());
+    ui.set_active_screen(MonitorScreen::CopperList);
+    assert!(stream_text(&mut ui, 200, 30).contains("12345"));
+
+    let last_tab = TAB_DEFS.last().unwrap().label;
+    for width in [80, 90, 100, 120] {
+        let mut terminal = Terminal::new(TestBackend::new(width, 30)).unwrap();
+        terminal.draw(|f| ui.draw(f)).unwrap();
+        let bar: String = terminal.backend().buffer().content[..usize::from(width)]
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        println!("{width:>3} {bar}");
+        assert!(bar.contains(last_tab) && bar.contains("OVERRUN"), "{bar}");
+    }
+}
+
+#[test]
+fn overrun_ages_use_one_unit() {
+    for (secs, expected) in [(12, "12s"), (150, "2m"), (7_300, "2h")] {
+        assert_eq!(short_age(Duration::from_secs(secs)), expected);
+    }
+}
+
+#[test]
+fn loop_metrics_are_not_available_without_ticks() {
+    let model = test_monitor_model();
+    let mut ui = MonitorUi::new(model.clone(), MonitorUiOptions::default());
+    ui.set_active_screen(MonitorScreen::CopperList);
+    let overruns = |ui: &mut MonitorUi| {
+        let text = stream_text(ui, 200, 30);
+        let line = text.lines().find(|l| l.contains("Loop overruns")).unwrap();
+        line.split('│').nth(1).unwrap().trim().to_string()
+    };
+    assert!(overruns(&mut ui).ends_with("n/a"));
+    model.observe_loop_tick(Default::default());
+    assert!(overruns(&mut ui).ends_with(" 0"));
+}
+
+#[test]
 fn clip_with_ellipsis_truncates_long_footer_values() {
     assert_eq!(
         clip_with_ellipsis("balancebot-simulator-east", 12),
