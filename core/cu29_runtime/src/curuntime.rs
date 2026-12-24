@@ -32,7 +32,7 @@ use crate::monitoring::ExecutionProbeHandle;
 #[cfg(feature = "std")]
 use crate::monitoring::MonitorExecutionProbe;
 use crate::monitoring::{
-    ComponentId, CopperListInfo, CuMonitor, CuMonitoringMetadata, CuMonitoringRuntime,
+    ComponentId, CopperListInfo, CuLoopTick, CuMonitor, CuMonitoringMetadata, CuMonitoringRuntime,
     ExecutionMarker, MonitorComponentMetadata, RuntimeExecutionProbe, build_monitor_topology,
     take_last_completed_handle_bytes,
 };
@@ -423,23 +423,41 @@ impl LoopRateLimiter {
 
     #[inline]
     pub fn mark_tick(&mut self, clock: &RobotClock) {
-        self.advance_from(clock.now());
+        self.record_tick(clock, false);
     }
 
     #[inline]
     pub fn limit(&mut self, clock: &RobotClock) {
-        self.wait_until_ready(clock);
-        self.mark_tick(clock);
+        self.wait_for_tick(clock);
     }
 
+    /// Waits for the next deadline, moves it past the current time and reports
+    /// how late the release was.
     #[inline]
-    fn advance_from(&mut self, now: CuTime) {
-        let steps = if now < self.next_deadline {
-            1
+    pub fn wait_for_tick(&mut self, clock: &RobotClock) -> CuLoopTick {
+        let overran = self.is_ready(clock);
+        self.wait_until_ready(clock);
+        self.record_tick(clock, overran)
+    }
+
+    /// Moves the deadline past the current time for a caller that did its own
+    /// waiting and knows whether the loop `overran` the deadline.
+    #[doc(hidden)]
+    #[inline]
+    pub fn record_tick(&mut self, clock: &RobotClock, overran: bool) -> CuLoopTick {
+        let now = clock.now();
+        let lateness = if now < self.next_deadline {
+            CuDuration::MIN
         } else {
-            (now - self.next_deadline).as_nanos() / self.period.as_nanos() + 1
+            now - self.next_deadline
         };
-        self.next_deadline += steps * self.period;
+        let skipped_periods = lateness.as_nanos() / self.period.as_nanos();
+        self.next_deadline += (skipped_periods + 1) * self.period;
+        CuLoopTick {
+            lateness,
+            skipped_periods,
+            overran,
+        }
     }
 
     #[cfg(all(feature = "std", feature = "high-precision-limiter"))]
@@ -4473,6 +4491,49 @@ mod tests {
         limiter.mark_tick(&clock);
 
         assert_eq!(limiter.next_deadline(), CuTime::from_nanos(40_000_000));
+    }
+
+    #[test]
+    fn test_loop_rate_limiter_reports_lateness_and_skipped_periods() {
+        // (now, lateness, skipped periods, next deadline) in ms, for a 10 ms deadline.
+        for (now, lateness, skipped_periods, next_deadline) in [
+            (9, 0, 0, 20),
+            (10, 0, 0, 20),
+            (19, 9, 0, 20),
+            (20, 10, 1, 30),
+            (35, 25, 2, 40),
+        ] {
+            for overran in [false, true] {
+                let (clock, mock) = RobotClock::mock();
+                let mut limiter = LoopRateLimiter::from_rate_target_hz(100, &clock).unwrap();
+                mock.set_value(now * 1_000_000);
+
+                assert_eq!(
+                    limiter.record_tick(&clock, overran),
+                    CuLoopTick {
+                        lateness: CuDuration::from_millis(lateness),
+                        skipped_periods,
+                        overran,
+                    }
+                );
+                assert_eq!(
+                    limiter.next_deadline(),
+                    CuTime::from_nanos(next_deadline * 1_000_000)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_loop_rate_limiter_reports_overrun_when_the_deadline_already_passed() {
+        let (clock, mock) = RobotClock::mock();
+        let mut limiter = LoopRateLimiter::from_rate_target_hz(100, &clock).unwrap();
+        mock.set_value(35_000_000);
+
+        let tick = limiter.wait_for_tick(&clock);
+
+        assert!(tick.overran);
+        assert_eq!(tick.skipped_periods, 2);
     }
 
     #[cfg(feature = "std")]

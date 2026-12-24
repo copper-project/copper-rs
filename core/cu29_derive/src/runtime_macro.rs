@@ -3115,7 +3115,9 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                     break Err(error);
                 }
                 if let Some(limiter) = rate_limiter.as_mut() {
-                    limiter.limit(self.copper_runtime.clock_ref());
+                    let tick = limiter.wait_for_tick(self.copper_runtime.clock_ref());
+                    let culistid = self.copper_runtime.copperlists_manager.next_cl_id();
+                    self.copper_runtime.monitor.observe_loop_tick(culistid, tick);
                 }
             }
         }};
@@ -3256,6 +3258,8 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                     let mut output_slot_wait = cu29::curuntime::OutputSlotWait::default();
                     let mut output_slot_waits = vec![cu29::clock::CuDuration::MIN; max_in_flight];
                     let mut in_flight = 0usize;
+                    // The rate deadline passed while it was all the next launch waited for.
+                    let mut waited_for_deadline = false;
                     let mut stop_launching = false;
                     let mut next_launch_clid = start_clid;
                     let mut next_commit_clid = start_clid;
@@ -3370,11 +3374,14 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                 next_launch_clid += 1;
                                 in_flight += 1;
                                 if let Some(limiter) = dispatch_limiter.as_mut() {
-                                    limiter.mark_tick(clock);
+                                    let tick = limiter.record_tick(clock, !waited_for_deadline);
+                                    waited_for_deadline = false;
+                                    monitor.observe_loop_tick(clid, tick);
                                 }
                                 continue;
                             }
                             waiting_for_storage = true;
+                            waited_for_deadline = false;
                         }
 
                         if in_flight == 0 {
@@ -3403,6 +3410,13 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                                 .map(std::time::Duration::from)
                         };
                         lanes.wait_for_progress(observed_progress, timeout);
+                        // Checked after the wait: a CopperList that completes before the
+                        // deadline ends the wait early, and committing it can still overrun.
+                        waited_for_deadline = timeout.is_some()
+                            && in_flight < max_in_flight
+                            && dispatch_limiter
+                                .as_ref()
+                                .is_some_and(|limiter| limiter.is_ready(clock));
                     }
 
                         fatal_error.map_or(Ok(()), Err)

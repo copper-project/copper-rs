@@ -46,6 +46,26 @@ The monitor offers these screens (some are feature-dependent):
 - **Memory Pools**: A list of the memory pools with their real time usage and statistics (Pool ID, Used/Total, Buffer Size, Handles in Use, Handles/sec).
 - **Debug Output** [`debug_pane`](#debug_pane-feature): The shared `cu_tuimon` log pane showing Copper live logs and captured `stderr`.
 
+## Loop overruns
+
+<img src="doc/overrun.gif" alt="A LOOP OVERRUN badge flashes in the top bar after a slow cycle and during an overload, then keeps the count"></img>
+
+With a `rate_target_hz`, a red `LOOP OVERRUN` badge flashes in the top bar of every screen when the
+loop is not ready at its deadline or skips a period, and the **Bandwidth** tab turns red. Both stop 2
+seconds after the last overrun, and the badge keeps the total. **Bandwidth** shows the overruns, the
+skipped periods, the worst lateness of an overrun and the time since the last one. Press `r` there to
+clear them and the badge.
+
+An overrun is about the loop as a whole. It does not identify the task or the thread that caused it:
+the time can also go to logging, the monitor or the operating system.
+
+One late cycle can cause the next one to overrun too, because it leaves less time before the next
+deadline. At high rates, a high count can also mean that the system wakes the loop late, not that the
+tasks are too slow.
+
+Only the generated run loop (`run_until_shutdown()`) reports overruns. An app that calls `run_one_iteration()`
+itself does not, and **Bandwidth** shows `n/a`.
+
 ## `debug_pane` feature
 
 Enabled by default. Disable with `default-features = false`. Displays real-time logs

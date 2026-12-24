@@ -1119,6 +1119,7 @@ pub fn cu29_runtime::curuntime::LoopRateLimiter::is_ready(&self, clock: &cu29_cl
 pub fn cu29_runtime::curuntime::LoopRateLimiter::limit(&mut self, clock: &cu29_clock::RobotClock)
 pub fn cu29_runtime::curuntime::LoopRateLimiter::mark_tick(&mut self, clock: &cu29_clock::RobotClock)
 pub fn cu29_runtime::curuntime::LoopRateLimiter::remaining(&self, clock: &cu29_clock::RobotClock) -> core::option::Option<cu29_clock::CuDuration>
+pub fn cu29_runtime::curuntime::LoopRateLimiter::wait_for_tick(&mut self, clock: &cu29_clock::RobotClock) -> cu29_runtime::monitoring::CuLoopTick
 pub fn cu29_runtime::curuntime::LoopRateLimiter::wait_until_ready(&self, clock: &cu29_clock::RobotClock)
 pub struct cu29_runtime::curuntime::RuntimeLifecycleRecord
 pub cu29_runtime::curuntime::RuntimeLifecycleRecord::event: cu29_runtime::curuntime::RuntimeLifecycleEvent
@@ -1704,6 +1705,12 @@ pub const fn cu29_runtime::monitoring::CuListSlot::index(self) -> usize
 pub const fn cu29_runtime::monitoring::CuListSlot::new(index: usize) -> Self
 impl core::convert::From<cu29_runtime::monitoring::CuListSlot> for usize
 pub fn usize::from(value: cu29_runtime::monitoring::CuListSlot) -> Self
+#[non_exhaustive] pub struct cu29_runtime::monitoring::CuLoopTick
+pub cu29_runtime::monitoring::CuLoopTick::lateness: cu29_clock::CuDuration
+pub cu29_runtime::monitoring::CuLoopTick::overran: bool
+pub cu29_runtime::monitoring::CuLoopTick::skipped_periods: u64
+impl cu29_runtime::monitoring::CuLoopTick
+pub const fn cu29_runtime::monitoring::CuLoopTick::is_overrun(&self) -> bool
 pub struct cu29_runtime::monitoring::CuMonitoringMetadata
 impl cu29_runtime::monitoring::CuMonitoringMetadata
 pub fn cu29_runtime::monitoring::CuMonitoringMetadata::component(&self, component_id: cu29_runtime::monitoring::ComponentId) -> &'static cu29_runtime::monitoring::MonitorComponentMetadata
@@ -1845,6 +1852,7 @@ impl cu29_runtime::monitoring::CuMonitor for cu29_runtime::monitoring::NoMonitor
 pub fn cu29_runtime::monitoring::NoMonitor::new(_metadata: cu29_runtime::monitoring::CuMonitoringMetadata, _runtime: cu29_runtime::monitoring::CuMonitoringRuntime) -> cu29_traits::CuResult<Self>
 pub fn cu29_runtime::monitoring::NoMonitor::observe_alloc(&self, _component_id: cu29_runtime::monitoring::ComponentId, _step: cu29_runtime::monitoring::CuComponentState, _allocated_bytes: usize, _deallocated_bytes: usize)
 pub fn cu29_runtime::monitoring::NoMonitor::observe_copperlist_io(&self, _stats: cu29_runtime::monitoring::CopperListIoStats)
+pub fn cu29_runtime::monitoring::NoMonitor::observe_loop_tick(&self, _culistid: u64, _tick: cu29_runtime::monitoring::CuLoopTick)
 pub fn cu29_runtime::monitoring::NoMonitor::process_copperlist(&self, _ctx: &cu29_runtime::context::CuContext, _view: cu29_runtime::monitoring::CopperListView<'_>) -> cu29_traits::CuResult<()>
 pub fn cu29_runtime::monitoring::NoMonitor::process_error(&self, _component_id: cu29_runtime::monitoring::ComponentId, _step: cu29_runtime::monitoring::CuComponentState, _error: &cu29_traits::CuError) -> cu29_runtime::monitoring::Decision
 pub fn cu29_runtime::monitoring::NoMonitor::process_panic(&self, _panic_message: &str)
@@ -1884,6 +1892,7 @@ pub trait cu29_runtime::monitoring::CuMonitor: core::marker::Sized
 pub fn cu29_runtime::monitoring::CuMonitor::new(metadata: cu29_runtime::monitoring::CuMonitoringMetadata, runtime: cu29_runtime::monitoring::CuMonitoringRuntime) -> cu29_traits::CuResult<Self> where Self: core::marker::Sized
 pub fn cu29_runtime::monitoring::CuMonitor::observe_alloc(&self, _component_id: cu29_runtime::monitoring::ComponentId, _step: cu29_runtime::monitoring::CuComponentState, _allocated_bytes: usize, _deallocated_bytes: usize)
 pub fn cu29_runtime::monitoring::CuMonitor::observe_copperlist_io(&self, _stats: cu29_runtime::monitoring::CopperListIoStats)
+pub fn cu29_runtime::monitoring::CuMonitor::observe_loop_tick(&self, _culistid: u64, _tick: cu29_runtime::monitoring::CuLoopTick)
 pub fn cu29_runtime::monitoring::CuMonitor::process_copperlist(&self, _ctx: &cu29_runtime::context::CuContext, view: cu29_runtime::monitoring::CopperListView<'_>) -> cu29_traits::CuResult<()>
 pub fn cu29_runtime::monitoring::CuMonitor::process_error(&self, component_id: cu29_runtime::monitoring::ComponentId, step: cu29_runtime::monitoring::CuComponentState, error: &cu29_traits::CuError) -> cu29_runtime::monitoring::Decision
 pub fn cu29_runtime::monitoring::CuMonitor::process_panic(&self, _panic_message: &str)
@@ -1893,6 +1902,7 @@ impl cu29_runtime::monitoring::CuMonitor for cu29_runtime::monitoring::NoMonitor
 pub fn cu29_runtime::monitoring::NoMonitor::new(_metadata: cu29_runtime::monitoring::CuMonitoringMetadata, _runtime: cu29_runtime::monitoring::CuMonitoringRuntime) -> cu29_traits::CuResult<Self>
 pub fn cu29_runtime::monitoring::NoMonitor::observe_alloc(&self, _component_id: cu29_runtime::monitoring::ComponentId, _step: cu29_runtime::monitoring::CuComponentState, _allocated_bytes: usize, _deallocated_bytes: usize)
 pub fn cu29_runtime::monitoring::NoMonitor::observe_copperlist_io(&self, _stats: cu29_runtime::monitoring::CopperListIoStats)
+pub fn cu29_runtime::monitoring::NoMonitor::observe_loop_tick(&self, _culistid: u64, _tick: cu29_runtime::monitoring::CuLoopTick)
 pub fn cu29_runtime::monitoring::NoMonitor::process_copperlist(&self, _ctx: &cu29_runtime::context::CuContext, _view: cu29_runtime::monitoring::CopperListView<'_>) -> cu29_traits::CuResult<()>
 pub fn cu29_runtime::monitoring::NoMonitor::process_error(&self, _component_id: cu29_runtime::monitoring::ComponentId, _step: cu29_runtime::monitoring::CuComponentState, _error: &cu29_traits::CuError) -> cu29_runtime::monitoring::Decision
 pub fn cu29_runtime::monitoring::NoMonitor::process_panic(&self, _panic_message: &str)
@@ -1902,6 +1912,7 @@ impl<M0: cu29_runtime::monitoring::CuMonitor, M1: cu29_runtime::monitoring::CuMo
 pub fn (M0, M1, M2, M3, M4, M5)::new(metadata: cu29_runtime::monitoring::CuMonitoringMetadata, runtime: cu29_runtime::monitoring::CuMonitoringRuntime) -> cu29_traits::CuResult<Self> where Self: core::marker::Sized
 pub fn (M0, M1, M2, M3, M4, M5)::observe_alloc(&self, component_id: cu29_runtime::monitoring::ComponentId, step: cu29_runtime::monitoring::CuComponentState, allocated_bytes: usize, deallocated_bytes: usize)
 pub fn (M0, M1, M2, M3, M4, M5)::observe_copperlist_io(&self, stats: cu29_runtime::monitoring::CopperListIoStats)
+pub fn (M0, M1, M2, M3, M4, M5)::observe_loop_tick(&self, culistid: u64, tick: cu29_runtime::monitoring::CuLoopTick)
 pub fn (M0, M1, M2, M3, M4, M5)::process_copperlist(&self, ctx: &cu29_runtime::context::CuContext, view: cu29_runtime::monitoring::CopperListView<'_>) -> cu29_traits::CuResult<()>
 pub fn (M0, M1, M2, M3, M4, M5)::process_error(&self, component_id: cu29_runtime::monitoring::ComponentId, step: cu29_runtime::monitoring::CuComponentState, error: &cu29_traits::CuError) -> cu29_runtime::monitoring::Decision
 pub fn (M0, M1, M2, M3, M4, M5)::process_panic(&self, panic_message: &str)
@@ -1911,6 +1922,7 @@ impl<M0: cu29_runtime::monitoring::CuMonitor, M1: cu29_runtime::monitoring::CuMo
 pub fn (M0, M1, M2, M3, M4)::new(metadata: cu29_runtime::monitoring::CuMonitoringMetadata, runtime: cu29_runtime::monitoring::CuMonitoringRuntime) -> cu29_traits::CuResult<Self> where Self: core::marker::Sized
 pub fn (M0, M1, M2, M3, M4)::observe_alloc(&self, component_id: cu29_runtime::monitoring::ComponentId, step: cu29_runtime::monitoring::CuComponentState, allocated_bytes: usize, deallocated_bytes: usize)
 pub fn (M0, M1, M2, M3, M4)::observe_copperlist_io(&self, stats: cu29_runtime::monitoring::CopperListIoStats)
+pub fn (M0, M1, M2, M3, M4)::observe_loop_tick(&self, culistid: u64, tick: cu29_runtime::monitoring::CuLoopTick)
 pub fn (M0, M1, M2, M3, M4)::process_copperlist(&self, ctx: &cu29_runtime::context::CuContext, view: cu29_runtime::monitoring::CopperListView<'_>) -> cu29_traits::CuResult<()>
 pub fn (M0, M1, M2, M3, M4)::process_error(&self, component_id: cu29_runtime::monitoring::ComponentId, step: cu29_runtime::monitoring::CuComponentState, error: &cu29_traits::CuError) -> cu29_runtime::monitoring::Decision
 pub fn (M0, M1, M2, M3, M4)::process_panic(&self, panic_message: &str)
@@ -1920,6 +1932,7 @@ impl<M0: cu29_runtime::monitoring::CuMonitor, M1: cu29_runtime::monitoring::CuMo
 pub fn (M0, M1, M2, M3)::new(metadata: cu29_runtime::monitoring::CuMonitoringMetadata, runtime: cu29_runtime::monitoring::CuMonitoringRuntime) -> cu29_traits::CuResult<Self> where Self: core::marker::Sized
 pub fn (M0, M1, M2, M3)::observe_alloc(&self, component_id: cu29_runtime::monitoring::ComponentId, step: cu29_runtime::monitoring::CuComponentState, allocated_bytes: usize, deallocated_bytes: usize)
 pub fn (M0, M1, M2, M3)::observe_copperlist_io(&self, stats: cu29_runtime::monitoring::CopperListIoStats)
+pub fn (M0, M1, M2, M3)::observe_loop_tick(&self, culistid: u64, tick: cu29_runtime::monitoring::CuLoopTick)
 pub fn (M0, M1, M2, M3)::process_copperlist(&self, ctx: &cu29_runtime::context::CuContext, view: cu29_runtime::monitoring::CopperListView<'_>) -> cu29_traits::CuResult<()>
 pub fn (M0, M1, M2, M3)::process_error(&self, component_id: cu29_runtime::monitoring::ComponentId, step: cu29_runtime::monitoring::CuComponentState, error: &cu29_traits::CuError) -> cu29_runtime::monitoring::Decision
 pub fn (M0, M1, M2, M3)::process_panic(&self, panic_message: &str)
@@ -1929,6 +1942,7 @@ impl<M0: cu29_runtime::monitoring::CuMonitor, M1: cu29_runtime::monitoring::CuMo
 pub fn (M0, M1, M2)::new(metadata: cu29_runtime::monitoring::CuMonitoringMetadata, runtime: cu29_runtime::monitoring::CuMonitoringRuntime) -> cu29_traits::CuResult<Self> where Self: core::marker::Sized
 pub fn (M0, M1, M2)::observe_alloc(&self, component_id: cu29_runtime::monitoring::ComponentId, step: cu29_runtime::monitoring::CuComponentState, allocated_bytes: usize, deallocated_bytes: usize)
 pub fn (M0, M1, M2)::observe_copperlist_io(&self, stats: cu29_runtime::monitoring::CopperListIoStats)
+pub fn (M0, M1, M2)::observe_loop_tick(&self, culistid: u64, tick: cu29_runtime::monitoring::CuLoopTick)
 pub fn (M0, M1, M2)::process_copperlist(&self, ctx: &cu29_runtime::context::CuContext, view: cu29_runtime::monitoring::CopperListView<'_>) -> cu29_traits::CuResult<()>
 pub fn (M0, M1, M2)::process_error(&self, component_id: cu29_runtime::monitoring::ComponentId, step: cu29_runtime::monitoring::CuComponentState, error: &cu29_traits::CuError) -> cu29_runtime::monitoring::Decision
 pub fn (M0, M1, M2)::process_panic(&self, panic_message: &str)
@@ -1938,6 +1952,7 @@ impl<M0: cu29_runtime::monitoring::CuMonitor, M1: cu29_runtime::monitoring::CuMo
 pub fn (M0, M1)::new(metadata: cu29_runtime::monitoring::CuMonitoringMetadata, runtime: cu29_runtime::monitoring::CuMonitoringRuntime) -> cu29_traits::CuResult<Self> where Self: core::marker::Sized
 pub fn (M0, M1)::observe_alloc(&self, component_id: cu29_runtime::monitoring::ComponentId, step: cu29_runtime::monitoring::CuComponentState, allocated_bytes: usize, deallocated_bytes: usize)
 pub fn (M0, M1)::observe_copperlist_io(&self, stats: cu29_runtime::monitoring::CopperListIoStats)
+pub fn (M0, M1)::observe_loop_tick(&self, culistid: u64, tick: cu29_runtime::monitoring::CuLoopTick)
 pub fn (M0, M1)::process_copperlist(&self, ctx: &cu29_runtime::context::CuContext, view: cu29_runtime::monitoring::CopperListView<'_>) -> cu29_traits::CuResult<()>
 pub fn (M0, M1)::process_error(&self, component_id: cu29_runtime::monitoring::ComponentId, step: cu29_runtime::monitoring::CuComponentState, error: &cu29_traits::CuError) -> cu29_runtime::monitoring::Decision
 pub fn (M0, M1)::process_panic(&self, panic_message: &str)
