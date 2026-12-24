@@ -37,8 +37,10 @@ including addressed Raft traffic and membership updates. The console uses
 the local ground station. Use the native build for Zenoh, the separate UDP
 console, audio and recording.
 
-For static hosting, run `just web-dist` and publish the contents of
-`target/web/` together over HTTPS. Serve `.wasm` as `application/wasm`.
+Run `just web-dist` to build `target/web/drone-show/`. In Bunny storage,
+open the `copper` zone’s `demo/` directory and drag the **drone-show** folder
+into it. The entry point is `demo/drone-show/index.html`. For other hosts,
+serve the folder over HTTPS with `.wasm` as `application/wasm`.
 
 ## Run the native simulation
 
