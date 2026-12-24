@@ -184,8 +184,7 @@ impl CuLogMon {
         let e2e_p50 = state.end_to_end.percentile(0.5).as_micros();
         let e2e_p90 = state.end_to_end.percentile(0.9).as_micros();
         let e2e_p99 = state.end_to_end.percentile(0.99).as_micros();
-        // Max can skew low if a bucket underflows; keep it at least as high as p99.
-        let e2e_max = state.end_to_end.max().as_micros().max(e2e_p99);
+        let e2e_max = state.end_to_end.max().as_micros();
 
         Some(Snapshot {
             copperlist_index: state.total_copperlists,
@@ -493,6 +492,33 @@ fn ranks_zero_duration_samples_and_clears_window_maxima() {
     );
     window.reset_window(CuTime(1));
     assert!(find_top_components_by_max(&window.per_component, 4).is_empty());
+}
+
+#[test]
+fn reports_latencies_within_the_recorded_range() {
+    let max_sample = monitor_max_sample(None).unwrap();
+    let mut window = WindowState::new(0, max_sample);
+    window.last_report_at = Some(CuTime(0));
+    for micros in 900..=1_000 {
+        window.end_to_end.record(CuDuration::from_micros(micros));
+    }
+    let monitor = CuLogMon {
+        components: &[],
+        component_count: 0,
+        window: Mutex::new(WindowState::new(0, max_sample)),
+    };
+    let snapshot = monitor
+        .compute_snapshot(&window, CuTime::from_secs(1))
+        .unwrap();
+    assert_eq!(
+        [
+            snapshot.e2e_p50_us,
+            snapshot.e2e_p90_us,
+            snapshot.e2e_p99_us,
+            snapshot.e2e_max_us,
+        ],
+        [949, 989, 998, 1_000]
+    );
 }
 
 #[test]
