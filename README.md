@@ -61,7 +61,7 @@ The swarm gives you a live console for all 200 drones.
       <br />
       <strong><a href="https://cdn.copper-robotics.com/demo/drone-show/index.html">Deterministic Autonomous Robot Swarm</a></strong>
       <br />
-      Press <kbd>A</kbd> to launch 200 drones, then <kbd>H</kbd> for a double helix. Select the leader and press <kbd>Enter</kbd> to watch the swarm elect a replacement.
+      Press <kbd>A</kbd> to launch 200 drones, then <kbd>H</kbd> for a double helix. Select the leader and press <kbd>Enter</kbd> to trigger an election.
       <br />
       <a href="examples/cu_drone_show">Source code</a>
     </td>
@@ -85,7 +85,7 @@ The swarm gives you a live console for all 200 drones.
       <br />
       <strong><a href="https://cdn.copper-robotics.com/demo/fc-urban/index.html">Fly the city in FPV</a></strong>
       <br />
-      Take the controls and pilot the quadcopter yourself. Use the keyboard to explore the city through its onboard camera.
+      Use the keyboard to fly the quadcopter and see the city through its onboard camera.
       <br />
       <a href="examples/cu_flight_controller">Source code</a>
     </td>
