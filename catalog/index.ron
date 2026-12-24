@@ -30,6 +30,10 @@
         (name: "cu-livox", source: GitHub(path: "components/sources/cu_livox")),
         (name: "cu-logmon", source: GitHub(path: "components/monitors/cu_logmon")),
         (name: "cu-micoairh743", source: GitHub(path: "components/res/cu_micoairh743")),
+        (
+            name: "cu-mid360",
+            source: GitHub(repo: Some("karmicthreat/cu_mid360"), rev: Some("main"), path: "."),
+        ),
         (name: "cu-mpu9250", source: GitHub(path: "components/sources/cu_mpu9250")),
         (name: "cu-msp-bridge", source: GitHub(path: "components/bridges/cu_msp_bridge")),
         (name: "cu-msp-lib", source: GitHub(path: "components/libs/cu_msp_lib")),

@@ -18,7 +18,11 @@ use ratatui::widgets::{Block, BorderType, Borders, Cell, Paragraph, Row, Statefu
 use std::collections::HashMap;
 #[cfg(feature = "dag")]
 use std::marker::PhantomData;
+#[cfg(native)]
+use std::time::{Duration, Instant};
 use tui_widgets::scrollview::{ScrollView, ScrollViewState};
+#[cfg(browser)]
+use web_time::{Duration, Instant};
 
 use cu29::monitoring::{ComponentId, ComponentType, MonitorComponentMetadata};
 
@@ -130,7 +134,7 @@ struct TabHitbox {
 
 #[derive(Clone, Copy)]
 enum HelpAction {
-    ResetLatency,
+    ResetStats,
     Quit,
 }
 
@@ -142,6 +146,8 @@ struct HelpHitbox {
     width: u16,
     height: u16,
 }
+
+const OVERRUN_RED: Color = Color::Rgb(230, 28, 28);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct FooterBadge {
@@ -315,9 +321,7 @@ impl MonitorUi {
                     self.active_screen = screen;
                 } else {
                     match key {
-                        'r' if self.active_screen == MonitorScreen::Latency => {
-                            self.model.reset_latency();
-                        }
+                        'r' => self.reset_active_stats(),
                         'j' => self.scroll(ScrollDirection::Down, 1),
                         'k' => self.scroll(ScrollDirection::Up, 1),
                         'h' => self.scroll(ScrollDirection::Left, 5),
@@ -444,11 +448,7 @@ impl MonitorUi {
                 continue;
             }
             match hitbox.action {
-                HelpAction::ResetLatency => {
-                    if self.active_screen == MonitorScreen::Latency {
-                        self.model.reset_latency();
-                    }
-                }
+                HelpAction::ResetStats => self.reset_active_stats(),
                 HelpAction::Quit => return MonitorUiAction::QuitRequested,
             }
             return MonitorUiAction::None;
@@ -465,6 +465,15 @@ impl MonitorUi {
         }
 
         MonitorUiAction::None
+    }
+
+    /// Resets the statistics that the active screen shows, if it has any to reset.
+    fn reset_active_stats(&self) {
+        match self.active_screen {
+            MonitorScreen::Latency => self.model.reset_latency(),
+            MonitorScreen::CopperList => self.model.reset_overruns(),
+            _ => {}
+        }
     }
 
     pub fn mark_graph_dirty(&mut self) {
@@ -673,7 +682,7 @@ impl MonitorUi {
 
         let table = Table::new(
             rows,
-            &[
+            [
                 Constraint::Length(self.runtime_node_col_width),
                 Constraint::Length(10),
                 Constraint::Length(10),
@@ -789,7 +798,7 @@ impl MonitorUi {
 
         let table = Table::new(
             rows,
-            &[
+            [
                 Constraint::Fill(1),
                 Constraint::Length(36),
                 Constraint::Length(13),
@@ -842,6 +851,21 @@ impl MonitorUi {
         } else {
             stats.worst_output_slot_wait.to_string()
         };
+        let has_loop_ticks = self.model.has_loop_ticks();
+        let loop_metric = |value: String| {
+            if has_loop_ticks {
+                value
+            } else {
+                "n/a".to_string()
+            }
+        };
+        let overruns_style = if stats.overruns_total == 0 {
+            Style::default()
+        } else {
+            Style::default()
+                .fg(palette::LIGHT_RED)
+                .add_modifier(Modifier::BOLD)
+        };
 
         let header_cells = ["Metric", "Value"].iter().map(|header| {
             Cell::from(Line::from(*header)).style(
@@ -884,6 +908,28 @@ impl MonitorUi {
         };
         let mem_rows = vec![
             row("Observed rate", rate_display).style(rate_style),
+            row(
+                "Loop overruns",
+                loop_metric(stats.overruns_total.to_string()),
+            )
+            .style(overruns_style),
+            row(
+                "Skipped periods",
+                loop_metric(stats.skipped_periods_total.to_string()),
+            )
+            .style(overruns_style),
+            row(
+                "Worst overrun lateness",
+                loop_metric(stats.worst_overrun_lateness.to_string()),
+            ),
+            row(
+                "Last overrun",
+                stats
+                    .overrun_alert(Instant::now())
+                    .map_or("n/a".to_string(), |alert| {
+                        format!("{} ago", short_age(alert.age))
+                    }),
+            ),
             spacer.clone(),
             row("CopperList size", size_display),
             row("Pool memory used", handles_display),
@@ -1270,6 +1316,15 @@ impl MonitorUi {
     }
 
     fn render_tabs(&mut self, f: &mut Frame, area: Rect) {
+        let bar = area;
+        let alert = self
+            .model
+            .inner
+            .copperlist_stats
+            .lock()
+            .unwrap()
+            .overrun_alert(Instant::now());
+        let overrunning = alert.as_ref().is_some_and(|alert| alert.flash.is_some());
         let [area, mascot] =
             Layout::horizontal([Constraint::Min(0), Constraint::Length(4)]).areas(area);
         let base_bg = Color::Rgb(16, 18, 20);
@@ -1288,7 +1343,13 @@ impl MonitorUi {
         for (i, tab) in TAB_DEFS.iter().enumerate() {
             let key = ((b'1' + i as u8) as char).to_string();
             let is_active = self.active_screen == tab.screen;
-            let bg = if is_active { active_bg } else { inactive_bg };
+            let bg = if is_active {
+                active_bg
+            } else if overrunning && tab.screen == MonitorScreen::CopperList {
+                OVERRUN_RED
+            } else {
+                inactive_bg
+            };
             let fg = if is_active { active_fg } else { inactive_fg };
             let label_style = if is_active {
                 Style::default().fg(fg).bg(bg).add_modifier(Modifier::BOLD)
@@ -1331,6 +1392,28 @@ impl MonitorUi {
                 .style(Style::default().fg(active_fg).bg(base_bg)),
             mascot,
         );
+
+        if let Some(alert) = alert {
+            let free = |right: u16| right.saturating_sub(cursor_x);
+            let count = short_count(alert.total);
+            // The longest label that fits next to the tabs. On a narrow terminal the badge takes
+            // the place of the mascot, then of the last tabs.
+            let (badge, right) = [
+                (format!("LOOP OVERRUN {count}"), area.right()),
+                (format!("OVERRUN {count}"), area.right()),
+                (format!("OVERRUN {count}"), bar.right()),
+                ("OVERRUN".to_string(), bar.right()),
+            ]
+            .into_iter()
+            .map(|(label, right)| (overrun_badge(label, alert.flash, base_bg), right))
+            .find(|(badge, right)| badge.width() as u16 <= free(*right))
+            .unwrap_or_else(|| {
+                let badge = overrun_badge("OVERRUN".to_string(), alert.flash, base_bg);
+                (badge, bar.right())
+            });
+            let width = (badge.width() as u16).min(bar.width);
+            f.render_widget(badge, Rect::new(right - width, bar.y, width, bar.height));
+        }
     }
 
     fn render_help(&mut self, f: &mut Frame, area: Rect) {
@@ -1348,9 +1431,9 @@ impl MonitorUi {
             (tab_key_hint(), "Tabs", Color::Rgb(86, 114, 98), None),
             (
                 "r".to_string(),
-                "Reset latency",
+                "Reset stats",
                 Color::Rgb(136, 92, 78),
-                Some(HelpAction::ResetLatency),
+                Some(HelpAction::ResetStats),
             ),
             (
                 "hjkl/←↑→↓".to_string(),
@@ -2020,6 +2103,42 @@ fn footer_badges(identity: MonitorFooterIdentity, clid: u64) -> Vec<FooterBadge>
         },
     ]);
     badges
+}
+
+fn overrun_badge(label: String, flash: Option<bool>, base_bg: Color) -> Line<'static> {
+    let (bg, fg) = match flash {
+        Some(true) => (OVERRUN_RED, Color::Rgb(255, 255, 255)),
+        Some(false) => (Color::Rgb(96, 20, 20), Color::Rgb(255, 255, 255)),
+        None => (Color::Rgb(74, 40, 44), Color::Rgb(236, 200, 200)),
+    };
+    let edge = Style::default().fg(bg).bg(base_bg);
+    Line::from(vec![
+        Span::styled("", edge),
+        Span::styled(
+            format!(" {label} "),
+            Style::default().fg(fg).bg(bg).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled("", edge),
+    ])
+}
+
+/// At most six characters below a billion, so that the badge stays short.
+fn short_count(count: u64) -> String {
+    let (unit, suffix) = match count {
+        0..1_000 => return count.to_string(),
+        1_000..1_000_000 => (1_000, "k"),
+        1_000_000..1_000_000_000 => (1_000_000, "M"),
+        _ => (1_000_000_000, "G"),
+    };
+    format!("{}.{}{suffix}", count / unit, count % unit / (unit / 10))
+}
+
+fn short_age(age: Duration) -> String {
+    match age.as_secs() {
+        secs @ 0..60 => format!("{secs}s"),
+        secs @ 60..3600 => format!("{}m", secs / 60),
+        secs => format!("{}h", secs / 3600),
+    }
 }
 
 fn footer_badge_line(badges: &[FooterBadge], base_bg: Color) -> (Line<'static>, u16) {

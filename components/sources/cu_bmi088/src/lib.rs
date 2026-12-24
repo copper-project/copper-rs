@@ -356,7 +356,7 @@ where
             .map_err(|err| map_error("bmi088 temp msb", err))?;
         let temp_lsb = spi_read_reg_2(&mut self.spi, &mut self.acc_cs, BMI088_ACC_REG_TEMP_LSB)
             .map_err(|err| map_error("bmi088 temp lsb", err))?;
-        let temp_raw = (temp_msb as i16) * 8 + (temp_lsb as i16) / 32;
+        let temp_raw = bytes_to_i16(temp_lsb, temp_msb) >> 5;
         let temp_c = (temp_raw as f32) * 0.125 + 23.0;
 
         // Remap BMI088 axes into NED body frame: +X forward, +Y right, +Z down.
@@ -508,5 +508,77 @@ fn accel_range_g_from_reg(range_reg: u8) -> f32 {
         0x01 => 6.0,
         0x02 => 12.0,
         _ => 24.0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::convert::Infallible;
+    use cu29::units::si::thermodynamic_temperature::degree_celsius;
+
+    struct FakeSpi {
+        temp_regs: [u8; 2],
+    }
+
+    impl Transfer<u8> for FakeSpi {
+        type Error = Infallible;
+
+        fn transfer<'w>(&mut self, words: &'w mut [u8]) -> Result<&'w [u8], Infallible> {
+            // Accelerometer register reads are 3 bytes long, gyroscope ones 2.
+            match (words[0] & 0x7f, words.len()) {
+                (BMI088_ACC_REG_CHIP_ID, 3) => words[2] = BMI088_ACC_CHIP_ID,
+                (BMI088_GYR_REG_CHIP_ID, 2) => words[1] = BMI088_GYR_CHIP_ID,
+                (BMI088_ACC_REG_TEMP_MSB, 3) => words[2] = self.temp_regs[0],
+                (BMI088_ACC_REG_TEMP_LSB, 3) => words[2] = self.temp_regs[1],
+                _ => {}
+            }
+            Ok(words)
+        }
+    }
+
+    struct FakePin;
+
+    impl OutputPin for FakePin {
+        type Error = Infallible;
+
+        fn set_low(&mut self) -> Result<(), Infallible> {
+            Ok(())
+        }
+
+        fn set_high(&mut self) -> Result<(), Infallible> {
+            Ok(())
+        }
+    }
+
+    struct FakeDelay;
+
+    impl DelayMs<u32> for FakeDelay {
+        fn delay_ms(&mut self, _ms: u32) {}
+    }
+
+    #[test]
+    fn test_temperature_below_23_celsius() {
+        for (temp_regs, expected_c) in [
+            ([0x00, 0x00], 23.0),
+            ([0x00, 0x20], 23.125),
+            ([0x7f, 0xe0], 150.875),
+            ([0xff, 0xe0], 22.875),
+            ([0xfd, 0x00], 20.0),
+            ([0xe0, 0x00], -9.0),
+            ([0xc1, 0x00], -40.0),
+        ] {
+            let spi = FakeSpi { temp_regs };
+            let mut driver = Bmi088Driver::new(spi, FakePin, FakePin, FakeDelay).unwrap();
+            let temp_c = driver
+                .read_measure()
+                .unwrap()
+                .temperature
+                .get::<degree_celsius>();
+            assert!(
+                (temp_c - expected_c).abs() < 1e-3,
+                "registers {temp_regs:02x?}: got {temp_c}, expected {expected_c}"
+            );
+        }
     }
 }

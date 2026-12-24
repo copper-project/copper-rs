@@ -12,7 +12,7 @@ use bevy::window::PrimaryWindow;
 use cu_tuimon::{MonitorLogCapture, MonitorUi, MonitorUiAction, MonitorUiEvent, MonitorUiKey};
 use cu29::context::CuContext;
 use cu29::monitoring::{
-    ComponentId, CopperListIoStats, CopperListView, CuComponentState, CuMonitor,
+    ComponentId, CopperListIoStats, CopperListView, CuComponentState, CuLoopTick, CuMonitor,
     CuMonitoringMetadata, CuMonitoringRuntime, Decision,
 };
 use cu29::{CuError, CuResult};
@@ -65,6 +65,10 @@ impl CuMonitor for CuBevyMon {
 
     fn observe_copperlist_io(&self, stats: CopperListIoStats) {
         self.model.observe_copperlist_io(stats);
+    }
+
+    fn observe_loop_tick(&self, _culistid: u64, tick: CuLoopTick) {
+        self.model.observe_loop_tick(tick);
     }
 
     fn process_error(
