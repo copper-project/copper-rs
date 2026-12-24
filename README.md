@@ -37,12 +37,13 @@ Already flying, driving, swimming, spacefaring, powering humanoids, and moving r
 
 ## See It Run
 
-These are the same Copper applications used on physical robots, recompiled for the
-browser. The simulator runs beside a live view of the Copper task graph and latency.
+Run Copper applications in your browser with WebAssembly. The flight controller
+and BalanceBot show the task graph and latency alongside the simulation.
+The swarm gives you a live console for all 200 drones.
 
 <table>
   <tr>
-    <td width="34%" valign="top">
+    <td width="50%" valign="top">
       <a href="https://cdn.copper-robotics.com/demo/fc-forest/index.html">
         <img src="doc/static/demo-forest-browser.jpg" alt="Drone flying through the forest with the ViTFly depth view and Copper monitor alongside" width="100%" />
       </a>
@@ -53,7 +54,20 @@ browser. The simulator runs beside a live view of the Copper task graph and late
       <br />
       <a href="examples/cu_flight_controller">Source code</a>
     </td>
-    <td width="33%" valign="top">
+    <td width="50%" valign="top">
+      <a href="https://cdn.copper-robotics.com/demo/drone-show/index.html">
+        <img src="doc/static/demo-drone-show-browser.png" alt="200 drones flying a green and violet double helix beside the fleet console" width="100%" />
+      </a>
+      <br />
+      <strong><a href="https://cdn.copper-robotics.com/demo/drone-show/index.html">Deterministic Autonomous Robot Swarm</a></strong>
+      <br />
+      Press <kbd>A</kbd> to launch 200 drones, then <kbd>H</kbd> for a double helix. Select the leader and press <kbd>Enter</kbd> to watch the swarm elect a replacement.
+      <br />
+      <a href="examples/cu_drone_show">Source code</a>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
       <a href="https://cdn.copper-robotics.com/demo/balancebot/index.html">
         <img src="doc/static/demo-balancebot-browser.png" alt="BalanceBot browser demo" width="100%" />
       </a>
@@ -64,7 +78,7 @@ browser. The simulator runs beside a live view of the Copper task graph and late
       <br />
       <a href="examples/cu_rp_balancebot">Source code</a>
     </td>
-    <td width="33%" valign="top">
+    <td width="50%" valign="top">
       <a href="https://cdn.copper-robotics.com/demo/fc-urban/index.html">
         <img src="doc/static/demo-flight-controller-browser.png" alt="Flight controller browser demo" width="100%" />
       </a>
