@@ -6,11 +6,15 @@ use bevy::prelude::*;
 pub struct HelpValues;
 
 pub fn setup(mut commands: Commands) {
+    commands.spawn(panel());
+}
+
+pub fn panel() -> impl Bundle {
     let font = TextFont {
         font_size: FontSize::Px(12.),
         ..default()
     };
-    commands.spawn((
+    (
         Name::new("sim-help"),
         Node {
             position_type: PositionType::Absolute,
@@ -38,9 +42,15 @@ pub fn setup(mut commands: Commands) {
                 TextLayout::no_wrap(),
                 TextColor(Color::srgb(0.78, 0.86, 0.96)),
             ),
-            (HelpValues, Text::default(), TextLayout::no_wrap(), font, TextColor(Color::WHITE)),
+            (
+                HelpValues,
+                Text::default(),
+                TextLayout::no_wrap(),
+                font,
+                TextColor(Color::WHITE)
+            ),
         ],
-    ));
+    )
 }
 
 type DisplayState = (Cue, bool, bool, Level, usize, usize, bool, Mode);

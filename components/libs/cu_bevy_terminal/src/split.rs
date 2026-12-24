@@ -161,7 +161,8 @@ pub fn spawn_split_layout(
                         monitor_texture_node = Some(
                             panel
                                 .spawn((
-                                    ImageNode::new(monitor_texture.clone()),
+                                    ImageNode::new(monitor_texture.clone())
+                                        .with_mode(bevy::ui::widget::NodeImageMode::Stretch),
                                     UiNode {
                                         width: Val::Percent(100.0),
                                         height: Val::Percent(100.0),
