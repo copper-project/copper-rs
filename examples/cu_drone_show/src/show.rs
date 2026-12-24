@@ -69,6 +69,7 @@ pub(crate) fn controls(
     if keys.just_pressed(KeyCode::KeyG) {
         show.wind.cycle();
     }
+    #[cfg(not(target_arch = "wasm32"))]
     if keys.just_pressed(KeyCode::KeyM) {
         show.muted = !show.muted;
     }

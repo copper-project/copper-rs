@@ -252,7 +252,11 @@ impl Console {
             bottom,
             &mut help,
             "Q",
-            "Quit",
+            if cfg!(target_arch = "wasm32") {
+                "View"
+            } else {
+                "Quit"
+            },
             Color::Rgb(124, 118, 76),
             Action::Quit,
         );
@@ -274,7 +278,11 @@ impl Console {
         }
         badges.push_span(
             if self.linked() {
-                " UDP 10 Hz "
+                if cfg!(target_arch = "wasm32") {
+                    " Preview "
+                } else {
+                    " UDP 10 Hz "
+                }
             } else {
                 " OFFLINE "
             }

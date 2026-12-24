@@ -4,6 +4,7 @@ use crate::{COUNT, Cue, assignment::millimetres, radio};
 use cu29::bincode;
 use cu29::prelude::*;
 use cu29::units::si::{f32::Length, length::meter};
+#[cfg(not(target_arch = "wasm32"))]
 use zenoh::{Config, Wait};
 
 pub const RETRY: u64 = 8;
@@ -407,6 +408,7 @@ pub struct Network {
     ground: Option<Ground>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn config() -> zenoh::Result<Config> {
     let mut cfg = Config::default();
     cfg.insert_json5("scouting/multicast/enabled", "false")?;
@@ -420,6 +422,14 @@ impl Network {
         Self::preview(seed, None)
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub fn browser(seed: u64) -> CuResult<(crate::Fleet, Self)> {
+        let (clock, mock) = RobotClock::mock();
+        let fleet = crate::Fleet::new(clock.clone(), mock, seed, None)?;
+        let ground = Some(Ground::new(clock, seed, None)?);
+        Ok((fleet, Self { ground }))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn preview(
         seed: u64,
         recording: Option<&std::path::Path>,
@@ -450,6 +460,7 @@ impl Network {
         })
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn with_station(
         seed: u64,
         drones: &zenoh::Session,

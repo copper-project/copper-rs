@@ -6,6 +6,44 @@ You can watch the gap close as the helix keeps spinning.
 
 ![200 simulated drones flying a violet and green double helix above a mountain valley](doc/helix.png)
 
+## Try the browser preview
+
+Run `rustup target add wasm32-unknown-unknown` once. With Python 3 and a
+WebGPU-capable browser, run **`just web`** here. It builds the demo and opens
+it on localhost. The first build also compiles wasm-bindgen-cli into
+`target/tools`. Stop the server with Ctrl+C or use `just web 8090` to change ports.
+
+The gold border marks keyboard focus. Click either pane or press **Tab**.
+
+1. In the Ratatui console, press **A** to launch. Once all five layers
+   are airborne, press **H** for Helix, **S** for Sphere or **R** for Cheetah.
+2. In the Bevy scene, drag to orbit, scroll to zoom or right-click a drone
+   to follow it. **H** cycles holograms, **G** cycles gusts and **R** resets the view.
+3. In the console, click a drone in the fleet grid and press **Enter** to
+   disable it. **C** clears selection. **D** lands the fleet. Reload to reset.
+
+![Browser following a drone with its ID hologram and the Ratatui fleet console](doc/web-focus.png)
+
+The browser runs all 200 Copper controllers and the ground station from
+[the same task graphs](multi_copper.ron). Each drone uses simulated sensors,
+motor-driven flight dynamics, collision avoidance, its own assignment solve
+and a Raft voter. To watch an election, disable the crowned drone and watch
+the term and leader ID. A surviving minority cannot commit a new formation.
+
+The browser runs the controllers sequentially with a fixed 120 Hz simulation
+clock. On slower machines the show may run slower than real time. The
+[in-memory bridge](web/src/bus.rs) delivers Copper messages within the tab,
+including addressed Raft traffic and membership updates. The console uses
+the local ground station. Use the native build for Zenoh, the separate UDP
+console, audio and recording.
+
+Run `just web-dist` to build `target/web/drone-show/`. In Bunny storage,
+open the `copper` zone’s `demo/` directory and drag the **drone-show** folder
+into it. The entry point is `demo/drone-show/index.html`. For other hosts,
+serve the folder over HTTPS with `.wasm` as `application/wasm`.
+
+## Run the native simulation
+
 Run `just run` or `cargo run -r` from this directory to open the preview and console without recording.
 
 Press **Q** to disconnect the console. The preview keeps running until you close its window.

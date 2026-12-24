@@ -71,6 +71,9 @@ impl Wind {
             return None;
         }
         if self.pulse.is_none() {
+            #[cfg(target_arch = "wasm32")]
+            let mut rng = <SmallRng as rand::SeedableRng>::seed_from_u64(fleet.tick);
+            #[cfg(not(target_arch = "wasm32"))]
             let mut rng: SmallRng = rand::make_rng();
             let (id, _) = fleet
                 .tracks

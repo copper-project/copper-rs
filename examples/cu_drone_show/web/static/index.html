@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Copper Drone Show · Bevy</title>
+<style>
+html, body, canvas { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #05070a }
+canvas { display: block; touch-action: none; outline: none }
+#loading { position: fixed; top: 40%; width: 100%; color: #dcefff; text-align: center; font: 16px monospace }
+</style>
+<canvas id="bevy" tabindex="0" aria-label="Drone show. Click a pane or press Tab to switch focus. Press A in the console to launch."></canvas>
+<div id="loading" role="status">Loading Copper Drone Show…</div>
+<script type="module">
+import init from "./show.js";
+const canvas = document.querySelector("#bevy");
+const loading = document.querySelector("#loading");
+canvas.addEventListener("contextmenu", event => event.preventDefault());
+canvas.addEventListener("keydown", event => {
+    if (event.key === "Tab" && !event.ctrlKey && !event.altKey) event.preventDefault();
+});
+try {
+    if (!navigator.gpu || !await navigator.gpu.requestAdapter()) {
+        throw Error("WebGPU is unavailable. Use a WebGPU browser on localhost or HTTPS with GPU acceleration.");
+    }
+    canvas.focus();
+    await init();
+    loading.remove();
+} catch (error) {
+    loading.textContent = error.message;
+    console.error(error);
+}
+</script>
+</html>
