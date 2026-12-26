@@ -128,6 +128,10 @@ impl Encode for CuGstBuffer {
     }
 }
 
+struct Frame {
+    buffer: CuGstBuffer,
+}
+
 pub type CuDefaultGStreamer = CuGStreamer<8>;
 
 #[derive(Reflect)]
@@ -136,7 +140,7 @@ pub struct CuGStreamer<const N: usize> {
     #[reflect(ignore)]
     pipeline: Pipeline,
     #[reflect(ignore)]
-    circular_buffer: Arc<Mutex<FixedCircularBuffer<CuGstBuffer, N>>>,
+    circular_buffer: Arc<Mutex<FixedCircularBuffer<Frame, N>>>,
     #[reflect(ignore)]
     _appsink: AppSink,
 }
@@ -204,10 +208,9 @@ impl<const N: usize> CuSrcTask for CuGStreamer<N> {
                             .map_err(|_| gstreamer::FlowError::Eos)?;
                         let buffer: &BufferRef =
                             sample.buffer().ok_or(gstreamer::FlowError::Error)?;
-                        circular_buffer
-                            .lock()
-                            .unwrap()
-                            .push_back(CuGstBuffer::Live(buffer.to_owned()));
+                        circular_buffer.lock().unwrap().push_back(Frame {
+                            buffer: CuGstBuffer::Live(buffer.to_owned()),
+                        });
                         Ok(FlowSuccess::Ok)
                     }
                 })
@@ -233,11 +236,11 @@ impl<const N: usize> CuSrcTask for CuGStreamer<N> {
     }
 
     fn process(&mut self, ctx: &CuContext, new_msg: &mut Self::Output<'_>) -> CuResult<()> {
-        let mut circular_buffer = self.circular_buffer.lock().unwrap();
-        if let Some(buffer) = circular_buffer.pop_front() {
+        let frame = self.circular_buffer.lock().unwrap().pop_front();
+        if let Some(frame) = frame {
             // TODO: do precise timing metadata from gstreamer
             new_msg.tov = ctx.now().into();
-            new_msg.set_payload(buffer);
+            new_msg.set_payload(frame.buffer);
         } else {
             debug!(ctx, "Gstreamer: Empty circular buffer, sending no payload.");
             new_msg.clear_payload();
