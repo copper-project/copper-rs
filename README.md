@@ -158,6 +158,9 @@ runtime, then records messages, timing, and state into one replayable log.
 - <img src="doc/static/version-1.5.svg" alt="v1.5" align="absmiddle" />&nbsp;&nbsp;&nbsp;**[Feedback Loops and Delayed Delivery](examples/cu_future_feedback)**<br>
   Coming in Copper 1.5: feed a task its previous output, choose which edge to delay in a loop, and inspect iteration offsets with `just graph`. [Read the book chapter](https://copper-project.github.io/copper-rs-book/feedback-loops.html).
 
+- <img src="doc/static/version-1.5.svg" alt="v1.5" align="absmiddle" />&nbsp;&nbsp;&nbsp;**[Deterministically Replayable Swarms](components/tasks/cu_raft)**<br>
+  Scale one task graph to hundreds of robots with `instances` in `multi_copper.ron`. Use `cu_raft::Raft` for autonomous coordination and self-healing. If the leader fails, a connected majority can elect a replacement. Record and deterministically replay the entire swarm, including leader elections and collective decisions.
+
 ## Explore Copper
 
 <table>
