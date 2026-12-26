@@ -6,7 +6,7 @@ use cu_sensor_payloads::CuImage;
 use cu29::prelude::*;
 use rerun::{
     Boxes2D, ChannelDatatype, ColorModel, Image, LineStrips2D, Points2D, RecordingStream,
-    RecordingStreamBuilder, Vec2D,
+    RecordingStreamBuilder, SpawnOptions, Vec2D,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -25,6 +25,21 @@ pub struct RerunPoseViz {
 
 const CAMERA_ENTITY: &str = "camera/image";
 
+/// Memory cap for the spawned viewer. Rerun's default is 75% of system RAM,
+/// which a 30 fps raw RGB stream fills within minutes; past the cap the
+/// viewer drops its oldest data.
+const VIEWER_MEMORY_LIMIT: &str = "2GiB";
+
+/// Spawn options for the local viewer: bounded memory, and listening on
+/// loopback only instead of every interface.
+fn viewer_spawn_options() -> SpawnOptions {
+    SpawnOptions {
+        memory_limit: VIEWER_MEMORY_LIMIT.to_string(),
+        extra_args: vec!["--bind".to_string(), "127.0.0.1".to_string()],
+        ..Default::default()
+    }
+}
+
 impl Freezable for RerunPoseViz {}
 
 impl CuSinkTask for RerunPoseViz {
@@ -38,7 +53,7 @@ impl CuSinkTask for RerunPoseViz {
         Self: Sized,
     {
         let rec = RecordingStreamBuilder::new("YOLO Pose Demo")
-            .spawn()
+            .spawn_opts(&viewer_spawn_options())
             .map_err(|e| CuError::new_with_cause("Failed to spawn Rerun stream", e))?;
 
         Ok(Self { rec })
@@ -213,5 +228,18 @@ impl RerunPoseViz {
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn viewer_is_bounded_and_local() {
+        let opts = viewer_spawn_options();
+        assert_eq!(opts.memory_limit, VIEWER_MEMORY_LIMIT);
+        assert_ne!(opts.memory_limit, SpawnOptions::default().memory_limit);
+        assert_eq!(opts.extra_args, ["--bind", "127.0.0.1"]);
     }
 }

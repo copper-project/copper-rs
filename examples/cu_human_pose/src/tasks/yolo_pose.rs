@@ -57,12 +57,25 @@ impl CuTask for YoloPose {
             }
         };
 
-        // Select device based on feature flags
+        // Select device based on feature flags. A build with `cuda` must not
+        // silently run on the CPU, so a GPU that fails to open is an error.
         #[cfg(feature = "cuda")]
-        let device = Device::new_cuda(0).unwrap_or(Device::Cpu);
+        let device = Device::new_cuda(0).map_err(|e| {
+            CuError::new_with_cause(
+                "YoloPose was built with the `cuda` feature but CUDA device 0 could not be opened; \
+                 build without `--features cuda` to run on the CPU",
+                e,
+            )
+        })?;
 
         #[cfg(not(feature = "cuda"))]
         let device = Device::Cpu;
+
+        info!(
+            "yolo_pose: running {} on {}",
+            variant.as_str(),
+            device_label(&device)
+        );
 
         // Load model weights from HuggingFace Hub
         let model_path = load_model_weights(&variant)?;
@@ -124,6 +137,17 @@ impl CuTask for YoloPose {
         output.tov = input.tov;
 
         Ok(())
+    }
+}
+
+/// Short device name for the startup log line.
+fn device_label(device: &Device) -> &'static str {
+    if device.is_cuda() {
+        "CUDA"
+    } else if device.is_metal() {
+        "Metal"
+    } else {
+        "CPU"
     }
 }
 

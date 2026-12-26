@@ -16,6 +16,8 @@
             id: "gst_to_image",
             type: "tasks::GstToCuImage",
             config: {"width": 640, "height": 360, "fourcc": "NV12"},
+            // The camera task already records each raw frame.
+            logging: (enabled: false),
         ),
         (
             id: "yolo",
