@@ -266,10 +266,8 @@ fn ms(d: CuDuration) -> f64 {
     d.as_nanos() as f64 / 1e6
 }
 
-/// `CuDurationStatistics` interpolates inside linear buckets, so a percentile can land
-/// just past the largest sample of a tight distribution. A reported one never should.
 fn pct(s: &CuDurationStatistics, percentile: f64) -> f64 {
-    ms(s.percentile(percentile)).min(ms(s.max()))
+    ms(s.percentile(percentile))
 }
 
 /// Execution alignment: (matched, missing, duplicate, unmatched) for sensor samples
