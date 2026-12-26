@@ -112,12 +112,12 @@ impl LoopCadenceProbe {
 
         let dt_p50_us = self.dt_stats.percentile(0.5).as_micros();
         let dt_p95_us = self.dt_stats.percentile(0.95).as_micros();
-        let dt_max_us = self.dt_stats.max().as_micros().max(dt_p95_us);
+        let dt_max_us = self.dt_stats.max().as_micros();
         let dt_jitter_p95_us = self.dt_stats.jitter_percentile(0.95).as_micros();
-        let dt_jitter_max_us = self.dt_stats.jitter_max().as_micros().max(dt_jitter_p95_us);
+        let dt_jitter_max_us = self.dt_stats.jitter_max().as_micros();
         let phase_p50_us = self.phase_error_stats.percentile(0.5).as_micros();
         let phase_p99_us = self.phase_error_stats.percentile(0.99).as_micros();
-        let phase_max_us = self.phase_error_stats.max().as_micros().max(phase_p99_us);
+        let phase_max_us = self.phase_error_stats.max().as_micros();
 
         let plain_line = format!(
             "[probe] dt p50 {}us p95 {}us max {}us | jitter p95 {}us max {}us | phase p50 {}us p99 {}us max {}us | missed {} max_gap {}",
