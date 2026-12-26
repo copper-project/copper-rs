@@ -27,8 +27,11 @@ struct View<const BYTES: usize> {
 
 impl<const BYTES: usize> View<BYTES> {
     fn new() -> Self {
+        let snapshots = Mutex::default();
+        // Initialize lazy pthread mutex storage on macOS before the first callback or publish.
+        drop(snapshots.lock().unwrap());
         Self {
-            snapshots: Mutex::default(),
+            snapshots,
             // Publish the initial view even when no tokens are visible.
             dirty: AtomicBool::new(true),
         }
