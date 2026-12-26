@@ -2288,6 +2288,10 @@ impl LiveStatistics {
         return sqrt(variance);
     }
 
+    /// Estimates a percentile (`0.0..=1.0`) from the histogram.
+    ///
+    /// The result is interpolated within a bucket, so its resolution is
+    /// `max_value / BUCKET_COUNT`. It is always between [`Self::min`] and [`Self::max`].
     #[inline]
     pub fn percentile(&self, percentile: f64) -> u64 {
         if self.count == 0 {
@@ -2298,16 +2302,21 @@ impl LiveStatistics {
         let mut accumulated = 0u64;
 
         for (bucket_idx, &bucket_count) in self.buckets.iter().enumerate() {
+            if bucket_count == 0 {
+                continue;
+            }
             accumulated += bucket_count;
             if accumulated >= target_count {
-                // Linear interpolation within the bucket
-                let bucket_start = (bucket_idx as u64 * self.max_value) / BUCKET_COUNT as u64;
-                let bucket_end = ((bucket_idx + 1) as u64 * self.max_value) / BUCKET_COUNT as u64;
-                let bucket_fraction = if bucket_count > 0 {
-                    (target_count - (accumulated - bucket_count)) as f64 / bucket_count as f64
-                } else {
-                    0.5
-                };
+                // Linear interpolation within the bucket, limited to the recorded range: a
+                // bucket is often wider than the whole distribution. Values above max_value
+                // are in the last bucket, so min_val can be past its end.
+                let bucket_start =
+                    ((bucket_idx as u64 * self.max_value) / BUCKET_COUNT as u64).max(self.min_val);
+                let bucket_end = (((bucket_idx + 1) as u64 * self.max_value) / BUCKET_COUNT as u64)
+                    .min(self.max_val)
+                    .max(bucket_start);
+                let bucket_fraction =
+                    (target_count - (accumulated - bucket_count)) as f64 / bucket_count as f64;
                 return bucket_start
                     + ((bucket_end - bucket_start) as f64 * bucket_fraction) as u64;
             }
@@ -2586,6 +2595,32 @@ mod tests {
         assert!((p90 as i64 - 89).abs() < 5, "p90={} expected ~89", p90);
         assert!((p95 as i64 - 94).abs() < 5, "p95={} expected ~94", p95);
         assert!((p99 as i64 - 98).abs() < 5, "p99={} expected ~98", p99);
+    }
+
+    #[test]
+    fn test_live_statistics_percentiles_stay_in_recorded_range() {
+        const PERCENTILES: [f64; 5] = [0.0, 0.5, 0.9, 0.99, 1.0];
+        let percentiles = |values: &[u64], max_value: u64| {
+            let mut stats = LiveStatistics::new_with_max(max_value);
+            for value in values {
+                stats.record(*value);
+            }
+            PERCENTILES.map(|p| stats.percentile(p))
+        };
+
+        // Buckets are 5 s / BUCKET_COUNT wide, so all of these latencies share the first one.
+        let max_value = CuDuration::from_secs(5).as_nanos();
+        let latencies: Vec<u64> = (0..=100).map(|i| 20_000 + i * 100).collect();
+        assert_eq!(
+            percentiles(&latencies, max_value),
+            [20_000, 24_950, 28_910, 29_801, 30_000]
+        );
+
+        // A single sample is every percentile, wherever its bucket is.
+        assert_eq!(percentiles(&[2_000_000_000], max_value), [2_000_000_000; 5]);
+
+        // Samples above max_value all land in the last bucket.
+        assert_eq!(percentiles(&[5_000; 10], 1_000), [5_000; 5]);
     }
 
     #[test]
