@@ -19,12 +19,6 @@
   <a href="https://discord.gg/VkCG7Sb9Kw"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&amp;logoColor=white" alt="Join Copper Discord" /></a>
 </p>
 
-<p align="center">
-  <strong>▶ <a href="https://cdn.copper-robotics.com/demo/fc-forest/index.html">Watch a drone fly itself through the forest</a></strong>
-  &nbsp;·&nbsp;
-  <strong>⚒︎ <a href="#build-your-first-copper-app">Build your first app</a></strong>
-</p>
-
 ## Why Copper
 
 | Built for robots | Built to ship |
@@ -35,11 +29,7 @@
 
 Already flying, driving, swimming, spacefaring, powering humanoids, and moving robot arms.
 
-## See It Run
-
-Run Copper applications in your browser with WebAssembly. The flight controller
-and BalanceBot show the task graph and latency alongside the simulation.
-The swarm gives you a live console for all 200 drones.
+## See It Run, right now, in your browser
 
 <table>
   <tr>
