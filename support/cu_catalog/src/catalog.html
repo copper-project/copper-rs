@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Copper component catalog</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --muted: #a6adc8;
+      --line: #292930;
+      --panel: #101014;
+      --accent: #cba6f7;
+      font: 16px/1.45 "IBM Plex Sans", system-ui, sans-serif;
+      background: black;
+      color: #edeef6;
+    }
+    * { box-sizing: border-box; }
+    body { max-width: 1340px; margin: auto; padding: 0 3%; }
+    header, nav, .brand, .kind, .links, h1, .search {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    header { height: 76px; justify-content: space-between; border-bottom: 1px solid var(--line); }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .brand { font-size: 21px; color: white; font-weight: 600; }
+    .brand img { filter: grayscale(1) brightness(1.8); }
+    nav { gap: 24px; }
+    nav a, footer { color: var(--muted); font-size: 15px; }
+    h1 { font-size: clamp(23px, 4vw, 36px); font-weight: 550; letter-spacing: -.03em; margin: 28px 0 20px; gap: 24px; }
+    #count { font-size: 15px; font-weight: 400; color: var(--muted); letter-spacing: normal; }
+    .filters { display: grid; grid-template-columns: 2fr repeat(3, 1fr); gap: 12px; margin-bottom: 36px; }
+    input, select, button { font: inherit; color: inherit; min-width: 0; }
+    input, select {
+      width: 100%;
+      background: var(--panel);
+      border: 1px solid #41414a;
+      border-radius: 5px;
+      height: 46px;
+      padding: 0 12px;
+    }
+    .search { position: relative; }
+    .search svg { position: absolute; left: 14px; pointer-events: none; color: var(--muted); }
+    input { padding-left: 46px; }
+    input::placeholder { color: var(--muted); }
+    main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 29%); gap: 3%; }
+    .row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 17% 21%;
+      align-items: center;
+      gap: 12px;
+      width: 100%;
+      background: none;
+      border: 0;
+      border-bottom: 1px solid var(--line);
+      text-align: left;
+      padding: 15px 16px;
+      color: #c9cbd9;
+      font-size: 15px;
+      overflow-wrap: anywhere;
+    }
+    .head { padding-block: 9px; color: var(--muted); font-size: 14px; }
+    button { cursor: pointer; }
+    button:hover { background: var(--panel); }
+    button[aria-pressed=true] { background: #1d1627; box-shadow: inset 3px 0 var(--accent); }
+    strong, h2 { font: 600 17px/1.4 "IBM Plex Mono", monospace; color: #fafaff; }
+    .description { display: block; color: #b3b5c5; margin-top: 4px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+    .kind { text-transform: capitalize; }
+    svg { flex: none; width: 22px; height: 22px; stroke: currentColor; stroke-width: 1.65; fill: none; }
+    aside {
+      position: sticky;
+      top: 16px;
+      align-self: start;
+      max-height: calc(100dvh - 32px);
+      overflow: auto;
+      overflow-wrap: anywhere;
+      border: 1px solid #303038;
+      background: var(--panel);
+      border-radius: 8px;
+      padding: 24px;
+    }
+    h2 { font-size: 22px; margin: 16px 0 8px; }
+    p, dt, small { color: var(--muted); margin: 0; }
+    aside img { display: block; width: 100%; max-height: min(23vh, 220px); object-fit: contain; margin: 20px 0 4px; }
+    dl { display: grid; grid-template-columns: auto 1fr; gap: 8px; border-block: 1px solid var(--line); padding: 14px 0; margin: 16px 0; }
+    dd { text-align: right; margin: 0; }
+    .links { font-weight: 500; flex-wrap: wrap; gap: 16px; }
+    .warning { color: #f38ba8; }
+    footer { padding: 28px 0; }
+    @media (max-width: 1000px) {
+      .filters { grid-template-columns: repeat(3, 1fr); }
+      .search { grid-column: 1 / -1; }
+      .row { grid-template-columns: minmax(0, 1fr) 124px; }
+      .environment { display: none; }
+    }
+    @media (max-width: 800px) {
+      main { display: block; }
+      aside img { max-height: 260px; }
+      aside { position: static; max-height: none; padding: 18px; border-radius: 0; }
+      .filters { margin-bottom: 16px; }
+    }
+    @media (max-width: 560px) {
+      header { height: 60px; }
+      nav { gap: 10px; }
+      nav a, #count { font-size: 13px; }
+      h1 { flex-wrap: wrap; gap: 6px 14px; margin: 18px 0; }
+      .filters { grid-template-columns: repeat(2, 1fr); gap: 8px; }
+      #environment { grid-column: 1 / -1; }
+      .row { padding: 12px 8px; grid-template-columns: minmax(0, 1fr) 98px; gap: 6px; }
+      .kind { font-size: 14px; gap: 6px; }
+      strong { font-size: 15px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <a class="brand" href="https://github.com/copper-project/copper-rs"><img width="40" alt="" src="data:image/png;base64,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">Copper</a>
+    <nav>
+      <a href="https://docs.rs/cu29/">Docs ↗</a>
+      <a href="https://github.com/copper-project/copper-rs">GitHub ↗</a>
+    </nav>
+  </header>
+  <h1>Component catalog <span id="count" role="status"></span></h1>
+  <div class="filters">
+    <label class="search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 20L15 15M17 10A7 7 0 1 1 3 10A7 7 0 1 1 17 10"/></svg>
+      <input id="search" type="search" aria-label="Search components" placeholder="Search components">
+    </label>
+    <select id="kind" aria-label="Kind"></select>
+    <select id="domain" aria-label="Domain"></select>
+    <select id="environment" aria-label="Environment"></select>
+  </div>
+  <main>
+    <section aria-label="Components">
+      <div class="row head"><span>Component</span><span>Kind</span><span class="environment">Environment</span></div>
+      <div id="results"></div>
+      <p id="empty" hidden>No components match the current filters.</p>
+    </section>
+    <aside id="details" aria-label="Component details" hidden></aside>
+  </main>
+  <footer>Have a component to share? <a href="https://github.com/copper-project/copper-rs/blob/master/catalog/index.ron">Add it to catalog/index.ron ↗</a></footer>
+  <script>
+    const CATALOG = __CATALOG_DATA__;
+    const icons = {
+      source: ["#89b4fa", "M10 4H3V20H10M7 12H21M16 7L21 12L16 17"],
+      sink: ["#b4befe", "M14 4H21V20H14M2 12H16M11 7L16 12L11 17"],
+      task: ["#a6e3a1", "M5 5H19V19H5ZM9 9H15V15H9ZM9 2V5M15 2V5M9 19V22M15 19V22M2 9H5M2 15H5M19 9H22M19 15H22"],
+      monitor: ["#f38ba8", "M2 4H22V17H2ZM8 21H16M12 17V21M5 11H9L11 8L14 14L16 11H19"],
+      payload: ["#f5c2e7", "M3 3H21V21H3ZM3 9H21M9 9V21M9 15H21"],
+      bridge: ["#cba6f7", "M2 7H21M17 3L21 7L17 11M22 17H3M7 13L3 17L7 21"],
+      codec: ["#b4befe", "M8 6L2 12L8 18M16 6L22 12L16 18M14 3L10 21"],
+      lib: ["#89b4fa", "M3 3V21M7 3V21M11 3V21M15 4L21 20"],
+      resource: ["#f5c2e7", "M7 2V8M17 2V8M4 8H20V11A8 8 0 0 1 4 11ZM12 19V23"],
+      testing: ["#a6e3a1", "M7 3H17M9 3V10L3 21H21L15 10V3M7 15H17"],
+      unclassified: ["#a6adc8", "M3 3H10V10H3ZM14 3H21V10H14ZM3 14H10V21H3ZM14 14H21V21H14Z"],
+    };
+
+    const results = document.querySelector("#results");
+    const details = document.querySelector("#details");
+    const compact = matchMedia("(max-width: 800px)");
+    let selected;
+    let activeRow;
+
+    function element(tag, text, className) {
+      const node = document.createElement(tag);
+      if (text) node.textContent = text;
+      if (className) node.className = className;
+      return node;
+    }
+
+    function kindLabel(entry) {
+      const kind = entry.copper?.kind;
+      const [color, path] = Object.hasOwn(icons, kind) ? icons[kind] : icons.unclassified;
+      const label = element("span", null, "kind");
+      label.style.color = color;
+      label.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${path}"/></svg>`;
+      label.append(kind || "Needs metadata");
+      return label;
+    }
+
+    function link(text, url) {
+      const a = element("a", text);
+      if (/^https?:\/\//i.test(url)) {
+        a.href = url;
+        a.target = "_blank";
+        a.rel = "noreferrer";
+      }
+      return a;
+    }
+
+    function showDetails(entry) {
+      const { copper, source, visual_attribution: credit } = entry;
+      details.replaceChildren(kindLabel(entry), element("h2", entry.package_name));
+      if (entry.description) details.append(element("p", entry.description));
+      if (entry.visual_url) {
+        const image = element("img");
+        image.src = resolveVisualUrl(entry.visual_url);
+        image.alt = entry.package_name;
+        details.append(image);
+        if (credit) {
+          const caption = element("small", "Photo: ");
+          caption.append(link(credit.creator, credit.source_url), " · ", link(credit.license, credit.license_url));
+          details.append(caption);
+        }
+      }
+      const fields = element("dl");
+      for (const [name, values] of [
+        ["Domain", copper?.domains],
+        ["Environment", copper?.environments],
+        ["Operating system", copper?.host_os],
+        ["Target", copper?.embedded_targets],
+      ]) {
+        if (values?.length) fields.append(element("dt", name), element("dd", values.join(", ")));
+      }
+      if (fields.childElementCount) details.append(fields);
+      for (const warning of entry.metadata_warnings || []) {
+        details.append(element("p", warning, "warning"));
+      }
+      const links = element("div", null, "links");
+      for (const [name, url] of [
+        [source.readme_url ? "Readme" : "Manifest", source.readme_url || source.manifest_url],
+        ["Source", source.source_url],
+        ["Repo", entry.repository],
+        ["Homepage", entry.homepage],
+      ]) {
+        if (url) links.append(link(name + " ↗", url));
+      }
+      details.append(links);
+      details.scrollTop = 0;
+    }
+
+    function selectEntry(entry, row) {
+      activeRow?.setAttribute("aria-pressed", "false");
+      activeRow = row;
+      selected = entry;
+      details.hidden = !entry;
+      if (!entry) return;
+      row.setAttribute("aria-pressed", "true");
+      if (compact.matches) row.after(details);
+      else document.querySelector("main").append(details);
+      showDetails(entry);
+    }
+
+    function renderEntries(entries) {
+      results.replaceChildren();
+      document.querySelector("#count").textContent = `${entries.length} component${entries.length === 1 ? "" : "s"}`;
+      document.querySelector("#empty").hidden = entries.length > 0;
+      const initial = compact.matches ? null : entries[0];
+      const next = entries.includes(selected) ? selected : initial;
+      let nextRow;
+      for (const entry of entries) {
+        const row = element("button", null, "row");
+        row.setAttribute("aria-controls", "details");
+        row.setAttribute("aria-pressed", "false");
+        const summary = element("span");
+        summary.append(element("strong", entry.package_name));
+        if (entry.metadata_warnings?.length) {
+          summary.append(element("span", " ⚠", "warning"));
+        }
+        summary.append(element("span", entry.description, "description"));
+        const env = entry.copper?.environments.map(value => value.charAt(0).toUpperCase() + value.slice(1));
+        row.append(summary, kindLabel(entry), element("span", env?.join(" · "), "environment"));
+        row.addEventListener("click", () => {
+          if (compact.matches && selected === entry) {
+            selectEntry(null, null);
+          } else {
+            selectEntry(entry, row);
+            if (compact.matches && details.getBoundingClientRect().bottom > innerHeight) {
+              row.scrollIntoView({ block: "start" });
+            }
+          }
+        });
+        results.append(row);
+        if (entry === next) nextRow = row;
+      }
+      selectEntry(next, nextRow);
+    }
+
+    const searchInput = document.getElementById("search");
+    const kindSelect = document.getElementById("kind");
+    const domainSelect = document.getElementById("domain");
+    const environmentSelect = document.getElementById("environment");
+    function uniqueValues(values) {
+      return [...new Set(values)].sort((left, right) => left.localeCompare(right));
+    }
+
+    function fillSelect(select, label, values) {
+      select.innerHTML = "";
+      const allOption = document.createElement("option");
+      allOption.value = "";
+      allOption.textContent = `All ${label}`;
+      select.appendChild(allOption);
+      values.forEach((value) => {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = value;
+        select.appendChild(option);
+      });
+    }
+
+    function resolveVisualUrl(relativeUrl) {
+      const base = new URL(window.location.href);
+      if (!base.pathname.endsWith("/") && !base.pathname.endsWith(".html")) {
+        base.pathname += "/";
+      }
+      base.search = "";
+      base.hash = "";
+      return new URL(relativeUrl, base).href;
+    }
+
+    function matches(entry) {
+      const query = searchInput.value.trim().toLowerCase();
+      const kind = kindSelect.value;
+      const domain = domainSelect.value;
+      const environment = environmentSelect.value;
+      const copper = entry.copper;
+
+      if (kind && copper?.kind !== kind) {
+        return false;
+      }
+      if (domain && !copper?.domains.includes(domain)) {
+        return false;
+      }
+      if (environment && !copper?.environments.includes(environment)) {
+        return false;
+      }
+      if (!query) {
+        return true;
+      }
+
+      const haystack = [
+        entry.package_name,
+        entry.catalog_name,
+        entry.description,
+        ...(entry.metadata_warnings || []),
+        ...(entry.keywords || []),
+        ...(entry.categories || []),
+        ...(copper?.domains || []),
+      ]
+        .join(" ")
+        .toLowerCase();
+
+      return haystack.includes(query);
+    }
+
+    function applyFilters() {
+      renderEntries(CATALOG.filter(matches));
+    }
+
+    fillSelect(
+      kindSelect,
+      "Kinds",
+      uniqueValues(CATALOG.flatMap((entry) => (entry.copper ? [entry.copper.kind] : [])))
+    );
+    fillSelect(
+      domainSelect,
+      "Domains",
+      uniqueValues(CATALOG.flatMap((entry) => (entry.copper ? entry.copper.domains : [])))
+    );
+    fillSelect(
+      environmentSelect,
+      "Environments",
+      uniqueValues(
+        CATALOG.flatMap((entry) => (entry.copper ? entry.copper.environments : []))
+      )
+    );
+
+    [searchInput, kindSelect, domainSelect, environmentSelect].forEach((element) => {
+      element.addEventListener("input", applyFilters);
+    });
+
+    compact.addEventListener("change", applyFilters);
+    applyFilters();
+  </script>
+</body>
+</html>
