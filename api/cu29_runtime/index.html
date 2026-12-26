@@ -146,6 +146,10 @@ Send typed operator inputs with explicit semantics for latched values, latest va
 <p><img src="doc/static/version-1.5.svg" alt="v1.5" align="absmiddle" />   <strong><a href="examples/cu_future_feedback">Feedback Loops and Delayed Delivery</a></strong><br>
 Coming in Copper 1.5: feed a task its previous output, choose which edge to delay in a loop, and inspect iteration offsets with <code>just graph</code>. <a href="https://copper-project.github.io/copper-rs-book/feedback-loops.html">Read the book chapter</a>.</p>
 </li>
+<li>
+<p><img src="doc/static/version-1.5.svg" alt="v1.5" align="absmiddle" />   <strong><a href="components/tasks/cu_raft">Deterministically Replayable Swarms</a></strong><br>
+Scale one task graph to hundreds of robots with <code>instances</code> in <code>multi_copper.ron</code>. Use <code>cu_raft::Raft</code> for autonomous coordination and self-healing. If the leader fails, a connected majority can elect a replacement. Record and deterministically replay the entire swarm, including leader elections and collective decisions.</p>
+</li>
 </ul>
 <h3 id="explore-copper"><a class="doc-anchor" href="#explore-copper">§</a>Explore Copper</h3><table>
   <tr>
