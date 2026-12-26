@@ -1,6 +1,6 @@
 [package]
 name = "cu-transform"
-version.workspace = true
+version = "1.4.1"
 authors.workspace = true
 edition.workspace = true
 rust-version.workspace = true

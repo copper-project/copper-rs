@@ -1,7 +1,7 @@
 [package]
 name = "cu-msp-lib"
 description = "This is the library side of an MSP (Multiwii Serial Protocol) originally for Copper but can be used independently."
-version.workspace = true
+version = "1.4.1"
 authors.workspace = true
 edition.workspace = true
 rust-version.workspace = true
