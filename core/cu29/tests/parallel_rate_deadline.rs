@@ -5,6 +5,7 @@
 
 use cu29::prelude::*;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 const COPPERLISTS: u64 = 40_000;
@@ -43,21 +44,27 @@ struct App {}
 fn dispatcher_does_not_hang_at_the_rate_deadline() -> CuResult<()> {
     // A hung dispatcher no longer checks the `run_until` predicate, so only
     // another thread can end the test.
-    std::thread::spawn(|| {
-        let mut last = u64::MAX;
-        loop {
-            let processed = PROCESSED.load(Ordering::Relaxed);
-            if processed == last {
-                eprintln!("dispatcher hung after {processed} CopperLists");
-                std::process::abort();
-            }
-            last = processed;
-            std::thread::sleep(Duration::from_secs(10));
-        }
-    });
-
     let mut app = App::builder().build()?.start()?;
-    app.run_until(|| PROCESSED.load(Ordering::Relaxed) >= COPPERLISTS)?;
+    std::thread::scope(|scope| {
+        let (done, shutdown) = mpsc::channel::<()>();
+        scope.spawn(move || {
+            let mut last = PROCESSED.load(Ordering::Relaxed);
+            while let Err(RecvTimeoutError::Timeout) =
+                shutdown.recv_timeout(Duration::from_secs(10))
+            {
+                let processed = PROCESSED.load(Ordering::Relaxed);
+                if processed == last {
+                    eprintln!("dispatcher hung after {processed} CopperLists");
+                    std::process::abort();
+                }
+                last = processed;
+            }
+        });
+
+        let result = app.run_until(|| PROCESSED.load(Ordering::Relaxed) >= COPPERLISTS);
+        drop(done);
+        result
+    })?;
     app.stop()?;
     Ok(())
 }

@@ -71,6 +71,10 @@ runs:
       if: inputs.task == 'test'
       shell: bash
       run: cargo +${{ inputs.toolchain }} nextest run --features 'cu29?/disable-critical-update-checks' --all-targets $WORKSPACE_FLAG $WORKSPACE_EXCLUDES -- --skip test_compile_fail
+    - name: Test parallel dispatcher rate deadlines
+      if: inputs.task == 'test' && inputs.cuda != 'true'
+      shell: bash
+      run: cargo +${{ inputs.toolchain }} test -p cu29 --features parallel-rt,disable-critical-update-checks --test parallel_rate_deadline
     # Compile the real demo with async queues even when no workspace member enables them.
     - name: Check Bevy demo with async CopperList I/O
       if: inputs.task == 'clippy' && inputs.cuda != 'true'
