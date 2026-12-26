@@ -3168,19 +3168,17 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                             stop_launching = true;
                             lanes.stop_admitting();
                         }
+                        // A second clock read can lose the deadline with no worker left to wake us.
+                        let until_deadline = dispatch_limiter.as_ref().and_then(|limiter| limiter.remaining(clock));
                         if !stop_launching && fatal_error.is_none() {
                             let next_clid = next_launch_clid;
-                            let rate_ready = dispatch_limiter
-                                .as_ref()
-                                .map(|limiter| limiter.is_ready(clock))
-                                .unwrap_or(true);
                             let arena_index =
                                 (next_clid % #copperlist_count_tokens as u64) as usize;
                             let execution_slot =
                                 (next_clid % max_in_flight as u64) as usize;
 
                             if in_flight < max_in_flight
-                                && rate_ready
+                                && until_deadline.is_none()
                                 && free_copperlists[arena_index].is_some()
                                 && in_flight_slots[execution_slot].is_none()
                             {
@@ -3229,10 +3227,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                         let timeout = if stop_launching {
                             None
                         } else {
-                            dispatch_limiter
-                                .as_ref()
-                                .and_then(|limiter| limiter.remaining(clock))
-                                .map(std::time::Duration::from)
+                            until_deadline.map(std::time::Duration::from)
                         };
                         lanes.wait_for_progress(observed_progress, timeout);
                     }
