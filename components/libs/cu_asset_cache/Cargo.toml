@@ -8,6 +8,11 @@ repository.workspace = true
 rust-version.workspace = true
 readme = "README.md"
 
+[package.metadata.copper]
+kind = "lib"
+domains = ["storage/cache"]
+environments = ["host"]
+
 [dependencies]
 serde = { workspace = true, features = ["derive", "std"] }
 serde_json = { workspace = true, features = ["std"] }

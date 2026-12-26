@@ -12,6 +12,12 @@ homepage.workspace = true
 repository.workspace = true
 readme = "README.md"
 
+[package.metadata.copper]
+kind = "resource"
+domains = ["resource/clock"]
+environments = ["host", "embedded"]
+host_os = ["linux"]
+
 [dependencies]
 cu29 = { path = "../../../core/cu29", version = "~1.5.0-dev", default-features = false, features = [
   "clock-sync",

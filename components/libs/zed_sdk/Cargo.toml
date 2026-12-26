@@ -29,4 +29,8 @@ zed-sdk-sys = { workspace = true }
 ignored = []
 
 [package.metadata.copper]
+kind = "lib"
+domains = ["sensor/camera", "sensor/depth"]
+environments = ["host"]
+host_os = ["linux"]
 ci_exclude_workspace_os = ["macos"]
