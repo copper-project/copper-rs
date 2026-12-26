@@ -49,7 +49,7 @@
     main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 29%); gap: 3%; }
     .row {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) 17% 21%;
+      grid-template-columns: minmax(0, 1fr) 17% 196px;
       align-items: center;
       gap: 12px;
       width: 100%;
@@ -68,6 +68,10 @@
     button[aria-pressed=true] { background: #1d1627; box-shadow: inset 3px 0 var(--accent); }
     strong, h2 { font: 600 17px/1.4 "IBM Plex Mono", monospace; color: #fafaff; }
     .description { display: block; color: #b3b5c5; margin-top: 4px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+    .environment-list { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+    dd.environment-list { justify-content: flex-end; }
+    .environment-list span { display: inline-flex; align-items: center; gap: 5px; text-transform: capitalize; }
+    .environment-list svg { width: 18px; height: 18px; color: var(--muted); }
     .kind { text-transform: capitalize; }
     svg { flex: none; width: 22px; height: 22px; stroke: currentColor; stroke-width: 1.65; fill: none; }
     aside {
@@ -94,7 +98,7 @@
       .filters { grid-template-columns: repeat(3, 1fr); }
       .search { grid-column: 1 / -1; }
       .row { grid-template-columns: minmax(0, 1fr) 124px; }
-      .environment { display: none; }
+      .row .environment { display: none; }
     }
     @media (max-width: 800px) {
       main { display: block; }
@@ -147,7 +151,7 @@
     const icons = {
       source: ["#89b4fa", "M10 4H3V20H10M7 12H21M16 7L21 12L16 17"],
       sink: ["#b4befe", "M14 4H21V20H14M2 12H16M11 7L16 12L11 17"],
-      task: ["#a6e3a1", "M5 5H19V19H5ZM9 9H15V15H9ZM9 2V5M15 2V5M9 19V22M15 19V22M2 9H5M2 15H5M19 9H22M19 15H22"],
+      task: ["#a6e3a1", "M10 1H14L14.6 3.7L16 4.3L18.4 2.9L21.1 5.6L19.7 8L20.3 9.4L23 10V15L20.3 14.6L19.7 16L21.1 18.4L18.4 21.1L16 19.7L14.6 20.3L14 23H10L9.4 20.3L8 19.7L5.6 21.1L2.9 18.4L4.3 16L3.7 14.6L1 14V11L3.7 9.4L4.3 8L2.9 5.6L5.6 2.9L8 4.3L9.4 3.7ZM15.5 12A3.5 3.5 0 1 1 8.5 12A3.5 3.5 0 1 1 15.5 12Z"],
       monitor: ["#f38ba8", "M2 4H22V17H2ZM8 21H16M12 17V21M5 11H9L11 8L14 14L16 11H19"],
       payload: ["#f5c2e7", "M3 3H21V21H3ZM3 9H21M9 9V21M9 15H21"],
       bridge: ["#cba6f7", "M2 7H21M17 3L21 7L17 11M22 17H3M7 13L3 17L7 21"],
@@ -169,6 +173,24 @@
       if (text) node.textContent = text;
       if (className) node.className = className;
       return node;
+    }
+
+    const environmentIcons = {
+      host: "M2 4H22V17H2ZM7 21H17M12 17V21",
+      embedded: "M5 5H19V19H5ZM9 9H15V15H9ZM9 2V5M15 2V5M9 19V22M15 19V22M2 9H5M2 15H5M19 9H22M19 15H22",
+    };
+
+    function environmentList(values, tag) {
+      const list = element(tag, null, "environment-list");
+      for (const value of values) {
+        const label = element("span");
+        if (Object.hasOwn(environmentIcons, value)) {
+          label.innerHTML = `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${environmentIcons[value]}"/></svg>`;
+        }
+        label.append(value);
+        list.append(label);
+      }
+      return list;
     }
 
     function kindLabel(entry) {
@@ -213,7 +235,9 @@
         ["Operating system", copper?.host_os],
         ["Target", copper?.embedded_targets],
       ]) {
-        if (values?.length) fields.append(element("dt", name), element("dd", values.join(", ")));
+        if (!values?.length) continue;
+        const field = name === "Environment" ? environmentList(values, "dd") : element("dd", values.join(", "));
+        fields.append(element("dt", name), field);
       }
       if (fields.childElementCount) details.append(fields);
       for (const warning of entry.metadata_warnings || []) {
@@ -261,8 +285,9 @@
           summary.append(element("span", " ⚠", "warning"));
         }
         summary.append(element("span", entry.description, "description"));
-        const env = entry.copper?.environments.map(value => value.charAt(0).toUpperCase() + value.slice(1));
-        row.append(summary, kindLabel(entry), element("span", env?.join(" · "), "environment"));
+        const env = environmentList(entry.copper?.environments || [], "span");
+        env.classList.add("environment");
+        row.append(summary, kindLabel(entry), env);
         row.addEventListener("click", () => {
           if (compact.matches && selected === entry) {
             selectEntry(null, null);
