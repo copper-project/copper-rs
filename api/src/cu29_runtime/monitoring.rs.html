@@ -1,4 +1,4 @@
-<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `core/cu29_runtime/src/monitoring.rs`."><title>monitoring.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-84fdf7ee.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="cu29_runtime" data-themes="" data-resource-suffix="" data-rustdoc-version="1.103.0-nightly (33686a574 2026-12-24)" data-channel="nightly" data-search-js="search-cb405593.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-b6a7e907.js" ><script src="../../static.files/storage-41dd4d93.js"></script><script defer src="../../static.files/src-script-813739b1.js"></script><script defer src="../../src-files.js"></script><script defer src="../../static.files/main-78d45f05.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-101b5a15.css"></noscript><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">cu29_runtime/</div>monitoring.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-4"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="doccomment">//! Some basic internal monitoring tooling Copper uses to monitor itself and the components it runs.
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Source of the Rust file `core/cu29_runtime/src/monitoring.rs`."><title>monitoring.rs - source</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-84fdf7ee.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="cu29_runtime" data-themes="" data-resource-suffix="" data-rustdoc-version="1.103.0-nightly (6f5af70d5 2026-12-25)" data-channel="nightly" data-search-js="search-cb405593.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-b6a7e907.js" ><script src="../../static.files/storage-41dd4d93.js"></script><script defer src="../../static.files/src-script-813739b1.js"></script><script defer src="../../src-files.js"></script><script defer src="../../static.files/main-78d45f05.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-101b5a15.css"></noscript><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"></head><body class="rustdoc src"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><nav class="sidebar"><div class="src-sidebar-title"><h2>Files</h2></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><h1><div class="sub-heading">cu29_runtime/</div>monitoring.rs</h1><rustdoc-toolbar></rustdoc-toolbar></div><div class="example-wrap digits-4"><pre class="rust"><code><a href=#1 id=1 data-nosnippet>1</a><span class="doccomment">//! Some basic internal monitoring tooling Copper uses to monitor itself and the components it runs.
 <a href=#2 id=2 data-nosnippet>2</a>//!
 <a href=#3 id=3 data-nosnippet>3</a>
 <a href=#4 id=4 data-nosnippet>4</a></span><span class="attr">#[cfg(feature = <span class="string">"std"</span>)]
@@ -2288,557 +2288,592 @@
 <a href=#2288 id=2288 data-nosnippet>2288</a>        </span><span class="kw">return </span>sqrt(variance);
 <a href=#2289 id=2289 data-nosnippet>2289</a>    }
 <a href=#2290 id=2290 data-nosnippet>2290</a>
-<a href=#2291 id=2291 data-nosnippet>2291</a>    <span class="attr">#[inline]
-<a href=#2292 id=2292 data-nosnippet>2292</a>    </span><span class="kw">pub fn </span>percentile(<span class="kw-2">&amp;</span><span class="self">self</span>, percentile: f64) -&gt; u64 {
-<a href=#2293 id=2293 data-nosnippet>2293</a>        <span class="kw">if </span><span class="self">self</span>.count == <span class="number">0 </span>{
-<a href=#2294 id=2294 data-nosnippet>2294</a>            <span class="kw">return </span><span class="number">0</span>;
-<a href=#2295 id=2295 data-nosnippet>2295</a>        }
-<a href=#2296 id=2296 data-nosnippet>2296</a>
-<a href=#2297 id=2297 data-nosnippet>2297</a>        <span class="kw">let </span>target_count = (<span class="self">self</span>.count <span class="kw">as </span>f64 * percentile) <span class="kw">as </span>u64;
-<a href=#2298 id=2298 data-nosnippet>2298</a>        <span class="kw">let </span><span class="kw-2">mut </span>accumulated = <span class="number">0u64</span>;
-<a href=#2299 id=2299 data-nosnippet>2299</a>
-<a href=#2300 id=2300 data-nosnippet>2300</a>        <span class="kw">for </span>(bucket_idx, <span class="kw-2">&amp;</span>bucket_count) <span class="kw">in </span><span class="self">self</span>.buckets.iter().enumerate() {
-<a href=#2301 id=2301 data-nosnippet>2301</a>            accumulated += bucket_count;
-<a href=#2302 id=2302 data-nosnippet>2302</a>            <span class="kw">if </span>accumulated &gt;= target_count {
-<a href=#2303 id=2303 data-nosnippet>2303</a>                <span class="comment">// Linear interpolation within the bucket
-<a href=#2304 id=2304 data-nosnippet>2304</a>                </span><span class="kw">let </span>bucket_start = (bucket_idx <span class="kw">as </span>u64 * <span class="self">self</span>.max_value) / BUCKET_COUNT <span class="kw">as </span>u64;
-<a href=#2305 id=2305 data-nosnippet>2305</a>                <span class="kw">let </span>bucket_end = ((bucket_idx + <span class="number">1</span>) <span class="kw">as </span>u64 * <span class="self">self</span>.max_value) / BUCKET_COUNT <span class="kw">as </span>u64;
-<a href=#2306 id=2306 data-nosnippet>2306</a>                <span class="kw">let </span>bucket_fraction = <span class="kw">if </span>bucket_count &gt; <span class="number">0 </span>{
-<a href=#2307 id=2307 data-nosnippet>2307</a>                    (target_count - (accumulated - bucket_count)) <span class="kw">as </span>f64 / bucket_count <span class="kw">as </span>f64
-<a href=#2308 id=2308 data-nosnippet>2308</a>                } <span class="kw">else </span>{
-<a href=#2309 id=2309 data-nosnippet>2309</a>                    <span class="number">0.5
-<a href=#2310 id=2310 data-nosnippet>2310</a>                </span>};
-<a href=#2311 id=2311 data-nosnippet>2311</a>                <span class="kw">return </span>bucket_start
-<a href=#2312 id=2312 data-nosnippet>2312</a>                    + ((bucket_end - bucket_start) <span class="kw">as </span>f64 * bucket_fraction) <span class="kw">as </span>u64;
-<a href=#2313 id=2313 data-nosnippet>2313</a>            }
-<a href=#2314 id=2314 data-nosnippet>2314</a>        }
-<a href=#2315 id=2315 data-nosnippet>2315</a>
-<a href=#2316 id=2316 data-nosnippet>2316</a>        <span class="self">self</span>.max_val
-<a href=#2317 id=2317 data-nosnippet>2317</a>    }
-<a href=#2318 id=2318 data-nosnippet>2318</a>
-<a href=#2319 id=2319 data-nosnippet>2319</a>    <span class="doccomment">/// Adds a value to the statistics.
-<a href=#2320 id=2320 data-nosnippet>2320</a>    </span><span class="attr">#[inline]
-<a href=#2321 id=2321 data-nosnippet>2321</a>    </span><span class="kw">pub fn </span>record(<span class="kw-2">&amp;mut </span><span class="self">self</span>, value: u64) {
-<a href=#2322 id=2322 data-nosnippet>2322</a>        <span class="kw">if </span>value &lt; <span class="self">self</span>.min_val {
-<a href=#2323 id=2323 data-nosnippet>2323</a>            <span class="self">self</span>.min_val = value;
-<a href=#2324 id=2324 data-nosnippet>2324</a>        }
-<a href=#2325 id=2325 data-nosnippet>2325</a>        <span class="kw">if </span>value &gt; <span class="self">self</span>.max_val {
-<a href=#2326 id=2326 data-nosnippet>2326</a>            <span class="self">self</span>.max_val = value;
-<a href=#2327 id=2327 data-nosnippet>2327</a>        }
-<a href=#2328 id=2328 data-nosnippet>2328</a>        <span class="kw">let </span>value_u128 = value <span class="kw">as </span>u128;
-<a href=#2329 id=2329 data-nosnippet>2329</a>        <span class="self">self</span>.sum += value_u128;
-<a href=#2330 id=2330 data-nosnippet>2330</a>        <span class="self">self</span>.sum_sq += value_u128 * value_u128;
-<a href=#2331 id=2331 data-nosnippet>2331</a>        <span class="self">self</span>.count += <span class="number">1</span>;
-<a href=#2332 id=2332 data-nosnippet>2332</a>
-<a href=#2333 id=2333 data-nosnippet>2333</a>        <span class="kw">let </span>bucket = <span class="self">self</span>.value_to_bucket(value);
-<a href=#2334 id=2334 data-nosnippet>2334</a>        <span class="self">self</span>.buckets[bucket] += <span class="number">1</span>;
-<a href=#2335 id=2335 data-nosnippet>2335</a>    }
-<a href=#2336 id=2336 data-nosnippet>2336</a>
-<a href=#2337 id=2337 data-nosnippet>2337</a>    <span class="attr">#[inline]
-<a href=#2338 id=2338 data-nosnippet>2338</a>    </span><span class="kw">pub fn </span>len(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; u64 {
-<a href=#2339 id=2339 data-nosnippet>2339</a>        <span class="self">self</span>.count
-<a href=#2340 id=2340 data-nosnippet>2340</a>    }
+<a href=#2291 id=2291 data-nosnippet>2291</a>    <span class="doccomment">/// Estimates a percentile (`0.0..=1.0`) from the histogram.
+<a href=#2292 id=2292 data-nosnippet>2292</a>    ///
+<a href=#2293 id=2293 data-nosnippet>2293</a>    /// The result is interpolated within a bucket, so its resolution is
+<a href=#2294 id=2294 data-nosnippet>2294</a>    /// `max_value / BUCKET_COUNT`. It is always between [`Self::min`] and [`Self::max`].
+<a href=#2295 id=2295 data-nosnippet>2295</a>    </span><span class="attr">#[inline]
+<a href=#2296 id=2296 data-nosnippet>2296</a>    </span><span class="kw">pub fn </span>percentile(<span class="kw-2">&amp;</span><span class="self">self</span>, percentile: f64) -&gt; u64 {
+<a href=#2297 id=2297 data-nosnippet>2297</a>        <span class="kw">if </span><span class="self">self</span>.count == <span class="number">0 </span>{
+<a href=#2298 id=2298 data-nosnippet>2298</a>            <span class="kw">return </span><span class="number">0</span>;
+<a href=#2299 id=2299 data-nosnippet>2299</a>        }
+<a href=#2300 id=2300 data-nosnippet>2300</a>
+<a href=#2301 id=2301 data-nosnippet>2301</a>        <span class="kw">let </span>target_count = (<span class="self">self</span>.count <span class="kw">as </span>f64 * percentile) <span class="kw">as </span>u64;
+<a href=#2302 id=2302 data-nosnippet>2302</a>        <span class="kw">let </span><span class="kw-2">mut </span>accumulated = <span class="number">0u64</span>;
+<a href=#2303 id=2303 data-nosnippet>2303</a>
+<a href=#2304 id=2304 data-nosnippet>2304</a>        <span class="kw">for </span>(bucket_idx, <span class="kw-2">&amp;</span>bucket_count) <span class="kw">in </span><span class="self">self</span>.buckets.iter().enumerate() {
+<a href=#2305 id=2305 data-nosnippet>2305</a>            <span class="kw">if </span>bucket_count == <span class="number">0 </span>{
+<a href=#2306 id=2306 data-nosnippet>2306</a>                <span class="kw">continue</span>;
+<a href=#2307 id=2307 data-nosnippet>2307</a>            }
+<a href=#2308 id=2308 data-nosnippet>2308</a>            accumulated += bucket_count;
+<a href=#2309 id=2309 data-nosnippet>2309</a>            <span class="kw">if </span>accumulated &gt;= target_count {
+<a href=#2310 id=2310 data-nosnippet>2310</a>                <span class="comment">// Linear interpolation within the bucket, limited to the recorded range: a
+<a href=#2311 id=2311 data-nosnippet>2311</a>                // bucket is often wider than the whole distribution. Values above max_value
+<a href=#2312 id=2312 data-nosnippet>2312</a>                // are in the last bucket, so min_val can be past its end.
+<a href=#2313 id=2313 data-nosnippet>2313</a>                </span><span class="kw">let </span>bucket_start =
+<a href=#2314 id=2314 data-nosnippet>2314</a>                    ((bucket_idx <span class="kw">as </span>u64 * <span class="self">self</span>.max_value) / BUCKET_COUNT <span class="kw">as </span>u64).max(<span class="self">self</span>.min_val);
+<a href=#2315 id=2315 data-nosnippet>2315</a>                <span class="kw">let </span>bucket_end = (((bucket_idx + <span class="number">1</span>) <span class="kw">as </span>u64 * <span class="self">self</span>.max_value) / BUCKET_COUNT <span class="kw">as </span>u64)
+<a href=#2316 id=2316 data-nosnippet>2316</a>                    .min(<span class="self">self</span>.max_val)
+<a href=#2317 id=2317 data-nosnippet>2317</a>                    .max(bucket_start);
+<a href=#2318 id=2318 data-nosnippet>2318</a>                <span class="kw">let </span>bucket_fraction =
+<a href=#2319 id=2319 data-nosnippet>2319</a>                    (target_count - (accumulated - bucket_count)) <span class="kw">as </span>f64 / bucket_count <span class="kw">as </span>f64;
+<a href=#2320 id=2320 data-nosnippet>2320</a>                <span class="kw">return </span>bucket_start
+<a href=#2321 id=2321 data-nosnippet>2321</a>                    + ((bucket_end - bucket_start) <span class="kw">as </span>f64 * bucket_fraction) <span class="kw">as </span>u64;
+<a href=#2322 id=2322 data-nosnippet>2322</a>            }
+<a href=#2323 id=2323 data-nosnippet>2323</a>        }
+<a href=#2324 id=2324 data-nosnippet>2324</a>
+<a href=#2325 id=2325 data-nosnippet>2325</a>        <span class="self">self</span>.max_val
+<a href=#2326 id=2326 data-nosnippet>2326</a>    }
+<a href=#2327 id=2327 data-nosnippet>2327</a>
+<a href=#2328 id=2328 data-nosnippet>2328</a>    <span class="doccomment">/// Adds a value to the statistics.
+<a href=#2329 id=2329 data-nosnippet>2329</a>    </span><span class="attr">#[inline]
+<a href=#2330 id=2330 data-nosnippet>2330</a>    </span><span class="kw">pub fn </span>record(<span class="kw-2">&amp;mut </span><span class="self">self</span>, value: u64) {
+<a href=#2331 id=2331 data-nosnippet>2331</a>        <span class="kw">if </span>value &lt; <span class="self">self</span>.min_val {
+<a href=#2332 id=2332 data-nosnippet>2332</a>            <span class="self">self</span>.min_val = value;
+<a href=#2333 id=2333 data-nosnippet>2333</a>        }
+<a href=#2334 id=2334 data-nosnippet>2334</a>        <span class="kw">if </span>value &gt; <span class="self">self</span>.max_val {
+<a href=#2335 id=2335 data-nosnippet>2335</a>            <span class="self">self</span>.max_val = value;
+<a href=#2336 id=2336 data-nosnippet>2336</a>        }
+<a href=#2337 id=2337 data-nosnippet>2337</a>        <span class="kw">let </span>value_u128 = value <span class="kw">as </span>u128;
+<a href=#2338 id=2338 data-nosnippet>2338</a>        <span class="self">self</span>.sum += value_u128;
+<a href=#2339 id=2339 data-nosnippet>2339</a>        <span class="self">self</span>.sum_sq += value_u128 * value_u128;
+<a href=#2340 id=2340 data-nosnippet>2340</a>        <span class="self">self</span>.count += <span class="number">1</span>;
 <a href=#2341 id=2341 data-nosnippet>2341</a>
-<a href=#2342 id=2342 data-nosnippet>2342</a>    <span class="attr">#[inline]
-<a href=#2343 id=2343 data-nosnippet>2343</a>    </span><span class="kw">pub fn </span>is_empty(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
-<a href=#2344 id=2344 data-nosnippet>2344</a>        <span class="self">self</span>.count == <span class="number">0
-<a href=#2345 id=2345 data-nosnippet>2345</a>    </span>}
-<a href=#2346 id=2346 data-nosnippet>2346</a>
-<a href=#2347 id=2347 data-nosnippet>2347</a>    <span class="attr">#[inline]
-<a href=#2348 id=2348 data-nosnippet>2348</a>    </span><span class="kw">pub fn </span>reset(<span class="kw-2">&amp;mut </span><span class="self">self</span>) {
-<a href=#2349 id=2349 data-nosnippet>2349</a>        <span class="self">self</span>.buckets.fill(<span class="number">0</span>);
-<a href=#2350 id=2350 data-nosnippet>2350</a>        <span class="self">self</span>.min_val = u64::MAX;
-<a href=#2351 id=2351 data-nosnippet>2351</a>        <span class="self">self</span>.max_val = <span class="number">0</span>;
-<a href=#2352 id=2352 data-nosnippet>2352</a>        <span class="self">self</span>.sum = <span class="number">0</span>;
-<a href=#2353 id=2353 data-nosnippet>2353</a>        <span class="self">self</span>.sum_sq = <span class="number">0</span>;
-<a href=#2354 id=2354 data-nosnippet>2354</a>        <span class="self">self</span>.count = <span class="number">0</span>;
-<a href=#2355 id=2355 data-nosnippet>2355</a>    }
-<a href=#2356 id=2356 data-nosnippet>2356</a>}
-<a href=#2357 id=2357 data-nosnippet>2357</a>
-<a href=#2358 id=2358 data-nosnippet>2358</a><span class="doccomment">/// A Specialized statistics object for CuDuration.
-<a href=#2359 id=2359 data-nosnippet>2359</a>/// It will also keep track of the jitter between the values.
-<a href=#2360 id=2360 data-nosnippet>2360</a></span><span class="attr">#[derive(Debug, Clone)]
-<a href=#2361 id=2361 data-nosnippet>2361</a></span><span class="kw">pub struct </span>CuDurationStatistics {
-<a href=#2362 id=2362 data-nosnippet>2362</a>    bare: LiveStatistics,
-<a href=#2363 id=2363 data-nosnippet>2363</a>    jitter: LiveStatistics,
-<a href=#2364 id=2364 data-nosnippet>2364</a>    last_value: CuDuration,
+<a href=#2342 id=2342 data-nosnippet>2342</a>        <span class="kw">let </span>bucket = <span class="self">self</span>.value_to_bucket(value);
+<a href=#2343 id=2343 data-nosnippet>2343</a>        <span class="self">self</span>.buckets[bucket] += <span class="number">1</span>;
+<a href=#2344 id=2344 data-nosnippet>2344</a>    }
+<a href=#2345 id=2345 data-nosnippet>2345</a>
+<a href=#2346 id=2346 data-nosnippet>2346</a>    <span class="attr">#[inline]
+<a href=#2347 id=2347 data-nosnippet>2347</a>    </span><span class="kw">pub fn </span>len(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; u64 {
+<a href=#2348 id=2348 data-nosnippet>2348</a>        <span class="self">self</span>.count
+<a href=#2349 id=2349 data-nosnippet>2349</a>    }
+<a href=#2350 id=2350 data-nosnippet>2350</a>
+<a href=#2351 id=2351 data-nosnippet>2351</a>    <span class="attr">#[inline]
+<a href=#2352 id=2352 data-nosnippet>2352</a>    </span><span class="kw">pub fn </span>is_empty(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
+<a href=#2353 id=2353 data-nosnippet>2353</a>        <span class="self">self</span>.count == <span class="number">0
+<a href=#2354 id=2354 data-nosnippet>2354</a>    </span>}
+<a href=#2355 id=2355 data-nosnippet>2355</a>
+<a href=#2356 id=2356 data-nosnippet>2356</a>    <span class="attr">#[inline]
+<a href=#2357 id=2357 data-nosnippet>2357</a>    </span><span class="kw">pub fn </span>reset(<span class="kw-2">&amp;mut </span><span class="self">self</span>) {
+<a href=#2358 id=2358 data-nosnippet>2358</a>        <span class="self">self</span>.buckets.fill(<span class="number">0</span>);
+<a href=#2359 id=2359 data-nosnippet>2359</a>        <span class="self">self</span>.min_val = u64::MAX;
+<a href=#2360 id=2360 data-nosnippet>2360</a>        <span class="self">self</span>.max_val = <span class="number">0</span>;
+<a href=#2361 id=2361 data-nosnippet>2361</a>        <span class="self">self</span>.sum = <span class="number">0</span>;
+<a href=#2362 id=2362 data-nosnippet>2362</a>        <span class="self">self</span>.sum_sq = <span class="number">0</span>;
+<a href=#2363 id=2363 data-nosnippet>2363</a>        <span class="self">self</span>.count = <span class="number">0</span>;
+<a href=#2364 id=2364 data-nosnippet>2364</a>    }
 <a href=#2365 id=2365 data-nosnippet>2365</a>}
 <a href=#2366 id=2366 data-nosnippet>2366</a>
-<a href=#2367 id=2367 data-nosnippet>2367</a><span class="kw">impl </span>CuDurationStatistics {
-<a href=#2368 id=2368 data-nosnippet>2368</a>    <span class="kw">pub fn </span>new(max: CuDuration) -&gt; <span class="self">Self </span>{
-<a href=#2369 id=2369 data-nosnippet>2369</a>        <span class="kw">let </span>CuDuration(max) = max;
-<a href=#2370 id=2370 data-nosnippet>2370</a>        CuDurationStatistics {
-<a href=#2371 id=2371 data-nosnippet>2371</a>            bare: LiveStatistics::new_with_max(max),
-<a href=#2372 id=2372 data-nosnippet>2372</a>            jitter: LiveStatistics::new_with_max(max),
-<a href=#2373 id=2373 data-nosnippet>2373</a>            last_value: CuDuration::default(),
-<a href=#2374 id=2374 data-nosnippet>2374</a>        }
-<a href=#2375 id=2375 data-nosnippet>2375</a>    }
-<a href=#2376 id=2376 data-nosnippet>2376</a>
-<a href=#2377 id=2377 data-nosnippet>2377</a>    <span class="attr">#[inline]
-<a href=#2378 id=2378 data-nosnippet>2378</a>    </span><span class="kw">pub fn </span>min(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; CuDuration {
-<a href=#2379 id=2379 data-nosnippet>2379</a>        CuDuration(<span class="self">self</span>.bare.min())
-<a href=#2380 id=2380 data-nosnippet>2380</a>    }
-<a href=#2381 id=2381 data-nosnippet>2381</a>
-<a href=#2382 id=2382 data-nosnippet>2382</a>    <span class="attr">#[inline]
-<a href=#2383 id=2383 data-nosnippet>2383</a>    </span><span class="kw">pub fn </span>max(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; CuDuration {
-<a href=#2384 id=2384 data-nosnippet>2384</a>        CuDuration(<span class="self">self</span>.bare.max())
-<a href=#2385 id=2385 data-nosnippet>2385</a>    }
-<a href=#2386 id=2386 data-nosnippet>2386</a>
-<a href=#2387 id=2387 data-nosnippet>2387</a>    <span class="attr">#[inline]
-<a href=#2388 id=2388 data-nosnippet>2388</a>    </span><span class="kw">pub fn </span>mean(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; CuDuration {
-<a href=#2389 id=2389 data-nosnippet>2389</a>        CuDuration(<span class="self">self</span>.bare.mean() <span class="kw">as </span>u64) <span class="comment">// CuDuration is in ns, it is ok.
-<a href=#2390 id=2390 data-nosnippet>2390</a>    </span>}
-<a href=#2391 id=2391 data-nosnippet>2391</a>
-<a href=#2392 id=2392 data-nosnippet>2392</a>    <span class="attr">#[inline]
-<a href=#2393 id=2393 data-nosnippet>2393</a>    </span><span class="kw">pub fn </span>percentile(<span class="kw-2">&amp;</span><span class="self">self</span>, percentile: f64) -&gt; CuDuration {
-<a href=#2394 id=2394 data-nosnippet>2394</a>        CuDuration(<span class="self">self</span>.bare.percentile(percentile))
-<a href=#2395 id=2395 data-nosnippet>2395</a>    }
-<a href=#2396 id=2396 data-nosnippet>2396</a>
-<a href=#2397 id=2397 data-nosnippet>2397</a>    <span class="attr">#[inline]
-<a href=#2398 id=2398 data-nosnippet>2398</a>    </span><span class="kw">pub fn </span>stddev(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; CuDuration {
-<a href=#2399 id=2399 data-nosnippet>2399</a>        CuDuration(<span class="self">self</span>.bare.stdev() <span class="kw">as </span>u64)
-<a href=#2400 id=2400 data-nosnippet>2400</a>    }
-<a href=#2401 id=2401 data-nosnippet>2401</a>
-<a href=#2402 id=2402 data-nosnippet>2402</a>    <span class="attr">#[inline]
-<a href=#2403 id=2403 data-nosnippet>2403</a>    </span><span class="kw">pub fn </span>len(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; u64 {
-<a href=#2404 id=2404 data-nosnippet>2404</a>        <span class="self">self</span>.bare.len()
-<a href=#2405 id=2405 data-nosnippet>2405</a>    }
-<a href=#2406 id=2406 data-nosnippet>2406</a>
-<a href=#2407 id=2407 data-nosnippet>2407</a>    <span class="attr">#[inline]
-<a href=#2408 id=2408 data-nosnippet>2408</a>    </span><span class="kw">pub fn </span>is_empty(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
-<a href=#2409 id=2409 data-nosnippet>2409</a>        <span class="self">self</span>.bare.len() == <span class="number">0
-<a href=#2410 id=2410 data-nosnippet>2410</a>    </span>}
-<a href=#2411 id=2411 data-nosnippet>2411</a>
-<a href=#2412 id=2412 data-nosnippet>2412</a>    <span class="attr">#[inline]
-<a href=#2413 id=2413 data-nosnippet>2413</a>    </span><span class="kw">pub fn </span>jitter_min(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; CuDuration {
-<a href=#2414 id=2414 data-nosnippet>2414</a>        CuDuration(<span class="self">self</span>.jitter.min())
-<a href=#2415 id=2415 data-nosnippet>2415</a>    }
-<a href=#2416 id=2416 data-nosnippet>2416</a>
-<a href=#2417 id=2417 data-nosnippet>2417</a>    <span class="attr">#[inline]
-<a href=#2418 id=2418 data-nosnippet>2418</a>    </span><span class="kw">pub fn </span>jitter_max(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; CuDuration {
-<a href=#2419 id=2419 data-nosnippet>2419</a>        CuDuration(<span class="self">self</span>.jitter.max())
-<a href=#2420 id=2420 data-nosnippet>2420</a>    }
-<a href=#2421 id=2421 data-nosnippet>2421</a>
-<a href=#2422 id=2422 data-nosnippet>2422</a>    <span class="attr">#[inline]
-<a href=#2423 id=2423 data-nosnippet>2423</a>    </span><span class="kw">pub fn </span>jitter_mean(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; CuDuration {
-<a href=#2424 id=2424 data-nosnippet>2424</a>        CuDuration(<span class="self">self</span>.jitter.mean() <span class="kw">as </span>u64)
-<a href=#2425 id=2425 data-nosnippet>2425</a>    }
-<a href=#2426 id=2426 data-nosnippet>2426</a>
-<a href=#2427 id=2427 data-nosnippet>2427</a>    <span class="attr">#[inline]
-<a href=#2428 id=2428 data-nosnippet>2428</a>    </span><span class="kw">pub fn </span>jitter_stddev(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; CuDuration {
-<a href=#2429 id=2429 data-nosnippet>2429</a>        CuDuration(<span class="self">self</span>.jitter.stdev() <span class="kw">as </span>u64)
-<a href=#2430 id=2430 data-nosnippet>2430</a>    }
-<a href=#2431 id=2431 data-nosnippet>2431</a>
-<a href=#2432 id=2432 data-nosnippet>2432</a>    <span class="attr">#[inline]
-<a href=#2433 id=2433 data-nosnippet>2433</a>    </span><span class="kw">pub fn </span>jitter_percentile(<span class="kw-2">&amp;</span><span class="self">self</span>, percentile: f64) -&gt; CuDuration {
-<a href=#2434 id=2434 data-nosnippet>2434</a>        CuDuration(<span class="self">self</span>.jitter.percentile(percentile))
-<a href=#2435 id=2435 data-nosnippet>2435</a>    }
-<a href=#2436 id=2436 data-nosnippet>2436</a>
-<a href=#2437 id=2437 data-nosnippet>2437</a>    <span class="attr">#[inline]
-<a href=#2438 id=2438 data-nosnippet>2438</a>    </span><span class="kw">pub fn </span>record(<span class="kw-2">&amp;mut </span><span class="self">self</span>, value: CuDuration) {
-<a href=#2439 id=2439 data-nosnippet>2439</a>        <span class="kw">let </span>CuDuration(nanos) = value;
-<a href=#2440 id=2440 data-nosnippet>2440</a>        <span class="kw">if </span><span class="self">self</span>.bare.is_empty() {
-<a href=#2441 id=2441 data-nosnippet>2441</a>            <span class="self">self</span>.bare.record(nanos);
-<a href=#2442 id=2442 data-nosnippet>2442</a>            <span class="self">self</span>.last_value = value;
-<a href=#2443 id=2443 data-nosnippet>2443</a>            <span class="kw">return</span>;
-<a href=#2444 id=2444 data-nosnippet>2444</a>        }
-<a href=#2445 id=2445 data-nosnippet>2445</a>        <span class="self">self</span>.bare.record(nanos);
-<a href=#2446 id=2446 data-nosnippet>2446</a>        <span class="kw">let </span>CuDuration(last_nanos) = <span class="self">self</span>.last_value;
-<a href=#2447 id=2447 data-nosnippet>2447</a>        <span class="self">self</span>.jitter.record(nanos.abs_diff(last_nanos));
-<a href=#2448 id=2448 data-nosnippet>2448</a>        <span class="self">self</span>.last_value = value;
-<a href=#2449 id=2449 data-nosnippet>2449</a>    }
-<a href=#2450 id=2450 data-nosnippet>2450</a>
-<a href=#2451 id=2451 data-nosnippet>2451</a>    <span class="attr">#[inline]
-<a href=#2452 id=2452 data-nosnippet>2452</a>    </span><span class="kw">pub fn </span>reset(<span class="kw-2">&amp;mut </span><span class="self">self</span>) {
-<a href=#2453 id=2453 data-nosnippet>2453</a>        <span class="self">self</span>.bare.reset();
-<a href=#2454 id=2454 data-nosnippet>2454</a>        <span class="self">self</span>.jitter.reset();
-<a href=#2455 id=2455 data-nosnippet>2455</a>    }
-<a href=#2456 id=2456 data-nosnippet>2456</a>}
-<a href=#2457 id=2457 data-nosnippet>2457</a>
-<a href=#2458 id=2458 data-nosnippet>2458</a><span class="attr">#[cfg(test)]
-<a href=#2459 id=2459 data-nosnippet>2459</a></span><span class="kw">mod </span>tests {
-<a href=#2460 id=2460 data-nosnippet>2460</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
-<a href=#2461 id=2461 data-nosnippet>2461</a>    <span class="kw">use </span>core::sync::atomic::{AtomicUsize, Ordering};
-<a href=#2462 id=2462 data-nosnippet>2462</a>
-<a href=#2463 id=2463 data-nosnippet>2463</a>    <span class="attr">#[derive(Clone, Copy)]
-<a href=#2464 id=2464 data-nosnippet>2464</a>    </span><span class="kw">enum </span>TestDecision {
-<a href=#2465 id=2465 data-nosnippet>2465</a>        Ignore,
-<a href=#2466 id=2466 data-nosnippet>2466</a>        Abort,
-<a href=#2467 id=2467 data-nosnippet>2467</a>        Shutdown,
-<a href=#2468 id=2468 data-nosnippet>2468</a>    }
-<a href=#2469 id=2469 data-nosnippet>2469</a>
-<a href=#2470 id=2470 data-nosnippet>2470</a>    <span class="kw">struct </span>TestMonitor {
-<a href=#2471 id=2471 data-nosnippet>2471</a>        decision: TestDecision,
-<a href=#2472 id=2472 data-nosnippet>2472</a>        copperlist_calls: AtomicUsize,
-<a href=#2473 id=2473 data-nosnippet>2473</a>        panic_calls: AtomicUsize,
-<a href=#2474 id=2474 data-nosnippet>2474</a>        alloc_calls: AtomicUsize,
-<a href=#2475 id=2475 data-nosnippet>2475</a>        last_alloc_bytes: AtomicUsize,
-<a href=#2476 id=2476 data-nosnippet>2476</a>        last_dealloc_bytes: AtomicUsize,
-<a href=#2477 id=2477 data-nosnippet>2477</a>        tick_culistid: AtomicUsize,
-<a href=#2478 id=2478 data-nosnippet>2478</a>        tick_skipped_periods: AtomicUsize,
-<a href=#2479 id=2479 data-nosnippet>2479</a>    }
-<a href=#2480 id=2480 data-nosnippet>2480</a>
-<a href=#2481 id=2481 data-nosnippet>2481</a>    <span class="kw">impl </span>TestMonitor {
-<a href=#2482 id=2482 data-nosnippet>2482</a>        <span class="kw">fn </span>new_with(decision: TestDecision) -&gt; <span class="self">Self </span>{
-<a href=#2483 id=2483 data-nosnippet>2483</a>            <span class="self">Self </span>{
-<a href=#2484 id=2484 data-nosnippet>2484</a>                decision,
-<a href=#2485 id=2485 data-nosnippet>2485</a>                copperlist_calls: AtomicUsize::new(<span class="number">0</span>),
-<a href=#2486 id=2486 data-nosnippet>2486</a>                panic_calls: AtomicUsize::new(<span class="number">0</span>),
-<a href=#2487 id=2487 data-nosnippet>2487</a>                alloc_calls: AtomicUsize::new(<span class="number">0</span>),
-<a href=#2488 id=2488 data-nosnippet>2488</a>                last_alloc_bytes: AtomicUsize::new(<span class="number">0</span>),
-<a href=#2489 id=2489 data-nosnippet>2489</a>                last_dealloc_bytes: AtomicUsize::new(<span class="number">0</span>),
-<a href=#2490 id=2490 data-nosnippet>2490</a>                tick_culistid: AtomicUsize::new(<span class="number">0</span>),
-<a href=#2491 id=2491 data-nosnippet>2491</a>                tick_skipped_periods: AtomicUsize::new(<span class="number">0</span>),
-<a href=#2492 id=2492 data-nosnippet>2492</a>            }
-<a href=#2493 id=2493 data-nosnippet>2493</a>        }
-<a href=#2494 id=2494 data-nosnippet>2494</a>    }
-<a href=#2495 id=2495 data-nosnippet>2495</a>
-<a href=#2496 id=2496 data-nosnippet>2496</a>    <span class="kw">fn </span>test_metadata() -&gt; CuMonitoringMetadata {
-<a href=#2497 id=2497 data-nosnippet>2497</a>        <span class="kw">const </span>COMPONENTS: <span class="kw-2">&amp;</span>[MonitorComponentMetadata] = <span class="kw-2">&amp;</span>[
-<a href=#2498 id=2498 data-nosnippet>2498</a>            MonitorComponentMetadata::new(<span class="string">"a"</span>, ComponentType::Task, <span class="prelude-val">None</span>),
-<a href=#2499 id=2499 data-nosnippet>2499</a>            MonitorComponentMetadata::new(<span class="string">"b"</span>, ComponentType::Task, <span class="prelude-val">None</span>),
-<a href=#2500 id=2500 data-nosnippet>2500</a>        ];
-<a href=#2501 id=2501 data-nosnippet>2501</a>        CuMonitoringMetadata::new(
-<a href=#2502 id=2502 data-nosnippet>2502</a>            CompactString::from(<span class="kw">crate</span>::config::DEFAULT_MISSION_ID),
-<a href=#2503 id=2503 data-nosnippet>2503</a>            COMPONENTS,
-<a href=#2504 id=2504 data-nosnippet>2504</a>            <span class="kw-2">&amp;</span>[],
-<a href=#2505 id=2505 data-nosnippet>2505</a>            CopperListInfo::new(<span class="number">0</span>, <span class="number">0</span>),
-<a href=#2506 id=2506 data-nosnippet>2506</a>            MonitorTopology::default(),
-<a href=#2507 id=2507 data-nosnippet>2507</a>            <span class="prelude-val">None</span>,
-<a href=#2508 id=2508 data-nosnippet>2508</a>        )
-<a href=#2509 id=2509 data-nosnippet>2509</a>        .expect(<span class="string">"test metadata should be valid"</span>)
-<a href=#2510 id=2510 data-nosnippet>2510</a>    }
-<a href=#2511 id=2511 data-nosnippet>2511</a>
-<a href=#2512 id=2512 data-nosnippet>2512</a>    <span class="kw">impl </span>CuMonitor <span class="kw">for </span>TestMonitor {
-<a href=#2513 id=2513 data-nosnippet>2513</a>        <span class="kw">fn </span>new(_metadata: CuMonitoringMetadata, runtime: CuMonitoringRuntime) -&gt; CuResult&lt;<span class="self">Self</span>&gt; {
-<a href=#2514 id=2514 data-nosnippet>2514</a>            <span class="kw">let </span>monitor = <span class="self">Self</span>::new_with(TestDecision::Ignore);
-<a href=#2515 id=2515 data-nosnippet>2515</a>            <span class="attr">#[cfg(feature = <span class="string">"std"</span>)]
-<a href=#2516 id=2516 data-nosnippet>2516</a>            </span><span class="kw">let _ </span>= runtime.execution_probe();
-<a href=#2517 id=2517 data-nosnippet>2517</a>            <span class="prelude-val">Ok</span>(monitor)
-<a href=#2518 id=2518 data-nosnippet>2518</a>        }
-<a href=#2519 id=2519 data-nosnippet>2519</a>
-<a href=#2520 id=2520 data-nosnippet>2520</a>        <span class="kw">fn </span>process_copperlist(<span class="kw-2">&amp;</span><span class="self">self</span>, _ctx: <span class="kw-2">&amp;</span>CuContext, _view: CopperListView&lt;<span class="lifetime">'_</span>&gt;) -&gt; CuResult&lt;()&gt; {
-<a href=#2521 id=2521 data-nosnippet>2521</a>            <span class="self">self</span>.copperlist_calls.fetch_add(<span class="number">1</span>, Ordering::SeqCst);
-<a href=#2522 id=2522 data-nosnippet>2522</a>            <span class="prelude-val">Ok</span>(())
-<a href=#2523 id=2523 data-nosnippet>2523</a>        }
-<a href=#2524 id=2524 data-nosnippet>2524</a>
-<a href=#2525 id=2525 data-nosnippet>2525</a>        <span class="kw">fn </span>process_error(
-<a href=#2526 id=2526 data-nosnippet>2526</a>            <span class="kw-2">&amp;</span><span class="self">self</span>,
-<a href=#2527 id=2527 data-nosnippet>2527</a>            _component_id: ComponentId,
-<a href=#2528 id=2528 data-nosnippet>2528</a>            _step: CuComponentState,
-<a href=#2529 id=2529 data-nosnippet>2529</a>            _error: <span class="kw-2">&amp;</span>CuError,
-<a href=#2530 id=2530 data-nosnippet>2530</a>        ) -&gt; Decision {
-<a href=#2531 id=2531 data-nosnippet>2531</a>            <span class="kw">match </span><span class="self">self</span>.decision {
-<a href=#2532 id=2532 data-nosnippet>2532</a>                TestDecision::Ignore =&gt; Decision::Ignore,
-<a href=#2533 id=2533 data-nosnippet>2533</a>                TestDecision::Abort =&gt; Decision::Abort,
-<a href=#2534 id=2534 data-nosnippet>2534</a>                TestDecision::Shutdown =&gt; Decision::Shutdown,
-<a href=#2535 id=2535 data-nosnippet>2535</a>            }
-<a href=#2536 id=2536 data-nosnippet>2536</a>        }
-<a href=#2537 id=2537 data-nosnippet>2537</a>
-<a href=#2538 id=2538 data-nosnippet>2538</a>        <span class="kw">fn </span>process_panic(<span class="kw-2">&amp;</span><span class="self">self</span>, _panic_message: <span class="kw-2">&amp;</span>str) {
-<a href=#2539 id=2539 data-nosnippet>2539</a>            <span class="self">self</span>.panic_calls.fetch_add(<span class="number">1</span>, Ordering::SeqCst);
-<a href=#2540 id=2540 data-nosnippet>2540</a>        }
-<a href=#2541 id=2541 data-nosnippet>2541</a>
-<a href=#2542 id=2542 data-nosnippet>2542</a>        <span class="kw">fn </span>observe_alloc(
-<a href=#2543 id=2543 data-nosnippet>2543</a>            <span class="kw-2">&amp;</span><span class="self">self</span>,
-<a href=#2544 id=2544 data-nosnippet>2544</a>            _component_id: ComponentId,
-<a href=#2545 id=2545 data-nosnippet>2545</a>            _step: CuComponentState,
-<a href=#2546 id=2546 data-nosnippet>2546</a>            allocated_bytes: usize,
-<a href=#2547 id=2547 data-nosnippet>2547</a>            deallocated_bytes: usize,
-<a href=#2548 id=2548 data-nosnippet>2548</a>        ) {
-<a href=#2549 id=2549 data-nosnippet>2549</a>            <span class="self">self</span>.alloc_calls.fetch_add(<span class="number">1</span>, Ordering::SeqCst);
-<a href=#2550 id=2550 data-nosnippet>2550</a>            <span class="self">self</span>.last_alloc_bytes
-<a href=#2551 id=2551 data-nosnippet>2551</a>                .store(allocated_bytes, Ordering::SeqCst);
-<a href=#2552 id=2552 data-nosnippet>2552</a>            <span class="self">self</span>.last_dealloc_bytes
-<a href=#2553 id=2553 data-nosnippet>2553</a>                .store(deallocated_bytes, Ordering::SeqCst);
-<a href=#2554 id=2554 data-nosnippet>2554</a>        }
-<a href=#2555 id=2555 data-nosnippet>2555</a>
-<a href=#2556 id=2556 data-nosnippet>2556</a>        <span class="kw">fn </span>observe_loop_tick(<span class="kw-2">&amp;</span><span class="self">self</span>, culistid: u64, tick: CuLoopTick) {
-<a href=#2557 id=2557 data-nosnippet>2557</a>            <span class="self">self</span>.tick_culistid
-<a href=#2558 id=2558 data-nosnippet>2558</a>                .store(culistid <span class="kw">as </span>usize, Ordering::SeqCst);
-<a href=#2559 id=2559 data-nosnippet>2559</a>            <span class="self">self</span>.tick_skipped_periods
-<a href=#2560 id=2560 data-nosnippet>2560</a>                .store(tick.skipped_periods <span class="kw">as </span>usize, Ordering::SeqCst);
-<a href=#2561 id=2561 data-nosnippet>2561</a>        }
-<a href=#2562 id=2562 data-nosnippet>2562</a>    }
-<a href=#2563 id=2563 data-nosnippet>2563</a>
-<a href=#2564 id=2564 data-nosnippet>2564</a>    <span class="attr">#[test]
-<a href=#2565 id=2565 data-nosnippet>2565</a>    </span><span class="kw">fn </span>test_live_statistics_percentiles() {
-<a href=#2566 id=2566 data-nosnippet>2566</a>        <span class="kw">let </span><span class="kw-2">mut </span>stats = LiveStatistics::new_with_max(<span class="number">1000</span>);
-<a href=#2567 id=2567 data-nosnippet>2567</a>
-<a href=#2568 id=2568 data-nosnippet>2568</a>        <span class="comment">// Record 100 values from 0 to 99
-<a href=#2569 id=2569 data-nosnippet>2569</a>        </span><span class="kw">for </span>i <span class="kw">in </span><span class="number">0</span>..<span class="number">100 </span>{
-<a href=#2570 id=2570 data-nosnippet>2570</a>            stats.record(i);
-<a href=#2571 id=2571 data-nosnippet>2571</a>        }
+<a href=#2367 id=2367 data-nosnippet>2367</a><span class="doccomment">/// A Specialized statistics object for CuDuration.
+<a href=#2368 id=2368 data-nosnippet>2368</a>/// It will also keep track of the jitter between the values.
+<a href=#2369 id=2369 data-nosnippet>2369</a></span><span class="attr">#[derive(Debug, Clone)]
+<a href=#2370 id=2370 data-nosnippet>2370</a></span><span class="kw">pub struct </span>CuDurationStatistics {
+<a href=#2371 id=2371 data-nosnippet>2371</a>    bare: LiveStatistics,
+<a href=#2372 id=2372 data-nosnippet>2372</a>    jitter: LiveStatistics,
+<a href=#2373 id=2373 data-nosnippet>2373</a>    last_value: CuDuration,
+<a href=#2374 id=2374 data-nosnippet>2374</a>}
+<a href=#2375 id=2375 data-nosnippet>2375</a>
+<a href=#2376 id=2376 data-nosnippet>2376</a><span class="kw">impl </span>CuDurationStatistics {
+<a href=#2377 id=2377 data-nosnippet>2377</a>    <span class="kw">pub fn </span>new(max: CuDuration) -&gt; <span class="self">Self </span>{
+<a href=#2378 id=2378 data-nosnippet>2378</a>        <span class="kw">let </span>CuDuration(max) = max;
+<a href=#2379 id=2379 data-nosnippet>2379</a>        CuDurationStatistics {
+<a href=#2380 id=2380 data-nosnippet>2380</a>            bare: LiveStatistics::new_with_max(max),
+<a href=#2381 id=2381 data-nosnippet>2381</a>            jitter: LiveStatistics::new_with_max(max),
+<a href=#2382 id=2382 data-nosnippet>2382</a>            last_value: CuDuration::default(),
+<a href=#2383 id=2383 data-nosnippet>2383</a>        }
+<a href=#2384 id=2384 data-nosnippet>2384</a>    }
+<a href=#2385 id=2385 data-nosnippet>2385</a>
+<a href=#2386 id=2386 data-nosnippet>2386</a>    <span class="attr">#[inline]
+<a href=#2387 id=2387 data-nosnippet>2387</a>    </span><span class="kw">pub fn </span>min(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; CuDuration {
+<a href=#2388 id=2388 data-nosnippet>2388</a>        CuDuration(<span class="self">self</span>.bare.min())
+<a href=#2389 id=2389 data-nosnippet>2389</a>    }
+<a href=#2390 id=2390 data-nosnippet>2390</a>
+<a href=#2391 id=2391 data-nosnippet>2391</a>    <span class="attr">#[inline]
+<a href=#2392 id=2392 data-nosnippet>2392</a>    </span><span class="kw">pub fn </span>max(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; CuDuration {
+<a href=#2393 id=2393 data-nosnippet>2393</a>        CuDuration(<span class="self">self</span>.bare.max())
+<a href=#2394 id=2394 data-nosnippet>2394</a>    }
+<a href=#2395 id=2395 data-nosnippet>2395</a>
+<a href=#2396 id=2396 data-nosnippet>2396</a>    <span class="attr">#[inline]
+<a href=#2397 id=2397 data-nosnippet>2397</a>    </span><span class="kw">pub fn </span>mean(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; CuDuration {
+<a href=#2398 id=2398 data-nosnippet>2398</a>        CuDuration(<span class="self">self</span>.bare.mean() <span class="kw">as </span>u64) <span class="comment">// CuDuration is in ns, it is ok.
+<a href=#2399 id=2399 data-nosnippet>2399</a>    </span>}
+<a href=#2400 id=2400 data-nosnippet>2400</a>
+<a href=#2401 id=2401 data-nosnippet>2401</a>    <span class="attr">#[inline]
+<a href=#2402 id=2402 data-nosnippet>2402</a>    </span><span class="kw">pub fn </span>percentile(<span class="kw-2">&amp;</span><span class="self">self</span>, percentile: f64) -&gt; CuDuration {
+<a href=#2403 id=2403 data-nosnippet>2403</a>        CuDuration(<span class="self">self</span>.bare.percentile(percentile))
+<a href=#2404 id=2404 data-nosnippet>2404</a>    }
+<a href=#2405 id=2405 data-nosnippet>2405</a>
+<a href=#2406 id=2406 data-nosnippet>2406</a>    <span class="attr">#[inline]
+<a href=#2407 id=2407 data-nosnippet>2407</a>    </span><span class="kw">pub fn </span>stddev(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; CuDuration {
+<a href=#2408 id=2408 data-nosnippet>2408</a>        CuDuration(<span class="self">self</span>.bare.stdev() <span class="kw">as </span>u64)
+<a href=#2409 id=2409 data-nosnippet>2409</a>    }
+<a href=#2410 id=2410 data-nosnippet>2410</a>
+<a href=#2411 id=2411 data-nosnippet>2411</a>    <span class="attr">#[inline]
+<a href=#2412 id=2412 data-nosnippet>2412</a>    </span><span class="kw">pub fn </span>len(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; u64 {
+<a href=#2413 id=2413 data-nosnippet>2413</a>        <span class="self">self</span>.bare.len()
+<a href=#2414 id=2414 data-nosnippet>2414</a>    }
+<a href=#2415 id=2415 data-nosnippet>2415</a>
+<a href=#2416 id=2416 data-nosnippet>2416</a>    <span class="attr">#[inline]
+<a href=#2417 id=2417 data-nosnippet>2417</a>    </span><span class="kw">pub fn </span>is_empty(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; bool {
+<a href=#2418 id=2418 data-nosnippet>2418</a>        <span class="self">self</span>.bare.len() == <span class="number">0
+<a href=#2419 id=2419 data-nosnippet>2419</a>    </span>}
+<a href=#2420 id=2420 data-nosnippet>2420</a>
+<a href=#2421 id=2421 data-nosnippet>2421</a>    <span class="attr">#[inline]
+<a href=#2422 id=2422 data-nosnippet>2422</a>    </span><span class="kw">pub fn </span>jitter_min(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; CuDuration {
+<a href=#2423 id=2423 data-nosnippet>2423</a>        CuDuration(<span class="self">self</span>.jitter.min())
+<a href=#2424 id=2424 data-nosnippet>2424</a>    }
+<a href=#2425 id=2425 data-nosnippet>2425</a>
+<a href=#2426 id=2426 data-nosnippet>2426</a>    <span class="attr">#[inline]
+<a href=#2427 id=2427 data-nosnippet>2427</a>    </span><span class="kw">pub fn </span>jitter_max(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; CuDuration {
+<a href=#2428 id=2428 data-nosnippet>2428</a>        CuDuration(<span class="self">self</span>.jitter.max())
+<a href=#2429 id=2429 data-nosnippet>2429</a>    }
+<a href=#2430 id=2430 data-nosnippet>2430</a>
+<a href=#2431 id=2431 data-nosnippet>2431</a>    <span class="attr">#[inline]
+<a href=#2432 id=2432 data-nosnippet>2432</a>    </span><span class="kw">pub fn </span>jitter_mean(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; CuDuration {
+<a href=#2433 id=2433 data-nosnippet>2433</a>        CuDuration(<span class="self">self</span>.jitter.mean() <span class="kw">as </span>u64)
+<a href=#2434 id=2434 data-nosnippet>2434</a>    }
+<a href=#2435 id=2435 data-nosnippet>2435</a>
+<a href=#2436 id=2436 data-nosnippet>2436</a>    <span class="attr">#[inline]
+<a href=#2437 id=2437 data-nosnippet>2437</a>    </span><span class="kw">pub fn </span>jitter_stddev(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; CuDuration {
+<a href=#2438 id=2438 data-nosnippet>2438</a>        CuDuration(<span class="self">self</span>.jitter.stdev() <span class="kw">as </span>u64)
+<a href=#2439 id=2439 data-nosnippet>2439</a>    }
+<a href=#2440 id=2440 data-nosnippet>2440</a>
+<a href=#2441 id=2441 data-nosnippet>2441</a>    <span class="attr">#[inline]
+<a href=#2442 id=2442 data-nosnippet>2442</a>    </span><span class="kw">pub fn </span>jitter_percentile(<span class="kw-2">&amp;</span><span class="self">self</span>, percentile: f64) -&gt; CuDuration {
+<a href=#2443 id=2443 data-nosnippet>2443</a>        CuDuration(<span class="self">self</span>.jitter.percentile(percentile))
+<a href=#2444 id=2444 data-nosnippet>2444</a>    }
+<a href=#2445 id=2445 data-nosnippet>2445</a>
+<a href=#2446 id=2446 data-nosnippet>2446</a>    <span class="attr">#[inline]
+<a href=#2447 id=2447 data-nosnippet>2447</a>    </span><span class="kw">pub fn </span>record(<span class="kw-2">&amp;mut </span><span class="self">self</span>, value: CuDuration) {
+<a href=#2448 id=2448 data-nosnippet>2448</a>        <span class="kw">let </span>CuDuration(nanos) = value;
+<a href=#2449 id=2449 data-nosnippet>2449</a>        <span class="kw">if </span><span class="self">self</span>.bare.is_empty() {
+<a href=#2450 id=2450 data-nosnippet>2450</a>            <span class="self">self</span>.bare.record(nanos);
+<a href=#2451 id=2451 data-nosnippet>2451</a>            <span class="self">self</span>.last_value = value;
+<a href=#2452 id=2452 data-nosnippet>2452</a>            <span class="kw">return</span>;
+<a href=#2453 id=2453 data-nosnippet>2453</a>        }
+<a href=#2454 id=2454 data-nosnippet>2454</a>        <span class="self">self</span>.bare.record(nanos);
+<a href=#2455 id=2455 data-nosnippet>2455</a>        <span class="kw">let </span>CuDuration(last_nanos) = <span class="self">self</span>.last_value;
+<a href=#2456 id=2456 data-nosnippet>2456</a>        <span class="self">self</span>.jitter.record(nanos.abs_diff(last_nanos));
+<a href=#2457 id=2457 data-nosnippet>2457</a>        <span class="self">self</span>.last_value = value;
+<a href=#2458 id=2458 data-nosnippet>2458</a>    }
+<a href=#2459 id=2459 data-nosnippet>2459</a>
+<a href=#2460 id=2460 data-nosnippet>2460</a>    <span class="attr">#[inline]
+<a href=#2461 id=2461 data-nosnippet>2461</a>    </span><span class="kw">pub fn </span>reset(<span class="kw-2">&amp;mut </span><span class="self">self</span>) {
+<a href=#2462 id=2462 data-nosnippet>2462</a>        <span class="self">self</span>.bare.reset();
+<a href=#2463 id=2463 data-nosnippet>2463</a>        <span class="self">self</span>.jitter.reset();
+<a href=#2464 id=2464 data-nosnippet>2464</a>    }
+<a href=#2465 id=2465 data-nosnippet>2465</a>}
+<a href=#2466 id=2466 data-nosnippet>2466</a>
+<a href=#2467 id=2467 data-nosnippet>2467</a><span class="attr">#[cfg(test)]
+<a href=#2468 id=2468 data-nosnippet>2468</a></span><span class="kw">mod </span>tests {
+<a href=#2469 id=2469 data-nosnippet>2469</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
+<a href=#2470 id=2470 data-nosnippet>2470</a>    <span class="kw">use </span>core::sync::atomic::{AtomicUsize, Ordering};
+<a href=#2471 id=2471 data-nosnippet>2471</a>
+<a href=#2472 id=2472 data-nosnippet>2472</a>    <span class="attr">#[derive(Clone, Copy)]
+<a href=#2473 id=2473 data-nosnippet>2473</a>    </span><span class="kw">enum </span>TestDecision {
+<a href=#2474 id=2474 data-nosnippet>2474</a>        Ignore,
+<a href=#2475 id=2475 data-nosnippet>2475</a>        Abort,
+<a href=#2476 id=2476 data-nosnippet>2476</a>        Shutdown,
+<a href=#2477 id=2477 data-nosnippet>2477</a>    }
+<a href=#2478 id=2478 data-nosnippet>2478</a>
+<a href=#2479 id=2479 data-nosnippet>2479</a>    <span class="kw">struct </span>TestMonitor {
+<a href=#2480 id=2480 data-nosnippet>2480</a>        decision: TestDecision,
+<a href=#2481 id=2481 data-nosnippet>2481</a>        copperlist_calls: AtomicUsize,
+<a href=#2482 id=2482 data-nosnippet>2482</a>        panic_calls: AtomicUsize,
+<a href=#2483 id=2483 data-nosnippet>2483</a>        alloc_calls: AtomicUsize,
+<a href=#2484 id=2484 data-nosnippet>2484</a>        last_alloc_bytes: AtomicUsize,
+<a href=#2485 id=2485 data-nosnippet>2485</a>        last_dealloc_bytes: AtomicUsize,
+<a href=#2486 id=2486 data-nosnippet>2486</a>        tick_culistid: AtomicUsize,
+<a href=#2487 id=2487 data-nosnippet>2487</a>        tick_skipped_periods: AtomicUsize,
+<a href=#2488 id=2488 data-nosnippet>2488</a>    }
+<a href=#2489 id=2489 data-nosnippet>2489</a>
+<a href=#2490 id=2490 data-nosnippet>2490</a>    <span class="kw">impl </span>TestMonitor {
+<a href=#2491 id=2491 data-nosnippet>2491</a>        <span class="kw">fn </span>new_with(decision: TestDecision) -&gt; <span class="self">Self </span>{
+<a href=#2492 id=2492 data-nosnippet>2492</a>            <span class="self">Self </span>{
+<a href=#2493 id=2493 data-nosnippet>2493</a>                decision,
+<a href=#2494 id=2494 data-nosnippet>2494</a>                copperlist_calls: AtomicUsize::new(<span class="number">0</span>),
+<a href=#2495 id=2495 data-nosnippet>2495</a>                panic_calls: AtomicUsize::new(<span class="number">0</span>),
+<a href=#2496 id=2496 data-nosnippet>2496</a>                alloc_calls: AtomicUsize::new(<span class="number">0</span>),
+<a href=#2497 id=2497 data-nosnippet>2497</a>                last_alloc_bytes: AtomicUsize::new(<span class="number">0</span>),
+<a href=#2498 id=2498 data-nosnippet>2498</a>                last_dealloc_bytes: AtomicUsize::new(<span class="number">0</span>),
+<a href=#2499 id=2499 data-nosnippet>2499</a>                tick_culistid: AtomicUsize::new(<span class="number">0</span>),
+<a href=#2500 id=2500 data-nosnippet>2500</a>                tick_skipped_periods: AtomicUsize::new(<span class="number">0</span>),
+<a href=#2501 id=2501 data-nosnippet>2501</a>            }
+<a href=#2502 id=2502 data-nosnippet>2502</a>        }
+<a href=#2503 id=2503 data-nosnippet>2503</a>    }
+<a href=#2504 id=2504 data-nosnippet>2504</a>
+<a href=#2505 id=2505 data-nosnippet>2505</a>    <span class="kw">fn </span>test_metadata() -&gt; CuMonitoringMetadata {
+<a href=#2506 id=2506 data-nosnippet>2506</a>        <span class="kw">const </span>COMPONENTS: <span class="kw-2">&amp;</span>[MonitorComponentMetadata] = <span class="kw-2">&amp;</span>[
+<a href=#2507 id=2507 data-nosnippet>2507</a>            MonitorComponentMetadata::new(<span class="string">"a"</span>, ComponentType::Task, <span class="prelude-val">None</span>),
+<a href=#2508 id=2508 data-nosnippet>2508</a>            MonitorComponentMetadata::new(<span class="string">"b"</span>, ComponentType::Task, <span class="prelude-val">None</span>),
+<a href=#2509 id=2509 data-nosnippet>2509</a>        ];
+<a href=#2510 id=2510 data-nosnippet>2510</a>        CuMonitoringMetadata::new(
+<a href=#2511 id=2511 data-nosnippet>2511</a>            CompactString::from(<span class="kw">crate</span>::config::DEFAULT_MISSION_ID),
+<a href=#2512 id=2512 data-nosnippet>2512</a>            COMPONENTS,
+<a href=#2513 id=2513 data-nosnippet>2513</a>            <span class="kw-2">&amp;</span>[],
+<a href=#2514 id=2514 data-nosnippet>2514</a>            CopperListInfo::new(<span class="number">0</span>, <span class="number">0</span>),
+<a href=#2515 id=2515 data-nosnippet>2515</a>            MonitorTopology::default(),
+<a href=#2516 id=2516 data-nosnippet>2516</a>            <span class="prelude-val">None</span>,
+<a href=#2517 id=2517 data-nosnippet>2517</a>        )
+<a href=#2518 id=2518 data-nosnippet>2518</a>        .expect(<span class="string">"test metadata should be valid"</span>)
+<a href=#2519 id=2519 data-nosnippet>2519</a>    }
+<a href=#2520 id=2520 data-nosnippet>2520</a>
+<a href=#2521 id=2521 data-nosnippet>2521</a>    <span class="kw">impl </span>CuMonitor <span class="kw">for </span>TestMonitor {
+<a href=#2522 id=2522 data-nosnippet>2522</a>        <span class="kw">fn </span>new(_metadata: CuMonitoringMetadata, runtime: CuMonitoringRuntime) -&gt; CuResult&lt;<span class="self">Self</span>&gt; {
+<a href=#2523 id=2523 data-nosnippet>2523</a>            <span class="kw">let </span>monitor = <span class="self">Self</span>::new_with(TestDecision::Ignore);
+<a href=#2524 id=2524 data-nosnippet>2524</a>            <span class="attr">#[cfg(feature = <span class="string">"std"</span>)]
+<a href=#2525 id=2525 data-nosnippet>2525</a>            </span><span class="kw">let _ </span>= runtime.execution_probe();
+<a href=#2526 id=2526 data-nosnippet>2526</a>            <span class="prelude-val">Ok</span>(monitor)
+<a href=#2527 id=2527 data-nosnippet>2527</a>        }
+<a href=#2528 id=2528 data-nosnippet>2528</a>
+<a href=#2529 id=2529 data-nosnippet>2529</a>        <span class="kw">fn </span>process_copperlist(<span class="kw-2">&amp;</span><span class="self">self</span>, _ctx: <span class="kw-2">&amp;</span>CuContext, _view: CopperListView&lt;<span class="lifetime">'_</span>&gt;) -&gt; CuResult&lt;()&gt; {
+<a href=#2530 id=2530 data-nosnippet>2530</a>            <span class="self">self</span>.copperlist_calls.fetch_add(<span class="number">1</span>, Ordering::SeqCst);
+<a href=#2531 id=2531 data-nosnippet>2531</a>            <span class="prelude-val">Ok</span>(())
+<a href=#2532 id=2532 data-nosnippet>2532</a>        }
+<a href=#2533 id=2533 data-nosnippet>2533</a>
+<a href=#2534 id=2534 data-nosnippet>2534</a>        <span class="kw">fn </span>process_error(
+<a href=#2535 id=2535 data-nosnippet>2535</a>            <span class="kw-2">&amp;</span><span class="self">self</span>,
+<a href=#2536 id=2536 data-nosnippet>2536</a>            _component_id: ComponentId,
+<a href=#2537 id=2537 data-nosnippet>2537</a>            _step: CuComponentState,
+<a href=#2538 id=2538 data-nosnippet>2538</a>            _error: <span class="kw-2">&amp;</span>CuError,
+<a href=#2539 id=2539 data-nosnippet>2539</a>        ) -&gt; Decision {
+<a href=#2540 id=2540 data-nosnippet>2540</a>            <span class="kw">match </span><span class="self">self</span>.decision {
+<a href=#2541 id=2541 data-nosnippet>2541</a>                TestDecision::Ignore =&gt; Decision::Ignore,
+<a href=#2542 id=2542 data-nosnippet>2542</a>                TestDecision::Abort =&gt; Decision::Abort,
+<a href=#2543 id=2543 data-nosnippet>2543</a>                TestDecision::Shutdown =&gt; Decision::Shutdown,
+<a href=#2544 id=2544 data-nosnippet>2544</a>            }
+<a href=#2545 id=2545 data-nosnippet>2545</a>        }
+<a href=#2546 id=2546 data-nosnippet>2546</a>
+<a href=#2547 id=2547 data-nosnippet>2547</a>        <span class="kw">fn </span>process_panic(<span class="kw-2">&amp;</span><span class="self">self</span>, _panic_message: <span class="kw-2">&amp;</span>str) {
+<a href=#2548 id=2548 data-nosnippet>2548</a>            <span class="self">self</span>.panic_calls.fetch_add(<span class="number">1</span>, Ordering::SeqCst);
+<a href=#2549 id=2549 data-nosnippet>2549</a>        }
+<a href=#2550 id=2550 data-nosnippet>2550</a>
+<a href=#2551 id=2551 data-nosnippet>2551</a>        <span class="kw">fn </span>observe_alloc(
+<a href=#2552 id=2552 data-nosnippet>2552</a>            <span class="kw-2">&amp;</span><span class="self">self</span>,
+<a href=#2553 id=2553 data-nosnippet>2553</a>            _component_id: ComponentId,
+<a href=#2554 id=2554 data-nosnippet>2554</a>            _step: CuComponentState,
+<a href=#2555 id=2555 data-nosnippet>2555</a>            allocated_bytes: usize,
+<a href=#2556 id=2556 data-nosnippet>2556</a>            deallocated_bytes: usize,
+<a href=#2557 id=2557 data-nosnippet>2557</a>        ) {
+<a href=#2558 id=2558 data-nosnippet>2558</a>            <span class="self">self</span>.alloc_calls.fetch_add(<span class="number">1</span>, Ordering::SeqCst);
+<a href=#2559 id=2559 data-nosnippet>2559</a>            <span class="self">self</span>.last_alloc_bytes
+<a href=#2560 id=2560 data-nosnippet>2560</a>                .store(allocated_bytes, Ordering::SeqCst);
+<a href=#2561 id=2561 data-nosnippet>2561</a>            <span class="self">self</span>.last_dealloc_bytes
+<a href=#2562 id=2562 data-nosnippet>2562</a>                .store(deallocated_bytes, Ordering::SeqCst);
+<a href=#2563 id=2563 data-nosnippet>2563</a>        }
+<a href=#2564 id=2564 data-nosnippet>2564</a>
+<a href=#2565 id=2565 data-nosnippet>2565</a>        <span class="kw">fn </span>observe_loop_tick(<span class="kw-2">&amp;</span><span class="self">self</span>, culistid: u64, tick: CuLoopTick) {
+<a href=#2566 id=2566 data-nosnippet>2566</a>            <span class="self">self</span>.tick_culistid
+<a href=#2567 id=2567 data-nosnippet>2567</a>                .store(culistid <span class="kw">as </span>usize, Ordering::SeqCst);
+<a href=#2568 id=2568 data-nosnippet>2568</a>            <span class="self">self</span>.tick_skipped_periods
+<a href=#2569 id=2569 data-nosnippet>2569</a>                .store(tick.skipped_periods <span class="kw">as </span>usize, Ordering::SeqCst);
+<a href=#2570 id=2570 data-nosnippet>2570</a>        }
+<a href=#2571 id=2571 data-nosnippet>2571</a>    }
 <a href=#2572 id=2572 data-nosnippet>2572</a>
-<a href=#2573 id=2573 data-nosnippet>2573</a>        <span class="macro">assert_eq!</span>(stats.len(), <span class="number">100</span>);
-<a href=#2574 id=2574 data-nosnippet>2574</a>        <span class="macro">assert_eq!</span>(stats.min(), <span class="number">0</span>);
-<a href=#2575 id=2575 data-nosnippet>2575</a>        <span class="macro">assert_eq!</span>(stats.max(), <span class="number">99</span>);
-<a href=#2576 id=2576 data-nosnippet>2576</a>        <span class="macro">assert_eq!</span>(stats.mean() <span class="kw">as </span>u64, <span class="number">49</span>); <span class="comment">// Average of 0..99
-<a href=#2577 id=2577 data-nosnippet>2577</a>
-<a href=#2578 id=2578 data-nosnippet>2578</a>        // Test percentiles - should be approximately correct
-<a href=#2579 id=2579 data-nosnippet>2579</a>        </span><span class="kw">let </span>p50 = stats.percentile(<span class="number">0.5</span>);
-<a href=#2580 id=2580 data-nosnippet>2580</a>        <span class="kw">let </span>p90 = stats.percentile(<span class="number">0.90</span>);
-<a href=#2581 id=2581 data-nosnippet>2581</a>        <span class="kw">let </span>p95 = stats.percentile(<span class="number">0.95</span>);
-<a href=#2582 id=2582 data-nosnippet>2582</a>        <span class="kw">let </span>p99 = stats.percentile(<span class="number">0.99</span>);
-<a href=#2583 id=2583 data-nosnippet>2583</a>
-<a href=#2584 id=2584 data-nosnippet>2584</a>        <span class="comment">// With 100 samples from 0-99, percentiles should be close to their index
-<a href=#2585 id=2585 data-nosnippet>2585</a>        </span><span class="macro">assert!</span>((p50 <span class="kw">as </span>i64 - <span class="number">49</span>).abs() &lt; <span class="number">5</span>, <span class="string">"p50={} expected ~49"</span>, p50);
-<a href=#2586 id=2586 data-nosnippet>2586</a>        <span class="macro">assert!</span>((p90 <span class="kw">as </span>i64 - <span class="number">89</span>).abs() &lt; <span class="number">5</span>, <span class="string">"p90={} expected ~89"</span>, p90);
-<a href=#2587 id=2587 data-nosnippet>2587</a>        <span class="macro">assert!</span>((p95 <span class="kw">as </span>i64 - <span class="number">94</span>).abs() &lt; <span class="number">5</span>, <span class="string">"p95={} expected ~94"</span>, p95);
-<a href=#2588 id=2588 data-nosnippet>2588</a>        <span class="macro">assert!</span>((p99 <span class="kw">as </span>i64 - <span class="number">98</span>).abs() &lt; <span class="number">5</span>, <span class="string">"p99={} expected ~98"</span>, p99);
-<a href=#2589 id=2589 data-nosnippet>2589</a>    }
-<a href=#2590 id=2590 data-nosnippet>2590</a>
-<a href=#2591 id=2591 data-nosnippet>2591</a>    <span class="attr">#[test]
-<a href=#2592 id=2592 data-nosnippet>2592</a>    </span><span class="kw">fn </span>test_duration_stats() {
-<a href=#2593 id=2593 data-nosnippet>2593</a>        <span class="kw">let </span><span class="kw-2">mut </span>stats = CuDurationStatistics::new(CuDuration(<span class="number">1000</span>));
-<a href=#2594 id=2594 data-nosnippet>2594</a>        stats.record(CuDuration(<span class="number">100</span>));
-<a href=#2595 id=2595 data-nosnippet>2595</a>        stats.record(CuDuration(<span class="number">200</span>));
-<a href=#2596 id=2596 data-nosnippet>2596</a>        stats.record(CuDuration(<span class="number">500</span>));
-<a href=#2597 id=2597 data-nosnippet>2597</a>        stats.record(CuDuration(<span class="number">400</span>));
-<a href=#2598 id=2598 data-nosnippet>2598</a>        <span class="macro">assert_eq!</span>(stats.min(), CuDuration(<span class="number">100</span>));
-<a href=#2599 id=2599 data-nosnippet>2599</a>        <span class="macro">assert_eq!</span>(stats.max(), CuDuration(<span class="number">500</span>));
-<a href=#2600 id=2600 data-nosnippet>2600</a>        <span class="macro">assert_eq!</span>(stats.mean(), CuDuration(<span class="number">300</span>));
-<a href=#2601 id=2601 data-nosnippet>2601</a>        <span class="macro">assert_eq!</span>(stats.len(), <span class="number">4</span>);
-<a href=#2602 id=2602 data-nosnippet>2602</a>        <span class="macro">assert_eq!</span>(stats.jitter.len(), <span class="number">3</span>);
-<a href=#2603 id=2603 data-nosnippet>2603</a>        <span class="macro">assert_eq!</span>(stats.jitter_min(), CuDuration(<span class="number">100</span>));
-<a href=#2604 id=2604 data-nosnippet>2604</a>        <span class="macro">assert_eq!</span>(stats.jitter_max(), CuDuration(<span class="number">300</span>));
-<a href=#2605 id=2605 data-nosnippet>2605</a>        <span class="macro">assert_eq!</span>(stats.jitter_mean(), CuDuration((<span class="number">100 </span>+ <span class="number">300 </span>+ <span class="number">100</span>) / <span class="number">3</span>));
-<a href=#2606 id=2606 data-nosnippet>2606</a>        stats.reset();
-<a href=#2607 id=2607 data-nosnippet>2607</a>        <span class="macro">assert_eq!</span>(stats.len(), <span class="number">0</span>);
-<a href=#2608 id=2608 data-nosnippet>2608</a>    }
-<a href=#2609 id=2609 data-nosnippet>2609</a>
-<a href=#2610 id=2610 data-nosnippet>2610</a>    <span class="attr">#[test]
-<a href=#2611 id=2611 data-nosnippet>2611</a>    </span><span class="kw">fn </span>test_duration_stats_large_samples_do_not_overflow() {
-<a href=#2612 id=2612 data-nosnippet>2612</a>        <span class="kw">let </span><span class="kw-2">mut </span>stats = CuDurationStatistics::new(CuDuration::from_secs(<span class="number">10</span>));
-<a href=#2613 id=2613 data-nosnippet>2613</a>        stats.record(CuDuration::from_secs(<span class="number">5</span>));
-<a href=#2614 id=2614 data-nosnippet>2614</a>        stats.record(CuDuration::from_secs(<span class="number">8</span>));
-<a href=#2615 id=2615 data-nosnippet>2615</a>
-<a href=#2616 id=2616 data-nosnippet>2616</a>        <span class="macro">assert_eq!</span>(stats.min(), CuDuration::from_secs(<span class="number">5</span>));
-<a href=#2617 id=2617 data-nosnippet>2617</a>        <span class="macro">assert_eq!</span>(stats.max(), CuDuration::from_secs(<span class="number">8</span>));
-<a href=#2618 id=2618 data-nosnippet>2618</a>        <span class="macro">assert_eq!</span>(stats.mean(), CuDuration::from_millis(<span class="number">6_500</span>));
-<a href=#2619 id=2619 data-nosnippet>2619</a>        <span class="macro">assert!</span>(stats.stddev().as_nanos().abs_diff(<span class="number">1_500_000_000</span>) &lt;= <span class="number">1</span>);
-<a href=#2620 id=2620 data-nosnippet>2620</a>        <span class="macro">assert_eq!</span>(stats.jitter_mean(), CuDuration::from_secs(<span class="number">3</span>));
-<a href=#2621 id=2621 data-nosnippet>2621</a>    }
-<a href=#2622 id=2622 data-nosnippet>2622</a>
-<a href=#2623 id=2623 data-nosnippet>2623</a>    <span class="attr">#[test]
-<a href=#2624 id=2624 data-nosnippet>2624</a>    </span><span class="kw">fn </span>tuple_monitor_merges_contradictory_decisions_with_strictest_wins() {
-<a href=#2625 id=2625 data-nosnippet>2625</a>        <span class="kw">let </span>err = CuError::from(<span class="string">"boom"</span>);
-<a href=#2626 id=2626 data-nosnippet>2626</a>
-<a href=#2627 id=2627 data-nosnippet>2627</a>        <span class="kw">let </span>two = (
-<a href=#2628 id=2628 data-nosnippet>2628</a>            TestMonitor::new_with(TestDecision::Ignore),
-<a href=#2629 id=2629 data-nosnippet>2629</a>            TestMonitor::new_with(TestDecision::Shutdown),
-<a href=#2630 id=2630 data-nosnippet>2630</a>        );
-<a href=#2631 id=2631 data-nosnippet>2631</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
-<a href=#2632 id=2632 data-nosnippet>2632</a>            two.process_error(ComponentId::new(<span class="number">0</span>), CuComponentState::Process, <span class="kw-2">&amp;</span>err),
-<a href=#2633 id=2633 data-nosnippet>2633</a>            Decision::Shutdown
-<a href=#2634 id=2634 data-nosnippet>2634</a>        ));
-<a href=#2635 id=2635 data-nosnippet>2635</a>
-<a href=#2636 id=2636 data-nosnippet>2636</a>        <span class="kw">let </span>two = (
-<a href=#2637 id=2637 data-nosnippet>2637</a>            TestMonitor::new_with(TestDecision::Ignore),
-<a href=#2638 id=2638 data-nosnippet>2638</a>            TestMonitor::new_with(TestDecision::Abort),
-<a href=#2639 id=2639 data-nosnippet>2639</a>        );
-<a href=#2640 id=2640 data-nosnippet>2640</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
-<a href=#2641 id=2641 data-nosnippet>2641</a>            two.process_error(ComponentId::new(<span class="number">0</span>), CuComponentState::Process, <span class="kw-2">&amp;</span>err),
-<a href=#2642 id=2642 data-nosnippet>2642</a>            Decision::Abort
-<a href=#2643 id=2643 data-nosnippet>2643</a>        ));
-<a href=#2644 id=2644 data-nosnippet>2644</a>    }
-<a href=#2645 id=2645 data-nosnippet>2645</a>
-<a href=#2646 id=2646 data-nosnippet>2646</a>    <span class="attr">#[test]
-<a href=#2647 id=2647 data-nosnippet>2647</a>    </span><span class="kw">fn </span>loop_tick_is_an_overrun_if_late_work_or_a_skipped_period() {
-<a href=#2648 id=2648 data-nosnippet>2648</a>        <span class="kw">for </span>(overran, skipped_periods, expected) <span class="kw">in
-<a href=#2649 id=2649 data-nosnippet>2649</a>            </span>[(<span class="bool-val">false</span>, <span class="number">0</span>, <span class="bool-val">false</span>), (<span class="bool-val">true</span>, <span class="number">0</span>, <span class="bool-val">true</span>), (<span class="bool-val">false</span>, <span class="number">1</span>, <span class="bool-val">true</span>)]
-<a href=#2650 id=2650 data-nosnippet>2650</a>        {
-<a href=#2651 id=2651 data-nosnippet>2651</a>            <span class="kw">let </span>tick = CuLoopTick {
-<a href=#2652 id=2652 data-nosnippet>2652</a>                lateness: CuDuration::from_millis(<span class="number">1</span>),
-<a href=#2653 id=2653 data-nosnippet>2653</a>                skipped_periods,
-<a href=#2654 id=2654 data-nosnippet>2654</a>                overran,
-<a href=#2655 id=2655 data-nosnippet>2655</a>            };
-<a href=#2656 id=2656 data-nosnippet>2656</a>            <span class="macro">assert_eq!</span>(tick.is_overrun(), expected);
-<a href=#2657 id=2657 data-nosnippet>2657</a>        }
-<a href=#2658 id=2658 data-nosnippet>2658</a>    }
-<a href=#2659 id=2659 data-nosnippet>2659</a>
-<a href=#2660 id=2660 data-nosnippet>2660</a>    <span class="attr">#[test]
-<a href=#2661 id=2661 data-nosnippet>2661</a>    </span><span class="kw">fn </span>tuple_monitor_forwards_loop_ticks() {
-<a href=#2662 id=2662 data-nosnippet>2662</a>        <span class="kw">let </span>monitors = (
+<a href=#2573 id=2573 data-nosnippet>2573</a>    <span class="attr">#[test]
+<a href=#2574 id=2574 data-nosnippet>2574</a>    </span><span class="kw">fn </span>test_live_statistics_percentiles() {
+<a href=#2575 id=2575 data-nosnippet>2575</a>        <span class="kw">let </span><span class="kw-2">mut </span>stats = LiveStatistics::new_with_max(<span class="number">1000</span>);
+<a href=#2576 id=2576 data-nosnippet>2576</a>
+<a href=#2577 id=2577 data-nosnippet>2577</a>        <span class="comment">// Record 100 values from 0 to 99
+<a href=#2578 id=2578 data-nosnippet>2578</a>        </span><span class="kw">for </span>i <span class="kw">in </span><span class="number">0</span>..<span class="number">100 </span>{
+<a href=#2579 id=2579 data-nosnippet>2579</a>            stats.record(i);
+<a href=#2580 id=2580 data-nosnippet>2580</a>        }
+<a href=#2581 id=2581 data-nosnippet>2581</a>
+<a href=#2582 id=2582 data-nosnippet>2582</a>        <span class="macro">assert_eq!</span>(stats.len(), <span class="number">100</span>);
+<a href=#2583 id=2583 data-nosnippet>2583</a>        <span class="macro">assert_eq!</span>(stats.min(), <span class="number">0</span>);
+<a href=#2584 id=2584 data-nosnippet>2584</a>        <span class="macro">assert_eq!</span>(stats.max(), <span class="number">99</span>);
+<a href=#2585 id=2585 data-nosnippet>2585</a>        <span class="macro">assert_eq!</span>(stats.mean() <span class="kw">as </span>u64, <span class="number">49</span>); <span class="comment">// Average of 0..99
+<a href=#2586 id=2586 data-nosnippet>2586</a>
+<a href=#2587 id=2587 data-nosnippet>2587</a>        // Test percentiles - should be approximately correct
+<a href=#2588 id=2588 data-nosnippet>2588</a>        </span><span class="kw">let </span>p50 = stats.percentile(<span class="number">0.5</span>);
+<a href=#2589 id=2589 data-nosnippet>2589</a>        <span class="kw">let </span>p90 = stats.percentile(<span class="number">0.90</span>);
+<a href=#2590 id=2590 data-nosnippet>2590</a>        <span class="kw">let </span>p95 = stats.percentile(<span class="number">0.95</span>);
+<a href=#2591 id=2591 data-nosnippet>2591</a>        <span class="kw">let </span>p99 = stats.percentile(<span class="number">0.99</span>);
+<a href=#2592 id=2592 data-nosnippet>2592</a>
+<a href=#2593 id=2593 data-nosnippet>2593</a>        <span class="comment">// With 100 samples from 0-99, percentiles should be close to their index
+<a href=#2594 id=2594 data-nosnippet>2594</a>        </span><span class="macro">assert!</span>((p50 <span class="kw">as </span>i64 - <span class="number">49</span>).abs() &lt; <span class="number">5</span>, <span class="string">"p50={} expected ~49"</span>, p50);
+<a href=#2595 id=2595 data-nosnippet>2595</a>        <span class="macro">assert!</span>((p90 <span class="kw">as </span>i64 - <span class="number">89</span>).abs() &lt; <span class="number">5</span>, <span class="string">"p90={} expected ~89"</span>, p90);
+<a href=#2596 id=2596 data-nosnippet>2596</a>        <span class="macro">assert!</span>((p95 <span class="kw">as </span>i64 - <span class="number">94</span>).abs() &lt; <span class="number">5</span>, <span class="string">"p95={} expected ~94"</span>, p95);
+<a href=#2597 id=2597 data-nosnippet>2597</a>        <span class="macro">assert!</span>((p99 <span class="kw">as </span>i64 - <span class="number">98</span>).abs() &lt; <span class="number">5</span>, <span class="string">"p99={} expected ~98"</span>, p99);
+<a href=#2598 id=2598 data-nosnippet>2598</a>    }
+<a href=#2599 id=2599 data-nosnippet>2599</a>
+<a href=#2600 id=2600 data-nosnippet>2600</a>    <span class="attr">#[test]
+<a href=#2601 id=2601 data-nosnippet>2601</a>    </span><span class="kw">fn </span>test_live_statistics_percentiles_stay_in_recorded_range() {
+<a href=#2602 id=2602 data-nosnippet>2602</a>        <span class="kw">const </span>PERCENTILES: [f64; <span class="number">5</span>] = [<span class="number">0.0</span>, <span class="number">0.5</span>, <span class="number">0.9</span>, <span class="number">0.99</span>, <span class="number">1.0</span>];
+<a href=#2603 id=2603 data-nosnippet>2603</a>        <span class="kw">let </span>percentiles = |values: <span class="kw-2">&amp;</span>[u64], max_value: u64| {
+<a href=#2604 id=2604 data-nosnippet>2604</a>            <span class="kw">let </span><span class="kw-2">mut </span>stats = LiveStatistics::new_with_max(max_value);
+<a href=#2605 id=2605 data-nosnippet>2605</a>            <span class="kw">for </span>value <span class="kw">in </span>values {
+<a href=#2606 id=2606 data-nosnippet>2606</a>                stats.record(<span class="kw-2">*</span>value);
+<a href=#2607 id=2607 data-nosnippet>2607</a>            }
+<a href=#2608 id=2608 data-nosnippet>2608</a>            PERCENTILES.map(|p| stats.percentile(p))
+<a href=#2609 id=2609 data-nosnippet>2609</a>        };
+<a href=#2610 id=2610 data-nosnippet>2610</a>
+<a href=#2611 id=2611 data-nosnippet>2611</a>        <span class="comment">// Buckets are 5 s / BUCKET_COUNT wide, so all of these latencies share the first one.
+<a href=#2612 id=2612 data-nosnippet>2612</a>        </span><span class="kw">let </span>max_value = CuDuration::from_secs(<span class="number">5</span>).as_nanos();
+<a href=#2613 id=2613 data-nosnippet>2613</a>        <span class="kw">let </span>latencies: Vec&lt;u64&gt; = (<span class="number">0</span>..=<span class="number">100</span>).map(|i| <span class="number">20_000 </span>+ i * <span class="number">100</span>).collect();
+<a href=#2614 id=2614 data-nosnippet>2614</a>        <span class="macro">assert_eq!</span>(
+<a href=#2615 id=2615 data-nosnippet>2615</a>            percentiles(<span class="kw-2">&amp;</span>latencies, max_value),
+<a href=#2616 id=2616 data-nosnippet>2616</a>            [<span class="number">20_000</span>, <span class="number">24_950</span>, <span class="number">28_910</span>, <span class="number">29_801</span>, <span class="number">30_000</span>]
+<a href=#2617 id=2617 data-nosnippet>2617</a>        );
+<a href=#2618 id=2618 data-nosnippet>2618</a>
+<a href=#2619 id=2619 data-nosnippet>2619</a>        <span class="comment">// A single sample is every percentile, wherever its bucket is.
+<a href=#2620 id=2620 data-nosnippet>2620</a>        </span><span class="macro">assert_eq!</span>(percentiles(<span class="kw-2">&amp;</span>[<span class="number">2_000_000_000</span>], max_value), [<span class="number">2_000_000_000</span>; <span class="number">5</span>]);
+<a href=#2621 id=2621 data-nosnippet>2621</a>
+<a href=#2622 id=2622 data-nosnippet>2622</a>        <span class="comment">// Samples above max_value all land in the last bucket.
+<a href=#2623 id=2623 data-nosnippet>2623</a>        </span><span class="macro">assert_eq!</span>(percentiles(<span class="kw-2">&amp;</span>[<span class="number">5_000</span>; <span class="number">10</span>], <span class="number">1_000</span>), [<span class="number">5_000</span>; <span class="number">5</span>]);
+<a href=#2624 id=2624 data-nosnippet>2624</a>    }
+<a href=#2625 id=2625 data-nosnippet>2625</a>
+<a href=#2626 id=2626 data-nosnippet>2626</a>    <span class="attr">#[test]
+<a href=#2627 id=2627 data-nosnippet>2627</a>    </span><span class="kw">fn </span>test_duration_stats() {
+<a href=#2628 id=2628 data-nosnippet>2628</a>        <span class="kw">let </span><span class="kw-2">mut </span>stats = CuDurationStatistics::new(CuDuration(<span class="number">1000</span>));
+<a href=#2629 id=2629 data-nosnippet>2629</a>        stats.record(CuDuration(<span class="number">100</span>));
+<a href=#2630 id=2630 data-nosnippet>2630</a>        stats.record(CuDuration(<span class="number">200</span>));
+<a href=#2631 id=2631 data-nosnippet>2631</a>        stats.record(CuDuration(<span class="number">500</span>));
+<a href=#2632 id=2632 data-nosnippet>2632</a>        stats.record(CuDuration(<span class="number">400</span>));
+<a href=#2633 id=2633 data-nosnippet>2633</a>        <span class="macro">assert_eq!</span>(stats.min(), CuDuration(<span class="number">100</span>));
+<a href=#2634 id=2634 data-nosnippet>2634</a>        <span class="macro">assert_eq!</span>(stats.max(), CuDuration(<span class="number">500</span>));
+<a href=#2635 id=2635 data-nosnippet>2635</a>        <span class="macro">assert_eq!</span>(stats.mean(), CuDuration(<span class="number">300</span>));
+<a href=#2636 id=2636 data-nosnippet>2636</a>        <span class="macro">assert_eq!</span>(stats.len(), <span class="number">4</span>);
+<a href=#2637 id=2637 data-nosnippet>2637</a>        <span class="macro">assert_eq!</span>(stats.jitter.len(), <span class="number">3</span>);
+<a href=#2638 id=2638 data-nosnippet>2638</a>        <span class="macro">assert_eq!</span>(stats.jitter_min(), CuDuration(<span class="number">100</span>));
+<a href=#2639 id=2639 data-nosnippet>2639</a>        <span class="macro">assert_eq!</span>(stats.jitter_max(), CuDuration(<span class="number">300</span>));
+<a href=#2640 id=2640 data-nosnippet>2640</a>        <span class="macro">assert_eq!</span>(stats.jitter_mean(), CuDuration((<span class="number">100 </span>+ <span class="number">300 </span>+ <span class="number">100</span>) / <span class="number">3</span>));
+<a href=#2641 id=2641 data-nosnippet>2641</a>        stats.reset();
+<a href=#2642 id=2642 data-nosnippet>2642</a>        <span class="macro">assert_eq!</span>(stats.len(), <span class="number">0</span>);
+<a href=#2643 id=2643 data-nosnippet>2643</a>    }
+<a href=#2644 id=2644 data-nosnippet>2644</a>
+<a href=#2645 id=2645 data-nosnippet>2645</a>    <span class="attr">#[test]
+<a href=#2646 id=2646 data-nosnippet>2646</a>    </span><span class="kw">fn </span>test_duration_stats_large_samples_do_not_overflow() {
+<a href=#2647 id=2647 data-nosnippet>2647</a>        <span class="kw">let </span><span class="kw-2">mut </span>stats = CuDurationStatistics::new(CuDuration::from_secs(<span class="number">10</span>));
+<a href=#2648 id=2648 data-nosnippet>2648</a>        stats.record(CuDuration::from_secs(<span class="number">5</span>));
+<a href=#2649 id=2649 data-nosnippet>2649</a>        stats.record(CuDuration::from_secs(<span class="number">8</span>));
+<a href=#2650 id=2650 data-nosnippet>2650</a>
+<a href=#2651 id=2651 data-nosnippet>2651</a>        <span class="macro">assert_eq!</span>(stats.min(), CuDuration::from_secs(<span class="number">5</span>));
+<a href=#2652 id=2652 data-nosnippet>2652</a>        <span class="macro">assert_eq!</span>(stats.max(), CuDuration::from_secs(<span class="number">8</span>));
+<a href=#2653 id=2653 data-nosnippet>2653</a>        <span class="macro">assert_eq!</span>(stats.mean(), CuDuration::from_millis(<span class="number">6_500</span>));
+<a href=#2654 id=2654 data-nosnippet>2654</a>        <span class="macro">assert!</span>(stats.stddev().as_nanos().abs_diff(<span class="number">1_500_000_000</span>) &lt;= <span class="number">1</span>);
+<a href=#2655 id=2655 data-nosnippet>2655</a>        <span class="macro">assert_eq!</span>(stats.jitter_mean(), CuDuration::from_secs(<span class="number">3</span>));
+<a href=#2656 id=2656 data-nosnippet>2656</a>    }
+<a href=#2657 id=2657 data-nosnippet>2657</a>
+<a href=#2658 id=2658 data-nosnippet>2658</a>    <span class="attr">#[test]
+<a href=#2659 id=2659 data-nosnippet>2659</a>    </span><span class="kw">fn </span>tuple_monitor_merges_contradictory_decisions_with_strictest_wins() {
+<a href=#2660 id=2660 data-nosnippet>2660</a>        <span class="kw">let </span>err = CuError::from(<span class="string">"boom"</span>);
+<a href=#2661 id=2661 data-nosnippet>2661</a>
+<a href=#2662 id=2662 data-nosnippet>2662</a>        <span class="kw">let </span>two = (
 <a href=#2663 id=2663 data-nosnippet>2663</a>            TestMonitor::new_with(TestDecision::Ignore),
-<a href=#2664 id=2664 data-nosnippet>2664</a>            TestMonitor::new_with(TestDecision::Ignore),
+<a href=#2664 id=2664 data-nosnippet>2664</a>            TestMonitor::new_with(TestDecision::Shutdown),
 <a href=#2665 id=2665 data-nosnippet>2665</a>        );
-<a href=#2666 id=2666 data-nosnippet>2666</a>        <span class="kw">let </span>tick = CuLoopTick {
-<a href=#2667 id=2667 data-nosnippet>2667</a>            lateness: CuDuration::from_millis(<span class="number">25</span>),
-<a href=#2668 id=2668 data-nosnippet>2668</a>            skipped_periods: <span class="number">2</span>,
-<a href=#2669 id=2669 data-nosnippet>2669</a>            overran: <span class="bool-val">true</span>,
-<a href=#2670 id=2670 data-nosnippet>2670</a>        };
-<a href=#2671 id=2671 data-nosnippet>2671</a>
-<a href=#2672 id=2672 data-nosnippet>2672</a>        monitors.observe_loop_tick(<span class="number">7</span>, tick);
-<a href=#2673 id=2673 data-nosnippet>2673</a>
-<a href=#2674 id=2674 data-nosnippet>2674</a>        <span class="kw">for </span>monitor <span class="kw">in </span>[<span class="kw-2">&amp;</span>monitors.<span class="number">0</span>, <span class="kw-2">&amp;</span>monitors.<span class="number">1</span>] {
-<a href=#2675 id=2675 data-nosnippet>2675</a>            <span class="macro">assert_eq!</span>(monitor.tick_culistid.load(Ordering::SeqCst), <span class="number">7</span>);
-<a href=#2676 id=2676 data-nosnippet>2676</a>            <span class="macro">assert_eq!</span>(monitor.tick_skipped_periods.load(Ordering::SeqCst), <span class="number">2</span>);
-<a href=#2677 id=2677 data-nosnippet>2677</a>        }
-<a href=#2678 id=2678 data-nosnippet>2678</a>    }
-<a href=#2679 id=2679 data-nosnippet>2679</a>
-<a href=#2680 id=2680 data-nosnippet>2680</a>    <span class="attr">#[cfg(all(feature = <span class="string">"std"</span>, feature = <span class="string">"memory_monitoring"</span>))]
-<a href=#2681 id=2681 data-nosnippet>2681</a>    #[test]
-<a href=#2682 id=2682 data-nosnippet>2682</a>    </span><span class="kw">fn </span>scoped_alloc_counter_attributes_only_calling_threads_allocations() {
-<a href=#2683 id=2683 data-nosnippet>2683</a>        <span class="comment">// Under parallel-rt, monitored steps run on different worker threads
-<a href=#2684 id=2684 data-nosnippet>2684</a>        // concurrently. ScopedAllocCounter must read per-thread counters so
-<a href=#2685 id=2685 data-nosnippet>2685</a>        // thread A's open scope is not contaminated by allocations made by
-<a href=#2686 id=2686 data-nosnippet>2686</a>        // thread B in the same wall-clock window.
-<a href=#2687 id=2687 data-nosnippet>2687</a>        </span><span class="kw">use </span>std::sync::atomic::{AtomicBool, Ordering <span class="kw">as </span>AtomicOrdering};
-<a href=#2688 id=2688 data-nosnippet>2688</a>        <span class="kw">use </span>std::sync::{Arc, Barrier};
-<a href=#2689 id=2689 data-nosnippet>2689</a>
-<a href=#2690 id=2690 data-nosnippet>2690</a>        <span class="kw">let </span>barrier = Arc::new(Barrier::new(<span class="number">2</span>));
-<a href=#2691 id=2691 data-nosnippet>2691</a>        <span class="kw">let </span>other_running = Arc::new(AtomicBool::new(<span class="bool-val">true</span>));
-<a href=#2692 id=2692 data-nosnippet>2692</a>
-<a href=#2693 id=2693 data-nosnippet>2693</a>        <span class="kw">let </span>b = barrier.clone();
-<a href=#2694 id=2694 data-nosnippet>2694</a>        <span class="kw">let </span>flag = other_running.clone();
-<a href=#2695 id=2695 data-nosnippet>2695</a>        <span class="kw">let </span>other = std::thread::spawn(<span class="kw">move </span>|| {
-<a href=#2696 id=2696 data-nosnippet>2696</a>            <span class="comment">// Wait until the main thread has opened its scope, then churn
-<a href=#2697 id=2697 data-nosnippet>2697</a>            // through allocations the entire time it is sampling.
-<a href=#2698 id=2698 data-nosnippet>2698</a>            </span>b.wait();
-<a href=#2699 id=2699 data-nosnippet>2699</a>            <span class="kw">let </span><span class="kw-2">mut </span>total: usize = <span class="number">0</span>;
-<a href=#2700 id=2700 data-nosnippet>2700</a>            <span class="kw">while </span>flag.load(AtomicOrdering::Relaxed) {
-<a href=#2701 id=2701 data-nosnippet>2701</a>                <span class="kw">let </span>v: Vec&lt;u8&gt; = <span class="macro">vec!</span>[<span class="number">0u8</span>; <span class="number">1024 </span>* <span class="number">16</span>];
-<a href=#2702 id=2702 data-nosnippet>2702</a>                total = total.wrapping_add(v.len());
-<a href=#2703 id=2703 data-nosnippet>2703</a>            }
-<a href=#2704 id=2704 data-nosnippet>2704</a>            total
-<a href=#2705 id=2705 data-nosnippet>2705</a>        });
+<a href=#2666 id=2666 data-nosnippet>2666</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
+<a href=#2667 id=2667 data-nosnippet>2667</a>            two.process_error(ComponentId::new(<span class="number">0</span>), CuComponentState::Process, <span class="kw-2">&amp;</span>err),
+<a href=#2668 id=2668 data-nosnippet>2668</a>            Decision::Shutdown
+<a href=#2669 id=2669 data-nosnippet>2669</a>        ));
+<a href=#2670 id=2670 data-nosnippet>2670</a>
+<a href=#2671 id=2671 data-nosnippet>2671</a>        <span class="kw">let </span>two = (
+<a href=#2672 id=2672 data-nosnippet>2672</a>            TestMonitor::new_with(TestDecision::Ignore),
+<a href=#2673 id=2673 data-nosnippet>2673</a>            TestMonitor::new_with(TestDecision::Abort),
+<a href=#2674 id=2674 data-nosnippet>2674</a>        );
+<a href=#2675 id=2675 data-nosnippet>2675</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(
+<a href=#2676 id=2676 data-nosnippet>2676</a>            two.process_error(ComponentId::new(<span class="number">0</span>), CuComponentState::Process, <span class="kw-2">&amp;</span>err),
+<a href=#2677 id=2677 data-nosnippet>2677</a>            Decision::Abort
+<a href=#2678 id=2678 data-nosnippet>2678</a>        ));
+<a href=#2679 id=2679 data-nosnippet>2679</a>    }
+<a href=#2680 id=2680 data-nosnippet>2680</a>
+<a href=#2681 id=2681 data-nosnippet>2681</a>    <span class="attr">#[test]
+<a href=#2682 id=2682 data-nosnippet>2682</a>    </span><span class="kw">fn </span>loop_tick_is_an_overrun_if_late_work_or_a_skipped_period() {
+<a href=#2683 id=2683 data-nosnippet>2683</a>        <span class="kw">for </span>(overran, skipped_periods, expected) <span class="kw">in
+<a href=#2684 id=2684 data-nosnippet>2684</a>            </span>[(<span class="bool-val">false</span>, <span class="number">0</span>, <span class="bool-val">false</span>), (<span class="bool-val">true</span>, <span class="number">0</span>, <span class="bool-val">true</span>), (<span class="bool-val">false</span>, <span class="number">1</span>, <span class="bool-val">true</span>)]
+<a href=#2685 id=2685 data-nosnippet>2685</a>        {
+<a href=#2686 id=2686 data-nosnippet>2686</a>            <span class="kw">let </span>tick = CuLoopTick {
+<a href=#2687 id=2687 data-nosnippet>2687</a>                lateness: CuDuration::from_millis(<span class="number">1</span>),
+<a href=#2688 id=2688 data-nosnippet>2688</a>                skipped_periods,
+<a href=#2689 id=2689 data-nosnippet>2689</a>                overran,
+<a href=#2690 id=2690 data-nosnippet>2690</a>            };
+<a href=#2691 id=2691 data-nosnippet>2691</a>            <span class="macro">assert_eq!</span>(tick.is_overrun(), expected);
+<a href=#2692 id=2692 data-nosnippet>2692</a>        }
+<a href=#2693 id=2693 data-nosnippet>2693</a>    }
+<a href=#2694 id=2694 data-nosnippet>2694</a>
+<a href=#2695 id=2695 data-nosnippet>2695</a>    <span class="attr">#[test]
+<a href=#2696 id=2696 data-nosnippet>2696</a>    </span><span class="kw">fn </span>tuple_monitor_forwards_loop_ticks() {
+<a href=#2697 id=2697 data-nosnippet>2697</a>        <span class="kw">let </span>monitors = (
+<a href=#2698 id=2698 data-nosnippet>2698</a>            TestMonitor::new_with(TestDecision::Ignore),
+<a href=#2699 id=2699 data-nosnippet>2699</a>            TestMonitor::new_with(TestDecision::Ignore),
+<a href=#2700 id=2700 data-nosnippet>2700</a>        );
+<a href=#2701 id=2701 data-nosnippet>2701</a>        <span class="kw">let </span>tick = CuLoopTick {
+<a href=#2702 id=2702 data-nosnippet>2702</a>            lateness: CuDuration::from_millis(<span class="number">25</span>),
+<a href=#2703 id=2703 data-nosnippet>2703</a>            skipped_periods: <span class="number">2</span>,
+<a href=#2704 id=2704 data-nosnippet>2704</a>            overran: <span class="bool-val">true</span>,
+<a href=#2705 id=2705 data-nosnippet>2705</a>        };
 <a href=#2706 id=2706 data-nosnippet>2706</a>
-<a href=#2707 id=2707 data-nosnippet>2707</a>        <span class="kw">let </span>counter = ScopedAllocCounter::new();
-<a href=#2708 id=2708 data-nosnippet>2708</a>        barrier.wait();
-<a href=#2709 id=2709 data-nosnippet>2709</a>        <span class="comment">// Sample for long enough that the other thread definitely allocates a
-<a href=#2710 id=2710 data-nosnippet>2710</a>        // lot more than the 1 KiB we deliberately allocate here.
-<a href=#2711 id=2711 data-nosnippet>2711</a>        </span><span class="kw">let </span>local_alloc_size = <span class="number">1024</span>;
-<a href=#2712 id=2712 data-nosnippet>2712</a>        <span class="kw">let </span>local = <span class="macro">vec!</span>[<span class="number">0u8</span>; local_alloc_size];
-<a href=#2713 id=2713 data-nosnippet>2713</a>        std::thread::sleep(std::time::Duration::from_millis(<span class="number">50</span>));
-<a href=#2714 id=2714 data-nosnippet>2714</a>        <span class="kw">let </span>observed = counter.allocated();
-<a href=#2715 id=2715 data-nosnippet>2715</a>        other_running.store(<span class="bool-val">false</span>, AtomicOrdering::Relaxed);
-<a href=#2716 id=2716 data-nosnippet>2716</a>        drop(local);
-<a href=#2717 id=2717 data-nosnippet>2717</a>        <span class="kw">let _ </span>= other.join();
-<a href=#2718 id=2718 data-nosnippet>2718</a>
-<a href=#2719 id=2719 data-nosnippet>2719</a>        <span class="comment">// The other thread will have allocated megabytes during the sleep —
-<a href=#2720 id=2720 data-nosnippet>2720</a>        // an upper bound of ~1 MiB on this thread's delta is comfortably
-<a href=#2721 id=2721 data-nosnippet>2721</a>        // below that and well above the local allocation.
-<a href=#2722 id=2722 data-nosnippet>2722</a>        </span><span class="macro">assert!</span>(
-<a href=#2723 id=2723 data-nosnippet>2723</a>            observed &gt;= local_alloc_size,
-<a href=#2724 id=2724 data-nosnippet>2724</a>            <span class="string">"expected at least {local_alloc_size} B, got {observed}"
-<a href=#2725 id=2725 data-nosnippet>2725</a>        </span>);
-<a href=#2726 id=2726 data-nosnippet>2726</a>        <span class="macro">assert!</span>(
-<a href=#2727 id=2727 data-nosnippet>2727</a>            observed &lt; <span class="number">1024 </span>* <span class="number">1024</span>,
-<a href=#2728 id=2728 data-nosnippet>2728</a>            <span class="string">"thread-local scope leaked across threads: observed {observed} B"
-<a href=#2729 id=2729 data-nosnippet>2729</a>        </span>);
-<a href=#2730 id=2730 data-nosnippet>2730</a>    }
-<a href=#2731 id=2731 data-nosnippet>2731</a>
-<a href=#2732 id=2732 data-nosnippet>2732</a>    <span class="attr">#[test]
-<a href=#2733 id=2733 data-nosnippet>2733</a>    </span><span class="kw">fn </span>scoped_alloc_counter_reports_zero_when_feature_off_and_nonzero_when_on() {
-<a href=#2734 id=2734 data-nosnippet>2734</a>        <span class="comment">// We can't change link-time feature flags from a test, so we exercise
-<a href=#2735 id=2735 data-nosnippet>2735</a>        // both halves of the API contract regardless of feature state:
-<a href=#2736 id=2736 data-nosnippet>2736</a>        //
-<a href=#2737 id=2737 data-nosnippet>2737</a>        // * `global_allocated_bytes()` returns `Some` iff the feature is on.
-<a href=#2738 id=2738 data-nosnippet>2738</a>        // * `ScopedAllocCounter::allocated()` returns a sensible value either way
-<a href=#2739 id=2739 data-nosnippet>2739</a>        //   (0 when off, monotonically non-decreasing across a Vec alloc when on).
-<a href=#2740 id=2740 data-nosnippet>2740</a>        </span><span class="kw">let </span>availability_matches = <span class="kw">match </span>global_allocated_bytes() {
-<a href=#2741 id=2741 data-nosnippet>2741</a>            <span class="prelude-val">Some</span>(<span class="kw">_</span>) =&gt; <span class="macro">cfg!</span>(all(feature = <span class="string">"std"</span>, feature = <span class="string">"memory_monitoring"</span>)),
-<a href=#2742 id=2742 data-nosnippet>2742</a>            <span class="prelude-val">None </span>=&gt; !<span class="macro">cfg!</span>(all(feature = <span class="string">"std"</span>, feature = <span class="string">"memory_monitoring"</span>)),
-<a href=#2743 id=2743 data-nosnippet>2743</a>        };
-<a href=#2744 id=2744 data-nosnippet>2744</a>        <span class="macro">assert!</span>(availability_matches, <span class="string">"feature-gate cfg mismatch"</span>);
-<a href=#2745 id=2745 data-nosnippet>2745</a>
-<a href=#2746 id=2746 data-nosnippet>2746</a>        <span class="kw">let </span>counter = ScopedAllocCounter::new();
-<a href=#2747 id=2747 data-nosnippet>2747</a>        <span class="kw">let </span>_v = <span class="macro">vec!</span>[<span class="number">0u8</span>; <span class="number">4096</span>];
-<a href=#2748 id=2748 data-nosnippet>2748</a>        <span class="kw">let </span>allocated = counter.allocated();
-<a href=#2749 id=2749 data-nosnippet>2749</a>        <span class="kw">if </span><span class="macro">cfg!</span>(all(feature = <span class="string">"std"</span>, feature = <span class="string">"memory_monitoring"</span>)) {
-<a href=#2750 id=2750 data-nosnippet>2750</a>            <span class="macro">assert!</span>(
-<a href=#2751 id=2751 data-nosnippet>2751</a>                allocated &gt;= <span class="number">4096</span>,
-<a href=#2752 id=2752 data-nosnippet>2752</a>                <span class="string">"expected at least 4096 B allocated, got {allocated}"
-<a href=#2753 id=2753 data-nosnippet>2753</a>            </span>);
-<a href=#2754 id=2754 data-nosnippet>2754</a>        } <span class="kw">else </span>{
-<a href=#2755 id=2755 data-nosnippet>2755</a>            <span class="macro">assert_eq!</span>(allocated, <span class="number">0</span>, <span class="string">"feature off must report 0"</span>);
-<a href=#2756 id=2756 data-nosnippet>2756</a>        }
-<a href=#2757 id=2757 data-nosnippet>2757</a>    }
-<a href=#2758 id=2758 data-nosnippet>2758</a>
-<a href=#2759 id=2759 data-nosnippet>2759</a>    <span class="attr">#[test]
-<a href=#2760 id=2760 data-nosnippet>2760</a>    </span><span class="kw">fn </span>tuple_monitor_fans_out_observe_alloc() {
-<a href=#2761 id=2761 data-nosnippet>2761</a>        <span class="kw">let </span>monitors = &lt;(TestMonitor, TestMonitor) <span class="kw">as </span>CuMonitor&gt;::new(
-<a href=#2762 id=2762 data-nosnippet>2762</a>            test_metadata(),
-<a href=#2763 id=2763 data-nosnippet>2763</a>            CuMonitoringRuntime::unavailable(),
-<a href=#2764 id=2764 data-nosnippet>2764</a>        )
-<a href=#2765 id=2765 data-nosnippet>2765</a>        .expect(<span class="string">"tuple new"</span>);
-<a href=#2766 id=2766 data-nosnippet>2766</a>        monitors.observe_alloc(ComponentId::new(<span class="number">0</span>), CuComponentState::Process, <span class="number">128</span>, <span class="number">64</span>);
-<a href=#2767 id=2767 data-nosnippet>2767</a>
-<a href=#2768 id=2768 data-nosnippet>2768</a>        <span class="macro">assert_eq!</span>(monitors.<span class="number">0</span>.alloc_calls.load(Ordering::SeqCst), <span class="number">1</span>);
-<a href=#2769 id=2769 data-nosnippet>2769</a>        <span class="macro">assert_eq!</span>(monitors.<span class="number">1</span>.alloc_calls.load(Ordering::SeqCst), <span class="number">1</span>);
-<a href=#2770 id=2770 data-nosnippet>2770</a>        <span class="macro">assert_eq!</span>(monitors.<span class="number">0</span>.last_alloc_bytes.load(Ordering::SeqCst), <span class="number">128</span>);
-<a href=#2771 id=2771 data-nosnippet>2771</a>        <span class="macro">assert_eq!</span>(monitors.<span class="number">1</span>.last_dealloc_bytes.load(Ordering::SeqCst), <span class="number">64</span>);
-<a href=#2772 id=2772 data-nosnippet>2772</a>    }
-<a href=#2773 id=2773 data-nosnippet>2773</a>
-<a href=#2774 id=2774 data-nosnippet>2774</a>    <span class="attr">#[test]
-<a href=#2775 id=2775 data-nosnippet>2775</a>    </span><span class="kw">fn </span>tuple_monitor_fans_out_callbacks() {
-<a href=#2776 id=2776 data-nosnippet>2776</a>        <span class="kw">let </span>monitors = &lt;(TestMonitor, TestMonitor) <span class="kw">as </span>CuMonitor&gt;::new(
-<a href=#2777 id=2777 data-nosnippet>2777</a>            test_metadata(),
-<a href=#2778 id=2778 data-nosnippet>2778</a>            CuMonitoringRuntime::unavailable(),
-<a href=#2779 id=2779 data-nosnippet>2779</a>        )
-<a href=#2780 id=2780 data-nosnippet>2780</a>        .expect(<span class="string">"tuple new"</span>);
-<a href=#2781 id=2781 data-nosnippet>2781</a>        <span class="kw">let </span>(ctx, _clock_control) = CuContext::new_mock_clock();
-<a href=#2782 id=2782 data-nosnippet>2782</a>        <span class="kw">let </span>empty_view = test_metadata().layout().view(<span class="kw-2">&amp;</span>[]);
-<a href=#2783 id=2783 data-nosnippet>2783</a>        monitors
-<a href=#2784 id=2784 data-nosnippet>2784</a>            .process_copperlist(<span class="kw-2">&amp;</span>ctx, empty_view)
-<a href=#2785 id=2785 data-nosnippet>2785</a>            .expect(<span class="string">"process_copperlist should fan out"</span>);
-<a href=#2786 id=2786 data-nosnippet>2786</a>        monitors.process_panic(<span class="string">"panic marker"</span>);
-<a href=#2787 id=2787 data-nosnippet>2787</a>
-<a href=#2788 id=2788 data-nosnippet>2788</a>        <span class="macro">assert_eq!</span>(monitors.<span class="number">0</span>.copperlist_calls.load(Ordering::SeqCst), <span class="number">1</span>);
-<a href=#2789 id=2789 data-nosnippet>2789</a>        <span class="macro">assert_eq!</span>(monitors.<span class="number">1</span>.copperlist_calls.load(Ordering::SeqCst), <span class="number">1</span>);
-<a href=#2790 id=2790 data-nosnippet>2790</a>        <span class="macro">assert_eq!</span>(monitors.<span class="number">0</span>.panic_calls.load(Ordering::SeqCst), <span class="number">1</span>);
-<a href=#2791 id=2791 data-nosnippet>2791</a>        <span class="macro">assert_eq!</span>(monitors.<span class="number">1</span>.panic_calls.load(Ordering::SeqCst), <span class="number">1</span>);
+<a href=#2707 id=2707 data-nosnippet>2707</a>        monitors.observe_loop_tick(<span class="number">7</span>, tick);
+<a href=#2708 id=2708 data-nosnippet>2708</a>
+<a href=#2709 id=2709 data-nosnippet>2709</a>        <span class="kw">for </span>monitor <span class="kw">in </span>[<span class="kw-2">&amp;</span>monitors.<span class="number">0</span>, <span class="kw-2">&amp;</span>monitors.<span class="number">1</span>] {
+<a href=#2710 id=2710 data-nosnippet>2710</a>            <span class="macro">assert_eq!</span>(monitor.tick_culistid.load(Ordering::SeqCst), <span class="number">7</span>);
+<a href=#2711 id=2711 data-nosnippet>2711</a>            <span class="macro">assert_eq!</span>(monitor.tick_skipped_periods.load(Ordering::SeqCst), <span class="number">2</span>);
+<a href=#2712 id=2712 data-nosnippet>2712</a>        }
+<a href=#2713 id=2713 data-nosnippet>2713</a>    }
+<a href=#2714 id=2714 data-nosnippet>2714</a>
+<a href=#2715 id=2715 data-nosnippet>2715</a>    <span class="attr">#[cfg(all(feature = <span class="string">"std"</span>, feature = <span class="string">"memory_monitoring"</span>))]
+<a href=#2716 id=2716 data-nosnippet>2716</a>    #[test]
+<a href=#2717 id=2717 data-nosnippet>2717</a>    </span><span class="kw">fn </span>scoped_alloc_counter_attributes_only_calling_threads_allocations() {
+<a href=#2718 id=2718 data-nosnippet>2718</a>        <span class="comment">// Under parallel-rt, monitored steps run on different worker threads
+<a href=#2719 id=2719 data-nosnippet>2719</a>        // concurrently. ScopedAllocCounter must read per-thread counters so
+<a href=#2720 id=2720 data-nosnippet>2720</a>        // thread A's open scope is not contaminated by allocations made by
+<a href=#2721 id=2721 data-nosnippet>2721</a>        // thread B in the same wall-clock window.
+<a href=#2722 id=2722 data-nosnippet>2722</a>        </span><span class="kw">use </span>std::sync::atomic::{AtomicBool, Ordering <span class="kw">as </span>AtomicOrdering};
+<a href=#2723 id=2723 data-nosnippet>2723</a>        <span class="kw">use </span>std::sync::{Arc, Barrier};
+<a href=#2724 id=2724 data-nosnippet>2724</a>
+<a href=#2725 id=2725 data-nosnippet>2725</a>        <span class="kw">let </span>barrier = Arc::new(Barrier::new(<span class="number">2</span>));
+<a href=#2726 id=2726 data-nosnippet>2726</a>        <span class="kw">let </span>other_running = Arc::new(AtomicBool::new(<span class="bool-val">true</span>));
+<a href=#2727 id=2727 data-nosnippet>2727</a>
+<a href=#2728 id=2728 data-nosnippet>2728</a>        <span class="kw">let </span>b = barrier.clone();
+<a href=#2729 id=2729 data-nosnippet>2729</a>        <span class="kw">let </span>flag = other_running.clone();
+<a href=#2730 id=2730 data-nosnippet>2730</a>        <span class="kw">let </span>other = std::thread::spawn(<span class="kw">move </span>|| {
+<a href=#2731 id=2731 data-nosnippet>2731</a>            <span class="comment">// Wait until the main thread has opened its scope, then churn
+<a href=#2732 id=2732 data-nosnippet>2732</a>            // through allocations the entire time it is sampling.
+<a href=#2733 id=2733 data-nosnippet>2733</a>            </span>b.wait();
+<a href=#2734 id=2734 data-nosnippet>2734</a>            <span class="kw">let </span><span class="kw-2">mut </span>total: usize = <span class="number">0</span>;
+<a href=#2735 id=2735 data-nosnippet>2735</a>            <span class="kw">while </span>flag.load(AtomicOrdering::Relaxed) {
+<a href=#2736 id=2736 data-nosnippet>2736</a>                <span class="kw">let </span>v: Vec&lt;u8&gt; = <span class="macro">vec!</span>[<span class="number">0u8</span>; <span class="number">1024 </span>* <span class="number">16</span>];
+<a href=#2737 id=2737 data-nosnippet>2737</a>                total = total.wrapping_add(v.len());
+<a href=#2738 id=2738 data-nosnippet>2738</a>            }
+<a href=#2739 id=2739 data-nosnippet>2739</a>            total
+<a href=#2740 id=2740 data-nosnippet>2740</a>        });
+<a href=#2741 id=2741 data-nosnippet>2741</a>
+<a href=#2742 id=2742 data-nosnippet>2742</a>        <span class="kw">let </span>counter = ScopedAllocCounter::new();
+<a href=#2743 id=2743 data-nosnippet>2743</a>        barrier.wait();
+<a href=#2744 id=2744 data-nosnippet>2744</a>        <span class="comment">// Sample for long enough that the other thread definitely allocates a
+<a href=#2745 id=2745 data-nosnippet>2745</a>        // lot more than the 1 KiB we deliberately allocate here.
+<a href=#2746 id=2746 data-nosnippet>2746</a>        </span><span class="kw">let </span>local_alloc_size = <span class="number">1024</span>;
+<a href=#2747 id=2747 data-nosnippet>2747</a>        <span class="kw">let </span>local = <span class="macro">vec!</span>[<span class="number">0u8</span>; local_alloc_size];
+<a href=#2748 id=2748 data-nosnippet>2748</a>        std::thread::sleep(std::time::Duration::from_millis(<span class="number">50</span>));
+<a href=#2749 id=2749 data-nosnippet>2749</a>        <span class="kw">let </span>observed = counter.allocated();
+<a href=#2750 id=2750 data-nosnippet>2750</a>        other_running.store(<span class="bool-val">false</span>, AtomicOrdering::Relaxed);
+<a href=#2751 id=2751 data-nosnippet>2751</a>        drop(local);
+<a href=#2752 id=2752 data-nosnippet>2752</a>        <span class="kw">let _ </span>= other.join();
+<a href=#2753 id=2753 data-nosnippet>2753</a>
+<a href=#2754 id=2754 data-nosnippet>2754</a>        <span class="comment">// The other thread will have allocated megabytes during the sleep —
+<a href=#2755 id=2755 data-nosnippet>2755</a>        // an upper bound of ~1 MiB on this thread's delta is comfortably
+<a href=#2756 id=2756 data-nosnippet>2756</a>        // below that and well above the local allocation.
+<a href=#2757 id=2757 data-nosnippet>2757</a>        </span><span class="macro">assert!</span>(
+<a href=#2758 id=2758 data-nosnippet>2758</a>            observed &gt;= local_alloc_size,
+<a href=#2759 id=2759 data-nosnippet>2759</a>            <span class="string">"expected at least {local_alloc_size} B, got {observed}"
+<a href=#2760 id=2760 data-nosnippet>2760</a>        </span>);
+<a href=#2761 id=2761 data-nosnippet>2761</a>        <span class="macro">assert!</span>(
+<a href=#2762 id=2762 data-nosnippet>2762</a>            observed &lt; <span class="number">1024 </span>* <span class="number">1024</span>,
+<a href=#2763 id=2763 data-nosnippet>2763</a>            <span class="string">"thread-local scope leaked across threads: observed {observed} B"
+<a href=#2764 id=2764 data-nosnippet>2764</a>        </span>);
+<a href=#2765 id=2765 data-nosnippet>2765</a>    }
+<a href=#2766 id=2766 data-nosnippet>2766</a>
+<a href=#2767 id=2767 data-nosnippet>2767</a>    <span class="attr">#[test]
+<a href=#2768 id=2768 data-nosnippet>2768</a>    </span><span class="kw">fn </span>scoped_alloc_counter_reports_zero_when_feature_off_and_nonzero_when_on() {
+<a href=#2769 id=2769 data-nosnippet>2769</a>        <span class="comment">// We can't change link-time feature flags from a test, so we exercise
+<a href=#2770 id=2770 data-nosnippet>2770</a>        // both halves of the API contract regardless of feature state:
+<a href=#2771 id=2771 data-nosnippet>2771</a>        //
+<a href=#2772 id=2772 data-nosnippet>2772</a>        // * `global_allocated_bytes()` returns `Some` iff the feature is on.
+<a href=#2773 id=2773 data-nosnippet>2773</a>        // * `ScopedAllocCounter::allocated()` returns a sensible value either way
+<a href=#2774 id=2774 data-nosnippet>2774</a>        //   (0 when off, monotonically non-decreasing across a Vec alloc when on).
+<a href=#2775 id=2775 data-nosnippet>2775</a>        </span><span class="kw">let </span>availability_matches = <span class="kw">match </span>global_allocated_bytes() {
+<a href=#2776 id=2776 data-nosnippet>2776</a>            <span class="prelude-val">Some</span>(<span class="kw">_</span>) =&gt; <span class="macro">cfg!</span>(all(feature = <span class="string">"std"</span>, feature = <span class="string">"memory_monitoring"</span>)),
+<a href=#2777 id=2777 data-nosnippet>2777</a>            <span class="prelude-val">None </span>=&gt; !<span class="macro">cfg!</span>(all(feature = <span class="string">"std"</span>, feature = <span class="string">"memory_monitoring"</span>)),
+<a href=#2778 id=2778 data-nosnippet>2778</a>        };
+<a href=#2779 id=2779 data-nosnippet>2779</a>        <span class="macro">assert!</span>(availability_matches, <span class="string">"feature-gate cfg mismatch"</span>);
+<a href=#2780 id=2780 data-nosnippet>2780</a>
+<a href=#2781 id=2781 data-nosnippet>2781</a>        <span class="kw">let </span>counter = ScopedAllocCounter::new();
+<a href=#2782 id=2782 data-nosnippet>2782</a>        <span class="kw">let </span>_v = <span class="macro">vec!</span>[<span class="number">0u8</span>; <span class="number">4096</span>];
+<a href=#2783 id=2783 data-nosnippet>2783</a>        <span class="kw">let </span>allocated = counter.allocated();
+<a href=#2784 id=2784 data-nosnippet>2784</a>        <span class="kw">if </span><span class="macro">cfg!</span>(all(feature = <span class="string">"std"</span>, feature = <span class="string">"memory_monitoring"</span>)) {
+<a href=#2785 id=2785 data-nosnippet>2785</a>            <span class="macro">assert!</span>(
+<a href=#2786 id=2786 data-nosnippet>2786</a>                allocated &gt;= <span class="number">4096</span>,
+<a href=#2787 id=2787 data-nosnippet>2787</a>                <span class="string">"expected at least 4096 B allocated, got {allocated}"
+<a href=#2788 id=2788 data-nosnippet>2788</a>            </span>);
+<a href=#2789 id=2789 data-nosnippet>2789</a>        } <span class="kw">else </span>{
+<a href=#2790 id=2790 data-nosnippet>2790</a>            <span class="macro">assert_eq!</span>(allocated, <span class="number">0</span>, <span class="string">"feature off must report 0"</span>);
+<a href=#2791 id=2791 data-nosnippet>2791</a>        }
 <a href=#2792 id=2792 data-nosnippet>2792</a>    }
 <a href=#2793 id=2793 data-nosnippet>2793</a>
-<a href=#2794 id=2794 data-nosnippet>2794</a>    <span class="kw">fn </span>encoded_size&lt;E: Encode&gt;(value: <span class="kw-2">&amp;</span>E) -&gt; usize {
-<a href=#2795 id=2795 data-nosnippet>2795</a>        <span class="kw">let </span><span class="kw-2">mut </span>encoder = EncoderImpl::&lt;<span class="kw">_</span>, <span class="kw">_</span>&gt;::new(SizeWriter::default(), standard());
-<a href=#2796 id=2796 data-nosnippet>2796</a>        value
-<a href=#2797 id=2797 data-nosnippet>2797</a>            .encode(<span class="kw-2">&amp;mut </span>encoder)
-<a href=#2798 id=2798 data-nosnippet>2798</a>            .expect(<span class="string">"size measurement encoder should not fail"</span>);
-<a href=#2799 id=2799 data-nosnippet>2799</a>        encoder.into_writer().bytes_written
-<a href=#2800 id=2800 data-nosnippet>2800</a>    }
-<a href=#2801 id=2801 data-nosnippet>2801</a>
-<a href=#2802 id=2802 data-nosnippet>2802</a>    <span class="attr">#[test]
-<a href=#2803 id=2803 data-nosnippet>2803</a>    </span><span class="kw">fn </span>payload_io_stats_tracks_encode_path_size_for_plain_payloads() {
-<a href=#2804 id=2804 data-nosnippet>2804</a>        <span class="kw">let </span>payload = <span class="macro">vec!</span>[<span class="number">1u8</span>, <span class="number">2</span>, <span class="number">3</span>, <span class="number">4</span>];
-<a href=#2805 id=2805 data-nosnippet>2805</a>        <span class="kw">let </span>io = payload_io_stats(<span class="kw-2">&amp;</span>payload).expect(<span class="string">"payload IO measurement should succeed"</span>);
-<a href=#2806 id=2806 data-nosnippet>2806</a>
-<a href=#2807 id=2807 data-nosnippet>2807</a>        <span class="macro">assert_eq!</span>(io.encoded_bytes, encoded_size(<span class="kw-2">&amp;</span>payload));
-<a href=#2808 id=2808 data-nosnippet>2808</a>        <span class="macro">assert_eq!</span>(io.resident_bytes, core::mem::size_of::&lt;Vec&lt;u8&gt;&gt;());
-<a href=#2809 id=2809 data-nosnippet>2809</a>        <span class="macro">assert_eq!</span>(io.handle_bytes, <span class="number">0</span>);
-<a href=#2810 id=2810 data-nosnippet>2810</a>    }
-<a href=#2811 id=2811 data-nosnippet>2811</a>
-<a href=#2812 id=2812 data-nosnippet>2812</a>    <span class="attr">#[test]
-<a href=#2813 id=2813 data-nosnippet>2813</a>    </span><span class="kw">fn </span>payload_io_stats_tracks_handle_backed_storage() {
-<a href=#2814 id=2814 data-nosnippet>2814</a>        <span class="kw">let </span>payload = <span class="kw">crate</span>::pool::CuHandle::new_detached(<span class="macro">vec!</span>[<span class="number">0u8</span>; <span class="number">32</span>]);
-<a href=#2815 id=2815 data-nosnippet>2815</a>        <span class="kw">let </span>io = payload_io_stats(<span class="kw-2">&amp;</span>payload).expect(<span class="string">"payload IO measurement should succeed"</span>);
-<a href=#2816 id=2816 data-nosnippet>2816</a>
-<a href=#2817 id=2817 data-nosnippet>2817</a>        <span class="macro">assert_eq!</span>(io.encoded_bytes, encoded_size(<span class="kw-2">&amp;</span>payload));
-<a href=#2818 id=2818 data-nosnippet>2818</a>        <span class="macro">assert_eq!</span>(
-<a href=#2819 id=2819 data-nosnippet>2819</a>            io.resident_bytes,
-<a href=#2820 id=2820 data-nosnippet>2820</a>            core::mem::size_of::&lt;<span class="kw">crate</span>::pool::CuHandle&lt;Vec&lt;u8&gt;&gt;&gt;() + <span class="number">32
-<a href=#2821 id=2821 data-nosnippet>2821</a>        </span>);
-<a href=#2822 id=2822 data-nosnippet>2822</a>        <span class="macro">assert_eq!</span>(io.handle_bytes, <span class="number">32</span>);
-<a href=#2823 id=2823 data-nosnippet>2823</a>    }
-<a href=#2824 id=2824 data-nosnippet>2824</a>
-<a href=#2825 id=2825 data-nosnippet>2825</a>    <span class="attr">#[test]
-<a href=#2826 id=2826 data-nosnippet>2826</a>    </span><span class="kw">fn </span>runtime_execution_probe_roundtrip_marker() {
-<a href=#2827 id=2827 data-nosnippet>2827</a>        <span class="kw">let </span>probe = RuntimeExecutionProbe::default();
-<a href=#2828 id=2828 data-nosnippet>2828</a>        <span class="macro">assert!</span>(probe.marker().is_none());
-<a href=#2829 id=2829 data-nosnippet>2829</a>        <span class="macro">assert_eq!</span>(probe.sequence(), <span class="number">0</span>);
-<a href=#2830 id=2830 data-nosnippet>2830</a>
-<a href=#2831 id=2831 data-nosnippet>2831</a>        probe.record(ExecutionMarker {
-<a href=#2832 id=2832 data-nosnippet>2832</a>            component_id: ComponentId::new(<span class="number">7</span>),
-<a href=#2833 id=2833 data-nosnippet>2833</a>            step: CuComponentState::Process,
-<a href=#2834 id=2834 data-nosnippet>2834</a>            culistid: <span class="prelude-val">Some</span>(<span class="number">42</span>),
-<a href=#2835 id=2835 data-nosnippet>2835</a>        });
+<a href=#2794 id=2794 data-nosnippet>2794</a>    <span class="attr">#[test]
+<a href=#2795 id=2795 data-nosnippet>2795</a>    </span><span class="kw">fn </span>tuple_monitor_fans_out_observe_alloc() {
+<a href=#2796 id=2796 data-nosnippet>2796</a>        <span class="kw">let </span>monitors = &lt;(TestMonitor, TestMonitor) <span class="kw">as </span>CuMonitor&gt;::new(
+<a href=#2797 id=2797 data-nosnippet>2797</a>            test_metadata(),
+<a href=#2798 id=2798 data-nosnippet>2798</a>            CuMonitoringRuntime::unavailable(),
+<a href=#2799 id=2799 data-nosnippet>2799</a>        )
+<a href=#2800 id=2800 data-nosnippet>2800</a>        .expect(<span class="string">"tuple new"</span>);
+<a href=#2801 id=2801 data-nosnippet>2801</a>        monitors.observe_alloc(ComponentId::new(<span class="number">0</span>), CuComponentState::Process, <span class="number">128</span>, <span class="number">64</span>);
+<a href=#2802 id=2802 data-nosnippet>2802</a>
+<a href=#2803 id=2803 data-nosnippet>2803</a>        <span class="macro">assert_eq!</span>(monitors.<span class="number">0</span>.alloc_calls.load(Ordering::SeqCst), <span class="number">1</span>);
+<a href=#2804 id=2804 data-nosnippet>2804</a>        <span class="macro">assert_eq!</span>(monitors.<span class="number">1</span>.alloc_calls.load(Ordering::SeqCst), <span class="number">1</span>);
+<a href=#2805 id=2805 data-nosnippet>2805</a>        <span class="macro">assert_eq!</span>(monitors.<span class="number">0</span>.last_alloc_bytes.load(Ordering::SeqCst), <span class="number">128</span>);
+<a href=#2806 id=2806 data-nosnippet>2806</a>        <span class="macro">assert_eq!</span>(monitors.<span class="number">1</span>.last_dealloc_bytes.load(Ordering::SeqCst), <span class="number">64</span>);
+<a href=#2807 id=2807 data-nosnippet>2807</a>    }
+<a href=#2808 id=2808 data-nosnippet>2808</a>
+<a href=#2809 id=2809 data-nosnippet>2809</a>    <span class="attr">#[test]
+<a href=#2810 id=2810 data-nosnippet>2810</a>    </span><span class="kw">fn </span>tuple_monitor_fans_out_callbacks() {
+<a href=#2811 id=2811 data-nosnippet>2811</a>        <span class="kw">let </span>monitors = &lt;(TestMonitor, TestMonitor) <span class="kw">as </span>CuMonitor&gt;::new(
+<a href=#2812 id=2812 data-nosnippet>2812</a>            test_metadata(),
+<a href=#2813 id=2813 data-nosnippet>2813</a>            CuMonitoringRuntime::unavailable(),
+<a href=#2814 id=2814 data-nosnippet>2814</a>        )
+<a href=#2815 id=2815 data-nosnippet>2815</a>        .expect(<span class="string">"tuple new"</span>);
+<a href=#2816 id=2816 data-nosnippet>2816</a>        <span class="kw">let </span>(ctx, _clock_control) = CuContext::new_mock_clock();
+<a href=#2817 id=2817 data-nosnippet>2817</a>        <span class="kw">let </span>empty_view = test_metadata().layout().view(<span class="kw-2">&amp;</span>[]);
+<a href=#2818 id=2818 data-nosnippet>2818</a>        monitors
+<a href=#2819 id=2819 data-nosnippet>2819</a>            .process_copperlist(<span class="kw-2">&amp;</span>ctx, empty_view)
+<a href=#2820 id=2820 data-nosnippet>2820</a>            .expect(<span class="string">"process_copperlist should fan out"</span>);
+<a href=#2821 id=2821 data-nosnippet>2821</a>        monitors.process_panic(<span class="string">"panic marker"</span>);
+<a href=#2822 id=2822 data-nosnippet>2822</a>
+<a href=#2823 id=2823 data-nosnippet>2823</a>        <span class="macro">assert_eq!</span>(monitors.<span class="number">0</span>.copperlist_calls.load(Ordering::SeqCst), <span class="number">1</span>);
+<a href=#2824 id=2824 data-nosnippet>2824</a>        <span class="macro">assert_eq!</span>(monitors.<span class="number">1</span>.copperlist_calls.load(Ordering::SeqCst), <span class="number">1</span>);
+<a href=#2825 id=2825 data-nosnippet>2825</a>        <span class="macro">assert_eq!</span>(monitors.<span class="number">0</span>.panic_calls.load(Ordering::SeqCst), <span class="number">1</span>);
+<a href=#2826 id=2826 data-nosnippet>2826</a>        <span class="macro">assert_eq!</span>(monitors.<span class="number">1</span>.panic_calls.load(Ordering::SeqCst), <span class="number">1</span>);
+<a href=#2827 id=2827 data-nosnippet>2827</a>    }
+<a href=#2828 id=2828 data-nosnippet>2828</a>
+<a href=#2829 id=2829 data-nosnippet>2829</a>    <span class="kw">fn </span>encoded_size&lt;E: Encode&gt;(value: <span class="kw-2">&amp;</span>E) -&gt; usize {
+<a href=#2830 id=2830 data-nosnippet>2830</a>        <span class="kw">let </span><span class="kw-2">mut </span>encoder = EncoderImpl::&lt;<span class="kw">_</span>, <span class="kw">_</span>&gt;::new(SizeWriter::default(), standard());
+<a href=#2831 id=2831 data-nosnippet>2831</a>        value
+<a href=#2832 id=2832 data-nosnippet>2832</a>            .encode(<span class="kw-2">&amp;mut </span>encoder)
+<a href=#2833 id=2833 data-nosnippet>2833</a>            .expect(<span class="string">"size measurement encoder should not fail"</span>);
+<a href=#2834 id=2834 data-nosnippet>2834</a>        encoder.into_writer().bytes_written
+<a href=#2835 id=2835 data-nosnippet>2835</a>    }
 <a href=#2836 id=2836 data-nosnippet>2836</a>
-<a href=#2837 id=2837 data-nosnippet>2837</a>        <span class="kw">let </span>marker = probe.marker().expect(<span class="string">"marker should be available"</span>);
-<a href=#2838 id=2838 data-nosnippet>2838</a>        <span class="macro">assert_eq!</span>(marker.component_id, ComponentId::new(<span class="number">7</span>));
-<a href=#2839 id=2839 data-nosnippet>2839</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(marker.step, CuComponentState::Process));
-<a href=#2840 id=2840 data-nosnippet>2840</a>        <span class="macro">assert_eq!</span>(marker.culistid, <span class="prelude-val">Some</span>(<span class="number">42</span>));
-<a href=#2841 id=2841 data-nosnippet>2841</a>        <span class="macro">assert_eq!</span>(probe.sequence(), <span class="number">1</span>);
-<a href=#2842 id=2842 data-nosnippet>2842</a>    }
-<a href=#2843 id=2843 data-nosnippet>2843</a>}
+<a href=#2837 id=2837 data-nosnippet>2837</a>    <span class="attr">#[test]
+<a href=#2838 id=2838 data-nosnippet>2838</a>    </span><span class="kw">fn </span>payload_io_stats_tracks_encode_path_size_for_plain_payloads() {
+<a href=#2839 id=2839 data-nosnippet>2839</a>        <span class="kw">let </span>payload = <span class="macro">vec!</span>[<span class="number">1u8</span>, <span class="number">2</span>, <span class="number">3</span>, <span class="number">4</span>];
+<a href=#2840 id=2840 data-nosnippet>2840</a>        <span class="kw">let </span>io = payload_io_stats(<span class="kw-2">&amp;</span>payload).expect(<span class="string">"payload IO measurement should succeed"</span>);
+<a href=#2841 id=2841 data-nosnippet>2841</a>
+<a href=#2842 id=2842 data-nosnippet>2842</a>        <span class="macro">assert_eq!</span>(io.encoded_bytes, encoded_size(<span class="kw-2">&amp;</span>payload));
+<a href=#2843 id=2843 data-nosnippet>2843</a>        <span class="macro">assert_eq!</span>(io.resident_bytes, core::mem::size_of::&lt;Vec&lt;u8&gt;&gt;());
+<a href=#2844 id=2844 data-nosnippet>2844</a>        <span class="macro">assert_eq!</span>(io.handle_bytes, <span class="number">0</span>);
+<a href=#2845 id=2845 data-nosnippet>2845</a>    }
+<a href=#2846 id=2846 data-nosnippet>2846</a>
+<a href=#2847 id=2847 data-nosnippet>2847</a>    <span class="attr">#[test]
+<a href=#2848 id=2848 data-nosnippet>2848</a>    </span><span class="kw">fn </span>payload_io_stats_tracks_handle_backed_storage() {
+<a href=#2849 id=2849 data-nosnippet>2849</a>        <span class="kw">let </span>payload = <span class="kw">crate</span>::pool::CuHandle::new_detached(<span class="macro">vec!</span>[<span class="number">0u8</span>; <span class="number">32</span>]);
+<a href=#2850 id=2850 data-nosnippet>2850</a>        <span class="kw">let </span>io = payload_io_stats(<span class="kw-2">&amp;</span>payload).expect(<span class="string">"payload IO measurement should succeed"</span>);
+<a href=#2851 id=2851 data-nosnippet>2851</a>
+<a href=#2852 id=2852 data-nosnippet>2852</a>        <span class="macro">assert_eq!</span>(io.encoded_bytes, encoded_size(<span class="kw-2">&amp;</span>payload));
+<a href=#2853 id=2853 data-nosnippet>2853</a>        <span class="macro">assert_eq!</span>(
+<a href=#2854 id=2854 data-nosnippet>2854</a>            io.resident_bytes,
+<a href=#2855 id=2855 data-nosnippet>2855</a>            core::mem::size_of::&lt;<span class="kw">crate</span>::pool::CuHandle&lt;Vec&lt;u8&gt;&gt;&gt;() + <span class="number">32
+<a href=#2856 id=2856 data-nosnippet>2856</a>        </span>);
+<a href=#2857 id=2857 data-nosnippet>2857</a>        <span class="macro">assert_eq!</span>(io.handle_bytes, <span class="number">32</span>);
+<a href=#2858 id=2858 data-nosnippet>2858</a>    }
+<a href=#2859 id=2859 data-nosnippet>2859</a>
+<a href=#2860 id=2860 data-nosnippet>2860</a>    <span class="attr">#[test]
+<a href=#2861 id=2861 data-nosnippet>2861</a>    </span><span class="kw">fn </span>runtime_execution_probe_roundtrip_marker() {
+<a href=#2862 id=2862 data-nosnippet>2862</a>        <span class="kw">let </span>probe = RuntimeExecutionProbe::default();
+<a href=#2863 id=2863 data-nosnippet>2863</a>        <span class="macro">assert!</span>(probe.marker().is_none());
+<a href=#2864 id=2864 data-nosnippet>2864</a>        <span class="macro">assert_eq!</span>(probe.sequence(), <span class="number">0</span>);
+<a href=#2865 id=2865 data-nosnippet>2865</a>
+<a href=#2866 id=2866 data-nosnippet>2866</a>        probe.record(ExecutionMarker {
+<a href=#2867 id=2867 data-nosnippet>2867</a>            component_id: ComponentId::new(<span class="number">7</span>),
+<a href=#2868 id=2868 data-nosnippet>2868</a>            step: CuComponentState::Process,
+<a href=#2869 id=2869 data-nosnippet>2869</a>            culistid: <span class="prelude-val">Some</span>(<span class="number">42</span>),
+<a href=#2870 id=2870 data-nosnippet>2870</a>        });
+<a href=#2871 id=2871 data-nosnippet>2871</a>
+<a href=#2872 id=2872 data-nosnippet>2872</a>        <span class="kw">let </span>marker = probe.marker().expect(<span class="string">"marker should be available"</span>);
+<a href=#2873 id=2873 data-nosnippet>2873</a>        <span class="macro">assert_eq!</span>(marker.component_id, ComponentId::new(<span class="number">7</span>));
+<a href=#2874 id=2874 data-nosnippet>2874</a>        <span class="macro">assert!</span>(<span class="macro">matches!</span>(marker.step, CuComponentState::Process));
+<a href=#2875 id=2875 data-nosnippet>2875</a>        <span class="macro">assert_eq!</span>(marker.culistid, <span class="prelude-val">Some</span>(<span class="number">42</span>));
+<a href=#2876 id=2876 data-nosnippet>2876</a>        <span class="macro">assert_eq!</span>(probe.sequence(), <span class="number">1</span>);
+<a href=#2877 id=2877 data-nosnippet>2877</a>    }
+<a href=#2878 id=2878 data-nosnippet>2878</a>}
 </code></pre></div></section></main></body></html>

@@ -411,6 +411,56 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#v141-2026-12-26" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v1.4.1 - 2026-12-26
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="v1.4.1 - 2026-12-26">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#runtime-and-monitoring" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Runtime and monitoring
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#sensors-timing-and-simulation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sensors, timing and simulation
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#packages-and-upgrading" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Packages and upgrading
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#v140-2026-12-09" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1562,6 +1612,56 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#v141-2026-12-26" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        v1.4.1 - 2026-12-26
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="v1.4.1 - 2026-12-26">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#runtime-and-monitoring" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Runtime and monitoring
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#sensors-timing-and-simulation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sensors, timing and simulation
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#packages-and-upgrading" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Packages and upgrading
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#v140-2026-12-09" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1832,6 +1932,25 @@
 
 <p><a href="#14x">1.4.x</a> · <a href="#13x">1.3.x</a> · <a href="#12x">1.2.x (EOL)</a> · <a href="#11x-eol">1.1.x (EOL)</a> · <a href="#10x-eol">1.0.x (EOL)</a> · <a href="#0x-eol">0.x (EOL)</a></p>
 <h1 id="14x">1.4.x<a class="headerlink" href="#14x" title="Permanent link">&para;</a></h1>
+<h2 id="v141-2026-12-26">v1.4.1 - 2026-12-26<a class="headerlink" href="#v141-2026-12-26" title="Permanent link">&para;</a></h2>
+<h3 id="runtime-and-monitoring">Runtime and monitoring<a class="headerlink" href="#runtime-and-monitoring" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Rate-limited applications using <code>parallel-rt</code> could stop when a deadline passed between two clock reads and no worker was running. The dispatcher now uses one reading to decide whether to launch or wait. Rebuild the application to regenerate its dispatcher. <a href="https://github.com/copper-project/copper-rs/pull/1865">#1865</a></li>
+<li>Latency percentiles now stay between the smallest and largest recorded samples. <code>cu-logmon</code> reports the measured maximum even when every sample falls in one histogram bucket. <a href="https://github.com/copper-project/copper-rs/pull/1879">#1879</a></li>
+</ul>
+<h3 id="sensors-timing-and-simulation">Sensors, timing and simulation<a class="headerlink" href="#sensors-timing-and-simulation" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>GStreamer frame timing changes.</strong> Queued frames now carry an estimated capture time in <code>tov</code>. The source subtracts the frame’s age from the robot clock using the buffer presentation timestamp and one pipeline clock query per delivered frame. If the timestamp, TIME segment or pipeline clock is unavailable, it uses the current robot time. Remove any downstream correction that already subtracts queue delay. <a href="https://github.com/copper-project/copper-rs/pull/1858">#1858</a></li>
+<li>BMI088 readings below 23 °C no longer show a temperature 256 °C too high. <a href="https://github.com/copper-project/copper-rs/pull/1874">#1874</a></li>
+<li>Hesai packets captured before the UTC reference map to earlier robot times. Timestamps outside the robot clock range return an error. <a href="https://github.com/copper-project/copper-rs/pull/1804">#1804</a></li>
+<li>The fixed-capacity transform buffer estimates velocity from adjacent samples around the requested time. <a href="https://github.com/copper-project/copper-rs/pull/1798">#1798</a></li>
+<li>MSPv2-over-v1 serialization rejects payloads larger than 249 bytes. <a href="https://github.com/copper-project/copper-rs/pull/1805">#1805</a> The RYUW122 parser rejects oversized length fields without panicking. <a href="https://github.com/copper-project/copper-rs/pull/1806">#1806</a></li>
+<li>Sleeping simulated aircraft no longer report residual velocity through the IMU. <a href="https://github.com/copper-project/copper-rs/pull/1811">#1811</a> The flight controller’s <code>rerun</code> feature enables sensor payload representations for replay. <a href="https://github.com/copper-project/copper-rs/pull/1803">#1803</a></li>
+</ul>
+<h3 id="packages-and-upgrading">Packages and upgrading<a class="headerlink" href="#packages-and-upgrading" title="Permanent link">&para;</a></h3>
+<p>Set <code>cu29 = "~1.4.1"</code>, run <code>cargo update</code> and rebuild. Update any exact component pins using the versions below. Existing recordings keep their stored timestamps.</p>
+<p><strong>1.4.1</strong> — <code>cu29</code>, <code>cu29-derive</code>, <code>cu29-runtime</code>, <code>cu-bmi088</code>, <code>cu-flight-controller</code>, <code>cu-gstreamer</code>, <code>cu-hesai</code>, <code>cu-logmon</code>, <code>cu-msp-lib</code>, <code>cu-ryuw122</code>, <code>cu-transform</code></p>
+<p>Thanks to Richard Nienhuis for the dispatcher fix, BasuHela for the monitoring and BMI088 fixes, sharmis-tp for frame timing, Surya Chandrakasan for transform selection, and Manoj Kumar for the Hesai, MSP and RYUW122 fixes.</p>
 <h2 id="v140-2026-12-09">v1.4.0 - 2026-12-09<a class="headerlink" href="#v140-2026-12-09" title="Permanent link">&para;</a></h2>
 <p><a href="https://github.com/copper-project/copper-rs/tree/v1.4.0">Tagged source</a></p>
 <p>Copper 1.4 adds typed teleoperation over the telemetry return link. Operator inputs can be latched values, latest values, or batches of events. Commands carry the observed CopperList ID so recorded inputs can be traced to the robot frame the operator saw. <a href="https://github.com/copper-project/copper-rs/tree/v1.4.0/examples/cu_teleops_deadman">Teleoperation example</a></p>
@@ -2026,6 +2145,33 @@ let svg = cu29_graph_view::render_config_svg(&amp;config, Some(&quot;recording&q
 <p>The workspace requires <strong>Rust 1.98 or newer</strong>. To opt in from a crates.io project, set direct Copper dependencies, including build dependencies, to <code>~1.4.0-rc.1</code> and run <code>cargo update</code>. Projects that directly use <code>cu-bincode</code> or <code>cu-bincode-derive</code> should select <code>~2.3.0-rc.1</code>. These ranges accept later candidates for the same release and the final stable version.</p>
 <p><strong>1.3.x and 1.2.x remain the maintained stable lines during the RC.</strong> When 1.4.0 ships, maintenance moves to 1.4.x and 1.3.x, and 1.2.x reaches end of maintenance.</p>
 <h1 id="13x">1.3.x<a class="headerlink" href="#13x" title="Permanent link">&para;</a></h1>
+<h2 id="v136-2026-12-26">v1.3.6 - 2026-12-26<a class="headerlink" href="#v136-2026-12-26" title="Permanent link">&para;</a></h2>
+<h3 id="runtime-and-monitoring_1">Runtime and monitoring<a class="headerlink" href="#runtime-and-monitoring_1" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Rate-limited applications using <code>parallel-rt</code> could stop when a deadline passed between two clock reads and no worker was running. The dispatcher now uses one reading to decide whether to launch or wait. Rebuild the application to regenerate its dispatcher. <a href="https://github.com/copper-project/copper-rs/pull/1865">#1865</a></li>
+<li>Latency percentiles now stay between the smallest and largest recorded samples. <code>cu-logmon</code> reports the measured maximum even when every sample falls in one histogram bucket. <a href="https://github.com/copper-project/copper-rs/pull/1879">#1879</a></li>
+<li>Windows can trim the last growing log slab when the final stream owns the last logger reference. The stream releases its mapped view before the file is resized. <a href="https://github.com/copper-project/copper-rs/pull/1776">#1776</a></li>
+<li>Signed RON constants and arrays accept zero and positive integers within the declared type’s range. <a href="https://github.com/copper-project/copper-rs/pull/1778">#1778</a></li>
+</ul>
+<h3 id="sensors-timing-and-simulation_1">Sensors, timing and simulation<a class="headerlink" href="#sensors-timing-and-simulation_1" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>GStreamer frame timing changes.</strong> Queued frames now carry an estimated capture time in <code>tov</code>. The source subtracts the frame’s age from the robot clock using the buffer presentation timestamp and one pipeline clock query per delivered frame. If the timestamp, TIME segment or pipeline clock is unavailable, it uses the current robot time. Remove any downstream correction that already subtracts queue delay. <a href="https://github.com/copper-project/copper-rs/pull/1858">#1858</a> An empty queue now produces one debug message per idle period. <a href="https://github.com/copper-project/copper-rs/pull/1779">#1779</a></li>
+<li>BMI088 readings below 23 °C no longer show a temperature 256 °C too high. <a href="https://github.com/copper-project/copper-rs/pull/1874">#1874</a></li>
+<li>Hesai packets captured before the UTC reference map to earlier robot times. Timestamps outside the robot clock range return an error. <a href="https://github.com/copper-project/copper-rs/pull/1804">#1804</a></li>
+<li>The fixed-capacity transform buffer estimates velocity from adjacent samples around the requested time. <a href="https://github.com/copper-project/copper-rs/pull/1798">#1798</a></li>
+<li>MSPv2-over-v1 serialization rejects payloads larger than 249 bytes. <a href="https://github.com/copper-project/copper-rs/pull/1805">#1805</a> The RYUW122 parser rejects oversized length fields without panicking. <a href="https://github.com/copper-project/copper-rs/pull/1806">#1806</a></li>
+<li>Sleeping simulated aircraft no longer report residual velocity through the IMU. <a href="https://github.com/copper-project/copper-rs/pull/1811">#1811</a></li>
+<li>The peer triangulation example loads its sample retention setting using the externally tagged RON form. <a href="https://github.com/copper-project/copper-rs/pull/1765">#1765</a></li>
+</ul>
+<h3 id="packages-and-upgrading_1">Packages and upgrading<a class="headerlink" href="#packages-and-upgrading_1" title="Permanent link">&para;</a></h3>
+<p>Set <code>cu29 = "~1.3.6"</code>, run <code>cargo update</code> and rebuild. Update any exact component pins using the versions below. Existing recordings keep their stored timestamps.</p>
+<ul>
+<li><strong>1.3.6</strong> — <code>cu29</code>, <code>cu29-derive</code></li>
+<li><strong>1.3.5</strong> — <code>cu29-runtime</code>, <code>cu29-unifiedlog</code>, <code>cu-bmi088</code>, <code>cu-gstreamer</code></li>
+<li><strong>1.3.4</strong> — <code>cu-logmon</code></li>
+<li><strong>1.3.1</strong> — <code>cu-flight-controller</code>, <code>cu-hesai</code>, <code>cu-msp-lib</code>, <code>cu-ryuw122</code>, <code>cu-transform</code></li>
+</ul>
+<p>Thanks to Richard Nienhuis for the dispatcher fix, BasuHela for the monitoring and BMI088 fixes, sharmis-tp for frame timing, Surya Chandrakasan for transform selection, and Manoj Kumar for the Hesai, MSP and RYUW122 fixes. Thanks also to Selim Ben Turkia for Windows log trimming, Toma Stefan Ionescu for signed constants, Akshat Bhaskar for GStreamer idle logging, and Arun Venkatadri for the peer triangulation configuration.</p>
 <h2 id="v135-2026-12-09">v1.3.5 - 2026-12-09<a class="headerlink" href="#v135-2026-12-09" title="Permanent link">&para;</a></h2>
 <p>Copper builds check for critical notices for the installed <code>cu29-derive</code> version. Checks are cached for 24 hours. Set <code>CARGO_NET_OFFLINE=true</code> to use cached notices or enable <code>disable-critical-update-checks</code> on <code>cu29</code> to skip the check. The packages updated for this change are <code>cu29</code> and <code>cu29-derive</code> 1.3.5.</p>
 <p><code>cu-zenoh-bridge</code> 1.3.1 limits bincode decoding to 16 MiB per incoming message and per attachment. Set the third type argument of <code>ZenohBridge&lt;Tx, Rx, LIMIT&gt;</code> to choose a different budget in bytes. <a href="https://github.com/copper-project/copper-rs/tree/v1.3.5">Tagged source</a></p>
@@ -2051,7 +2197,7 @@ let svg = cu29_graph_view::render_config_svg(&amp;config, Some(&quot;recording&q
 <li>ConsoleMon builds cleanly under Windows Clippy while retaining its terminal checks. <a href="https://github.com/copper-project/copper-rs/pull/1692">#1692</a></li>
 <li>GStreamer startup debug logs omit the pipeline string, which can contain camera credentials. <a href="https://github.com/copper-project/copper-rs/commit/ec62423c5feceaa4403fdbf6d526c7e44c17c496">1.3 backport commit</a></li>
 </ul>
-<h3 id="packages-and-upgrading">Packages and upgrading<a class="headerlink" href="#packages-and-upgrading" title="Permanent link">&para;</a></h3>
+<h3 id="packages-and-upgrading_2">Packages and upgrading<a class="headerlink" href="#packages-and-upgrading_2" title="Permanent link">&para;</a></h3>
 <p>Set <code>cu29 = "~1.3.4"</code> and run <code>cargo update</code>. The updated packages are <code>cu29</code>, <code>cu29-derive</code>, <code>cu29-runtime</code>, <code>cu29-intern-strs</code>, <code>cu29-unifiedlog</code>, <code>cu-bmi088</code>, <code>cu-consolemon</code>, <code>cu-tuimon</code>, <code>cu-gstreamer</code>, and <code>cargo-cunew</code>.</p>
 <h2 id="v133-2026-11-19">v1.3.3 - 2026-11-19<a class="headerlink" href="#v133-2026-11-19" title="Permanent link">&para;</a></h2>
 <h3 id="fixes">Fixes<a class="headerlink" href="#fixes" title="Permanent link">&para;</a></h3>
@@ -2061,7 +2207,7 @@ let svg = cu29_graph_view::render_config_svg(&amp;config, Some(&quot;recording&q
 <li>The runtime stores per-message I/O byte counts in pointer-width atomics, avoiding 64-bit atomic operations on 32-bit targets. The public monitoring statistics still expose 64-bit byte counts.</li>
 </ul>
 <p><a href="https://github.com/copper-project/copper-rs/pull/1616">Backport for Copper 1.3 (#1616)</a></p>
-<h3 id="packages-and-upgrading_1">Packages and upgrading<a class="headerlink" href="#packages-and-upgrading_1" title="Permanent link">&para;</a></h3>
+<h3 id="packages-and-upgrading_3">Packages and upgrading<a class="headerlink" href="#packages-and-upgrading_3" title="Permanent link">&para;</a></h3>
 <p><code>cu29</code>, <code>cu29-clock</code>, <code>cu29-runtime</code>, and <code>cu-logmon</code> advance to <strong>1.3.3</strong>. Set <code>cu29 = "~1.3.3"</code> and run <code>cargo update</code> to pick up the clock and runtime fixes. Applications using the monitor can select <code>cu-logmon = "~1.3.3"</code>.</p>
 <h2 id="v132-2026-11-08">v1.3.2 - 2026-11-08<a class="headerlink" href="#v132-2026-11-08" title="Permanent link">&para;</a></h2>
 <p>This patch fixes section byte accounting while preserving the Copper 1.3 public APIs, configuration, Rust 1.95 minimum, and log encapsulation.</p>
@@ -2070,7 +2216,7 @@ let svg = cu29_graph_view::render_config_svg(&amp;config, Some(&quot;recording&q
 <li>The no-op logger rotates sections at their configured capacity, rejects entries that cannot fit in an empty section, and rejects section sizes that cannot be represented by the log format. This prevents long-running no-op logging from overflowing section counters. (<a href="https://github.com/copper-project/copper-rs/pull/1553">#1553</a>)</li>
 <li>Log streams check encoded byte counts before updating section headers. Oversized or overflowing counts return an error without publishing a truncated or wrapped header. Stream position comes from the section byte counter. (<a href="https://github.com/copper-project/copper-rs/pull/1555">#1555</a>)</li>
 </ul>
-<h3 id="packages-and-upgrading_2">Packages and upgrading<a class="headerlink" href="#packages-and-upgrading_2" title="Permanent link">&para;</a></h3>
+<h3 id="packages-and-upgrading_4">Packages and upgrading<a class="headerlink" href="#packages-and-upgrading_4" title="Permanent link">&para;</a></h3>
 <p>Only <code>cu29</code> and <code>cu29-unifiedlog</code> advance to <strong>1.3.2</strong>. <code>cu29</code> requires <code>cu29-unifiedlog = "~1.3.2"</code> so upgrading the main crate selects the fixed logger. Other packages retain their released versions.</p>
 <p>Use <code>cu29 = "~1.3.2"</code>, then run <code>cargo update</code>. Applications depending directly on <code>cu29-unifiedlog</code> can use <code>~1.3.2</code>. Existing log encodings remain unchanged; use the producing application's matching decoder for replay.</p>
 <h2 id="v131-2026-10-20">v1.3.1 - 2026-10-20<a class="headerlink" href="#v131-2026-10-20" title="Permanent link">&para;</a></h2>
@@ -2153,12 +2299,12 @@ let svg = cu29_graph_view::render_config_svg(&amp;config, Some(&quot;recording&q
 <li>ConsoleMon builds cleanly under Windows Clippy while retaining its terminal checks. <a href="https://github.com/copper-project/copper-rs/pull/1692">#1692</a></li>
 <li>GStreamer startup debug logs omit the pipeline string, which can contain camera credentials. <a href="https://github.com/copper-project/copper-rs/commit/27dcf7de35eead014f158dd4c17c6a706c36abf1">1.2 backport commit</a></li>
 </ul>
-<h3 id="packages-and-upgrading_3">Packages and upgrading<a class="headerlink" href="#packages-and-upgrading_3" title="Permanent link">&para;</a></h3>
+<h3 id="packages-and-upgrading_5">Packages and upgrading<a class="headerlink" href="#packages-and-upgrading_5" title="Permanent link">&para;</a></h3>
 <p>Set <code>cu29 = "~1.2.9"</code> and run <code>cargo update</code>. The updated packages are <code>cu29</code>, <code>cu29-derive</code>, <code>cu29-runtime</code>, <code>cu29-intern-strs</code>, <code>cu29-unifiedlog</code>, <code>cu-bmi088</code>, <code>cu-consolemon</code>, <code>cu-gstreamer</code>, and <code>cargo-cunew</code>.</p>
 <h2 id="v128-2026-11-19">v1.2.8 - 2026-11-19<a class="headerlink" href="#v128-2026-11-19" title="Permanent link">&para;</a></h2>
 <h3 id="32-bit-clock-optimization">32-bit clock optimization<a class="headerlink" href="#32-bit-clock-optimization" title="Permanent link">&para;</a></h3>
 <p>On 32-bit targets, <code>RobotClock</code> reduces the ratio of nanoseconds to counter ticks once during calibration. At 480 MHz, for example, 12 ticks equal 25 nanoseconds. Clock reads at that rate use 64-bit arithmetic even when the intermediate product would overflow. Unusually wide denominators retain the full-precision fallback. The conversion gives the same nanosecond results as Copper 1.2.7. <a href="https://github.com/copper-project/copper-rs/pull/1619">Clock backport (#1619)</a></p>
-<h3 id="packages-and-upgrading_4">Packages and upgrading<a class="headerlink" href="#packages-and-upgrading_4" title="Permanent link">&para;</a></h3>
+<h3 id="packages-and-upgrading_6">Packages and upgrading<a class="headerlink" href="#packages-and-upgrading_6" title="Permanent link">&para;</a></h3>
 <p><code>cu29</code> and <code>cu29-clock</code> advance to <strong>1.2.8</strong>. Set <code>cu29 = "~1.2.8"</code> and run <code>cargo update</code>. Applications that use the clock directly can set <code>cu29-clock = "~1.2.8"</code>.</p>
 <h2 id="v127-2026-11-19">v1.2.7 - 2026-11-19<a class="headerlink" href="#v127-2026-11-19" title="Permanent link">&para;</a></h2>
 <h3 id="fixes_4">Fixes<a class="headerlink" href="#fixes_4" title="Permanent link">&para;</a></h3>
@@ -2168,7 +2314,7 @@ let svg = cu29_graph_view::render_config_svg(&amp;config, Some(&quot;recording&q
 <li>The runtime stores per-message I/O byte counts in pointer-width atomics, avoiding 64-bit atomic operations on 32-bit targets. The public monitoring statistics still expose 64-bit byte counts.</li>
 </ul>
 <p><a href="https://github.com/copper-project/copper-rs/pull/1617">Backport for Copper 1.2 (#1617)</a></p>
-<h3 id="packages-and-upgrading_5">Packages and upgrading<a class="headerlink" href="#packages-and-upgrading_5" title="Permanent link">&para;</a></h3>
+<h3 id="packages-and-upgrading_7">Packages and upgrading<a class="headerlink" href="#packages-and-upgrading_7" title="Permanent link">&para;</a></h3>
 <p><code>cu29</code>, <code>cu29-clock</code>, <code>cu29-runtime</code>, and <code>cu-logmon</code> advance to <strong>1.2.7</strong>. Set <code>cu29 = "~1.2.7"</code> and run <code>cargo update</code> to pick up the clock and runtime fixes. Applications using the monitor can select <code>cu-logmon = "~1.2.7"</code>.</p>
 <h2 id="v126-2026-11-08">v1.2.6 - 2026-11-08<a class="headerlink" href="#v126-2026-11-08" title="Permanent link">&para;</a></h2>
 <p>This patch fixes section byte accounting while preserving the Copper 1.2 public APIs, configuration, Rust 1.95 minimum, and log encapsulation.</p>
@@ -2177,7 +2323,7 @@ let svg = cu29_graph_view::render_config_svg(&amp;config, Some(&quot;recording&q
 <li>The no-op logger rotates sections at their configured capacity, rejects entries that cannot fit in an empty section, and rejects section sizes that cannot be represented by the log format. This prevents long-running no-op logging from overflowing section counters. (<a href="https://github.com/copper-project/copper-rs/pull/1553">#1553</a>)</li>
 <li>Log streams check encoded byte counts before updating section headers. Oversized or overflowing counts return an error without publishing a truncated or wrapped header. Stream position comes from the section byte counter. (<a href="https://github.com/copper-project/copper-rs/pull/1555">#1555</a>)</li>
 </ul>
-<h3 id="packages-and-upgrading_6">Packages and upgrading<a class="headerlink" href="#packages-and-upgrading_6" title="Permanent link">&para;</a></h3>
+<h3 id="packages-and-upgrading_8">Packages and upgrading<a class="headerlink" href="#packages-and-upgrading_8" title="Permanent link">&para;</a></h3>
 <p>Only <code>cu29</code> and <code>cu29-unifiedlog</code> advance to <strong>1.2.6</strong>. <code>cu29</code> requires <code>cu29-unifiedlog = "~1.2.6"</code> so upgrading the main crate selects the fixed logger. Other packages retain their released versions.</p>
 <p>Use <code>cu29 = "~1.2.6"</code>, then run <code>cargo update</code>. Applications depending directly on <code>cu29-unifiedlog</code> can use <code>~1.2.6</code>. Existing log encodings remain unchanged; use the producing application's matching decoder for replay.</p>
 <h2 id="v125-2026-10-20">v1.2.5 - 2026-10-20<a class="headerlink" href="#v125-2026-10-20" title="Permanent link">&para;</a></h2>
