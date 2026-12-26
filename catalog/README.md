@@ -55,15 +55,10 @@ Derived values:
 - `catalog/assets/domains/<domain>.<ext>`
   - Shared fallback, with `/` replaced by `-`
   - Example: `sensor/camera` becomes `sensor-camera.svg`
-- `catalog/assets/kinds/<kind>.<ext>`
-  - Fallback for a Copper kind like `source`, `task`, or `bridge`
 
-The generated catalog resolves visuals in this order:
-
-1. component asset
-2. domain asset
-3. kind asset
-4. `unclassified` kind asset
+Every component has a kind icon. The inspector shows the component image when
+available, otherwise the first matching domain image. Without either image,
+the inspector skips the media area and `visual_url` is null.
 
 For third-party photos, set `visual_attribution` on the entry with the creator,
 source URL, license name, and license URL. The catalog displays this credit next
