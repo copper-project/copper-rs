@@ -2637,6 +2637,7 @@ where
     CLS: WriteStream<CopperList<P>> + 'static,
     KFS: WriteStream<KeyFrame> + 'static,
 {
+    #[cfg_attr(cu_optimize_setup, optimize(size))]
     pub fn build(self) -> CuResult<CuRuntime<CT, CB, P, M, NBCL>> {
         let Self {
             clock,
@@ -2833,6 +2834,7 @@ where
     CLS: WriteStream<CopperList<P>> + 'static,
     KFS: WriteStream<KeyFrame> + 'static,
 {
+    #[cfg_attr(cu_optimize_setup, optimize(size))]
     pub fn build(self) -> CuResult<CuRuntime<CT, CB, P, M, NBCL>> {
         let Self {
             clock,

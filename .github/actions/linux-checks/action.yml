@@ -76,6 +76,12 @@ runs:
       if: inputs.task == 'clippy' && inputs.cuda != 'true'
       shell: bash
       run: cargo +${{ inputs.toolchain }} check -p cu-bevymon-demo --all-targets --features cu29/disable-critical-update-checks,cu29/async-cl-io
+    - name: Run size-optimized runtime and keyframe restore
+      if: inputs.task == 'test' && inputs.cuda != 'true'
+      shell: bash
+      env:
+        CARGO_PROFILE_TEST_OPT_LEVEL: s
+      run: cargo +${{ inputs.toolchain }} test -p cu29 --features parallel-rt,disable-critical-update-checks --test stateless_task
     - name: Run UDP logstream integration
       if: inputs.task == 'test'
       shell: bash

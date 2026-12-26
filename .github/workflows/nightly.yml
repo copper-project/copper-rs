@@ -39,6 +39,23 @@ jobs:
       - name: Run deny advisories
         run: cargo deny --config .config/deny.toml check advisories
 
+  msrv-runtime:
+    name: Optimized runtime on MSRV
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Read MSRV from Cargo.toml
+        run: |
+          MSRV=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["rust-version"])')
+          echo "MSRV=$MSRV" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.MSRV }}
+      - name: Run size-optimized runtime and keyframe restore
+        env:
+          CARGO_PROFILE_TEST_OPT_LEVEL: s
+        run: cargo +${{ env.MSRV }} test -p cu29 --features parallel-rt,disable-critical-update-checks --test stateless_task
+
   native-stable:
     name: Stable Platforms
     uses: ./.github/workflows/reusable-native-tests.yml
