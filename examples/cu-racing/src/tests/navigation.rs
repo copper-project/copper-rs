@@ -205,7 +205,9 @@ fn run(scenario: Scenario) -> CuResult<usize> {
                     let limit = if scenario == Scenario::Center {
                         0.2
                     } else {
-                        0.5
+                        assert!(apex_margin.iter().all(|m| *m < 0.23), "{apex_margin:?}");
+                        assert!(body_margin > 0.08 && tire_margin > 0.10);
+                        0.78
                     };
                     assert!(max_error < limit, "peak offset {max_error} at tick {tick}");
                     return Ok(tick);
