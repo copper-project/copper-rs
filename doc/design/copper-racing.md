@@ -7,17 +7,21 @@ Then run the same controller on a physical car. The question
 for the driver is simple. How much later could you brake if you could count on
 the next command arriving on time?
 
-## Working prototype — manual driving
+## Driving the prototype
 
 The first playable slice lives in [examples/cu-racing](../../examples/cu-racing).
 It runs natively with Bevy and Avian. From the workspace root, run
-`cargo run -p cu-racing`. Use `cargo test -p cu-racing` for headless checks.
-Manual driving remains the interactive mode. A separate headless test now
-closes the steering loop through Copper. See [progress](#evidence-and-milestones)
-for the path to a full lap and hardware deployment.
+`cargo run -r -p cu-racing`. The car settles for one second, calibrates
+the gyro for two seconds, then drives repeated laps under Copper control.
+The [external sensor adapter](../../examples/cu-racing/src/navigation.rs)
+is shared with the headless tests. The HUD displays plant telemetry for
+the operator. The controller sees only navigation estimates and a fixed map.
+Run `cargo test -p cu-racing` for headless checks. See
+[progress](#evidence-and-milestones) for measured limits.
 
 | Input | Action |
 | --- | --- |
+| Tab | Take manual control. Press again to restart autonomous driving from the grid. |
 | Left stick horizontal | Progressive steering with 80% cubic expo |
 | Right stick vertical | Up for power, center to coast, down to brake |
 | A / Z | Build power / braking. Tap to trim the request. |
@@ -26,8 +30,8 @@ for the path to a full lap and hardware deployment.
 | V | Cycle the shell, electronics deck and bare chassis with their aerodynamic profiles |
 | D | Toggle center differential damping between Soft (default) and Stiff (previous). The selection survives resets. |
 | M | Hold for an overhead view of the whole circuit. Driving continues. |
-| Backspace | Rejoin the nearest section facing forward, or reset on the skidpad |
-| P | Switch between the circuit and the paved skidpad |
+| Backspace | Take manual control and rejoin the nearest section facing forward, or reset on the skidpad |
+| P | Take manual control and switch between the circuit and the paved skidpad |
 | R | Reset pose, velocities, steering and wheel state at the current start point |
 
 The hood camera follows chassis roll, pitch and yaw directly. Its fixed 60°

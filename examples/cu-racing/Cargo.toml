@@ -1,6 +1,6 @@
 [package]
 name = "cu-racing"
-description = "Manual 1:10 racing dynamics sandbox"
+description = "Autonomous and manual 1:10 racing simulator"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -26,8 +26,6 @@ bevy = { workspace = true, features = [
   "default_font",
   "bevy_log",
 ] }
-
-[dev-dependencies]
 cu-gnss-imu.workspace = true
 cu-gnss-payloads.workspace = true
 cu-racing-driver = { path = "driver" }
