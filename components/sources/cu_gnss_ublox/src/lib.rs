@@ -2,6 +2,10 @@
 
 extern crate alloc;
 
+#[cfg(feature = "gps-time")]
+mod gps;
+#[cfg(all(feature = "linux-pps", target_os = "linux"))]
+pub mod pps;
 mod protocol;
 
 use alloc::collections::VecDeque;
@@ -87,6 +91,8 @@ pub struct UbxSourceTask<S> {
     pending_events: VecDeque<GnssEvent>,
     max_pending_events: usize,
     emit_raw_unknown: bool,
+    #[cfg(feature = "gps-time")]
+    gps_tov: bool,
     poll_nav_pvt_every_ms: u64,
     poll_nav_sat_every_ms: u64,
     poll_nav_sig_every_ms: u64,
@@ -231,7 +237,14 @@ where
         let poll_nav_sig_every_ms = config_u64(config, "poll_nav_sig_ms", DEFAULT_POLL_NAV_SIG_MS)?;
         let poll_mon_rf_every_ms = config_u64(config, "poll_mon_rf_ms", DEFAULT_POLL_MON_RF_MS)?;
 
+        let gps_tov = config_bool(config, "gps_tov", false)?;
+        #[cfg(not(feature = "gps-time"))]
+        if gps_tov {
+            return Err("gps_tov requires the gps-time feature".into());
+        }
         Ok(Self {
+            #[cfg(feature = "gps-time")]
+            gps_tov,
             serial: resources.serial.0,
             read_buffer: vec![0_u8; read_buffer_bytes.max(64)],
             frame_buffer: Vec::with_capacity(4096),
@@ -390,6 +403,12 @@ where
         match event {
             GnssEvent::None => {}
             GnssEvent::NavEpoch(nav) => {
+                #[cfg(feature = "gps-time")]
+                let tov = if self.gps_tov {
+                    gps::measurement_time(ctx, &nav.time).map_or(Tov::None, Tov::Time)
+                } else {
+                    tov
+                };
                 out.0.tov = tov;
                 out.0.set_payload(nav.time);
                 out.1.tov = tov;
