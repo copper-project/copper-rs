@@ -1,0 +1,35 @@
+(
+    logging: (keyframe_capacity: 16384),
+    tasks: [
+        (id: "imu", type: "Imu"),
+        (id: "gnss", type: "Gnss"),
+        (
+            id: "fusion",
+            type: "cu_gnss_imu::GnssImu",
+            config: {
+                "latitude_deg": 35.0,
+                "longitude_deg": -120.0,
+                "ellipsoid_m": 50.0,
+                "yaw_deg": 0.0,
+                "antenna_forward_m": 0.0,
+                "antenna_left_m": 0.0,
+                "antenna_up_m": 0.12,
+            },
+        ),
+        (id: "navigation", type: "EstimateSink"),
+    ],
+    cnx: [
+        (src: "imu", dst: "fusion", msg: "cu_sensor_payloads::ImuPayload"),
+        (src: "gnss", dst: "__nc__", msg: "cu_gnss_payloads::GnssEpochTime"),
+        (src: "gnss", dst: "fusion", msg: "cu_gnss_payloads::GnssFixSolution"),
+        (src: "gnss", dst: "fusion", msg: "cu_gnss_payloads::GnssAccuracy"),
+        (src: "gnss", dst: "__nc__", msg: "cu_gnss_payloads::GnssSatsInView"),
+        (src: "gnss", dst: "__nc__", msg: "cu_gnss_payloads::GnssSatelliteState"),
+        (src: "gnss", dst: "__nc__", msg: "cu_gnss_payloads::GnssSignalState"),
+        (src: "gnss", dst: "__nc__", msg: "cu_gnss_payloads::GnssRfStatus"),
+        (src: "gnss", dst: "__nc__", msg: "cu_gnss_payloads::GnssInfoText"),
+        (src: "gnss", dst: "__nc__", msg: "cu_gnss_payloads::GnssCommandAck"),
+        (src: "gnss", dst: "__nc__", msg: "cu_gnss_payloads::GnssRawUbxFrame"),
+        (src: "fusion", dst: "navigation", msg: "cu_gnss_imu::Navigation"),
+    ],
+)
