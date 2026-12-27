@@ -41,6 +41,9 @@ type Gnss = cu29::simulation::CuSimSrcTaskPack<
 )]
 type EstimateSink = cu29::simulation::CuSimSinkTask<(cu_gnss_imu::Navigation,)>;
 
+#[expect(dead_code, reason = "Generated actuator binding")]
+type Actuators = cu29::simulation::CuSimSinkTask<(cu_racing_driver::track::Drive,)>;
+
 #[copper_runtime(config = "navigation.ron", sim_mode = true)]
 struct NavigationApp {}
 
@@ -71,6 +74,15 @@ fn receiver(p: Vec3, v: Vec3) -> GnssFixSolution {
 
 #[test]
 fn estimate_slide_from_delayed_rtk_and_imu() -> CuResult<()> {
+    run(false)
+}
+
+#[test]
+fn autonomous_lap() -> CuResult<()> {
+    run(true)
+}
+
+fn run(lap: bool) -> CuResult<()> {
     let (clock, mock) = RobotClock::mock();
     let mut lifecycle = |_: default::SimStep| SimOverride::ExecuteByRuntime;
     let app = NavigationApp::builder()
@@ -78,27 +90,40 @@ fn estimate_slide_from_delayed_rtk_and_imu() -> CuResult<()> {
         .with_sim_callback(&mut lifecycle)
         .build()?;
     let mut running = app.start(&mut lifecycle)?;
-    let (mut world, id) = fixture();
+    let (mut world, id) = if lap {
+        super::build_fixture(Some(crate::track::spawn))
+    } else {
+        fixture()
+    };
+    let mut queue = [Controls::default(); 3];
+    let mut gate = 1;
+    let mut last_position = Vec3::ZERO;
+    let mut max_error = 0f32;
     let mut previous = world.world().get::<LinearVelocity>(id).unwrap().0;
     let mut pending = None;
     let mut peak = 0f32;
-    for tick in 0..1450 {
-        world.insert_resource(if tick < 200 {
-            Controls {
-                steer: 0.25,
-                pedal: 0.4,
-            }
-        } else if tick < 700 {
-            Controls {
-                steer: 0.25,
-                pedal: 0.06,
-            }
+    for step in 0usize..500 + if lap { 21250 } else { 1450 } {
+        let tick = step.saturating_sub(500);
+        if lap || step <= 500 {
+            world.insert_resource(queue[tick % 3]);
         } else {
-            Controls {
-                steer: 0.75,
-                pedal: 1.,
-            }
-        });
+            world.insert_resource(if tick < 200 {
+                Controls {
+                    steer: 0.25,
+                    pedal: 0.4,
+                }
+            } else if tick < 700 {
+                Controls {
+                    steer: 0.25,
+                    pedal: 0.06,
+                }
+            } else {
+                Controls {
+                    steer: 0.75,
+                    pedal: 1.,
+                }
+            });
+        }
         world.update();
         mock.increment(CuDuration::from_millis(4));
         let car = world.world().entity(id);
@@ -110,19 +135,20 @@ fn estimate_slide_from_delayed_rtk_and_imu() -> CuResult<()> {
         previous = v;
         let imu =
             ImuPayload::from_raw(sensor_axes(specific), sensor_axes(q.inverse() * omega), 20.);
-        if tick % 25 == 0 {
+        if step % 25 == 0 {
             let arm = q * Vec3::Y * 0.12;
             pending = Some((clock.now(), receiver(p + arm, v + omega.cross(arm))));
         }
+        let mut command = None;
         let mut observed = None;
-        running.run_one_iteration(&mut |step| match step {
+        running.run_one_iteration(&mut |event| match event {
             default::SimStep::Imu(CuTaskCallbackState::Process(_, out)) => {
                 out.tov = Tov::Time(clock.now());
                 out.set_payload(imu);
                 SimOverride::ExecutedBySim
             }
             default::SimStep::Gnss(CuTaskCallbackState::Process(_, out)) => {
-                if tick % 25 == 10 {
+                if step % 25 == 10 {
                     let (stamp, fix) = pending.take().unwrap();
                     out.1.tov = Tov::Time(stamp);
                     out.1.set_payload(fix);
@@ -136,20 +162,51 @@ fn estimate_slide_from_delayed_rtk_and_imu() -> CuResult<()> {
                 }
                 SimOverride::ExecutedBySim
             }
+            default::SimStep::Actuators(CuTaskCallbackState::Process(input, _)) => {
+                command = input.payload().copied();
+                SimOverride::ExecutedBySim
+            }
             default::SimStep::Navigation(CuTaskCallbackState::Process(input, _)) => {
                 observed = input.payload().cloned();
                 SimOverride::ExecutedBySim
             }
             _ => SimOverride::ExecuteByRuntime,
         })?;
-        if tick < 10 {
+        if step < 510 {
             assert!(observed.is_none());
             continue;
         }
         let n = observed.unwrap_or_else(|| panic!("lost localization at {tick}"));
+        if lap {
+            let c = command.unwrap_or_else(|| panic!("no drive at {tick}, gate {gate}, {n:?}"));
+            queue[tick % 3] = Controls {
+                steer: c.angle.get::<radian>() / 0.4189,
+                pedal: c.pedal,
+            };
+            // Score each oriented cross-section in order using only the external road.
+            let road = &world.world().resource::<crate::laguna::Course>().road;
+            let section = road[gate % road.len()];
+            let forward = Vec3::Y.cross(section.right);
+            let offset = p - section.center;
+            let error = offset.dot(section.right).abs();
+            max_error = max_error.max(error);
+            assert!(
+                error + 0.35 < crate::track::HALF_WIDTH,
+                "exit at {tick}, gate {gate}, error {error}"
+            );
+            if offset.dot(forward) >= 0. && (last_position - section.center).dot(forward) < 0. {
+                gate += 1;
+                if gate > road.len() {
+                    assert!(max_error < 0.2, "peak error {max_error} at tick {tick}");
+                    break;
+                }
+            }
+            last_position = p;
+            continue;
+        }
         assert_eq!(
             n.fix_age,
-            CuDuration::from_millis(40 + (tick - 10) % 25 * 4)
+            CuDuration::from_millis(40 + (tick as u64 - 10) % 25 * 4)
         );
         let err = (n.east.get::<meter>() + p.z).hypot(n.north.get::<meter>() + p.x);
         assert!(err < 0.08, "position error {err} at {tick}");
@@ -175,7 +232,14 @@ fn estimate_slide_from_delayed_rtk_and_imu() -> CuResult<()> {
             );
         }
     }
-    assert!(peak > 0.7, "exercise a real slide, peak {peak}");
+    if lap {
+        assert!(
+            gate > crate::laguna::COUNT,
+            "timeout gate {gate}, peak error {max_error}"
+        );
+    } else {
+        assert!(peak > 0.7, "exercise a real slide, peak {peak}");
+    }
     running.stop(&mut lifecycle)?;
     Ok(())
 }

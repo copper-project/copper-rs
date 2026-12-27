@@ -679,13 +679,29 @@ rate and lap-time spread over a published seed set.
   0.25 m/s planar body velocity error and 0.06 rad yaw error. Check
   sideslip within 0.06 rad above 2 m/s. No random noise or bias is injected.
   This measures localization independently of steering.
+- [x] Camera-free Laguna baseline. Run `cargo test -p cu-racing autonomous_lap`.
+  The [fixed map](../../examples/cu-racing/driver/laguna-v1.csv) samples every
+  fifth modeled station through index 3595 in east and north meters, rounded
+  to four decimals. It represents an ideal survey with no registration error.
+  The grid is at 35° N, 120° W, 50 m ellipsoid height, facing east. Keep
+  these parameters aligned with the receiver and replace the survey for
+  a physical course. Only the test harness sees the plant or scores progress.
+  The [controller](../../examples/cu-racing/driver/src/track.rs) uses a 5 m/s
+  cap, 3 m/s² lateral budget and a backward braking pass at 2 m/s².
+  Three queued control ticks add 12 ms of transport delay.
+  Require all 3602 cross-sections in order in 85 s after stationary
+  calibration, under 20 cm peak cross-track error and 35 cm footprint
+  allowance inside the asphalt at each tick. A reference run reached
+  the line in 77.95 s with 14.05 cm peak error. This includes initial
+  fix delivery and launch from rest. It excludes two seconds of gyro
+  calibration, added after the uncalibrated run exceeded 0.12 rad yaw
+  uncertainty 29 m into the lap. The slide test also waits for calibration.
 
 ### Driving milestones
 
-1. **Baseline lap.** Connect the navigation estimate to the surveyed map
-   tracker. Exercise bias, jitter, false fixes, clock loss and sensor dropout.
-   Add the supervisor, actuator queue, independent lap scorer and
-   curvature-based speed control. Pass a hairpin and a full unassisted lap.
+1. **Baseline robustness.** Add a latching supervisor. Exercise bias,
+   jitter, false fixes, clock loss, sensor dropout and survey errors.
+   Test whether the car can stop within the available clearance.
 2. **Recoverability.** Sweep speed, signed sideslip and yaw rate on the pad.
    Vary grip, load, entry direction and delay. Record successful recovery,
    distance consumed and failures under feedback. Validate on held-out runs.
