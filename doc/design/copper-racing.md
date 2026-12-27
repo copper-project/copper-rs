@@ -720,6 +720,13 @@ rate and lap-time spread over a published seed set.
   With discrete pursuit targets the original line took 75.196 s. The
   whole-lap solve took 74.844 s with 38.16 cm peak center offset. These
   are simulated standing starts on an ideal map.
+  The controller now fits a periodic cubic B-spline through the stations
+  at startup. Position, tangent and second derivative match across the
+  finish line. Fractional progress moves the steering target continuously
+  and interpolates the speed request. The overlay samples the same spline.
+  With this controller the centerline took 77.916 s and the racing line
+  took 74.848 s (38.38 cm peak center offset). The 4 ms difference from
+  discrete pursuit on the optimized line is one control tick.
   Minimum-time planning with combined tire forces and online adaptation
   remain open.
 

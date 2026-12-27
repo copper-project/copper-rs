@@ -13,13 +13,20 @@ pub struct Lines {
 
 impl Lines {
     fn project(&mut self, course: &Course) {
-        for (i, (center, target)) in cu_racing_driver::track::stations(true).enumerate() {
+        for (i, (center, _)) in cu_racing_driver::track::stations(true).enumerate() {
             // Each survey point corresponds to every fifth road section.
             // Sections have no bank. Lift the lines clear of the asphalt.
             let y = course.road[i * 5].center.y + 0.012;
             let world = |[east, north]: [f32; 2]| Vec3::new(-north, y, -east);
             self.center.push(world(center));
-            self.racing.push(world(target));
+        }
+        // Five samples per interval. The final interval spans seven road sections.
+        for (i, [east, north]) in cu_racing_driver::track::racing_curve(5).enumerate() {
+            let j = i / 5;
+            let y0 = self.center[j].y;
+            let y1 = self.center[(j + 1) % self.center.len()].y;
+            let y = y0 + (y1 - y0) * (i % 5) as f32 / 5.;
+            self.racing.push(Vec3::new(-north, y, -east));
         }
     }
 
@@ -72,13 +79,13 @@ pub fn display(
 fn overlay_matches_grid_and_breaks_at_recovery() {
     let mut lines = Lines::default();
     lines.project(&crate::laguna::course());
-    assert_eq!(lines.racing.len(), 720);
+    assert_eq!(lines.racing.len(), 3600);
     assert!(lines.center[0].xz().length() < 1e-5);
     assert!(
         lines
             .center
             .iter()
-            .zip(&lines.racing)
+            .zip(lines.racing.iter().step_by(5))
             .all(|(c, r)| c.distance(*r) < 0.301)
     );
     lines.record(Vec3::ZERO);

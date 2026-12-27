@@ -14,8 +14,8 @@ pub struct Drive {
 
 #[derive(Reflect)]
 struct Station {
-    east: f32,
-    north: f32,
+    point: [f32; 2],
+    control: [f32; 2],
     center: [f32; 2],
     speed: f32,
 }
@@ -67,13 +67,24 @@ pub fn stations(racing_line: bool) -> impl Iterator<Item = ([f32; 2], [f32; 2])>
     points(survey).zip(points(targets))
 }
 
+/// Sample the same periodic steering curve for display at fractional survey stations.
+pub fn racing_curve(subdivisions: usize) -> impl Iterator<Item = [f32; 2]> {
+    let driver = MapDriver::load(true);
+    (0..driver.road.len() * subdivisions).map(move |i| {
+        driver.sample(
+            i / subdivisions,
+            (i % subdivisions) as f32 / subdivisions as f32,
+        )
+    })
+}
+
 impl MapDriver {
     fn load(racing_line: bool) -> Self {
         let mut road: Vec<_> = stations(racing_line)
             .map(|(center, [east, north])| Station {
                 center,
-                east,
-                north,
+                point: [east, north],
+                control: [east, north],
                 speed: 5.,
             })
             .collect();
@@ -83,8 +94,8 @@ impl MapDriver {
             let a = &road[(i + count - 1) % count];
             let b = &road[i];
             let c = &road[(i + 1) % count];
-            let (x, y) = (b.east - a.east, b.north - a.north);
-            let (u, v) = (c.east - b.east, c.north - b.north);
+            let (x, y) = (b.point[0] - a.point[0], b.point[1] - a.point[1]);
+            let (u, v) = (c.point[0] - b.point[0], c.point[1] - b.point[1]);
             let curvature =
                 2. * (x * v - y * u).abs() / (x.hypot(y) * u.hypot(v) * (x + u).hypot(y + v));
             road[i].speed = (3. / curvature.max(0.01)).sqrt().min(5.);
@@ -94,13 +105,45 @@ impl MapDriver {
             let j = i % count;
             let b = &road[(j + 1) % count];
             let a = &road[j];
-            let ds = (a.east - b.east).hypot(a.north - b.north);
+            let ds = (a.point[0] - b.point[0]).hypot(a.point[1] - b.point[1]);
             road[j].speed = a.speed.min((b.speed * b.speed + 4. * ds).sqrt());
         }
-        Self {
+        let mut driver = Self {
             road,
             mode: Mode::Waiting,
+        };
+        driver.fit();
+        driver
+    }
+    // Periodic interpolating cubic B-spline. Solve the cyclic system
+    // C[i-1] + 4 C[i] + C[i+1] = 6 P[i] at startup. Diagonal dominance
+    // contracts the maximum error by at least half on each sweep.
+    fn fit(&mut self) {
+        let n = self.road.len();
+        for _ in 0..24 {
+            for i in 0..n {
+                let a = &self.road[(i + n - 1) % n];
+                let b = &self.road[i];
+                let c = &self.road[(i + 1) % n];
+                let control = std::array::from_fn(|axis| {
+                    (6. * b.point[axis] - a.control[axis] - c.control[axis]) * 0.25
+                });
+                self.road[i].control = control;
+            }
         }
+    }
+
+    fn sample(&self, i: usize, t: f32) -> [f32; 2] {
+        let n = self.road.len();
+        let [a, b, c, d] = [i + n - 1, i, i + 1, i + 2].map(|j| self.road[j % n].control);
+        let u = 1. - t;
+        let w = [
+            u * u * u,
+            4. - 6. * t * t + 3. * t * t * t,
+            4. - 6. * u * u + 3. * u * u * u,
+            t * t * t,
+        ];
+        std::array::from_fn(|k| (a[k] * w[0] + b[k] * w[1] + c[k] * w[2] + d[k] * w[3]) / 6.)
     }
 
     fn command(&self, n: &Navigation) -> Option<Drive> {
@@ -132,15 +175,35 @@ impl MapDriver {
         }
         let at = |ahead| &self.road[(nearest + ahead) % self.road.len()];
         let (sin, cos) = yaw.sin_cos();
-        let target = at(3);
-        let (x, y) = (target.east - east, target.north - north);
+        // Position between the two perpendicular bisectors of this survey
+        // cell. Adjacent cells agree at the boundary (+0.5 and -0.5).
+        let gap = |p: &Station| {
+            let dx = p.center[0] - at(0).center[0];
+            let dy = p.center[1] - at(0).center[1];
+            (1. - 2. * (dx * (east - at(0).center[0]) + dy * (north - at(0).center[1]))
+                / (dx * dx + dy * dy))
+                .max(0.)
+        };
+        let left_gap = gap(at(self.road.len() - 1));
+        let right_gap = gap(at(1));
+        let fraction = 0.5 * (left_gap - right_gap) / (left_gap + right_gap).max(1e-6);
+        let (start, t) = if fraction < 0. {
+            (nearest + self.road.len() - 1, 1. + fraction)
+        } else {
+            (nearest, fraction)
+        };
+        let [x, y] = self.sample(start + 3, t);
+        let (x, y) = (x - east, y - north);
         let forward = x * cos + y * sin;
         let left = y * cos - x * sin;
         if forward < 0.8 {
             return None;
         }
         let angle = (2. * 0.3302 * left).atan2(x * x + y * y);
-        let reference = at(0).speed.min(at(1).speed);
+        let speed_at = |i: usize| self.road[(start + i) % self.road.len()].speed;
+        let a = speed_at(0).min(speed_at(1));
+        let b = speed_at(1).min(speed_at(2));
+        let reference = a + t * (b - a);
         Some(Drive {
             angle: Angle::new::<radian>(angle.clamp(-0.4189, 0.4189)),
             pedal: (0.06 + 0.45 * (reference - speed)).clamp(-0.5, 0.5),
@@ -198,13 +261,41 @@ impl CuTask for MapDriver {
 mod tests {
     use super::*;
     #[test]
+    fn spline_interpolates_every_knot_and_steering_crosses_cells_smoothly() {
+        let driver = MapDriver::load(true);
+        for (i, a) in driver.road.iter().enumerate() {
+            let b = &driver.road[(i + 1) % driver.road.len()];
+            for axis in 0..2 {
+                assert!((driver.sample(i, 0.)[axis] - a.point[axis]).abs() < 0.00003);
+                assert!((driver.sample(i, 1.)[axis] - b.point[axis]).abs() < 0.00003);
+            }
+            let dx = b.center[0] - a.center[0];
+            let dy = b.center[1] - a.center[1];
+            let drive = |t: f32| {
+                driver
+                    .command(&Navigation {
+                        east: Length::new::<meter>(a.center[0] + dx * t),
+                        north: Length::new::<meter>(a.center[1] + dy * t),
+                        yaw: Angle::new::<radian>(dy.atan2(dx)),
+                        ..Default::default()
+                    })
+                    .unwrap()
+            };
+            let before = drive(0.4999);
+            let after = drive(0.5001);
+            assert!((before.angle - after.angle).get::<radian>().abs() < 0.001);
+            assert!((before.pedal - after.pedal).abs() < 0.001);
+        }
+    }
+
+    #[test]
     fn survey_wraps_and_brakes_before_turns() {
         let driver = MapDriver::load(true);
         assert_eq!(driver.road.len(), 720);
         assert!(driver.road.iter().any(|p| p.speed < 4.));
         for (i, a) in driver.road.iter().enumerate() {
             let b = &driver.road[(i + 1) % driver.road.len()];
-            let ds = (a.east - b.east).hypot(a.north - b.north);
+            let ds = (a.point[0] - b.point[0]).hypot(a.point[1] - b.point[1]);
             assert!((0.4..0.75).contains(&ds));
             assert!(a.speed * a.speed <= b.speed * b.speed + 4. * ds + 1e-4);
         }
@@ -217,13 +308,15 @@ mod tests {
             .road
             .iter()
             .enumerate()
-            .find(|(_, p)| (p.east - p.center[0]).hypot(p.north - p.center[1]) > 0.299)
+            .find(|(_, p)| (p.point[0] - p.center[0]).hypot(p.point[1] - p.center[1]) > 0.299)
             .unwrap();
         let next = &driver.road[i + 1];
         let n = Navigation {
-            east: Length::new::<meter>(p.center[0] + 2.3 * (p.east - p.center[0])),
-            north: Length::new::<meter>(p.center[1] + 2.3 * (p.north - p.center[1])),
-            yaw: Angle::new::<radian>((next.north - p.north).atan2(next.east - p.east)),
+            east: Length::new::<meter>(p.center[0] + 2.3 * (p.point[0] - p.center[0])),
+            north: Length::new::<meter>(p.center[1] + 2.3 * (p.point[1] - p.center[1])),
+            yaw: Angle::new::<radian>(
+                (next.point[1] - p.point[1]).atan2(next.point[0] - p.point[0]),
+            ),
             ..Default::default()
         };
         assert!(driver.command(&n).is_none());
