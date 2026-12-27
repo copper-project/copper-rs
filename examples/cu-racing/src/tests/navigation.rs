@@ -227,7 +227,7 @@ fn run(scenario: Scenario) -> CuResult<usize> {
                     );
                     if let Scenario::Patches(seed) = scenario {
                         eprintln!("seed {seed} peak grip loss {worst_loss}");
-                        assert!(worst_loss > 0.25);
+                        assert!((0.10..=0.15).contains(&worst_loss));
                     } else {
                         assert_eq!(worst_loss, 0.);
                     }

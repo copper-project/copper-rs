@@ -33,7 +33,13 @@ Run `cargo test -p cu-racing` for headless checks. See
 | L | Toggle the white survey, green racing line and yellow driven path. These overlays use simulator pose only for display. |
 | Backspace | Take manual control and rejoin the nearest section facing forward, or reset on the skidpad |
 | P | Take manual control and switch between the circuit and the paved skidpad |
-| R | Reset pose, velocities, steering and wheel state at the current start point |
+| R | Reset pose, velocities, steering and wheel state on the same surface |
+| G | Restart with the next grip seed |
+
+The interactive simulator chooses a fresh asphalt grip seed on launch.
+The HUD shows the seed and the largest current loss at a loaded tire.
+Use `CU_RACING_GRIP_SEED=42 cargo run -r -p cu-racing` to replay a surface
+or set the value to `dry` for the original uniform asphalt.
 
 The hood camera follows chassis roll, pitch and yaw directly. Its fixed 60°
 vertical field of view and 6° downward tilt keep the hood in frame. Compare
@@ -747,6 +753,19 @@ rate and lap-time spread over a published seed set.
   grip, delays and stopping behavior before any physical driving.
   Minimum-time planning with combined tire forces and online adaptation
   remain open.
+
+- [x] Seeded asphalt grip. The simulator samples a fixed spatial field at
+  each tire contact. One in five lattice nodes on average has 5–15% loss
+  relative to dry friction. Smooth interpolation gives an isolated patch
+  about 1.5 m width at half strength along each axis. Neighboring patches
+  can merge. These are estimates for routine variation pending surface
+  measurements. Grass is unchanged. Neither the seed nor the losses enter
+  the Copper graph. The same seed repeats on subsequent laps.
+  Run `cargo test -r -p cu-racing seeded_grip_laps -- --nocapture`.
+  Seeds 7, 42 and 2026 took 60.580, 60.588 and 60.584 s from rest at the
+  7 m/s target. All passed the dry lap clearance criteria with 14.0–14.6%
+  peak loss at a loaded tire. This small sample does not establish
+  recoverability on wet or contaminated pavement.
 
 - [x] The map driver waits for the first usable estimate, then latches
   half brake with centered steering on loss of a valid command. Restart

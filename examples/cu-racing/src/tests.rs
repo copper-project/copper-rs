@@ -529,6 +529,30 @@ fn rolling_circle_to_full_power() {
 }
 
 #[test]
+fn restart_keeps_grip_until_new_surface_requested() {
+    let (mut app, id) = fixture();
+    app.world_mut().spawn(Window {
+        focused: true,
+        ..default()
+    });
+    app.insert_resource(grip::Grip(Some(42)))
+        .add_systems(PreUpdate, reset);
+    for (key, seed) in [
+        (KeyCode::KeyR, 42),
+        (KeyCode::KeyG, 43),
+        (KeyCode::KeyR, 43),
+    ] {
+        app.world_mut().get_mut::<Position>(id).unwrap().0.x = 10.;
+        let mut keys = ButtonInput::default();
+        keys.press(key);
+        app.insert_resource(keys);
+        app.update();
+        assert_eq!(app.world().resource::<grip::Grip>().0, Some(seed));
+        assert!(app.world().get::<Position>(id).unwrap().0.x.abs() < 0.01);
+    }
+}
+
+#[test]
 fn center_diff_selection_survives_reset() {
     let (mut app, id) = fixture();
     app.world_mut().spawn(Window {
