@@ -1,7 +1,7 @@
 use super::{Controls, fixture};
 use crate::navigation::{Response, Rig, Sample};
 use avian3d::prelude::{AngularVelocity, LinearVelocity, Position, Rotation};
-use bevy::prelude::Vec3;
+use bevy::prelude::{Quat, Vec3, Vec3Swizzles};
 use cu29::prelude::*;
 use cu29::units::si::{angle::radian, length::meter, velocity::meter_per_second};
 
@@ -31,6 +31,20 @@ enum Scenario {
     Dropout,
 }
 
+// Independent tire and body scoring on the dense road. Project onto
+// nearby segments around the current gate, including across the lap seam.
+fn clearance(road: &[crate::track::Section], gate: usize, point: Vec3) -> f32 {
+    let mut best = f32::INFINITY;
+    for j in gate + road.len() - 8..gate + road.len() + 8 {
+        let a = road[j % road.len()].center.xz();
+        let d = road[(j + 1) % road.len()].center.xz() - a;
+        let p = point.xz() - a;
+        let t = (p.dot(d) / d.length_squared()).clamp(0., 1.);
+        best = best.min((p - t * d).length_squared());
+    }
+    crate::track::HALF_WIDTH - best.sqrt()
+}
+
 fn run(scenario: Scenario) -> CuResult<usize> {
     let lap = scenario != Scenario::Slide;
     let dropout = scenario == Scenario::Dropout;
@@ -42,6 +56,9 @@ fn run(scenario: Scenario) -> CuResult<usize> {
     let mut queue = [Controls::default(); 3];
     let mut gate = 1;
     let mut last_position = Vec3::ZERO;
+    let mut apex_margin = [f32::INFINITY; 12];
+    let mut tire_margin = f32::INFINITY;
+    let mut body_margin = f32::INFINITY;
     let mut max_error = 0f32;
     let initial = world.world().get::<LinearVelocity>(id).unwrap().0;
     let mut rig = if scenario == Scenario::Center {
@@ -125,20 +142,66 @@ fn run(scenario: Scenario) -> CuResult<usize> {
                 pedal: c.pedal,
             };
             // Score each oriented cross-section in order using only the external road.
-            let road = &world.world().resource::<crate::laguna::Course>().road;
+            let course = world.world().resource::<crate::laguna::Course>();
+            let road = &course.road;
             let section = road[gate % road.len()];
             let forward = Vec3::Y.cross(section.right);
             let offset = p - section.center;
             let error = offset.dot(section.right).abs();
             max_error = max_error.max(error);
+            // The tire mesh has a 48 mm tread. Check both shoulders at
+            // each suspension contact, including steering and chassis roll.
+            for (i, wheel) in car
+                .get::<crate::car::Car>()
+                .unwrap()
+                .wheels
+                .iter()
+                .enumerate()
+            {
+                let contact = crate::car::mount(i) - Vec3::Y * wheel.travel;
+                let shoulder = Quat::from_rotation_y(wheel.steer) * Vec3::X * 0.024;
+                for edge in [contact - shoulder, contact + shoulder] {
+                    let point = p + q * edge;
+                    tire_margin = tire_margin.min(clearance(road, gate, point));
+                    // Score the inside shoulder as it crosses each apex plane.
+                    for (k, &apex) in course.turns.iter().enumerate() {
+                        if gate.abs_diff(apex) < 10 {
+                            let side = road[apex + 15]
+                                .right
+                                .cross(road[apex - 15].right)
+                                .y
+                                .signum();
+                            let a = road[apex];
+                            let d = point - a.center;
+                            if d.dot(Vec3::Y.cross(a.right)).abs() < 0.02 {
+                                apex_margin[k] = apex_margin[k]
+                                    .min(crate::track::HALF_WIDTH - side * d.dot(a.right));
+                            }
+                        }
+                    }
+                }
+            }
+            for x in [-0.155, 0.155] {
+                for z in [-0.30, 0., 0.30] {
+                    body_margin =
+                        body_margin.min(clearance(road, gate, p + q * Vec3::new(x, 0., z)));
+                }
+            }
             assert!(
-                error + 0.35 < crate::track::HALF_WIDTH,
-                "exit at {tick}, gate {gate}, error {error}"
+                tire_margin > 0. && body_margin > 0.,
+                "exit at {tick}, gate {gate}, tire {tire_margin}, body {body_margin}"
             );
             if offset.dot(forward) >= 0. && (last_position - section.center).dot(forward) < 0. {
                 gate += 1;
                 if gate > road.len() {
-                    eprintln!("lap {tick} ticks, peak center offset {max_error} m");
+                    eprintln!(
+                        "lap {tick} ticks, peak center offset {max_error} m, tire margin {tire_margin} m, body margin {body_margin} m"
+                    );
+                    eprintln!("apex sections {:?}", course.turns);
+                    assert!(apex_margin.iter().all(|m| m.is_finite()));
+                    eprintln!(
+                        "T1 through T11 including T8A inside tire clearance in meters {apex_margin:?}"
+                    );
                     let limit = if scenario == Scenario::Center {
                         0.2
                     } else {
