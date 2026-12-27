@@ -1,5 +1,5 @@
-//! Low-speed steering from rectified monochrome camera frames.
-//! No map, simulator state or display dependencies.
+//! Onboard steering experiments and closed-course control.
+pub mod track;
 use cu_sensor_payloads::CuImage;
 use cu29::bincode::{Decode, Encode};
 use cu29::prelude::*;
