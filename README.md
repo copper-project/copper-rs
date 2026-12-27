@@ -64,7 +64,7 @@ Already flying, driving, swimming, spacefaring, powering humanoids, and moving r
       <br />
       <strong><a href="https://cdn.copper-robotics.com/demo/balancebot/index.html">BalanceBot</a></strong>
       <br />
-      Start here to see Copper in action! Watch a two-wheeled robot sense its tilt and drive its wheels to stay upright. The same Copper application runs on a real Raspberry Pi robot.
+      See Copper in action with a simple balancing robot! Click and drag the rod to give it a nudge, then watch the cart move to keep it upright. If the robot enters safety mode, press <kbd>R</kbd> to reset.
       <br />
       <a href="examples/cu_rp_balancebot">Source code</a>
     </td>
