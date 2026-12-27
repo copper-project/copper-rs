@@ -41,6 +41,14 @@ impl Filter {
         }
     }
 
+    pub fn stationary_bias(&mut self, bias: Vec3) {
+        self.gyro_bias = bias;
+        // Two-second mean with provisional 0.01 rad/sqrt(s) noise density.
+        for i in 12..15 {
+            self.covariance[(i, i)] = 0.0001 / 2.;
+        }
+    }
+
     pub fn propagate(&mut self, sample: &Sample, until: CuTime) {
         let dt = (until - self.time).as_nanos() as f64 * 1e-9;
         self.time = until;

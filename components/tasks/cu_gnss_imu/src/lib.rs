@@ -116,7 +116,16 @@ pub struct GnssImu {
     state: State,
 }
 
+#[derive(Default, Encode, Decode)]
+struct Calibration {
+    start: Option<CuTime>,
+    last: Option<CuTime>,
+    sum: [f64; 3],
+    samples: u32,
+}
+
 struct State {
+    calibration: Option<Calibration>,
     // anchor precedes all retained increments. live is the prediction at
     // the most recent IMU sample, reconstructed after a delayed correction.
     anchor: Filter,
@@ -145,6 +154,33 @@ impl State {
         {
             self.fault = true;
             return;
+        }
+        if let Some(cal) = &mut self.calibration {
+            if cal.last.is_some_and(|last| time <= last) {
+                return;
+            }
+            // The operator must hold the car still on the level starting grid.
+            if cal
+                .last
+                .is_some_and(|last| time - last > CuDuration::from_millis(20))
+                || Vec3::from(rate).norm() > 0.08
+                || (Vec3::from(force) - Vec3::z() * 9.80665).norm() > 0.6
+            {
+                self.fault = true;
+                return;
+            }
+            cal.last = Some(time);
+            cal.samples += 1;
+            for (sum, r) in cal.sum.iter_mut().zip(rate) {
+                *sum += r;
+            }
+            if time - *cal.start.get_or_insert(time) < CuDuration::from_millis(2000) {
+                return;
+            }
+            self.anchor
+                .stationary_bias(Vec3::from(cal.sum) / f64::from(cal.samples));
+            self.live.clone_from(&self.anchor);
+            self.calibration = None;
         }
         if !self.started {
             self.started = true;
@@ -278,6 +314,10 @@ impl CuTask for GnssImu {
         Ok(Self {
             survey,
             state: State {
+                calibration: cfg
+                    .get::<bool>("stationary_calibration")?
+                    .unwrap_or(false)
+                    .then(Calibration::default),
                 live: anchor.clone(),
                 anchor,
                 history: [Sample::default(); CAPACITY],
@@ -336,6 +376,7 @@ impl CuTask for GnssImu {
 impl Freezable for GnssImu {
     fn freeze<E: Encoder>(&self, e: &mut E) -> Result<(), EncodeError> {
         let s = &self.state;
+        Encode::encode(&s.calibration, e)?;
         s.anchor.freeze(e)?;
         s.live.freeze(e)?;
         Encode::encode(&(s.started, s.fault, s.last_fix, s.last_rate, s.count), e)?;
@@ -346,6 +387,7 @@ impl Freezable for GnssImu {
     }
     fn thaw<D: Decoder>(&mut self, d: &mut D) -> Result<(), DecodeError> {
         let s = &mut self.state;
+        s.calibration = Decode::decode(d)?;
         s.anchor.thaw(d)?;
         s.live.thaw(d)?;
         (s.started, s.fault, s.last_fix, s.last_rate, s.count) = Decode::decode(d)?;
