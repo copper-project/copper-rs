@@ -2,6 +2,7 @@
 mod car;
 mod drivetrain;
 mod laguna;
+mod lines;
 mod model;
 mod navigation;
 mod neighborhood;
@@ -61,7 +62,7 @@ fn main() {
             (reset, model::select_body).after(bevy::input::InputSystems),
         )
         .add_plugins(driving)
-        .add_systems(Update, (camera, telemetry, model::animate))
+        .add_systems(Update, (camera, telemetry, model::animate, lines::display))
         .run();
 }
 
@@ -361,7 +362,7 @@ fn telemetry(
         "Pad connected"
     };
     text.0 = format!(
-        "COPPER   /   1:10      {:.1} m/s    {:.0} km/h\nRoll {:+.1}°    Pitch {:+.1}°    Sideslip {:+.1}°\nMotor {:5.0} rpm    {:+5.1} A\nPower {:3.0}%   Brake {:3.0}%   Front Fx {share}\nSteer {:+5.1}°   Load L / R     Slip L / R\nFront       {:4.1} / {:4.1} N    {:+4.0} / {:+4.0} %\nRear        {:4.1} / {:4.1} N    {:+4.0} / {:+4.0} %\n{source}    Steer request {:+4.0}%\n{:?}    Downforce {:.2} N\nD  Center diff  {:?}    M Map   Backspace Rejoin\nA  Power     Z  Brake     P  Pad / track\n, .  Steer   C  View   V  Body   R  Reset\nTab  Auto / manual",
+        "COPPER   /   1:10      {:.1} m/s    {:.0} km/h\nRoll {:+.1}°    Pitch {:+.1}°    Sideslip {:+.1}°\nMotor {:5.0} rpm    {:+5.1} A\nPower {:3.0}%   Brake {:3.0}%   Front Fx {share}\nSteer {:+5.1}°   Load L / R     Slip L / R\nFront       {:4.1} / {:4.1} N    {:+4.0} / {:+4.0} %\nRear        {:4.1} / {:4.1} N    {:+4.0} / {:+4.0} %\n{source}    Steer request {:+4.0}%\n{:?}    Downforce {:.2} N\nD  Center diff  {:?}    M Map   Backspace Rejoin\nA  Power     Z  Brake     P  Pad / track\n, .  Steer   C  View   V  Body   R  Reset\nTab  Auto / manual   L  Lines\nWhite  Center   Green  Racing   Yellow  Driven",
         v.length(),
         v.length() * 3.6,
         roll.to_degrees(),
