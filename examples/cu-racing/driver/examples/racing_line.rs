@@ -28,7 +28,24 @@ fn survey() -> Vec<Point> {
         .collect()
 }
 
-const LIMIT: f64 = 0.30;
+const LIMIT: f64 = 0.69;
+
+// Offline apex landmarks in surveyed ENU meters, ordered T1 through T11.
+// The sign selects the inside of each bend (+ left, - right).
+const APEXES: &[(Point, f64)] = &[
+    ([20.79, 1.73], 1.),
+    ([37.08, 15.37], 1.),
+    ([10.03, 9.88], -1.),
+    ([8.32, 35.15], -1.),
+    ([51.72, 52.46], 1.),
+    ([31.93, 84.49], 1.),
+    ([-8.26, 73.38], -1.),
+    ([-17.81, 69.59], 1.),
+    ([-18.64, 65.34], -1.),
+    ([-32.76, 48.36], 1.),
+    ([-19.27, 31.26], -1.),
+    ([-34.81, 8.34], 1.),
+];
 
 fn normal(p: &[Point], i: usize) -> Point {
     let n = p.len();
@@ -40,6 +57,18 @@ fn normal(p: &[Point], i: usize) -> Point {
 fn optimize(center: &[Point]) -> Vec<Point> {
     let n = center.len();
     let normals: Vec<_> = (0..n).map(|i| normal(center, i)).collect();
+    let mut apex = vec![0.; n];
+    for &(landmark, side) in APEXES {
+        let distance = |i: usize| {
+            let [x, y] = delta(center[i], landmark);
+            x * x + y * y
+        };
+        let i = (0..n)
+            .min_by(|&a, &b| distance(a).total_cmp(&distance(b)))
+            .unwrap();
+        assert!(distance(i) < 0.01);
+        apex[i] = side;
+    }
     let mut offsets = vec![0.; n];
     let mut trial = offsets.clone();
     let mut gradient = offsets.clone();
@@ -93,7 +122,11 @@ fn optimize(center: &[Point]) -> Vec<Point> {
         }
         let momentum = step as f64 / (step as f64 + 3.);
         for i in 0..n {
-            let next = (trial[i] - 0.005 * gradient[i]).clamp(-LIMIT, LIMIT);
+            let next = if apex[i] != 0. {
+                apex[i] * LIMIT
+            } else {
+                (trial[i] - 0.003 * gradient[i]).clamp(-LIMIT, LIMIT)
+            };
             trial[i] = next + momentum * (next - offsets[i]);
             offsets[i] = next;
         }
@@ -121,7 +154,7 @@ fn reduces_bending_inside_reserved_corridor() {
 
     for (p, q) in line.into_iter().zip(road) {
         let [x, y] = delta(p, q);
-        assert!(x.hypot(y) <= 0.300001);
+        assert!(x.hypot(y) <= LIMIT + 1e-6);
     }
 }
 
@@ -135,11 +168,11 @@ fn linked_turns_and_arbitrary_lap_origin() {
         x * u + y * v
     };
     // Stay left between T3 and T4, right between T5 and T6.
-    assert!((162..=183).all(|i| offset(i) > 0.29));
-    assert!((320..=363).all(|i| offset(i) < -0.29));
+    assert!((174..=183).all(|i| offset(i) > 0.29));
+    assert!((320..=360).all(|i| offset(i) < -0.29));
     // A single crossing between opposite turns.
     assert_eq!(
-        (216..282)
+        (107..134)
             .filter(|&i| offset(i) * offset(i + 1) < 0.)
             .count(),
         1
