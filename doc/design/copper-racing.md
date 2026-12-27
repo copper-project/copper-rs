@@ -696,10 +696,27 @@ rate and lap-time spread over a published seed set.
   Require all 3602 cross-sections in order in 85 s after stationary
   calibration, under 20 cm peak cross-track error and 35 cm footprint
   allowance inside the asphalt at each tick. A reference run reached
-  the line in 77.95 s with 14.05 cm peak error. This includes initial
+  the line in 77.944 s with 14.05 cm peak error. This includes initial
   fix delivery and launch from rest. It excludes two seconds of gyro
   calibration, added after the uncalibrated run exceeded 0.12 rad yaw
   uncertainty 29 m into the lap. The slide test also waits for calibration.
+
+- [x] Offline racing line. From `examples/cu-racing/driver`, regenerate with
+  `cargo run -r --example racing_line > laguna-line-v1.csv`. The
+  [optimizer](../../examples/cu-racing/driver/examples/racing_line.rs)
+  minimizes length-weighted squared planar curvature approximately by
+  moving stations up to 30 cm along their normals. Pin the grid and wrap
+  the cost across the seam. This leaves 35 cm for the footprint and 35 cm
+  for estimation and tracking at the planned stations. Check clearance
+  against the original survey while steering and profiling speed along
+  the selected path. Set the driver parameter `path` in `navigation.ron`
+  to `center` for the baseline or `racing` for the default run.
+  The same lap test runs both paths with identical limits, sensors and delay.
+  Require the racing lap to finish sooner and stay within 50 cm of center.
+  The reference run took 75.196 s with 37.25 cm peak center offset, saving
+  2.748 s (3.53%). These are simulated standing starts on an ideal map.
+  Minimum-time planning with combined tire forces and online adaptation
+  remain open.
 
 - [x] The map driver waits for the first usable estimate, then latches
   half brake with centered steering on loss of a valid command. Restart
