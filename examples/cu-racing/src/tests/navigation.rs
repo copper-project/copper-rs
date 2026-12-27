@@ -1,76 +1,9 @@
-//! Quantized receiver and IMU adapters outside the navigation graph.
 use super::{Controls, fixture};
+use crate::navigation::{Response, Rig, Sample};
 use avian3d::prelude::{AngularVelocity, LinearVelocity, Position, Rotation};
 use bevy::prelude::Vec3;
-use cu_gnss_payloads::*;
-use cu_sensor_payloads::ImuPayload;
 use cu29::prelude::*;
-use cu29::units::si::{
-    angle::radian,
-    f32::{Length, Velocity},
-    length::meter,
-    velocity::meter_per_second,
-};
-
-#[expect(
-    dead_code,
-    reason = "Types checked by generated Copper endpoint bindings"
-)]
-type Imu = cu29::simulation::CuSimSrcTask<ImuPayload>;
-#[expect(
-    dead_code,
-    reason = "Types checked by generated Copper endpoint bindings"
-)]
-type Gnss = cu29::simulation::CuSimSrcTaskPack<
-    output_msg!(
-        GnssEpochTime,
-        GnssFixSolution,
-        GnssAccuracy,
-        GnssSatsInView,
-        GnssSatelliteState,
-        GnssSignalState,
-        GnssRfStatus,
-        GnssInfoText,
-        GnssCommandAck,
-        GnssRawUbxFrame
-    ),
->;
-#[expect(
-    dead_code,
-    reason = "Types checked by generated Copper endpoint bindings"
-)]
-type EstimateSink = cu29::simulation::CuSimSinkTask<(cu_gnss_imu::Navigation,)>;
-
-#[expect(dead_code, reason = "Generated actuator binding")]
-type Actuators = cu29::simulation::CuSimSinkTask<(cu_racing_driver::track::Drive,)>;
-
-#[copper_runtime(config = "navigation.ron", sim_mode = true)]
-struct NavigationApp {}
-
-fn sensor_axes(v: Vec3) -> [f32; 3] {
-    [-v.z, -v.x, v.y].map(|x| (x * 1000.).round() / 1000.)
-}
-
-fn receiver(p: Vec3, v: Vec3) -> GnssFixSolution {
-    let quantize = |x: f64| (x * 1e7).round() / 1e7;
-    let [east, north, up] = sensor_axes(v);
-    GnssFixSolution {
-        fix_type: GnssFixType::Fix3D,
-        gnss_fix_ok: true,
-        differential_solution: true,
-        carrier_solution: 2,
-        invalid_llh: false,
-        position: GeodeticPosition::from_degrees(
-            quantize(35. - p.x as f64 / 110940.),
-            quantize(-120. - p.z as f64 / 91289.),
-        ),
-        height_ellipsoid: Length::new::<meter>(50. + (p.y * 1000.).round() / 1000.),
-        velocity_east: Velocity::new::<meter_per_second>(east),
-        velocity_north: Velocity::new::<meter_per_second>(north),
-        velocity_down: Velocity::new::<meter_per_second>(-up),
-        ..Default::default()
-    }
-}
+use cu29::units::si::{angle::radian, length::meter, velocity::meter_per_second};
 
 #[test]
 fn estimate_slide_from_delayed_rtk_and_imu() -> CuResult<()> {
@@ -97,13 +30,6 @@ enum Scenario {
 fn run(scenario: Scenario) -> CuResult<()> {
     let lap = scenario != Scenario::Slide;
     let dropout = scenario == Scenario::Dropout;
-    let (clock, mock) = RobotClock::mock();
-    let mut lifecycle = |_: default::SimStep| SimOverride::ExecuteByRuntime;
-    let app = NavigationApp::builder()
-        .with_clock(clock.clone())
-        .with_sim_callback(&mut lifecycle)
-        .build()?;
-    let mut running = app.start(&mut lifecycle)?;
     let (mut world, id) = if lap {
         super::build_fixture(Some(crate::track::spawn))
     } else {
@@ -113,8 +39,7 @@ fn run(scenario: Scenario) -> CuResult<()> {
     let mut gate = 1;
     let mut last_position = Vec3::ZERO;
     let mut max_error = 0f32;
-    let mut previous = world.world().get::<LinearVelocity>(id).unwrap().0;
-    let mut pending = None;
+    let mut rig = Rig::new(world.world().get::<LinearVelocity>(id).unwrap().0)?;
     let mut peak = 0f32;
     for step in 0usize..500 + if lap { 21250 } else { 1450 } {
         let tick = step.saturating_sub(500);
@@ -139,52 +64,18 @@ fn run(scenario: Scenario) -> CuResult<()> {
             });
         }
         world.update();
-        mock.increment(CuDuration::from_millis(4));
+
         let car = world.world().entity(id);
         let p = car.get::<Position>().unwrap().0;
         let q = car.get::<Rotation>().unwrap().0;
         let v = car.get::<LinearVelocity>().unwrap().0;
         let omega = car.get::<AngularVelocity>().unwrap().0;
-        let specific = q.inverse() * ((v - previous) * 250. + Vec3::Y * 9.80665);
-        previous = v;
-        let imu =
-            ImuPayload::from_raw(sensor_axes(specific), sensor_axes(q.inverse() * omega), 20.);
-        if step % 25 == 0 {
-            let arm = q * Vec3::Y * 0.12;
-            pending = Some((clock.now(), receiver(p + arm, v + omega.cross(arm))));
-        }
-        let mut command = None;
-        let mut observed = None;
-        running.run_one_iteration(&mut |event| match event {
-            default::SimStep::Imu(CuTaskCallbackState::Process(_, out)) => {
-                out.tov = Tov::Time(clock.now());
-                out.set_payload(imu);
-                SimOverride::ExecutedBySim
-            }
-            default::SimStep::Gnss(CuTaskCallbackState::Process(_, out)) => {
-                if step % 25 == 10 && !(dropout && (500..600).contains(&tick)) {
-                    let (stamp, fix) = pending.take().unwrap();
-                    out.1.tov = Tov::Time(stamp);
-                    out.1.set_payload(fix);
-                    out.2.tov = Tov::Time(stamp);
-                    out.2.set_payload(GnssAccuracy {
-                        horizontal: Length::new::<meter>(0.02),
-                        vertical: Length::new::<meter>(0.04),
-                        speed: Velocity::new::<meter_per_second>(0.05),
-                        ..Default::default()
-                    });
-                }
-                SimOverride::ExecutedBySim
-            }
-            default::SimStep::Actuators(CuTaskCallbackState::Process(input, _)) => {
-                command = input.payload().copied();
-                SimOverride::ExecutedBySim
-            }
-            default::SimStep::Navigation(CuTaskCallbackState::Process(input, _)) => {
-                observed = input.payload().cloned();
-                SimOverride::ExecutedBySim
-            }
-            _ => SimOverride::ExecuteByRuntime,
+        let Response { command, observed } = rig.step(Sample {
+            p,
+            q,
+            v,
+            omega,
+            dropout: dropout && (500..600).contains(&tick),
         })?;
         if step < 510 {
             assert!(observed.is_none());
@@ -275,6 +166,6 @@ fn run(scenario: Scenario) -> CuResult<()> {
     } else if scenario == Scenario::Slide {
         assert!(peak > 0.7, "exercise a real slide, peak {peak}");
     }
-    running.stop(&mut lifecycle)?;
+
     Ok(())
 }
