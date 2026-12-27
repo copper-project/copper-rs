@@ -30,6 +30,7 @@ Run `cargo test -p cu-racing` for headless checks. See
 | V | Cycle the shell, electronics deck and bare chassis with their aerodynamic profiles |
 | D | Toggle center differential damping between Soft (default) and Stiff (previous). The selection survives resets. |
 | M | Hold for an overhead view of the whole circuit. Driving continues. |
+| L | Toggle the white survey, green racing line and yellow driven path. These overlays use simulator pose only for display. |
 | Backspace | Take manual control and rejoin the nearest section facing forward, or reset on the skidpad |
 | P | Take manual control and switch between the circuit and the paved skidpad |
 | R | Reset pose, velocities, steering and wheel state at the current start point |
