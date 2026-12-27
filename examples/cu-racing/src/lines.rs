@@ -73,7 +73,7 @@ fn overlay_matches_grid_and_breaks_at_recovery() {
     let mut lines = Lines::default();
     lines.project(&crate::laguna::course());
     assert_eq!(lines.racing.len(), 720);
-    assert_eq!(lines.center[0], lines.racing[0]);
+    assert!(lines.center[0].xz().length() < 1e-5);
     assert!(
         lines
             .center
