@@ -28,7 +28,7 @@ fn survey() -> Vec<Point> {
         .collect()
 }
 
-const LIMIT: f64 = 0.69;
+const LIMIT: f64 = 0.71;
 
 // Offline apex landmarks in surveyed ENU meters, ordered T1 through T11.
 // The sign selects the inside of each bend (+ left, - right).
@@ -57,6 +57,9 @@ fn normal(p: &[Point], i: usize) -> Point {
 fn optimize(center: &[Point]) -> Vec<Point> {
     let n = center.len();
     let normals: Vec<_> = (0..n).map(|i| normal(center, i)).collect();
+    // Leave extra tracking room on fast approaches. Open the corridor
+    // smoothly near each apex over about 3.5 m of survey distance.
+    let mut bounds = vec![0.56_f64; n];
     let mut apex = vec![0.; n];
     for &(landmark, side) in APEXES {
         let distance = |i: usize| {
@@ -67,7 +70,21 @@ fn optimize(center: &[Point]) -> Vec<Point> {
             .min_by(|&a, &b| distance(a).total_cmp(&distance(b)))
             .unwrap();
         assert!(distance(i) < 0.01);
-        apex[i] = side;
+        // Shallow bends carry more speed. Keep 3 cm of extra tracking
+        // room when the survey turns less than 15 degrees in three meters.
+        let [x, y] = normal(center, (i + n - 3) % n);
+        let [u, v] = normal(center, (i + 3) % n);
+        let limit = if x * u + y * v > 15_f64.to_radians().cos() {
+            LIMIT - 0.03
+        } else {
+            LIMIT
+        };
+        apex[i] = side * limit;
+        for k in 0..=8 {
+            for j in [(i + k) % n, (i + n - k) % n] {
+                bounds[j] = bounds[j].max(limit - 0.003 * (k * k) as f64);
+            }
+        }
     }
     let mut offsets = vec![0.; n];
     let mut trial = offsets.clone();
@@ -123,9 +140,9 @@ fn optimize(center: &[Point]) -> Vec<Point> {
         let momentum = step as f64 / (step as f64 + 3.);
         for i in 0..n {
             let next = if apex[i] != 0. {
-                apex[i] * LIMIT
+                apex[i]
             } else {
-                (trial[i] - 0.003 * gradient[i]).clamp(-LIMIT, LIMIT)
+                (trial[i] - 0.003 * gradient[i]).clamp(-bounds[i], bounds[i])
             };
             trial[i] = next + momentum * (next - offsets[i]);
             offsets[i] = next;

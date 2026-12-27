@@ -17,7 +17,11 @@
                 "antenna_up_m": 0.12,
             },
         ),
-        (id: "driver", type: "cu_racing_driver::track::MapDriver", config: {"path": "racing"}),
+        (
+            id: "driver",
+            type: "cu_racing_driver::track::MapDriver",
+            config: {"path": "racing", "max_speed_mps": 7.0},
+        ),
         (id: "actuators", type: "Actuators"),
         (id: "navigation", type: "EstimateSink"),
     ],

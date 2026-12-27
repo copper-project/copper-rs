@@ -17,13 +17,15 @@ struct Station {
     point: [f32; 2],
     control: [f32; 2],
     center: [f32; 2],
-    speed: f32,
 }
 
 #[derive(Reflect)]
 pub struct MapDriver {
     road: Vec<Station>,
     mode: Mode,
+    profile: Vec<f32>,
+    lengths: Vec<f32>,
+    cap: f32,
 }
 
 #[derive(Clone, Copy, Reflect, Encode, Decode, PartialEq)]
@@ -69,7 +71,7 @@ pub fn stations(racing_line: bool) -> impl Iterator<Item = ([f32; 2], [f32; 2])>
 
 /// Sample the same periodic steering curve for display at fractional survey stations.
 pub fn racing_curve(subdivisions: usize) -> impl Iterator<Item = [f32; 2]> {
-    let driver = MapDriver::load(true);
+    let driver = MapDriver::load(true, 7.);
     (0..driver.road.len() * subdivisions).map(move |i| {
         driver.sample(
             i / subdivisions,
@@ -78,41 +80,28 @@ pub fn racing_curve(subdivisions: usize) -> impl Iterator<Item = [f32; 2]> {
     })
 }
 
+const STEPS: usize = 8;
+const LATERAL: f32 = 3.;
+const BRAKING: f32 = 2.;
+
 impl MapDriver {
-    fn load(racing_line: bool) -> Self {
-        let mut road: Vec<_> = stations(racing_line)
+    fn load(racing_line: bool, cap: f32) -> Self {
+        let road: Vec<_> = stations(racing_line)
             .map(|(center, [east, north])| Station {
                 center,
                 point: [east, north],
                 control: [east, north],
-                speed: 5.,
             })
             .collect();
-        let count = road.len();
-        // Circumcircle through three stations. Budget 3 m/s² lateral acceleration.
-        for i in 0..count {
-            let a = &road[(i + count - 1) % count];
-            let b = &road[i];
-            let c = &road[(i + 1) % count];
-            let (x, y) = (b.point[0] - a.point[0], b.point[1] - a.point[1]);
-            let (u, v) = (c.point[0] - b.point[0], c.point[1] - b.point[1]);
-            let curvature =
-                2. * (x * v - y * u).abs() / (x.hypot(y) * u.hypot(v) * (x + u).hypot(y + v));
-            road[i].speed = (3. / curvature.max(0.01)).sqrt().min(5.);
-        }
-        // Backward braking pass at 2 m/s². Repeat across the lap seam.
-        for i in (0..2 * count).rev() {
-            let j = i % count;
-            let b = &road[(j + 1) % count];
-            let a = &road[j];
-            let ds = (a.point[0] - b.point[0]).hypot(a.point[1] - b.point[1]);
-            road[j].speed = a.speed.min((b.speed * b.speed + 4. * ds).sqrt());
-        }
         let mut driver = Self {
+            cap,
+            lengths: Vec::with_capacity(road.len() * STEPS),
+            profile: Vec::with_capacity(road.len() * STEPS),
             road,
             mode: Mode::Waiting,
         };
         driver.fit();
+        driver.plan();
         driver
     }
     // Periodic interpolating cubic B-spline. Solve the cyclic system
@@ -146,6 +135,80 @@ impl MapDriver {
         std::array::from_fn(|k| (a[k] * w[0] + b[k] * w[1] + c[k] * w[2] + d[k] * w[3]) / 6.)
     }
 
+    // First and second derivatives of the same cubic as the steering target.
+    fn curvature(&self, i: usize, t: f32) -> f32 {
+        let n = self.road.len();
+        let [a, b, c, d] = [i + n - 1, i, i + 1, i + 2].map(|j| self.road[j % n].control);
+        let u = 1. - t;
+        let component = |k: usize| {
+            let (p, q, r) = (b[k] - a[k], c[k] - b[k], d[k] - c[k]);
+            (
+                0.5 * (u * u * p + (1. + 2. * t * u) * q + t * t * r),
+                u * (q - p) + t * (r - q),
+            )
+        };
+        let (dx, ddx) = component(0);
+        let (dy, ddy) = component(1);
+        let norm = dx * dx + dy * dy;
+        (dx * ddy - dy * ddx).abs() / (norm * norm.sqrt())
+    }
+
+    fn position_at(&self, k: usize) -> [f32; 2] {
+        self.sample(k / STEPS, (k % STEPS) as f32 / STEPS as f32)
+    }
+
+    fn plan(&mut self) {
+        // Sample about every 6 cm. Work in squared speeds so the braking
+        // constraint v² <= v_next² + 2 a ds is linear in path distance.
+        let count = self.road.len() * STEPS;
+        for k in 0..count {
+            let curvature = self.curvature(k / STEPS, (k % STEPS) as f32 / STEPS as f32);
+            self.profile
+                .push((LATERAL / curvature.max(1e-6)).min(self.cap * self.cap));
+            let [x, y] = self.position_at(k);
+            let [u, v] = self.position_at((k + 1) % count);
+            self.lengths.push((x - u).hypot(y - v));
+        }
+        // Two passes propagate braking constraints across the finish.
+        for k in (0..2 * count).rev() {
+            let i = k % count;
+            let j = (i + 1) % count;
+            let ds = self.lengths[i];
+            self.profile[i] = self.profile[i].min(self.profile[j] + 2. * BRAKING * ds);
+        }
+    }
+
+    fn target_speed(&self, start: usize, t: f32, speed: f32) -> f32 {
+        let count = self.profile.len();
+        let x = t * STEPS as f32;
+        let mut i = (start * STEPS + x as usize) % count;
+        let blend = x.fract();
+        let mut reference =
+            self.profile[i] + blend * (self.profile[(i + 1) % count] - self.profile[i]);
+        // Anticipate the queued command and motor response. Only advance
+        // braking, so a fast exit cannot cause early acceleration.
+        // 120 ms includes transport and the provisional closed-loop response
+        // budget. At 8 m/s the preview spans less than one meter.
+        let mut distance = speed.max(0.) * 0.12;
+        let mut ds = self.lengths[i] * (1. - blend);
+        for _ in 0..32 {
+            if distance <= 0. {
+                break;
+            }
+            let j = (i + 1) % count;
+
+            if distance < ds {
+                reference = reference.min(self.profile[j] + 2. * BRAKING * (ds - distance));
+                break;
+            }
+            reference = reference.min(self.profile[j]);
+            distance -= ds;
+            i = j;
+            ds = self.lengths[i];
+        }
+        reference.sqrt()
+    }
+
     fn command(&self, n: &Navigation) -> Option<Drive> {
         let east = n.east.get::<meter>();
         let north = n.north.get::<meter>();
@@ -156,7 +219,7 @@ impl MapDriver {
             || !(0.0..0.12).contains(&n.yaw_sigma.get::<radian>())
             || !(0.0..0.1).contains(&sigma)
             || !yaw.is_finite()
-            || !(-0.2..6.).contains(&speed)
+            || !(-0.2..self.cap + 1.).contains(&speed)
         {
             return None;
         }
@@ -205,7 +268,8 @@ impl MapDriver {
         } else {
             (nearest, fraction)
         };
-        let [x, y] = self.sample(start + 2, t);
+        let ahead = t + 2. + 0.40 * (speed - 4.8).max(0.);
+        let [x, y] = self.sample(start + ahead as usize, ahead.fract());
         let (x, y) = (x - east, y - north);
         let forward = x * cos + y * sin;
         let left = y * cos - x * sin;
@@ -213,13 +277,10 @@ impl MapDriver {
             return None;
         }
         let angle = (2. * 0.3302 * left).atan2(x * x + y * y);
-        let speed_at = |i: usize| self.road[(start + i) % self.road.len()].speed;
-        let a = speed_at(0).min(speed_at(1));
-        let b = speed_at(1).min(speed_at(2));
-        let reference = a + t * (b - a);
+        let reference = self.target_speed(start, t, speed);
         Some(Drive {
             angle: Angle::new::<radian>(angle.clamp(-0.4189, 0.4189)),
-            pedal: (0.06 + 0.45 * (reference - speed)).clamp(-0.5, 0.5),
+            pedal: (0.04 + 0.60 * (reference - speed)).clamp(-0.5, 0.5),
         })
     }
 }
@@ -238,7 +299,15 @@ impl CuTask for MapDriver {
             Some("center") | None => false,
             _ => return Err(CuError::from("Expected path racing or center")),
         };
-        Ok(Self::load(racing_line))
+        let cap = config
+            .map(|c| c.get::<f32>("max_speed_mps"))
+            .transpose()?
+            .flatten()
+            .unwrap_or(5.);
+        if !(1.0..=7.0).contains(&cap) {
+            return Err(CuError::from("Expected max_speed_mps in 1..=7"));
+        }
+        Ok(Self::load(racing_line, cap))
     }
     fn process(
         &mut self,
@@ -275,7 +344,7 @@ mod tests {
     use super::*;
     #[test]
     fn spline_interpolates_every_knot_and_steering_crosses_cells_smoothly() {
-        let driver = MapDriver::load(true);
+        let driver = MapDriver::load(true, 7.);
         for (i, a) in driver.road.iter().enumerate() {
             let b = &driver.road[(i + 1) % driver.road.len()];
             for axis in 0..2 {
@@ -303,20 +372,33 @@ mod tests {
 
     #[test]
     fn survey_wraps_and_brakes_before_turns() {
-        let driver = MapDriver::load(true);
+        let driver = MapDriver::load(true, 7.);
         assert_eq!(driver.road.len(), 720);
-        assert!(driver.road.iter().any(|p| p.speed < 4.));
-        for (i, a) in driver.road.iter().enumerate() {
-            let b = &driver.road[(i + 1) % driver.road.len()];
-            let ds = (a.point[0] - b.point[0]).hypot(a.point[1] - b.point[1]);
-            assert!((0.30..0.75).contains(&ds));
-            assert!(a.speed * a.speed <= b.speed * b.speed + 4. * ds + 1e-4);
+        assert!(driver.profile.iter().any(|&v| v < 16.));
+        let mut anticipated = false;
+        for (i, &v2) in driver.profile.iter().enumerate() {
+            let t = (i % STEPS) as f32 / STEPS as f32;
+            let request = driver.target_speed(i / STEPS, t, 7.);
+            assert!(request <= v2.sqrt() + 1e-5);
+            anticipated |= v2 == 49. && request < 6.9;
+            let j = (i + 1) % driver.profile.len();
+            let [x, y] = driver.position_at(i);
+            let [u, v] = driver.position_at(j);
+            let ds = (x - u).hypot(y - v);
+            assert!((0.025..0.11).contains(&ds));
+            assert!(v2 <= driver.profile[j] + 2. * BRAKING * ds + 1e-4);
+            assert!(
+                v2 <= 49.
+                    && v2 * driver.curvature(i / STEPS, (i % STEPS) as f32 / STEPS as f32)
+                        <= LATERAL + 1e-4
+            );
         }
+        assert!(anticipated);
     }
 
     #[test]
     fn clearance_uses_the_survey_even_when_the_target_is_near_the_edge() {
-        let driver = MapDriver::load(true);
+        let driver = MapDriver::load(true, 7.);
         let (i, p) = driver
             .road
             .iter()
@@ -337,7 +419,7 @@ mod tests {
 
     #[test]
     fn refuse_uncertain_stale_and_wrong_way_estimates() {
-        let driver = MapDriver::load(true);
+        let driver = MapDriver::load(true, 7.);
         let mut n = Navigation::default();
         assert!(driver.command(&n).unwrap().pedal > 0.);
         n.yaw = Angle::new::<radian>(std::f32::consts::PI);
@@ -353,7 +435,7 @@ mod tests {
     #[test]
     fn lost_navigation_latches_braking_until_restart() -> CuResult<()> {
         let (ctx, clock) = CuContext::new_mock_clock();
-        let mut driver = MapDriver::load(true);
+        let mut driver = MapDriver::load(true, 7.);
         let mut out = CuMsg::new(None);
         let mut n = CuMsg::new(Some(Navigation::default()));
         driver.process(&ctx, &n, &mut out)?;
