@@ -53,6 +53,7 @@ fn main() {
             ..default()
         }))
         .add_plugins(simulation)
+        .insert_resource(grip::Grip::interactive())
         .insert_resource(GlobalAmbientLight {
             brightness: 650.,
             ..default()
@@ -158,6 +159,7 @@ fn reset(
         Option<NonSend<navigation::Pilot>>,
     ),
     mut on_pad: Local<bool>,
+    mut grip: ResMut<grip::Grip>,
     course: Option<Res<laguna::Course>>,
     keys: Res<ButtonInput<KeyCode>>,
     mut input: ResMut<Controls>,
@@ -172,6 +174,10 @@ fn reset(
 ) {
     if !window.focused {
         *input = default();
+    }
+    let new_surface = keys.just_pressed(KeyCode::KeyG);
+    if new_surface {
+        grip.0 = Some(grip.0.map_or(0, |seed| seed.wrapping_add(1)));
     }
     let toggle = keys.just_pressed(KeyCode::Tab);
     let automatic = toggle && pilot.is_none();
@@ -198,7 +204,7 @@ fn reset(
                 CenterDiff::Stiff => CenterDiff::Soft,
             };
         }
-        let restart = automatic || switch || keys.just_pressed(KeyCode::KeyR);
+        let restart = new_surface || automatic || switch || keys.just_pressed(KeyCode::KeyR);
         if restart || keys.just_pressed(KeyCode::Backspace) || position.y < -2.5 {
             *input = default();
             if automatic
@@ -328,7 +334,7 @@ fn camera(
 
 fn telemetry(
     pilot: Option<NonSend<navigation::Pilot>>,
-    aero: Res<Aerodynamics>,
+    (aero, grip): (Res<Aerodynamics>, Res<grip::Grip>),
     keys: Res<ButtonInput<KeyCode>>,
     pads: Query<&Gamepad>,
     input: Res<Controls>,
@@ -363,8 +369,20 @@ fn telemetry(
     } else {
         "Pad connected"
     };
+    let surface = match grip.0 {
+        Some(seed) => {
+            let loss = car
+                .wheels
+                .iter()
+                .filter(|w| w.load > 0.)
+                .map(|w| w.grip_loss)
+                .fold(0_f32, f32::max);
+            format!("Seed {seed}    Grip loss {:.1}%", 100. * loss)
+        }
+        None => "Dry asphalt".to_owned(),
+    };
     text.0 = format!(
-        "COPPER   /   1:10      {:.1} m/s    {:.0} km/h\nRoll {:+.1}°    Pitch {:+.1}°    Sideslip {:+.1}°\nMotor {:5.0} rpm    {:+5.1} A\nPower {:3.0}%   Brake {:3.0}%   Front Fx {share}\nSteer {:+5.1}°   Load L / R     Slip L / R\nFront       {:4.1} / {:4.1} N    {:+4.0} / {:+4.0} %\nRear        {:4.1} / {:4.1} N    {:+4.0} / {:+4.0} %\n{source}    Steer request {:+4.0}%\n{:?}    Downforce {:.2} N\nD  Center diff  {:?}    M Map   Backspace Rejoin\nA  Power     Z  Brake     P  Pad / track\n, .  Steer   C  View   V  Body   R  Reset\nTab  Auto / manual   L  Lines\nWhite  Center   Green  Racing   Yellow  Driven",
+        "COPPER   /   1:10      {:.1} m/s    {:.0} km/h\nRoll {:+.1}°    Pitch {:+.1}°    Sideslip {:+.1}°\nMotor {:5.0} rpm    {:+5.1} A\nPower {:3.0}%   Brake {:3.0}%   Front Fx {share}\nSteer {:+5.1}°   Load L / R     Slip L / R\nFront       {:4.1} / {:4.1} N    {:+4.0} / {:+4.0} %\nRear        {:4.1} / {:4.1} N    {:+4.0} / {:+4.0} %\n{source}    Steer request {:+4.0}%\n{:?}    Downforce {:.2} N\nD  Center diff  {:?}    M Map   Backspace Rejoin\nA  Power     Z  Brake     P  Pad / track\n, .  Steer   C  View   V  Body   R  Reset\nTab  Auto / manual   L  Lines   G  New grip\n{surface}\nWhite  Center   Green  Racing   Yellow  Driven",
         v.length(),
         v.length() * 3.6,
         roll.to_degrees(),
