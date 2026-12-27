@@ -61,9 +61,14 @@ pub fn display(
     if keys.just_pressed(KeyCode::KeyL) {
         lines.hidden = !lines.hidden;
     }
-    if [KeyCode::KeyR, KeyCode::Backspace, KeyCode::KeyP]
-        .into_iter()
-        .any(|k| keys.just_pressed(k))
+    if [
+        KeyCode::KeyR,
+        KeyCode::Backspace,
+        KeyCode::KeyP,
+        KeyCode::KeyG,
+    ]
+    .into_iter()
+    .any(|k| keys.just_pressed(k))
     {
         lines.actual.clear();
     }
