@@ -143,3 +143,19 @@ fn restored_history_matches_uninterrupted_delayed_updates() {
         }
     }
 }
+
+#[test]
+fn stationary_start_removes_gyro_offset_and_rejects_motion() {
+    let mut t = task(0.);
+    t.state.calibration = Some(Calibration::default());
+    for ms in (0..2000).step_by(4) {
+        assert!(tick(&mut t, ms, 0., 0.03, Some((ms, fix(0., 0., 0.)))).is_none());
+    }
+    tick(&mut t, 2000, 0., 0.03, Some((2000, fix(0., 0., 0.)))).unwrap();
+    let n = tick(&mut t, 2004, 0., 0.03, None).unwrap();
+    assert!(n.yaw.get::<radian>().abs() < 1e-7);
+    let mut moving = task(0.);
+    moving.state.calibration = Some(Calibration::default());
+    tick(&mut moving, 0, 0., 0.2, None);
+    assert!(moving.state.fault);
+}

@@ -25,6 +25,12 @@ provides the fix and accuracy stamps.
    filter expects fixes at or behind the latest IMU sample. Reserve at least
    16 KiB of keyframe capacity for this task.
 
+4. Optionally set `"stationary_calibration": true` and hold the car level
+   and still for two seconds to measure gyro bias. Motion above 0.08 rad/s,
+   a gravity residual above 0.6 m/s² or a gap over 20 ms latches a fault.
+   Small constant rotations cannot be distinguished from bias. Navigation
+   waits for a fix acquired at or after the end of calibration.
+
 ## Output and limits
 
 `Navigation` has the latest integrated IMU timestamp. It reports local
