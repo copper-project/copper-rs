@@ -7,27 +7,31 @@ use cu29::units::si::{angle::radian, length::meter, velocity::meter_per_second};
 
 #[test]
 fn estimate_slide_from_delayed_rtk_and_imu() -> CuResult<()> {
-    run(Scenario::Slide)
+    run(Scenario::Slide).map(drop)
 }
 
 #[test]
 fn autonomous_lap() -> CuResult<()> {
-    run(Scenario::Lap)
+    let baseline = run(Scenario::Center)?;
+    let racing = run(Scenario::Lap)?;
+    assert!(racing < baseline, "racing {racing}, center {baseline}");
+    Ok(())
 }
 
 #[test]
 fn brake_on_rtk_dropout() -> CuResult<()> {
-    run(Scenario::Dropout)
+    run(Scenario::Dropout).map(drop)
 }
 
 #[derive(PartialEq)]
 enum Scenario {
     Slide,
     Lap,
+    Center,
     Dropout,
 }
 
-fn run(scenario: Scenario) -> CuResult<()> {
+fn run(scenario: Scenario) -> CuResult<usize> {
     let lap = scenario != Scenario::Slide;
     let dropout = scenario == Scenario::Dropout;
     let (mut world, id) = if lap {
@@ -39,7 +43,19 @@ fn run(scenario: Scenario) -> CuResult<()> {
     let mut gate = 1;
     let mut last_position = Vec3::ZERO;
     let mut max_error = 0f32;
-    let mut rig = Rig::new(world.world().get::<LinearVelocity>(id).unwrap().0)?;
+    let initial = world.world().get::<LinearVelocity>(id).unwrap().0;
+    let mut rig = if scenario == Scenario::Center {
+        let mut config = read_configuration("navigation.ron")?;
+        let graph = config.get_graph_mut(None)?;
+        let driver = graph.get_node_id_by_name("driver").unwrap();
+        graph
+            .get_node_mut(driver)
+            .unwrap()
+            .set_param("path", "center".to_owned());
+        Rig::build(initial, Some(config))?
+    } else {
+        Rig::new(initial)?
+    };
     let mut peak = 0f32;
     for step in 0usize..500 + if lap { 21250 } else { 1450 } {
         let tick = step.saturating_sub(500);
@@ -122,8 +138,14 @@ fn run(scenario: Scenario) -> CuResult<()> {
             if offset.dot(forward) >= 0. && (last_position - section.center).dot(forward) < 0. {
                 gate += 1;
                 if gate > road.len() {
-                    assert!(max_error < 0.2, "peak error {max_error} at tick {tick}");
-                    break;
+                    eprintln!("lap {tick} ticks, peak center offset {max_error} m");
+                    let limit = if scenario == Scenario::Center {
+                        0.2
+                    } else {
+                        0.5
+                    };
+                    assert!(max_error < limit, "peak offset {max_error} at tick {tick}");
+                    return Ok(tick);
                 }
             }
             last_position = p;
@@ -158,14 +180,11 @@ fn run(scenario: Scenario) -> CuResult<()> {
             );
         }
     }
-    if scenario == Scenario::Lap {
-        assert!(
-            gate > crate::laguna::COUNT,
-            "timeout gate {gate}, peak error {max_error}"
-        );
+    if lap && !dropout {
+        panic!("timeout gate {gate}, peak offset {max_error}");
     } else if scenario == Scenario::Slide {
         assert!(peak > 0.7, "exercise a real slide, peak {peak}");
     }
 
-    Ok(())
+    Ok(0)
 }

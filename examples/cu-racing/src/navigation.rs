@@ -100,13 +100,20 @@ impl Rig {
         (self.0)(Some(sample)).map(|result| result.expect("running navigation graph"))
     }
 
-    pub fn new(mut previous: Vec3) -> CuResult<Self> {
+    pub fn new(previous: Vec3) -> CuResult<Self> {
+        Self::build(previous, None)
+    }
+
+    pub(super) fn build(mut previous: Vec3, config: Option<CuConfig>) -> CuResult<Self> {
         let (clock, mock) = RobotClock::mock();
         let mut lifecycle = |_: default::SimStep| SimOverride::ExecuteByRuntime;
-        let app = NavigationApp::builder()
+        let builder = NavigationApp::builder()
             .with_clock(clock.clone())
-            .with_sim_callback(&mut lifecycle)
-            .build()?;
+            .with_sim_callback(&mut lifecycle);
+        let app = match config {
+            Some(config) => builder.with_config(config).build()?,
+            None => builder.build()?,
+        };
         let mut app = Some(app.start(&mut lifecycle)?);
 
         let mut pending = None;

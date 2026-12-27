@@ -16,6 +16,7 @@ pub struct Drive {
 struct Station {
     east: f32,
     north: f32,
+    center: [f32; 2],
     speed: f32,
 }
 
@@ -49,18 +50,31 @@ impl Freezable for MapDriver {
     }
 }
 
+/// Survey and matched target coordinates in local ENU meters.
+pub fn stations(racing_line: bool) -> impl Iterator<Item = ([f32; 2], [f32; 2])> {
+    fn points(csv: &str) -> impl Iterator<Item = [f32; 2]> + '_ {
+        csv.lines().skip(1).map(|row| {
+            let (e, n) = row.split_once(',').expect("survey columns");
+            [e.parse().expect("east"), n.parse().expect("north")]
+        })
+    }
+    let survey = include_str!("../laguna-v1.csv");
+    let targets = if racing_line {
+        include_str!("../laguna-line-v1.csv")
+    } else {
+        survey
+    };
+    points(survey).zip(points(targets))
+}
+
 impl MapDriver {
-    fn load() -> Self {
-        let mut road: Vec<_> = include_str!("../laguna-v1.csv")
-            .lines()
-            .skip(1)
-            .map(|row| {
-                let (e, n) = row.split_once(',').expect("survey columns");
-                Station {
-                    east: e.parse().expect("east"),
-                    north: n.parse().expect("north"),
-                    speed: 5.,
-                }
+    fn load(racing_line: bool) -> Self {
+        let mut road: Vec<_> = stations(racing_line)
+            .map(|(center, [east, north])| Station {
+                center,
+                east,
+                north,
+                speed: 5.,
             })
             .collect();
         let count = road.len();
@@ -106,7 +120,7 @@ impl MapDriver {
         let mut best = f32::INFINITY;
         let mut nearest = 0;
         for (i, p) in self.road.iter().enumerate() {
-            let d = (p.east - east).powi(2) + (p.north - north).powi(2);
+            let d = (p.center[0] - east).powi(2) + (p.center[1] - north).powi(2);
             if d < best {
                 best = d;
                 nearest = i;
@@ -138,8 +152,17 @@ impl CuTask for MapDriver {
     type Resources<'r> = ();
     type Input<'m> = input_msg!(Navigation);
     type Output<'m> = output_msg!(Drive);
-    fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
-        Ok(Self::load())
+    fn new(config: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
+        let path = config
+            .map(|c| c.get::<String>("path"))
+            .transpose()?
+            .flatten();
+        let racing_line = match path.as_deref() {
+            Some("racing") => true,
+            Some("center") | None => false,
+            _ => return Err(CuError::from("Expected path racing or center")),
+        };
+        Ok(Self::load(racing_line))
     }
     fn process(
         &mut self,
@@ -176,7 +199,8 @@ mod tests {
     use super::*;
     #[test]
     fn survey_wraps_and_brakes_before_turns() {
-        let driver = MapDriver::load();
+        let driver = MapDriver::load(true);
+        assert_eq!(driver.road.len(), 720);
         assert!(driver.road.iter().any(|p| p.speed < 4.));
         for (i, a) in driver.road.iter().enumerate() {
             let b = &driver.road[(i + 1) % driver.road.len()];
@@ -187,8 +211,27 @@ mod tests {
     }
 
     #[test]
+    fn clearance_uses_the_survey_even_when_the_target_is_near_the_edge() {
+        let driver = MapDriver::load(true);
+        let (i, p) = driver
+            .road
+            .iter()
+            .enumerate()
+            .find(|(_, p)| (p.east - p.center[0]).hypot(p.north - p.center[1]) > 0.299)
+            .unwrap();
+        let next = &driver.road[i + 1];
+        let n = Navigation {
+            east: Length::new::<meter>(p.center[0] + 2.3 * (p.east - p.center[0])),
+            north: Length::new::<meter>(p.center[1] + 2.3 * (p.north - p.center[1])),
+            yaw: Angle::new::<radian>((next.north - p.north).atan2(next.east - p.east)),
+            ..Default::default()
+        };
+        assert!(driver.command(&n).is_none());
+    }
+
+    #[test]
     fn refuse_uncertain_stale_and_wrong_way_estimates() {
-        let driver = MapDriver::load();
+        let driver = MapDriver::load(true);
         let mut n = Navigation::default();
         assert!(driver.command(&n).unwrap().pedal > 0.);
         n.yaw = Angle::new::<radian>(std::f32::consts::PI);
@@ -204,7 +247,7 @@ mod tests {
     #[test]
     fn lost_navigation_latches_braking_until_restart() -> CuResult<()> {
         let (ctx, clock) = CuContext::new_mock_clock();
-        let mut driver = MapDriver::load();
+        let mut driver = MapDriver::load(true);
         let mut out = CuMsg::new(None);
         let mut n = CuMsg::new(Some(Navigation::default()));
         driver.process(&ctx, &n, &mut out)?;
