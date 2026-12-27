@@ -20,6 +20,7 @@ bevy = { workspace = true, features = [
   "wayland",
   "bevy_winit",
   "bevy_gilrs",
+  "bevy_gizmos_render",
   "bevy_pbr",
   "png",
   "bevy_ui_render",
