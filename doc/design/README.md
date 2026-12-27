@@ -16,6 +16,7 @@ remaining work is labeled separately from implemented behavior.
 | [Profile-Guided Scheduling](profile-guided-scheduling.md) | Recorded profiles, offline search, compile-time plans, measured selection |
 | [Future CopperLists](future-copperlists.md) | Proposed slot reservation and per-connection delivery offsets |
 | [Isaac Sim](isaac-sim.md) | Simulation stepping, shared-buffer ownership, task overrides, replay gaps |
+| [Copper Racing](copper-racing.md) | Proposed autonomous time attack, MPCC, deadline handling and deterministic replay |
 | [V1 API contract](v1-api-surface.md) | Stability labels, supported application APIs, experimental and internal surfaces |
 | [Workspace](workspace.md) | In-tree codec/camera/inference dependencies and import provenance |
 
