@@ -1,0 +1,28 @@
+[package]
+name = "cu-racing"
+description = "Manual 1:10 racing dynamics sandbox"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[package.metadata.copper]
+environments = ["host"]
+ci_exclude_workspace = true
+
+[dependencies]
+avian3d = { workspace = true, features = ["3d", "parry-f32"] }
+bevy = { workspace = true, features = [
+  "std",
+  "multi_threaded",
+  "x11",
+  "wayland",
+  "bevy_winit",
+  "bevy_gilrs",
+  "bevy_pbr",
+  "png",
+  "bevy_ui_render",
+  "default_font",
+  "bevy_log",
+] }
