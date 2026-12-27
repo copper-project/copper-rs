@@ -21,6 +21,14 @@ fn autonomous_lap() -> CuResult<()> {
 }
 
 #[test]
+fn seeded_grip_laps() -> CuResult<()> {
+    for seed in [7, 42, 2026] {
+        run(Scenario::Patches(seed))?;
+    }
+    Ok(())
+}
+
+#[test]
 fn brake_on_rtk_dropout() -> CuResult<()> {
     run(Scenario::Dropout).map(drop)
 }
@@ -31,6 +39,7 @@ enum Scenario {
     Lap,
     Center,
     Five,
+    Patches(u32),
     Dropout,
 }
 
@@ -56,6 +65,11 @@ fn run(scenario: Scenario) -> CuResult<usize> {
     } else {
         fixture()
     };
+    if let Scenario::Patches(seed) = scenario {
+        world.insert_resource(crate::grip::Grip(Some(seed)));
+        eprintln!("grip seed {seed}");
+    }
+    let mut worst_loss = 0_f32;
     let mut queue = [Controls::default(); 3];
     let mut gate = 1;
     let mut last_position = Vec3::ZERO;
@@ -169,6 +183,9 @@ fn run(scenario: Scenario) -> CuResult<usize> {
                 .iter()
                 .enumerate()
             {
+                if wheel.load > 0. {
+                    worst_loss = worst_loss.max(wheel.grip_loss);
+                }
                 let contact = crate::car::mount(i) - Vec3::Y * wheel.travel;
                 let shoulder = Quat::from_rotation_y(wheel.steer) * Vec3::X * 0.024;
                 for edge in [contact - shoulder, contact + shoulder] {
@@ -208,7 +225,13 @@ fn run(scenario: Scenario) -> CuResult<usize> {
                     eprintln!(
                         "lap {tick} ticks, peak speed {peak}, peak center offset {max_error} m, tire margin {tire_margin} m, body margin {body_margin} m"
                     );
-                    eprintln!("apex sections {:?}", course.turns);
+                    if let Scenario::Patches(seed) = scenario {
+                        eprintln!("seed {seed} peak grip loss {worst_loss}");
+                        assert!(worst_loss > 0.25);
+                    } else {
+                        assert_eq!(worst_loss, 0.);
+                    }
+
                     assert!(apex_margin.iter().all(|m| m.is_finite()));
                     eprintln!(
                         "T1 through T11 including T8A inside tire clearance in meters {apex_margin:?}"
