@@ -96,6 +96,7 @@ members = [
   "components/tasks/cu_peer_range_accumulator",
   "components/tasks/cu_peer_triangulation",
   "components/tasks/cu_flight_control",
+  "components/tasks/cu_gnss_imu",
   "components/tasks/cu_pid",
   "components/tasks/cu_python_task",
   "components/tasks/cu_ratelimit",
@@ -314,6 +315,7 @@ cu-anynet = { path = "components/tasks/cu_anynet", version = "~1.5.0-dev" }
 cu-bevymon = { path = "components/monitors/cu_bevymon", version = "~1.5.0-dev" }
 cu-consolemon = { path = "components/monitors/cu_consolemon", version = "~1.5.0-dev" }
 cu-feetech = { path = "components/bridges/cu_feetech", version = "~1.5.0-dev" }
+cu-gnss-imu = { path = "components/tasks/cu_gnss_imu", version = "~1.5.0-dev" }
 cu-gnss-ublox = { path = "components/sources/cu_gnss_ublox", version = "~1.5.0-dev" }
 cu-gstreamer = { path = "components/sources/cu_gstreamer", version = "~1.5.0-dev" }
 cu-logmon = { path = "components/monitors/cu_logmon", version = "~1.5.0-dev" }
