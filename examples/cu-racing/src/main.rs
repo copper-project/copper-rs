@@ -1,6 +1,7 @@
 //! Autonomous and manual driving sandbox for the Copper Racing reference car.
 mod car;
 mod drivetrain;
+mod grip;
 mod laguna;
 mod lines;
 mod model;
@@ -22,6 +23,7 @@ fn simulation(app: &mut App) {
     app.add_plugins(PhysicsPlugins::default())
         .insert_resource(Time::<Fixed>::from_hz(HZ))
         .insert_resource(SubstepCount(2))
+        .init_resource::<grip::Grip>()
         .init_resource::<Controls>()
         .init_resource::<Alignment>()
         .init_resource::<Aerodynamics>()
