@@ -712,3 +712,5 @@ fn shell_load_reaches_both_axles_and_follows_body_selection() {
     assert!(delta.abs_diff_eq(Vec2::new(0.63, 0.76), 0.03), "{delta:?}");
     assert!(loads[1].abs_diff_eq(loads[2], 0.01));
 }
+
+mod navigation;

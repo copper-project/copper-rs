@@ -26,3 +26,12 @@ bevy = { workspace = true, features = [
   "default_font",
   "bevy_log",
 ] }
+
+[dev-dependencies]
+cu-gnss-imu.workspace = true
+cu-gnss-payloads.workspace = true
+cu29.workspace = true
+cu-sensor-payloads.workspace = true
+
+[build-dependencies]
+cu29-build.workspace = true
