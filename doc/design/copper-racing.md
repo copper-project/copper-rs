@@ -691,12 +691,12 @@ rate and lap-time spread over a published seed set.
   The grid is at 35° N, 120° W, 50 m ellipsoid height, facing east. Keep
   these parameters aligned with the receiver and replace the survey for
   a physical course. Only the test harness sees the plant or scores progress.
-  The [controller](../../examples/cu-racing/driver/src/track.rs) uses a 5 m/s
+  The original [controller](../../examples/cu-racing/driver/src/track.rs) used a 5 m/s
   cap, 3 m/s² lateral budget and a backward braking pass at 2 m/s².
   Three queued control ticks add 12 ms of transport delay.
   Require all 3602 cross-sections in order in 85 s after stationary
-  calibration, under 20 cm peak cross-track error and 35 cm footprint
-  allowance inside the asphalt at each tick. A reference run reached
+  calibration. The original centerline run used a 35 cm footprint radius
+  and required under 20 cm peak cross-track error. That run reached
   the line in 77.944 s with 14.05 cm peak error. This includes initial
   fix delivery and launch from rest. It excludes two seconds of gyro
   calibration, added after the uncalibrated run exceeded 0.12 rad yaw
@@ -709,24 +709,42 @@ rate and lap-time spread over a published seed set.
   gradient descent. It penalizes heading changes, variation in those
   changes and unnecessary lateral travel on straights. Every term wraps
   around the lap. Rotating the survey origin must give the same solution.
-  No station is pinned and there are no hand-coded corner boundaries.
-  Bound offsets to 30 cm, leaving 35 cm for the footprint and 35 cm
-  for estimation and tracking at the planned stations. Check clearance
-  against the original survey while steering and profiling speed along
-  the selected path. Set the driver parameter `path` in `navigation.ron`
-  to `center` for the baseline or `racing` for the default run.
-  The same lap test runs both paths with identical limits, sensors and delay.
-  Require the racing lap to finish sooner and stay within 50 cm of center.
-  With discrete pursuit targets the original line took 75.196 s. The
-  whole-lap solve took 74.844 s with 38.16 cm peak center offset. These
-  are simulated standing starts on an ideal map.
-  The controller now fits a periodic cubic B-spline through the stations
-  at startup. Position, tangent and second derivative match across the
-  finish line. Fractional progress moves the steering target continuously
-  and interpolates the speed request. The overlay samples the same spline.
-  With this controller the centerline took 77.916 s and the racing line
-  took 74.848 s (38.38 cm peak center offset). The 4 ms difference from
-  discrete pursuit on the optimized line is one control tick.
+  The original 30 cm offset limit left at least 46 cm from tires to
+  asphalt edge. The revised solve uses 12 offline ENU apex landmarks on
+  this survey. It constrains inside offsets to 71 cm (68 cm for shallow
+  turns) and tapers the available offset toward 56 cm on fast approaches.
+  Replace both landmarks and survey for a different course. The Copper
+  graph receives a static path and navigation estimates only.
+
+- [x] Curvature and braking preview. Set `path` to `racing` or `center`
+  and `max_speed_mps` to a target between 1 and 7 in `navigation.ron`.
+  Fit a periodic cubic B-spline at startup. The driver and green overlay
+  sample the same curve. Evaluate the first two derivatives eight times
+  per interval (5,760 samples). Limit speed to the smaller of the configured
+  target and `sqrt(3 m/s² / |curvature|)`. Propagate the 2 m/s² braking
+  constraint backward across the seam. At each tick interpolate squared
+  speed and preview braking over 120 ms of travel at estimated speed.
+  This provisional allowance includes transport and controller response.
+  Steering looks farther ahead above 4.8 m/s.
+
+  Check the front, middle and rear against survey segments with 15.5 cm
+  half-width and three-sigma position and yaw allowances. Independently
+  score tread shoulders and six body points against the dense road every
+  tick. Measure inside tire clearance at each apex cross-section. These
+  are sampled checks on an ideal survey, without a swept collision proof.
+
+  | Simulated standing start | Target maximum | Time | Peak measured speed |
+  | --- | ---: | ---: | ---: |
+  | Centerline | 7 m/s | 67.840 s | 7.13 m/s |
+  | Racing line | 5 m/s | 74.720 s | 5.33 m/s |
+  | Racing line | 7 m/s | 60.572 s | 7.20 m/s |
+
+  The default 7 m/s racing run left 14.5–21.1 cm at the twelve apexes,
+  including 16.3 and 19.0 cm through T8 and T8A. Require under 23 cm at
+  each apex and over 10 cm tire and 8 cm body clearance around the lap.
+  A separate three-lap run recorded flying laps of 59.608 and 59.604 s.
+  Actual speed can overshoot the requested speed. Revalidate clearance,
+  grip, delays and stopping behavior before any physical driving.
   Minimum-time planning with combined tire forces and online adaptation
   remain open.
 

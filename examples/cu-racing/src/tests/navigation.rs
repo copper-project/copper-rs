@@ -13,7 +13,9 @@ fn estimate_slide_from_delayed_rtk_and_imu() -> CuResult<()> {
 #[test]
 fn autonomous_lap() -> CuResult<()> {
     let baseline = run(Scenario::Center)?;
+    let five = run(Scenario::Five)?;
     let racing = run(Scenario::Lap)?;
+    assert!(racing < five);
     assert!(racing < baseline, "racing {racing}, center {baseline}");
     Ok(())
 }
@@ -28,6 +30,7 @@ enum Scenario {
     Slide,
     Lap,
     Center,
+    Five,
     Dropout,
 }
 
@@ -61,14 +64,21 @@ fn run(scenario: Scenario) -> CuResult<usize> {
     let mut body_margin = f32::INFINITY;
     let mut max_error = 0f32;
     let initial = world.world().get::<LinearVelocity>(id).unwrap().0;
-    let mut rig = if scenario == Scenario::Center {
+    let mut rig = if matches!(scenario, Scenario::Center | Scenario::Five) {
         let mut config = read_configuration("navigation.ron")?;
         let graph = config.get_graph_mut(None)?;
         let driver = graph.get_node_id_by_name("driver").unwrap();
-        graph
-            .get_node_mut(driver)
-            .unwrap()
-            .set_param("path", "center".to_owned());
+        if scenario == Scenario::Five {
+            graph
+                .get_node_mut(driver)
+                .unwrap()
+                .set_param("max_speed_mps", 5f32);
+        } else {
+            graph
+                .get_node_mut(driver)
+                .unwrap()
+                .set_param("path", "center".to_owned());
+        }
         Rig::build(initial, Some(config))?
     } else {
         Rig::new(initial)?
@@ -116,6 +126,7 @@ fn run(scenario: Scenario) -> CuResult<usize> {
         }
 
         if lap {
+            peak = peak.max(v.length());
             let c =
                 command.unwrap_or_else(|| panic!("no drive at {tick}, gate {gate}, {observed:?}"));
             if dropout {
@@ -195,7 +206,7 @@ fn run(scenario: Scenario) -> CuResult<usize> {
                 gate += 1;
                 if gate > road.len() {
                     eprintln!(
-                        "lap {tick} ticks, peak center offset {max_error} m, tire margin {tire_margin} m, body margin {body_margin} m"
+                        "lap {tick} ticks, peak speed {peak}, peak center offset {max_error} m, tire margin {tire_margin} m, body margin {body_margin} m"
                     );
                     eprintln!("apex sections {:?}", course.turns);
                     assert!(apex_margin.iter().all(|m| m.is_finite()));
