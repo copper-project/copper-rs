@@ -705,17 +705,21 @@ rate and lap-time spread over a published seed set.
 - [x] Offline racing line. From `examples/cu-racing/driver`, regenerate with
   `cargo run -r --example racing_line > laguna-line-v1.csv`. The
   [optimizer](../../examples/cu-racing/driver/examples/racing_line.rs)
-  minimizes length-weighted squared planar curvature approximately by
-  moving stations up to 30 cm along their normals. Pin the grid and wrap
-  the cost across the seam. This leaves 35 cm for the footprint and 35 cm
+  updates all 720 lateral offsets together with accelerated projected
+  gradient descent. It penalizes heading changes, variation in those
+  changes and unnecessary lateral travel on straights. Every term wraps
+  around the lap. Rotating the survey origin must give the same solution.
+  No station is pinned and there are no hand-coded corner boundaries.
+  Bound offsets to 30 cm, leaving 35 cm for the footprint and 35 cm
   for estimation and tracking at the planned stations. Check clearance
   against the original survey while steering and profiling speed along
   the selected path. Set the driver parameter `path` in `navigation.ron`
   to `center` for the baseline or `racing` for the default run.
   The same lap test runs both paths with identical limits, sensors and delay.
   Require the racing lap to finish sooner and stay within 50 cm of center.
-  The reference run took 75.196 s with 37.25 cm peak center offset, saving
-  2.748 s (3.53%). These are simulated standing starts on an ideal map.
+  With discrete pursuit targets the original line took 75.196 s. The
+  whole-lap solve took 74.844 s with 38.16 cm peak center offset. These
+  are simulated standing starts on an ideal map.
   Minimum-time planning with combined tire forces and online adaptation
   remain open.
 
