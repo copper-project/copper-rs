@@ -98,6 +98,7 @@ pub struct Car {
 #[derive(Default, Clone, Copy)]
 pub struct Wheel {
     pub load: f32,
+    pub grip_loss: f32,
     pub longitudinal: f32,
     pub travel: f32,
     pub slip: f32,
@@ -134,7 +135,7 @@ pub fn drive(
     alignment: Res<Alignment>,
     aero: Res<Aerodynamics>,
     spatial: SpatialQuery,
-    grass: Query<(), With<Grass>>,
+    (grass, grip): (Query<(), With<Grass>>, Res<crate::grip::Grip>),
     mut cars: Query<(Entity, &mut Car, Forces)>,
 ) {
     let dt = time.delta_secs();
@@ -150,6 +151,7 @@ pub fn drive(
         // Sample surface materials, excluding the welded chassis mesh.
         let filter = SpatialQueryFilter::from_mask(LayerMask::DEFAULT);
         for (i, wheel) in car.wheels.iter_mut().enumerate() {
+            wheel.grip_loss = 0.;
             let front = i < 2;
             let offset = mount(i);
             // Ackermann steering, positive to the left.
@@ -187,7 +189,12 @@ pub fn drive(
             let velocity = body.velocity_at_point(point);
             wheel.travel = hit.distance;
             wheel.load = (SPRING * (rest - hit.distance) - DAMPING * velocity.dot(normal)).max(0.);
-            let mu = if grass.contains(hit.entity) { 0.48 } else { MU };
+            let mu = if grass.contains(hit.entity) {
+                0.48
+            } else {
+                wheel.grip_loss = grip.loss(point);
+                MU * (1. - wheel.grip_loss)
+            };
             contacts[i] = Contact {
                 velocity: Vec2::new(velocity.dot(forward), velocity.dot(right)),
                 mu,
