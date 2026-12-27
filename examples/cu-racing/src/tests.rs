@@ -714,3 +714,4 @@ fn shell_load_reaches_both_axles_and_follows_body_selection() {
 }
 
 mod navigation;
+mod vision;

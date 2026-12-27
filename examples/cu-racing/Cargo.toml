@@ -30,6 +30,7 @@ bevy = { workspace = true, features = [
 [dev-dependencies]
 cu-gnss-imu.workspace = true
 cu-gnss-payloads.workspace = true
+cu-racing-driver = { path = "driver" }
 cu29.workspace = true
 cu-sensor-payloads.workspace = true
 
