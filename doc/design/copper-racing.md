@@ -697,10 +697,19 @@ rate and lap-time spread over a published seed set.
   calibration, added after the uncalibrated run exceeded 0.12 rad yaw
   uncertainty 29 m into the lap. The slide test also waits for calibration.
 
+- [x] The map driver waits for the first usable estimate, then latches
+  half brake with centered steering on loss of a valid command. Restart
+  on the grid to clear the latch. Run `cargo test -p cu-racing brake_on_rtk_dropout`.
+  Withhold fixes for 400 ms on the opening straight above 4 m/s. Require
+  braking when fix age exceeds 180 ms and speed below 0.1 m/s two seconds
+  after dropout begins, even after navigation recovers. This test covers
+  one straight. A centered stop can leave the road in a bend. The task
+  cannot protect against a stalled runtime or failed actuator.
+
 ### Driving milestones
 
-1. **Baseline robustness.** Add a latching supervisor. Exercise bias,
-   jitter, false fixes, clock loss, sensor dropout and survey errors.
+1. **Baseline robustness.** Exercise bias,
+   jitter, false fixes, clock loss, mid-corner dropout and survey errors.
    Test whether the car can stop within the available clearance.
 2. **Recoverability.** Sweep speed, signed sideslip and yaw rate on the pad.
    Vary grip, load, entry direction and delay. Record successful recovery,
