@@ -1,0 +1,17 @@
+(
+    tasks: [
+        (id: "camera", type: "Camera"),
+        (
+            id: "edges",
+            type: "cu_racing_driver::LaneDetector",
+            config: {"focal_px": 200.0, "camera_height_m": 0.20, "road_width_m": 2.0},
+        ),
+        (id: "tracker", type: "cu_racing_driver::Pursuit"),
+        (id: "servo", type: "Servo"),
+    ],
+    cnx: [
+        (src: "camera", dst: "edges", msg: "cu_sensor_payloads::CuImage<Vec<u8>>"),
+        (src: "edges", dst: "tracker", msg: "cu_racing_driver::LaneTarget"),
+        (src: "tracker", dst: "servo", msg: "cu_racing_driver::Steering"),
+    ],
+)
