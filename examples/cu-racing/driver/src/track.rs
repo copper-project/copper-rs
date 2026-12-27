@@ -22,9 +22,32 @@ struct Station {
 #[derive(Reflect)]
 pub struct MapDriver {
     road: Vec<Station>,
+    mode: Mode,
 }
 
-impl Freezable for MapDriver {}
+#[derive(Clone, Copy, Reflect, Encode, Decode, PartialEq)]
+enum Mode {
+    Waiting,
+    Driving,
+    Stopped,
+}
+
+impl Freezable for MapDriver {
+    fn freeze<E: bincode::enc::Encoder>(
+        &self,
+        e: &mut E,
+    ) -> Result<(), bincode::error::EncodeError> {
+        Encode::encode(&self.mode, e)
+    }
+
+    fn thaw<D: bincode::de::Decoder>(
+        &mut self,
+        d: &mut D,
+    ) -> Result<(), bincode::error::DecodeError> {
+        self.mode = Decode::decode(d)?;
+        Ok(())
+    }
+}
 
 impl MapDriver {
     fn load() -> Self {
@@ -60,7 +83,10 @@ impl MapDriver {
             let ds = (a.east - b.east).hypot(a.north - b.north);
             road[j].speed = a.speed.min((b.speed * b.speed + 4. * ds).sqrt());
         }
-        Self { road }
+        Self {
+            road,
+            mode: Mode::Waiting,
+        }
     }
 
     fn command(&self, n: &Navigation) -> Option<Drive> {
@@ -124,12 +150,22 @@ impl CuTask for MapDriver {
         out.clear_payload();
         out.tov = input.tov;
         let now = ctx.now();
-        if let (Tov::Time(t), Some(n)) = (input.tov, input.payload())
+        if self.mode != Mode::Stopped
+            && let (Tov::Time(t), Some(n)) = (input.tov, input.payload())
             && t <= now
             && now - t <= CuDuration::from_millis(12)
             && let Some(command) = self.command(n)
         {
+            self.mode = Mode::Driving;
             out.set_payload(command);
+        } else if self.mode != Mode::Waiting {
+            // Do not resume on reacquisition. Restart the task on the grid.
+            self.mode = Mode::Stopped;
+            out.tov = Tov::Time(now);
+            out.set_payload(Drive {
+                angle: Angle::default(),
+                pedal: -0.5,
+            });
         }
         Ok(())
     }
@@ -163,5 +199,25 @@ mod tests {
         n.horizontal_sigma = Length::default();
         n.fix_age = CuDuration::from_millis(181);
         assert!(driver.command(&n).is_none());
+    }
+
+    #[test]
+    fn lost_navigation_latches_braking_until_restart() -> CuResult<()> {
+        let (ctx, clock) = CuContext::new_mock_clock();
+        let mut driver = MapDriver::load();
+        let mut out = CuMsg::new(None);
+        let mut n = CuMsg::new(Some(Navigation::default()));
+        driver.process(&ctx, &n, &mut out)?;
+        assert!(out.payload().is_none());
+        n.tov = Tov::Time(ctx.now());
+        driver.process(&ctx, &n, &mut out)?;
+        assert!(out.payload().unwrap().pedal > 0.);
+        clock.increment(CuDuration::from_millis(13));
+        driver.process(&ctx, &n, &mut out)?;
+        assert!(out.payload().unwrap().pedal < 0.);
+        n.tov = Tov::Time(ctx.now());
+        driver.process(&ctx, &n, &mut out)?;
+        assert!(out.payload().unwrap().pedal < 0.);
+        Ok(())
     }
 }

@@ -74,15 +74,29 @@ fn receiver(p: Vec3, v: Vec3) -> GnssFixSolution {
 
 #[test]
 fn estimate_slide_from_delayed_rtk_and_imu() -> CuResult<()> {
-    run(false)
+    run(Scenario::Slide)
 }
 
 #[test]
 fn autonomous_lap() -> CuResult<()> {
-    run(true)
+    run(Scenario::Lap)
 }
 
-fn run(lap: bool) -> CuResult<()> {
+#[test]
+fn brake_on_rtk_dropout() -> CuResult<()> {
+    run(Scenario::Dropout)
+}
+
+#[derive(PartialEq)]
+enum Scenario {
+    Slide,
+    Lap,
+    Dropout,
+}
+
+fn run(scenario: Scenario) -> CuResult<()> {
+    let lap = scenario != Scenario::Slide;
+    let dropout = scenario == Scenario::Dropout;
     let (clock, mock) = RobotClock::mock();
     let mut lifecycle = |_: default::SimStep| SimOverride::ExecuteByRuntime;
     let app = NavigationApp::builder()
@@ -148,7 +162,7 @@ fn run(lap: bool) -> CuResult<()> {
                 SimOverride::ExecutedBySim
             }
             default::SimStep::Gnss(CuTaskCallbackState::Process(_, out)) => {
-                if step % 25 == 10 {
+                if step % 25 == 10 && !(dropout && (500..600).contains(&tick)) {
                     let (stamp, fix) = pending.take().unwrap();
                     out.1.tov = Tov::Time(stamp);
                     out.1.set_payload(fix);
@@ -176,9 +190,29 @@ fn run(lap: bool) -> CuResult<()> {
             assert!(observed.is_none());
             continue;
         }
-        let n = observed.unwrap_or_else(|| panic!("lost localization at {tick}"));
+
         if lap {
-            let c = command.unwrap_or_else(|| panic!("no drive at {tick}, gate {gate}, {n:?}"));
+            let c =
+                command.unwrap_or_else(|| panic!("no drive at {tick}, gate {gate}, {observed:?}"));
+            if dropout {
+                if tick == 500 {
+                    assert!(v.length() > 4.);
+                }
+                // Last fix was sampled at tick 475. Exceed 180 ms at tick 521.
+                if tick >= 521 {
+                    assert_eq!(c.pedal, -0.5);
+                }
+                if tick == 560 {
+                    assert!(observed.is_none());
+                }
+                if tick == 1000 {
+                    assert!(observed.is_some());
+                    assert!(v.length() < 0.1, "speed after braking {}", v.length());
+                    break;
+                }
+            } else {
+                assert!(observed.is_some(), "lost localization at {tick}");
+            }
             queue[tick % 3] = Controls {
                 steer: c.angle.get::<radian>() / 0.4189,
                 pedal: c.pedal,
@@ -204,6 +238,7 @@ fn run(lap: bool) -> CuResult<()> {
             last_position = p;
             continue;
         }
+        let n = observed.unwrap();
         assert_eq!(
             n.fix_age,
             CuDuration::from_millis(40 + (tick as u64 - 10) % 25 * 4)
@@ -232,12 +267,12 @@ fn run(lap: bool) -> CuResult<()> {
             );
         }
     }
-    if lap {
+    if scenario == Scenario::Lap {
         assert!(
             gate > crate::laguna::COUNT,
             "timeout gate {gate}, peak error {max_error}"
         );
-    } else {
+    } else if scenario == Scenario::Slide {
         assert!(peak > 0.7, "exercise a real slide, peak {peak}");
     }
     running.stop(&mut lifecycle)?;
