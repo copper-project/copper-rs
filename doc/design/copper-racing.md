@@ -1,0 +1,617 @@
+# Copper Racing
+
+**Proposal.** Build a browser time attack where a 1:10 autonomous car races at
+the limit of grip. Model predictive contouring control (MPCC) chooses the
+line and speed together inside the track boundaries.
+Then run the same controller on a physical car. The question
+for the driver is simple. How much later could you brake if you could count on
+the next command arriving on time?
+
+## Working prototype — manual driving
+
+The first playable slice lives in [examples/cu-racing](../../examples/cu-racing).
+It runs natively with Bevy and Avian. From the workspace root, run
+`cargo run -p cu-racing`. Use `cargo test -p cu-racing` for headless checks.
+The Copper control graph, autonomous driver and browser build are future work.
+
+| Input | Action |
+| --- | --- |
+| Left stick horizontal | Progressive steering with 80% cubic expo |
+| Right stick vertical | Up for power, center to coast, down to brake |
+| A / Z | Build power / braking. Tap to trim the request. |
+| , / . | Build left / right steering. Release to unwind gradually. |
+| C | Cycle hood (default), chase, overhead and inspection views. Left/right arrows orbit in inspection. |
+| V | Cycle the shell, electronics deck and bare chassis with their aerodynamic profiles |
+| D | Toggle center differential damping between Soft (default) and Stiff (previous). The selection survives resets. |
+| M | Hold for an overhead view of the whole circuit. Driving continues. |
+| Backspace | Rejoin the nearest section facing forward, or reset on the skidpad |
+| P | Switch between the circuit and the paved skidpad |
+| R | Reset pose, velocities, steering and wheel state at the current start point |
+
+The hood camera follows chassis roll, pitch and yaw directly. Its fixed 60°
+vertical field of view and 6° downward tilt keep the hood in frame. Compare
+the nose direction with the motion of the track during a slide.
+
+### Comparing the controller and keyboard
+
+Check for “Pad connected” on the HUD. Each driving axis has a 7% center
+dead zone. The right stick stays linear. Left stick steering uses
+`0.2x + 0.8x³` after the dead zone. At 25%, 50% and 100% of usable
+travel the servo targets 1.5°, 4.8° and 24° respectively. The HUD shows
+the steering request after this curve. The test percentages below refer
+to that request. Moving either driving axis
+takes over both commands. Center both sticks or disconnect to return to
+keyboard control. Stick commands bypass the keyboard ramps and use the
+same servo, motor and tire dynamics. Compare the requested steering
+percentage (positive left) with the actual steering angle on the skidpad.
+On Linux the Bevy gamepad backend needs libudev development files to build.
+
+### Power-on circles and the truck shell
+
+Press P for a 50 m square dry skidpad, then press C twice for overhead view. The orange
+ring has a 5 m radius. From rest hold A and comma together for six seconds,
+reset and repeat with period. The regular track puts the inside tires on
+grass during this maneuver. Use the pad to isolate the drivetrain.
+
+The earlier tire law pointed the friction force using small-slip stiffness
+even at extreme wheelspin. Sliding tires now transition toward opposing
+the actual tread velocity relative to the ground. The blend spans 35% to
+100% relative sliding speed, an estimate pending tire measurements. In
+the final two seconds of the full-lock test, both directions settled at
+about 6.8–6.9 rad/s with Soft. These are simulated results. High power can still
+initiate a spin, especially when grip changes under one side of the car.
+
+**Rolling circle test.** On flat dry pavement, hold 25% steering with 40%
+power for 0.8 s and 6% power for 2 s. At about 3 m/s step to 75% steering
+and full power. With Soft the car reached 53° sideslip after 1.2 s
+and 41° at 5.8 m/s after 3 s. The headless test
+`rolling_circle_to_full_power` checks both directions at 75%. Use D then R
+to compare from the same starting point. Front Fx shows the front share
+of summed positive tire forces along each wheel under power, or the
+negative forces under braking. This excludes opposing forces and measures
+neither shaft torque nor lateral grip.
+
+The default [truck shell](../../examples/cu-racing/src/shell.rs) uses
+the supplied side and front photographs as textures and the three-quarter
+view as a shape reference. The wheelbase sets the scale. The opposite side,
+bed and tailgate are approximations. Confirm rights to the photo assets
+before redistributing them.
+
+### Aerodynamics
+
+Press V to compare the three bodies. The HUD shows the active body and
+downforce in newtons. Mass, inertia and collision geometry stay fixed at
+the loaded robot values to isolate the aerodynamic changes.
+
+The shell uses the [lift equation](https://www.grc.nasa.gov/WWW/k-12/VirtualAero/BottleRocket/airplane/lifteq.html)
+with still air at 1.225 kg/m³. Integrating the shell widths gives 0.1399 m²
+of plan area. Assume a modest net downward pressure of 5% of dynamic
+pressure over that area. The [product description](https://www.rcsuperstore.com/new-traxxas-slash-4x4-brushless-rtr-short-course-truck-w-tsm-tqi-sport/)
+claims increased downforce. The coefficient and even the sign of the net
+load need measurement. Geometry alone cannot determine either.
+
+The resultant acts at the plan area centroid, about 22 mm aft of the
+center of mass. This gives approximately 45% front and 55% rear load
+in steady level motion. Avian integrates the pitching moment and suspension
+response. Forward speed squared sets the load. Projecting the downward
+axis perpendicular to airflow keeps lift from driving the car. The model
+omits ground effect, angle-dependent pressure shifts, crosswind and stall.
+Reverse and sideways travel produce no modeled downforce.
+
+At 10, 18 and 20 m/s the shell adds 0.43, 1.39 and 1.71 N respectively.
+At a held 18 m/s, switching from the deck to the shell increased front
+axle load by 0.63 N and rear load by 0.76 N. In a separate coasting turn
+from that speed, 10% steering for 300 ms produced 0.746 rad/s yaw with
+the shell and 0.738 rad/s with the deck. This is a small effect.
+
+Drag acts at the mass center. A rough 0.043 m² frontal silhouette
+(including exposed tires) and assumed drag coefficient of 0.70 give
+0.030 m² drag area for the shell. The exposed deck retains its previous
+0.034 m² estimate. Removing the deck reduces that estimate to 0.026 m².
+Neither exposed configuration gets an assumed vertical force. Compare
+coast-down traces and changes in axle load versus speed on each body
+before using these estimates for a hardware deployment.
+
+### Keyboard and grip checks
+
+Both axes build from neutral to full in 600 ms and return from full to
+neutral in 1 s on release. Pressing the opposite key removes full input
+in 80 ms, then builds the other way. Partial travel takes proportionally
+less time. When keys overlap the newer press takes priority. A 60 ms
+pulse followed by 100 ms off maintains a partial request. The HUD shows
+power and brake requests and the actual steering angle. Motor and servo
+dynamics still apply after the keyboard mapping.
+
+The [Gym concrete reference](https://f1tenth-gym.readthedocs.io/_/downloads/en/latest/pdf/#page=18)
+sets μ to 1.0489. The combined-slip curve now reaches μ times normal
+load before falling to 88% in a full slide. Its shape remains an estimate.
+The flat skidpad test measured 0.76 g averaged over one second at about
+5.5 m/s, 12° steering and 20% power. In a separate recovery test starting
+at 10.2 m/s and 13° sideslip, a 100 ms countersteer request followed by
+centering left 1.3° of sideslip after 400 ms at 40% power. These fixtures send direct commands, bypassing the keyboard.
+
+### Braking
+
+Z requests braking at the single motor. The same three differentials act
+under power and braking. Tire loads, grip and shaft speeds determine how
+much braking force each contact delivers. The HUD reports the front share
+of longitudinal braking force at the tire patches. Around −100% slip
+indicates a locked wheel during forward motion.
+
+**Straight-line braking comparison.** At equal acceleration the distance
+scales with speed squared. Divide full-size speeds by √10 for a 1:10
+distance comparison. Thus 150 km/h becomes 13.18 m/s and 68 km/h becomes
+about 6 m/s. The HUD displays actual RC speed.
+
+| Initial speed | Gym to 6 m/s | Deck to 6 m/s | Shell to 6 m/s | Shell to rest |
+| --- | ---: | ---: | ---: | ---: |
+| 13.18 m/s | 7.24 m | 9.33 m | 9.41 m | 11.87 m |
+| 18 m/s | 15.14 m | 18.44 m | 18.66 m | 21.13 m |
+| 20 m/s | 19.14 m | 22.78 m | 23.12 m | 25.58 m |
+
+Run `cargo test -p cu-racing full_brake_distances -- --nocapture` for
+both body profiles. Start on level pavement with rolling wheels and zero
+motor current, then command full brake immediately. Rest means below
+0.05 m/s. The [Gym acceleration constraint](https://github.com/f1tenth/f1tenth_gym/blob/main/gym/f110_gym/envs/dynamic_models.py#L39-L51)
+allows 9.51 m/s² braking over this interval. Its high-speed power reduction
+applies only to acceleration. The simulator now limits motor braking to
+64 A and shaft braking power to 550 W. This moves the onset of power
+limiting from 7.9 to 18.4 m/s of equivalent tread speed. The previous
+60 A and 222 W assumptions gave long high-speed stops. In the 2° sideslip
+test, 65 A exceeded 50% peak wheel slip. At 72 A the turn-in test also
+lost lateral authority. The selected limits still allow wheel lock and
+use the same motor and differentials as before.
+
+These estimates describe the simulator only. Shaft power does not
+account for conversion losses, battery charge acceptance or temperature.
+The [VESC setup guide](https://vesc-project.com/node/180) distinguishes
+motor and battery limits. Measure both and log actual speed during stops
+before treating these results as physical car performance.
+
+**Combined braking and cornering.** The old square-root law kept increasing
+cornering stiffness as the outside front loaded up. In a 10.6 m/s turn
+with Soft, the inside rear reached 119% braking slip after 0.5 s while
+the car rotated. Straight-line runs averaged 0.79 g on launch over 0.8 s
+and reached about 0.71 g under braking. Coasting through the turn still
+produced about 0.80 g lateral acceleration at 0.6 s.
+
+The revised model uses the [Pacejka cornering stiffness load curve](https://www.kesterbroatch.com/assets/racing-simulator/Laptime-Simulator.pdf#page=71)
+normalized to the Gym coefficients at static load. The estimated stiffness
+peak is 9 N per tire. Front differential damping increased from 1.6 to
+2.4 N·s/m to limit left-right speed differences. Rear damping stays at
+0.8 N·s/m. Peak friction and center settings are unchanged.
+These are simulation choices. Measure tire force versus slip angle under
+several loads and differential torque versus speed before hardware use.
+
+Hold 25% steering (6°) for 100 ms before braking and keep steering fixed.
+With the shell, Soft and full brake, peak sideslip was 13.8° and sideslip
+at 0.6 s was 5.1°. At 60% brake these were 14.8° and 9.7°. The regression
+checks both directions for peak sideslip, lateral acceleration and exit
+speed. With the exposed deck at 40% steering and 60% brake the car still reached 79° sideslip
+in one second. Repeat this case when refining the tire and differential fits.
+
+### Where to resume
+
+1. **Drive the lap.** Start at the checkered line. The signs show the turn
+   number and distance to its modeled apex in meters. The labels **15**,
+   **10** and **5** omit the unit. Short approaches omit
+   boards that would overlap the previous corner. T8 covers the Corkscrew
+   pair. The boards give distances only. Braking points depend on speed.
+2. **Check the crest.** Follow the uphill straight past T6 through T7,
+   then turn left at T8 and right at T8A. Use Backspace to repeat a section
+   and R for the grid. Falling below the circuit returns the car to the
+   nearest section. P still switches to the isolated dry skidpad.
+3. **Tune from observations.** [car.rs](../../examples/cu-racing/src/car.rs)
+   applies four spring-damper and combined-slip tire forces at Avian ray
+   hits. The chassis runs at 250 Hz with two solver substeps and 16 tread
+   speed updates per wheel per tick. Front steering uses Ackermann geometry.
+   The HUD shows world-relative roll and pitch, body sideslip, normal loads
+   in newtons and longitudinal slip percentages. Slip uses a 1 m/s speed
+   floor near rest. A positive slip indicates overspeed in forward travel.
+4. **Validate before automation.** [tests.rs](../../examples/cu-racing/src/tests.rs)
+   checks static equilibrium, launch and braking, cornering, crest unloading,
+   landing recovery, descent dimensions and the lap seam. Next, compare measured stopping
+   distances and steering ramps with the Gym reference, then repeat against
+   recordings from a loaded physical car. Keep these fixtures when adding
+   the baseline tracker and actuator queue.
+
+### Straight jump regression
+
+The original synthetic two-hairpin circuit remains a headless test fixture.
+The fixture holds A from the grid. The car crosses the curbs and grass
+on the way down. The suspension rays read individual surface materials.
+The chassis contacts one welded Avian mesh with internal edge correction
+across all materials. This prevents the underside from catching on triangle
+edges when the suspension bottoms out. The original landing lost over
+10 m/s of forward speed in a single 4 ms tick.
+
+Run `cargo test -p cu-racing straight_crest_jump_lands_and_recovers`.
+The test follows the jump through all four wheels unloading, touchdown and
+recovery 34 m down the starting direction. With the original immediate full-power request, the car also landed upright in
+headless simulation sweeps at lateral offsets of ±0.3, ±0.6 and ±0.9 m.
+
+### Hardware target and calibration
+
+The [current RoboRacer Core Kit](https://orders.ambimat.com/product/roboracer-core-kit/)
+uses a Slash 4×4 Brushless 68454-4 with one V3200 motor, VESC 6 MkVI,
+Jetson Orin Nano Super and Hokuyo lidar. The procedural
+[car model](../../examples/cu-racing/src/model.rs) approximates the chassis
+from the supplied overhead photo and the [F1TENTH deck layout](https://f1tenth.readthedocs.io/en/ros1/getting_started/build_car/upper_level_chassis.html).
+It is suitable for visual inspection. Sensor poses, component clearances
+and the simplified chassis collision box need physical measurements.
+
+[drivetrain.rs](../../examples/cu-racing/src/drivetrain.rs) uses the
+[68454-4 gearing and tire reference](https://www.rctunelab.com/vehicles/traxxas-slash-4x4-brushless)
+with 18/54 teeth, 37/13 axle reduction and 109.2 mm tire diameter.
+Motor speed follows the four-wheel average through the reduction.
+Three viscously damped differential modes allow wheel speed differences
+across axles and left to right. Braking acts on the motor.
+Soft and Stiff use effective center damping of 4 and 32 N·s/m respectively
+in tread-speed coordinates. Both are estimates. The [68454-4 parts list](https://www.rcflight.se/pdf/pdf.aspx?a07=9521)
+lists a 500K center assembly. Fluid grade alone cannot determine torque
+versus axle speed difference. The [Gym single-track model](https://github.com/f1tenth/f1tenth_gym/blob/main/gym/f110_gym/envs/dynamic_models.py#L109-L160)
+takes longitudinal acceleration and steering rate directly. It has no
+individual wheel speeds or center torque to fit. Measure the installed
+center drive under load before choosing a hardware baseline.
+
+The HUD reports modeled phase current and mechanical RPM. The
+[F1TENTH stack](https://github.com/f1tenth/f1tenth_system/blob/foxy-devel/f1tenth_stack/config/vesc.yaml)
+uses electrical RPM and a calibrated steering servo position.
+
+The [Gym reference](f1tenth-gym.json) still supplies the 330.2 mm wheelbase,
+mass, center of mass, yaw inertia, cornering coefficients, dry friction and
+drive envelope. Verify the following on the loaded car before deployment.
+
+| Estimate in this simulation | Measurement needed |
+| --- | --- |
+| 254 mm track, zero front toe, 2.5° toe-in per rear wheel from a [related Slash variant](https://traxxas.com/media/productattach/C-68386-4/2/68386-4-OM-EN-R00.pdf#page=23) | Measure loaded geometry, toe and rolling radius on the exact chassis |
+| 640 N/m springs, 24 N·s/m dampers, pitch/roll inertias 0.041/0.019 kg·m² | Corner weights, ride height, bounce and roll response |
+| 24 ms steering and 18 ms motor response, 64 A brake current and 550 W shaft braking power limits | Log step responses, current limits, motor pole pairs and servo travel. These values are simulation assumptions only. |
+| 0.075 kg equivalent wheel mass, rotor inertia 0.000009 kg·m², differential damping, rolling and aerodynamic drag | Coast-down, wheel spin and split-grip tests |
+| Combined-slip saturation, 9 N peak cornering stiffness load, grass friction 0.48 | Repeat fixed-radius, steering ramp and braking maneuvers on measured surfaces |
+
+**Deck regression result.** In the flat-road braking fixture, both runs enter at
+about 10.6 m/s longitudinal speed and 2° sideslip. Changing only rear alignment
+at brake application with Soft gave 1.03° peak absolute yaw with zero toe and 1.30°
+with 2.5° per side. The test bounds both below 2° since toe no longer reduces peak yaw in this case. The result
+does not establish real stopping performance. Next, collect and compare
+time-aligned wheel speed, motor current, IMU and steering traces. The 1 kHz
+target below remains a separate benchmark.
+
+## The lap
+
+Open in hood view approaching the blind crest at Laguna Seca. The car
+commits to the Corkscrew, drops through the left-right and accelerates
+toward Rainey Curve. Show the braking point, tire slip and lap delta.
+Let the visitor turn up aggression, then inject a delay just before turn-in.
+
+Draw a translucent car at the predicted pose when the command takes effect.
+Connect it to the pose at measurement time. At 20 m/s, a 10 ms delay costs
+20 cm of travel even before accounting for brake response. Show the actual
+distance once the command lands. Let visitors compare a fixed delay with
+bursty jitter at the same mean delay.
+
+Pause on the first excursion or supervisor intervention. One scrubber links
+three views of that moment.
+
+- **Chase** shows the car, ghost lap and sector times.
+- **Engineering** overlays sensor observations, predicted path, grip limits
+  and braking envelope on the track.
+- **Runtime** follows the observation from its time of validity through task
+  execution to actuation. Mark stale inputs and missed deadlines separately.
+
+Click a task to inspect its typed inputs, output, RON wiring and Rust source.
+Make changing one braking margin and racing the previous lap the first tutorial.
+
+## Flagship circuit — Laguna Seca at 1:10
+
+The native demo now uses [laguna.rs](../../examples/cu-racing/src/laguna.rs)
+for a continuous 360.17 m lap through T1–T11 including T8A. The hand-built
+Bézier plan uses the [Laguna Seca diagram](https://commons.wikimedia.org/wiki/File:Laguna_Seca.svg)
+as a visual reference. The [raceway's published dimensions](https://weathertechraceway.com/pages/track-information)
+constrain lap length and the Corkscrew. The rest of the vertical profile,
+individual radii and curb placement are estimates. For manual driving,
+the pavement is deliberately widened from 1.30 m to 2.00 m, about 6.5
+truck widths. Both edge lines and distance boards moved 35 cm outward.
+The centerline, grades and braking distances are unchanged.
+The model has no banking. Use surveyed geometry for physical trials.
+
+[track.rs](../../examples/cu-racing/src/track.rs) samples the lap at about
+10 cm intervals. Eight strips across the asphalt keep the steeper inner
+edge of a downhill turn from changing the centerline normal. Curbs rise
+4–8 mm beside white limits. The grass extends to 2 m from the centerline
+and tapers to 1.65 m inside tight bends to prevent overlapping triangles.
+[neighborhood.rs](../../examples/cu-racing/src/neighborhood.rs) adds visual
+scenery outside the racing surface. Full-size houses, garden fences, trees,
+a 76 cm patio table and chairs establish the RC scale. Scenery and boards
+have no collision shapes. The streetscape is fictional.
+
+Headless checks cover lap closure, turn direction, shoulder geometry, drops,
+board distances, recovery on the hill and Avian rays at the center and
+2 cm inside both asphalt edges at all 3,602 sections.
+
+| Feature | Full size | Simulation |
+| --- | ---: | ---: |
+| Lap length | 2.238 miles | 360.17 m |
+| Turn 8 entry through 8A exit | 450 ft | 13.72 m |
+| Drop over that section | 59 ft | 1.80 m |
+
+Scale all three axes uniformly to preserve grade and banking. Keep gravity
+and car parameters in SI units. Derive speed from the model and available
+grip. A scaled track does not imply a scaled lap time.
+
+### Next step for surveyed geometry
+
+1. Check [USGS elevation coverage](https://www.usgs.gov/the-national-map-data-delivery/gis-data-download)
+   and obtain compatible, licensed orthophotography. Record dates, datums,
+   resolution, attribution and redistribution terms. Verify point density
+   on pavement before promising bank or curb accuracy.
+2. Trace both pavement edges from the approach to Turn 8 through Turn 9.
+   Register imagery and ground returns in local metric coordinates. Exclude
+   bridge decks and vegetation. Fit smooth road cross sections and flag
+   inferred elevations or banking. Preserve the crest through smoothing.
+3. Derive the driving surface, collision mesh, camera occlusion and visible
+   asphalt from the same cross sections. Bake scenery separately at multiple
+   detail levels. Render the approach from onboard and trackside cameras
+   to check when the downhill exit becomes visible.
+4. Use surface distance for progress and the local road frame for MPCC
+   errors and clearance. Include gravity along the slope and account for
+   bank and crest unloading in available tire force. Test against a flat
+   version with identical horizontal geometry, grip and controller settings.
+5. Validate the drop, section length and continuity of normals. Log minimum
+   tire load, braking point and exit speed. If contact is lost, flag the
+   run as outside the bicycle model's validity. Expand to the full circuit
+   only after validating this section, then check lap length and seam.
+
+The signature replay freezes just before the crest. Overlay the planned
+path from the known map, what the camera can currently see and the predicted
+pose when braking takes effect. Race the same approach with delayed vision
+to show whether localization uncertainty changes the commitment point.
+
+## Reference car and dynamics
+
+Target the 1:10 Traxxas Slash 4x4 Premium chassis from the
+[F1TENTH build guide](https://f1tenth.readthedocs.io/en/ros1/getting_started/build_car/).
+Start with the [saved parameter set](f1tenth-gym.json) from
+[F1TENTH Gym](https://f1tenth-gym.readthedocs.io/en/stable/customized_usage.html).
+These values describe a reference F1TENTH car on concrete. They give a
+330.2 mm wheelbase, 3.74 kg mass and 0.04712 kg·m² yaw inertia. The 20 m/s
+model limit says nothing about achievable speed on our build.
+
+Use the [single-track equations](https://github.com/f1tenth/f1tenth_gym/blob/main/gym/f110_gym/envs/dynamic_models.py)
+as a numerical reference. Compare straight braking, steering ramps and the
+low-speed transition against the upstream model before adding tire saturation
+and actuator dynamics. The [visual model](https://github.com/f1tenth/f1tenth_simulator/blob/master/racecar.xacro)
+is a simple rendering reference. Reconcile its dimensions with the physics.
+
+For hardware, measure the loaded car's mass distribution, steering response,
+drive and brake delays and grip. Validate on separate recorded maneuvers.
+Fuse camera corrections with IMU and wheel speed, tracking observation age
+and wheel slip. Keep simulated ground truth available for estimator scoring.
+
+## Copper graph and simulation
+
+Start headless with one car, a known circuit and a fixed simulation step.
+Use a dynamic bicycle model with tire saturation and steering and brake
+response limits. Give the controller timestamped synthetic pose, wheel speed
+and IMU observations. Reserve exact simulator state for scoring and rendering.
+
+```text
+camera pose + IMU + wheel speed → estimator → timestamped state
+                                      │             │
+                                      ↓             ↓
+track geometry + limits → MPCC → validated plan → tracker
+                                                    ↓
+state + plan age + operator mode ──────────────→ supervisor
+                                                    ↓
+next observations ← plant ← actuator queue ← applied command
+```
+
+Use typed messages across each boundary. Share estimation, planning, tracking
+and supervision between missions. Swap the simulated sensors and plant for
+device sources and actuator bridges on hardware. Keep the browser renderer
+and pit-wall telemetry outside the control loop.
+
+| Proposed message | Fields needed for control and diagnosis |
+| --- | --- |
+| VehicleState | Estimate time, pose, body velocities, yaw rate, steering, uncertainty, last valid observation time per sensor |
+| PlanRequest | Sequence, state snapshot, predicted application time, queued commands, track and limits revisions |
+| RacePlan | Request ID, validity interval, timed states and inputs, progress, minimum margins, solver status and iteration count |
+| DriveCommand | Tick, consumed plan ID, steering and drive requests, limited outputs, supervisor mode and reason |
+
+Schedule sensor acquisition, delivery and actuator response separately on
+robot time. Preserve acquisition time through delays. Propagate a short
+history of IMU and wheel updates after each delayed camera correction.
+Reject observations outside that history and increase uncertainty during
+dropouts. Test wheel slip and stale camera data separately. A fresh estimator
+timestamp alone cannot establish that localization is current.
+
+## MPCC chooses the racing line
+
+Follow the [Liniger MPCC formulation](https://github.com/alexliniger/MPCC)
+as a starting point. The centerline provides coordinates for progress and
+clearance. The car can enter wide, clip the apex and use the exit width.
+Show the predicted line moving as the available grip or latency changes.
+
+### Track and prediction model
+
+1. Fit a periodic centerline indexed by arc length in meters. Tabulate tangent,
+   normal, curvature and left and right widths. Validate the seam and narrow
+   sections offline. Project locally around the previous position to avoid
+   jumping between adjacent legs of a hairpin.
+2. Predict position, heading, longitudinal and lateral velocity, yaw rate and
+   steering angle. Add unwrapped virtual progress s. Optimize steering rate,
+   longitudinal acceleration and virtual progress rate v_s. Integrate
+   s[k+1] = s[k] + dt * v_s[k]. Wrap only for track lookup.
+3. Start the prediction at expected actuation time by propagating the measured
+   state through commands already queued. Use a low-speed kinematic model
+   transitioning to a dynamic bicycle model. Keep the simulation plant
+   independent so tire, grip and delay mismatch appear in tests.
+4. Project position error relative to the centerline point at s onto the
+   tangent (lag error) and normal (contouring error). Penalize lag strongly
+   and bound virtual progress relative to physical motion. A stationary car
+   must never earn progress by advancing s alone.
+
+### Objective and constraints
+
+Minimize the sum over the horizon of
+
+```text
+dt * (w_contour * contour_error² + w_lag * lag_error²
+    + w_slip * sideslip² + input_cost + input_change_cost
+    - w_progress * v_s)
+```
+
+Normalize errors by physical scales before tuning weights. Start with a
+modest contour penalty so using the full track width is worthwhile. Let the
+aggression control adjust progress reward within a tested range. Keep
+supervisor thresholds and physical limits independent of this slider.
+
+- Check the swept car footprint against both boundaries, including clearance
+  for localization uncertainty and tracking error. Check between knots too.
+- Bound steering angle, steering rate, speed, acceleration and braking.
+  Constrain combined lateral and longitudinal tire demand using a conservative
+  grip estimate. Braking into a corner consumes available lateral force.
+- Precompute a conservative speed envelope by propagating braking limits
+  backward from upcoming turns. Check terminal speed against this envelope
+  and verify a braking continuation. Reject a fast plan that ends just
+  before a bend with no room left to slow down.
+
+Score actual laps using ordered gates, track containment and simulated
+vehicle pose independently of solver progress. Compare against a geometric
+tracker following the centerline with a curvature-based speed profile. Give
+both controllers the same sensors, actuator limits and disturbance script.
+
+## Deadline and plan handoff
+
+Treat these rates as experiments. Measure the achievable actuator update
+rate separately from the software loop.
+
+| Work | Initial target | Scheduling rule |
+| --- | --- | --- |
+| Plant, state propagation, tracker and supervisor | 1 ms tick | Advance without waiting for optimization or rendering |
+| MPCC | New request every 20 ms | One active solve, retain only the newest pending request |
+| Prediction | 20 intervals of 25 ms | Shift warm starts by elapsed robot time, interpolating between knots |
+| Display | Browser refresh | Read completed snapshots, skip frames under load |
+
+The initial 0.5 s horizon covers only 10 m at 20 m/s. Sweep horizon length
+and knot spacing against hairpin entry speed, solve cost and clearance.
+The request period and knot interval differ, so advancing the solver by
+one knot per request would cause timing drift.
+
+1. Seed the first solve from the conservative baseline. Shift subsequent
+   solutions to the new application time. Reset on a discontinuous pose
+   correction, changed track or invalid warm start.
+2. Prototype sequential quadratic programming with a capped number of
+   linearizations and bounded inner solver iterations. Evaluate native and
+   WebAssembly support, numerical stability and workspace needs before
+   choosing a solver. Reject nonfinite values and failed solves explicitly.
+3. Roll each candidate through the nonlinear prediction model. Check bounds,
+   residuals, clearance and braking continuation before publication. Keep
+   the best validated candidate if optional refinement runs out of time.
+4. Publish a complete versioned plan at a tick boundary. Discard obsolete
+   requests and expired results. Sample the plan at expected actuation time
+   and correct tracking error with state feedback. PID remains an option
+   for low-level speed control.
+5. In deterministic simulation, schedule solver work and result delivery by
+   tick. On native hardware isolate solving from the fast loop and log the
+   actual publication tick. Verify that deliberately blocking the solver
+   cannot block the tracker. Benchmark the handoff before choosing a Copper
+   execution layout.
+
+### Supervisor behavior
+
+| Condition | Proposed response |
+| --- | --- |
+| Fresh state and valid plan | Track within independently checked command limits |
+| Late or infeasible solve | Continue the prior plan only while its remaining trajectory passes current checks |
+| Rising uncertainty or reduced grip | Reduce speed and request a more conservative plan |
+| Expired plan, invalid state or lost control authority | Leave racing mode, invoke the platform-specific stop policy and latch the reason |
+
+Recheck freshness, deviation and limits on every fast tick. Require explicit
+rearming after a stop. Set thresholds from measured actuation and stopping
+tests before physical trials. The software supervisor cannot cover a stalled
+runtime or failed actuator. Keep an independent hardware stop path.
+
+## Rewind or race the ghost
+
+| Action | What stays fixed | What to compare |
+| --- | --- | --- |
+| Verify replay | Same build and target, recorded inputs, robot time and restored task state | Compare steering, drive and supervisor outputs bit for bit each cycle. Report the first differing tick and field. |
+| Diagnose a change | Same recorded observations, one controller change | Find the first different decision and inspect its inputs. The recording describes the original lap. |
+| Race the ghost | Same starting snapshot, track, seed and scripted disturbances | Simulate each controller with its own vehicle and fresh observations. Overlay white baseline and copper challenger, with time delta at equal track distance. |
+
+Record plan publication, rejection and consumption ticks. First replay the
+fast loop using recorded plans. Separately rerun the optimizer from recorded
+requests and warm starts, comparing candidate outputs before applying the
+recorded publication schedule. Report these checks separately so replaying
+a recorded plan cannot hide solver divergence.
+
+For a mid-lap restart, capture estimator history, active plan, solver warm
+start, pending requests, supervisor latch, plant state, pending sensor
+and actuator events, random generator state and scenario position. Check that
+restarting the unchanged simulation reproduces the original finish. Keep wall
+clock profiling data out of the equality check.
+
+## Acceptance scenarios
+
+| Scenario | Evidence to save |
+| --- | --- |
+| Dry hairpin and lap seam | Valid lap, minimum footprint clearance, braking point, sector delta versus baseline, continuous progress |
+| Equal mean delay with different jitter | Measurement age, command application distance, missed deadlines and first diverging command |
+| Unexpected wet patch | Predicted versus measured slip, grip estimate, intervention tick and track exits |
+| Solver stall, infeasible problem and invalid numeric result | Separate reason codes, last accepted plan ID, expiry tick and uninterrupted supervisor trace |
+| Camera dropout during braking | Last camera acquisition time, uncertainty, mode transitions and reproducible stop request |
+
+Keep failed runs in the report. Rank only complete laps within track limits
+that pass scenario checks. Show the fastest valid lap alongside completion
+rate and lap-time spread over a published seed set.
+
+## Evidence and milestones
+
+Continue in `examples/cu-racing`. Keep the first test small
+enough to run headlessly without a browser, GPU or physical devices.
+
+1. **Model and baseline.** Pin reference dynamics fixtures, construct one
+   hairpin and test the baseline tracker, projection, gate ordering and
+   actuator queue. Save a reproducible clean run and a late-braking case.
+2. **Headless MPCC.** Compare braking points and exit speed on the same bend.
+   Extend to a closed lap. Run the acceptance scenarios above.
+   Reproduce the intervention from a keyframe. Change one margin and show
+   where the two closed-loop trajectories separate.
+3. **Browser time attack.** Validate the native lap against survey
+   data and port the course to the browser. Ship the three views, rewind and ghost comparison.
+   Add wet patches, obstacles and sensor dropout as repeatable scenarios.
+   Check that changing render rate leaves the control trace unchanged.
+4. **Native benchmark.** Explore a 1 kHz inner loop as a target. Publish
+   hardware, build, logging settings, workload, duration and raw traces.
+   Report p50, p99, p99.9 and maximum execution time, deadline misses, CPU
+   use and observation-to-actuation latency under idle and stressed conditions.
+   Separate injected delays from measured costs. Browser frame rate cannot
+   establish a real-time guarantee.
+5. **Physical car.** Evaluate an F1TENTH-style platform. Validate actuator
+   timing, loss of command, independent watchdog, manual takeover and
+   hardware emergency stop on a bench before low-speed closed-course trials.
+   Keep fault injection in simulation. Compare synchronized onboard logs
+   with the model before increasing speed.
+
+## Reuse and follow-up work
+
+Start from the [BalanceBot](../../examples/cu_rp_balancebot) simulation and
+hardware split. Evaluate [cu-pid](../../components/tasks/cu_pid) for low-level
+speed tracking, [cu-bmi088](../../components/sources/cu_bmi088) for inertial data,
+[cu-aligner](../../components/tasks/cu_aligner) for sensor alignment and
+[cu-crsf](../../components/bridges/cu_crsf) for operator input. Confirm device
+compatibility and rates before choosing hardware. A VESC interface, vehicle
+model, racing controller and supervisor are candidate new components.
+
+Once the baseline is measurable, explore bounded trajectory refinement using
+the [anytime example](../../examples/cu_anytime_rrt_star), compare
+[profile-guided schedules](profile-guided-scheduling.md), and stream a pit-wall
+twin over a lossy link. Keep optional planning work outside the mandatory
+control budget. Record refinement decisions if they depend on elapsed time.
+
+The longer-term goal is head-to-head racing with independent Copper runtimes,
+limited perception and overtaking. A community leaderboard could run submitted
+controllers on identical scenarios and compute budgets, publishing consistency,
+constraint violations and resource use alongside lap times.

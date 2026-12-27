@@ -157,6 +157,7 @@ members = [
   "examples/cu_peer_triangulation",
   "examples/cu_python_task_demo",
   "examples/cu_run_in_sim",
+  "examples/cu-racing",
   "examples/cu_rp_balancebot",
   "examples/cu_standalone_structlog",
   "examples/cu_zenoh",

@@ -1,0 +1,714 @@
+//! Exercise the same suspension, wheel and rigid body systems without a GPU.
+use super::*;
+use bevy::mesh::MeshPlugin;
+use bevy::time::TimeUpdateStrategy;
+use std::time::Duration;
+
+fn fixture() -> (App, Entity) {
+    fixture_on(false)
+}
+
+fn fixture_on(circuit: bool) -> (App, Entity) {
+    let mut app = App::new();
+    app.add_plugins((
+        MinimalPlugins,
+        TransformPlugin,
+        AssetPlugin::default(),
+        MeshPlugin,
+        simulation,
+    ))
+    .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+        1. / HZ,
+    )));
+    if circuit {
+        app.init_asset::<StandardMaterial>()
+            .add_systems(Startup, track::spawn_fixture);
+    }
+    app.finish();
+    app.cleanup();
+    if !circuit {
+        app.world_mut().spawn((
+            RigidBody::Static,
+            Collider::cuboid(200., 1., 200.),
+            Transform::from_xyz(0., -0.5, 0.),
+        ));
+    }
+    let id = app.world_mut().spawn(chassis()).id();
+    advance(&mut app, 250);
+    (app, id)
+}
+
+fn advance(app: &mut App, ticks: usize) {
+    for _ in 0..ticks {
+        app.update();
+    }
+}
+
+#[test]
+fn static_equilibrium() {
+    let (app, id) = fixture();
+    let body = app.world().entity(id);
+    let height = body.get::<Position>().unwrap().y;
+    let loads = body.get::<Car>().unwrap().wheels.map(|wheel| wheel.load);
+    assert!((height - 0.074).abs() < 0.001, "{height}, {loads:?}");
+    assert!((loads.iter().sum::<f32>() - 3.74 * 9.81).abs() < 0.1);
+    assert!(loads[0] > loads[2]);
+}
+
+#[test]
+fn launch_and_braking() {
+    let (mut app, id) = fixture();
+    app.world_mut().resource_mut::<Controls>().pedal = 1.;
+    advance(&mut app, 200);
+    let body = app.world().entity(id);
+    let speed = -body.get::<LinearVelocity>().unwrap().z;
+    let wheels = body.get::<Car>().unwrap().wheels;
+    assert!((5.0..7.7).contains(&speed), "{speed}");
+    assert!(wheels[0].load < wheels[2].load && wheels[0].slip > 0.);
+    assert!(body.get::<Rotation>().unwrap().0.x > 0.);
+    app.world_mut().insert_resource(Controls {
+        pedal: -1.,
+        ..default()
+    });
+    advance(&mut app, 50);
+    let body = app.world().entity(id);
+    let wheels = body.get::<Car>().unwrap().wheels;
+    assert!(wheels[0].load > wheels[2].load && wheels[2].slip < 0.);
+    assert!(body.get::<Rotation>().unwrap().0.x < 0.);
+    advance(&mut app, 250);
+    assert!(app.world().get::<LinearVelocity>(id).unwrap().length() < 0.05);
+}
+
+#[test]
+fn left_turn_loads_outside_and_builds_slip() {
+    let (mut app, id) = fixture();
+    app.world_mut().resource_mut::<Controls>().pedal = 1.;
+    advance(&mut app, 180);
+    app.world_mut().insert_resource(Controls {
+        steer: 1.,
+        ..default()
+    });
+    advance(&mut app, 35);
+    let body = app.world().entity(id);
+    let wheels = body.get::<Car>().unwrap().wheels;
+    assert!(wheels[1].load > wheels[0].load);
+    assert!(wheels[1].angle > 0.1);
+    assert!(body.get::<AngularVelocity>().unwrap().y > 0.);
+    assert!(body.get::<Rotation>().unwrap().0.z < 0.);
+}
+
+#[test]
+fn straight_crest_jump_lands_and_recovers() {
+    let (mut app, id) = fixture_on(true);
+    let mut keys = ButtonInput::default();
+    keys.press(KeyCode::KeyA);
+    app.insert_resource(keys)
+        .add_systems(FixedUpdate, manual_input.before(drive));
+    let mut previous_speed = 0.;
+    let mut airborne = false;
+    let mut checked_crest = false;
+    for _ in 0..1100 {
+        app.update();
+        let body = app.world().entity(id);
+        let p = body.get::<Position>().unwrap().0;
+        let wheels = &body.get::<Car>().unwrap().wheels;
+        let speed = -body.get::<LinearVelocity>().unwrap().z;
+        if !checked_crest {
+            assert!(p.x.abs() < 0.01 && p.y > 0.04, "approach {p}");
+            if p.z < -18.6 {
+                let load: f32 = wheels.iter().map(|w| w.load).sum();
+                assert!(load < 32., "{load} N at {p}");
+                checked_crest = true;
+            }
+        } else {
+            airborne |= wheels.iter().all(|w| w.load == 0.);
+            // A snag on a mesh edge used to cost over 10 m/s in one tick.
+            assert!(
+                previous_speed - speed < 1.,
+                "{previous_speed} to {speed} m/s at {p}"
+            );
+            let up = body.get::<Rotation>().unwrap().0 * Vec3::Y;
+            assert!(up.y > 0.7, "chassis tipped at {p}");
+            if p.z < -34. {
+                assert!(airborne && wheels.iter().all(|w| w.load > 0.));
+                assert!(up.y > 0.98 && speed > 12. && p.x.abs() < 1., "landing {p}");
+                return;
+            }
+        }
+        previous_speed = speed;
+    }
+    panic!("car did not clear the descent");
+}
+
+#[test]
+fn descent_length_drop_and_seam() {
+    let road = track::circuit();
+    let descent = &road[240..=380];
+    let distance: f32 = descent
+        .windows(2)
+        .map(|pair| pair[0].center.distance(pair[1].center))
+        .sum();
+    assert!((distance - 13.72).abs() < 0.001);
+    assert!((road[380].center.y + 1.8).abs() < 0.001);
+    let seam = road[0].center - road.last().unwrap().center;
+    assert!(seam.length() < 0.1 && seam.normalize().dot(Vec3::NEG_Z) > 0.999);
+}
+
+#[test]
+fn braking_with_initial_sideslip() {
+    let baseline = braking_yaw(0.);
+    let aligned = braking_yaw(Alignment::default().rear_toe);
+    assert!(
+        // Both setups should arrest the disturbance. Toe also consumes
+        // lateral grip, so its effect on peak yaw can change under braking.
+        aligned < 2. && baseline < 2.,
+        "peak yaw {aligned}°, zero toe {baseline}°"
+    );
+}
+
+fn braking_yaw(toe: f32) -> f32 {
+    let (mut app, id) = fixture();
+    app.world_mut().resource_mut::<Controls>().pedal = 1.;
+    advance(&mut app, 375);
+    app.world_mut().insert_resource(Controls::default());
+    advance(&mut app, 75);
+    let speed = -app.world().get::<LinearVelocity>(id).unwrap().z;
+    assert!((10.4..10.8).contains(&speed));
+    // Switch only alignment at the brake command for a matched-state comparison.
+    app.world_mut().resource_mut::<Alignment>().rear_toe = toe;
+    app.world_mut().get_mut::<LinearVelocity>(id).unwrap().x = speed * 2f32.to_radians().tan();
+    app.world_mut().resource_mut::<Controls>().pedal = -1.;
+    let mut yaw = 0f32;
+    let mut slip = 0f32;
+    for _ in 0..500 {
+        app.update();
+        let body = app.world().entity(id);
+        yaw = yaw.max(
+            body.get::<Rotation>()
+                .unwrap()
+                .0
+                .to_euler(EulerRot::YXZ)
+                .0
+                .to_degrees()
+                .abs(),
+        );
+        if body.get::<LinearVelocity>().unwrap().length() > 2. {
+            for w in body.get::<Car>().unwrap().wheels {
+                slip = slip.max(-w.slip);
+            }
+        }
+    }
+    assert!(slip < 0.5, "peak braking slip {slip}");
+    assert!(app.world().get::<LinearVelocity>(id).unwrap().length() < 0.05);
+    yaw
+}
+
+#[test]
+fn trail_braking_transfers_load_and_brakes_both_axles() {
+    let (mut app, id) = enter_trail_braking(0.25, 1.);
+    advance(&mut app, 100);
+    let car = app.world().get::<Car>(id).unwrap();
+    let [fl, fr, rl, rr] = car.wheels;
+    assert!(car.motor.current < 0.);
+    assert!(fl.load + fr.load > rl.load + rr.load);
+    assert!(fl.longitudinal + fr.longitudinal < 0.);
+    assert!(rl.longitudinal + rr.longitudinal < 0.);
+    assert!(fr.load > fl.load && rr.load > rl.load);
+}
+
+#[test]
+fn keyboard_modulates_power_and_steering() {
+    let (mut app, id) = fixture();
+    let mut keys = ButtonInput::default();
+    keys.press(KeyCode::KeyA);
+    keys.press(KeyCode::Comma);
+    app.insert_resource(keys)
+        .add_systems(FixedUpdate, manual_input.before(drive));
+    advance(&mut app, 25);
+    let input = app.world().resource::<Controls>();
+    assert!((input.steer - 1. / 6.).abs() < 0.001 && input.pedal == input.steer);
+    let angle = app.world().get::<Car>(id).unwrap().steering.to_degrees();
+    assert!((2.5..4.).contains(&angle));
+
+    let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+    keys.release(KeyCode::Comma);
+    keys.release(KeyCode::KeyA);
+    advance(&mut app, 25);
+    let input = app.world().resource::<Controls>();
+    assert!((input.steer - 1. / 15.).abs() < 0.001 && input.pedal == input.steer);
+
+    let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+    keys.press(KeyCode::Period);
+    keys.press(KeyCode::KeyZ);
+    advance(&mut app, 160);
+    let input = app.world().resource::<Controls>();
+    assert_eq!((input.steer, input.pedal), (-1., -1.));
+
+    // Countersteer and accelerate while the original keys are still down.
+    let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+    keys.clear();
+    keys.press(KeyCode::Comma);
+    keys.press(KeyCode::KeyA);
+    app.update();
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .clear();
+    advance(&mut app, 24);
+    let input = app.world().resource::<Controls>();
+    assert!(input.pedal > 0. && input.pedal < 0.1 && input.steer == input.pedal);
+}
+
+#[test]
+fn pulses_hold_partial_input_and_cross_neutral_quickly() {
+    for sign in [-1., 1.] {
+        let mut pedal = 0.;
+        for _ in 0..100 {
+            pedal = ramp_axis(pedal, sign, 0.004);
+        }
+        let start = pedal;
+        // 60 ms held and 100 ms released should maintain a partial request.
+        for _ in 0..10 {
+            for _ in 0..15 {
+                pedal = ramp_axis(pedal, sign, 0.004);
+            }
+            for _ in 0..25 {
+                pedal = ramp_axis(pedal, 0., 0.004);
+            }
+        }
+        assert!((pedal - start).abs() < 0.001);
+        for _ in 0..100 {
+            pedal = ramp_axis(pedal, sign, 0.004);
+        }
+        assert_eq!(pedal, sign);
+        for _ in 0..20 {
+            pedal = ramp_axis(pedal, -sign, 0.004);
+        }
+        assert!(pedal.abs() < 0.001);
+        for _ in 0..50 {
+            pedal = ramp_axis(pedal, -sign, 0.004);
+        }
+        assert!((pedal + sign / 3.).abs() < 0.001);
+        for _ in 0..100 {
+            pedal = ramp_axis(pedal, 0., 0.004);
+        }
+        assert_eq!(pedal, 0.);
+    }
+}
+
+#[test]
+fn countersteering_with_partial_power_recovers_from_a_slide() {
+    let (mut app, id) = fixture();
+    app.world_mut().resource_mut::<Controls>().pedal = 1.;
+    advance(&mut app, 375);
+    app.world_mut().insert_resource(Controls::default());
+    advance(&mut app, 75);
+    app.world_mut().resource_mut::<Controls>().steer = 0.5;
+    advance(&mut app, 50);
+    let sample = |app: &App| {
+        let body = app.world().entity(id);
+        let v =
+            body.get::<Rotation>().unwrap().0.inverse() * body.get::<LinearVelocity>().unwrap().0;
+        (v.length(), v.x.atan2(-v.z).to_degrees().abs())
+    };
+    let (entry, slip) = sample(&app);
+    assert!(slip > 10.);
+    app.world_mut().insert_resource(Controls {
+        steer: -0.25,
+        pedal: 0.4,
+    });
+    advance(&mut app, 25);
+    app.world_mut().resource_mut::<Controls>().steer = 0.;
+    advance(&mut app, 75);
+    let (speed, recovered) = sample(&app);
+    assert!(
+        recovered < 3. && speed > 0.95 * entry,
+        "{recovered} degrees at {speed} m/s"
+    );
+}
+
+#[test]
+fn dry_skidpad() {
+    let (mut app, id) = fixture();
+    app.world_mut().resource_mut::<Controls>().pedal = 1.;
+    advance(&mut app, 180);
+    app.world_mut().insert_resource(Controls {
+        steer: 0.5,
+        pedal: 0.2,
+    });
+    advance(&mut app, 500);
+    let mut speed = app.world().get::<LinearVelocity>(id).unwrap().0;
+    let initial = speed.length();
+    let mut lateral = 0.;
+    for _ in 0..250 {
+        app.update();
+        let next = app.world().get::<LinearVelocity>(id).unwrap().0;
+        lateral += (next - speed)
+            .dot(speed.cross(Vec3::Y).normalize_or_zero())
+            .abs();
+        speed = next;
+    }
+    // Integrating perpendicular acceleration for one second excludes
+    // longitudinal acceleration and changes in the body sideslip angle.
+    let g = lateral / 9.81;
+    assert!((speed.length() - initial).abs() < 0.2);
+    assert!((0.75..1.05).contains(&g), "lateral acceleration {g} g");
+}
+
+#[test]
+fn full_power_circles_settle_in_both_directions() {
+    for (key, sign) in [(KeyCode::Comma, 1.), (KeyCode::Period, -1.)] {
+        let (mut app, id) = fixture_on(true);
+        let start = START + track::PAD;
+        app.world_mut().spawn(Window {
+            focused: true,
+            ..default()
+        });
+        let mut keys = ButtonInput::default();
+        keys.press(KeyCode::KeyP);
+        app.insert_resource(keys)
+            .add_systems(PreUpdate, reset)
+            .add_systems(FixedUpdate, manual_input.before(drive));
+        app.update();
+        assert!(app.world().get::<Position>(id).unwrap().0.distance(start) < 0.001);
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.clear();
+        keys.release(KeyCode::KeyP);
+        keys.press(KeyCode::KeyA);
+        keys.press(key);
+        advance(&mut app, 1000);
+        let mut min = f32::MAX;
+        let mut max = f32::MIN;
+        let mut center = Vec3::ZERO;
+        for tick in 0..500 {
+            app.update();
+            let b = app.world().entity(id);
+            let yaw = b.get::<AngularVelocity>().unwrap().y * sign;
+            let pos = b.get::<Position>().unwrap().0;
+            let v = b.get::<LinearVelocity>().unwrap().0;
+            // For a settled circle the instantaneous center stays in place.
+            let pivot = pos + Vec3::Y.cross(v) / (sign * yaw);
+            if tick == 0 {
+                center = pivot;
+            }
+            min = min.min(yaw);
+            max = max.max(yaw);
+            assert!(
+                yaw > 0. && pos.distance(start) < 8. && pivot.distance(center) < 0.6,
+                "{tick} {pivot} {center} {yaw}"
+            );
+        }
+        assert!(max - min < 0.5 && min > 2. && max < 12.);
+    }
+}
+
+#[test]
+fn accelerating_turn_preserves_yaw_direction() {
+    for steer in [0.1, 0.25, 0.5] {
+        let (mut app, id) = fixture();
+        app.world_mut()
+            .insert_resource(Controls { pedal: 1., steer });
+        for _ in 0..750 {
+            app.update();
+            let b = app.world().entity(id);
+            let v = b.get::<Rotation>().unwrap().0.inverse() * b.get::<LinearVelocity>().unwrap().0;
+            if v.length() > 1. {
+                let slip = v.x.atan2(-v.z).to_degrees();
+                assert!(slip.abs() < 20., "steering {steer}, sideslip {slip}");
+                assert!(b.get::<AngularVelocity>().unwrap().y > 0.);
+            }
+        }
+    }
+}
+
+#[test]
+fn gamepad_steering_uses_expo_and_releases_immediately() {
+    let (mut app, _) = fixture();
+    app.init_resource::<ButtonInput<KeyCode>>()
+        .add_systems(FixedUpdate, manual_input.before(drive));
+    let mut pad = Gamepad::default();
+    pad.analog_mut().set(GamepadAxis::LeftStickX, -0.535);
+    pad.analog_mut().set(GamepadAxis::RightStickY, 1.);
+    let id = app.world_mut().spawn(pad).id();
+    app.update();
+    let input = app.world().resource::<Controls>();
+    // Half of the usable stick range requests 20% steering.
+    assert!((input.steer - 0.2).abs() < 1e-6);
+    assert_eq!(input.pedal, 1.);
+    for sign in [-1., 1.] {
+        let mut pad = app.world_mut().get_mut::<Gamepad>(id).unwrap();
+        pad.analog_mut().set(GamepadAxis::LeftStickX, sign * 0.3025);
+        pad.analog_mut().set(GamepadAxis::RightStickY, 0.535);
+        app.update();
+        let input = app.world().resource::<Controls>();
+        assert!((input.steer + sign * 0.0625).abs() < 1e-6);
+        assert!((input.pedal - 0.5).abs() < 1e-6);
+    }
+    {
+        let mut pad = app.world_mut().get_mut::<Gamepad>(id).unwrap();
+        pad.analog_mut().set(GamepadAxis::LeftStickX, 1.);
+        pad.analog_mut().set(GamepadAxis::RightStickY, -0.535);
+    }
+    app.update();
+    let input = app.world().resource::<Controls>();
+    assert_eq!(input.steer, -1.);
+    assert!((input.pedal + 0.5).abs() < 1e-6);
+    {
+        let mut pad = app.world_mut().get_mut::<Gamepad>(id).unwrap();
+        pad.analog_mut().set(GamepadAxis::LeftStickX, 0.04);
+        pad.analog_mut().set(GamepadAxis::RightStickY, -0.05);
+    }
+    app.update();
+    let input = app.world().resource::<Controls>();
+    assert_eq!((input.steer, input.pedal), (0., 0.));
+    app.world_mut()
+        .get_mut::<Gamepad>(id)
+        .unwrap()
+        .analog_mut()
+        .set(GamepadAxis::RightStickY, 1.);
+    app.update();
+    assert_eq!(app.world().resource::<Controls>().pedal, 1.);
+    app.world_mut().despawn(id);
+    app.update();
+    assert_eq!(app.world().resource::<Controls>().pedal, 0.);
+}
+
+#[test]
+fn rolling_circle_to_full_power() {
+    for sign in [-1., 1.] {
+        let (mut app, id) = fixture();
+        // Establish a rolling circle at 3 m/s with direct steering and pedal commands.
+        app.insert_resource(Controls {
+            pedal: 0.4,
+            steer: sign * 0.25,
+        });
+        advance(&mut app, 200);
+        app.world_mut().resource_mut::<Controls>().pedal = 0.06;
+        advance(&mut app, 500);
+        let sample = |app: &App| {
+            let b = app.world().entity(id);
+            let v = b.get::<Rotation>().unwrap().0.inverse() * b.get::<LinearVelocity>().unwrap().0;
+            (
+                v.length(),
+                sign * v.x.atan2(-v.z).to_degrees(),
+                sign * b.get::<AngularVelocity>().unwrap().y,
+            )
+        };
+        let (speed, angle, yaw) = sample(&app);
+        assert!((2.8..3.2).contains(&speed) && angle.abs() < 2. && yaw > 0.5);
+        app.insert_resource(Controls {
+            pedal: 1.,
+            steer: sign * 0.75,
+        });
+        for tick in 1..=750 {
+            app.update();
+            let (speed, angle, yaw) = sample(&app);
+            assert!(
+                yaw > 0. && angle.abs() < 60.,
+                "tick {tick}, yaw {yaw}, sideslip {angle}"
+            );
+            if tick >= 250 {
+                // A sustained slide with both axles pulling, without spinning in place.
+                let [fl, fr, rl, rr] = app.world().get::<Car>(id).unwrap().wheels;
+                assert!(
+                    fl.longitudinal + fr.longitudinal > 5.
+                        && rl.longitudinal + rr.longitudinal > 5.
+                );
+                assert!(
+                    speed > 5. && angle > 20.,
+                    "tick {tick}, speed {speed}, sideslip {angle}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn center_diff_selection_survives_reset() {
+    let (mut app, id) = fixture();
+    app.world_mut().spawn(Window {
+        focused: true,
+        ..default()
+    });
+    app.init_resource::<ButtonInput<KeyCode>>()
+        .add_systems(PreUpdate, reset);
+    for (key, expected) in [
+        (KeyCode::KeyD, CenterDiff::Stiff),
+        (KeyCode::KeyR, CenterDiff::Stiff),
+        (KeyCode::KeyD, CenterDiff::Soft),
+    ] {
+        let mut keys = ButtonInput::default();
+        keys.press(key);
+        app.insert_resource(keys);
+        app.update();
+        assert_eq!(app.world().get::<Car>(id).unwrap().motor.setting, expected);
+    }
+}
+
+fn enter_trail_braking(steer: f32, brake: f32) -> (App, Entity) {
+    let (mut app, id) = fixture();
+    app.world_mut().resource_mut::<Controls>().pedal = 1.;
+    advance(&mut app, 375);
+    app.world_mut().insert_resource(Controls::default());
+    advance(&mut app, 75);
+    app.world_mut().resource_mut::<Controls>().steer = steer;
+    advance(&mut app, 25);
+    app.world_mut().resource_mut::<Controls>().pedal = -brake;
+    (app, id)
+}
+
+#[test]
+fn trail_braking_retains_cornering_force_without_spinning() {
+    for steer in [-0.25, 0.25] {
+        for brake in [0.6, 1.] {
+            let (mut app, id) = enter_trail_braking(steer, brake);
+            let mut previous = app.world().get::<LinearVelocity>(id).unwrap().0;
+            let mut lateral = 0.;
+            let mut peak = 0_f32;
+            for tick in 1..=250 {
+                app.update();
+                let body = app.world().entity(id);
+                let v = body.get::<LinearVelocity>().unwrap().0;
+                let local = body.get::<Rotation>().unwrap().0.inverse() * v;
+                peak = peak.max(local.x.atan2(-local.z).to_degrees().abs());
+                if tick <= 150 {
+                    lateral +=
+                        (v - previous).dot(Vec3::Y.cross(previous.normalize())) * steer.signum();
+                }
+                previous = v;
+            }
+            // Require both slowing and turning. Simply sliding straight
+            // through the turn would also give a small sideslip angle.
+            let g = lateral / (0.6 * 9.81);
+            let speed = previous.length();
+            assert!(
+                peak < 20. && g > 0.35 && speed < 5.5,
+                "steer {steer}, brake {brake}, peak {peak}°, lateral {g} g, exit {speed} m/s"
+            );
+        }
+    }
+}
+
+#[test]
+fn laguna_road_matches_suspension_rays() {
+    let mut app = App::new();
+    app.add_plugins((
+        MinimalPlugins,
+        TransformPlugin,
+        AssetPlugin::default(),
+        MeshPlugin,
+        simulation,
+    ))
+    .init_asset::<StandardMaterial>()
+    .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+        1. / HZ,
+    )))
+    .add_systems(Startup, track::spawn);
+    app.finish();
+    app.cleanup();
+    advance(&mut app, 4);
+    let mut query = bevy::ecs::system::SystemState::<SpatialQuery>::new(app.world_mut());
+    let spatial = query.get(app.world()).unwrap();
+    let filter = SpatialQueryFilter::from_mask(LayerMask::DEFAULT);
+    let world = app.world();
+    for (i, s) in laguna::course().road.iter().enumerate() {
+        for lateral in [-0.98, 0., 0.98] {
+            let hit = spatial
+                .cast_ray(s.point(lateral) + Vec3::Y, Dir3::NEG_Y, 1.1, true, &filter)
+                .unwrap();
+            assert!(
+                (hit.distance - 1.).abs() < 0.001
+                    && hit.normal.y > if lateral == 0. { 0.97 } else { 0.9 }
+                    && world.get::<Grass>(hit.entity).is_none(),
+                "section {i} offset {lateral} {hit:?}"
+            );
+        }
+    }
+}
+
+// Rolling start with matched tread speed and no residual drive current.
+// These distances describe the provisional 64 A / 550 W setup only.
+#[test]
+fn full_brake_distances() {
+    let (mut app, id) = fixture();
+    let scaled = 150. / 3.6 / 10_f32.sqrt();
+    for (style, speed, expected_entry, expected_stop) in [
+        (BodyStyle::Shell, scaled, 9.41, 11.87),
+        (BodyStyle::Shell, 18., 18.66, 21.13),
+        (BodyStyle::Shell, 20., 23.12, 25.58),
+        (BodyStyle::Deck, scaled, 9.33, 11.80),
+        (BodyStyle::Deck, 18., 18.44, 20.89),
+        (BodyStyle::Deck, 20., 22.78, 25.24),
+    ] {
+        app.world_mut().resource_mut::<Aerodynamics>().style = style;
+        let mut body = app.world_mut().entity_mut(id);
+        body.insert((
+            Car::default(),
+            Position(START),
+            Rotation::default(),
+            Transform::from_translation(START),
+            AngularVelocity::default(),
+            LinearVelocity(Vec3::NEG_Z * speed),
+        ));
+        body.get_mut::<Car>().unwrap().motor.speed = speed;
+        app.world_mut().resource_mut::<Controls>().pedal = -1.;
+        let mut entry = None;
+        let mut stop = None;
+        for _ in 0..1000 {
+            app.update();
+            let car = app.world().entity(id);
+            let v = car.get::<LinearVelocity>().unwrap().length();
+            let distance = -car.get::<Position>().unwrap().z;
+            if v <= 6. {
+                entry.get_or_insert(distance);
+            }
+            if v <= 0.05 {
+                stop = Some(distance);
+                break;
+            }
+        }
+        let entry = entry.expect("did not reach corner speed");
+        let stop = stop.expect("did not stop in four seconds");
+        let gym_entry = (speed * speed - 36.) / (2. * 9.51);
+        println!(
+            "{style:?} {speed:.2} to 6 m/s in {entry:.2} m (Gym {gym_entry:.2} m), stop in {stop:.2} m"
+        );
+        assert!((entry - expected_entry).abs() < 0.15);
+        assert!((stop - expected_stop).abs() < 0.15);
+    }
+}
+
+#[test]
+fn shell_load_reaches_both_axles_and_follows_body_selection() {
+    let (mut app, id) = fixture();
+    app.init_resource::<ButtonInput<KeyCode>>()
+        .add_systems(PreUpdate, model::select_body);
+    app.world_mut().get_mut::<Car>(id).unwrap().motor.speed = 18.;
+    let mut loads = Vec::new();
+    for style in [BodyStyle::Shell, BodyStyle::Deck, BodyStyle::Bare] {
+        if style != BodyStyle::Shell {
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .press(KeyCode::KeyV);
+        }
+        // Hold speed at the center of mass and let the suspension settle.
+        for _ in 0..200 {
+            app.world_mut().get_mut::<LinearVelocity>(id).unwrap().z = -18.;
+            app.update();
+            app.world_mut()
+                .resource_mut::<ButtonInput<KeyCode>>()
+                .reset_all();
+        }
+        assert_eq!(app.world().resource::<Aerodynamics>().style, style);
+        let car = app.world().get::<Car>(id).unwrap();
+        let [fl, fr, rl, rr] = car.wheels;
+        loads.push(Vec2::new(fl.load + fr.load, rl.load + rr.load));
+        if style == BodyStyle::Shell {
+            assert!((car.downforce - 1.388).abs() < 0.01);
+        } else {
+            assert_eq!(car.downforce, 0.);
+        }
+    }
+    let delta = loads[0] - loads[1];
+    assert!(delta.abs_diff_eq(Vec2::new(0.63, 0.76), 0.03), "{delta:?}");
+    assert!(loads[1].abs_diff_eq(loads[2], 0.01));
+}
