@@ -40,7 +40,7 @@ Already flying, driving, swimming, spacefaring, powering humanoids, and moving r
       <br />
       <strong><a href="https://cdn.copper-robotics.com/demo/fc-forest/index.html">Autonomous forest flight</a></strong>
       <br />
-      Open the demo and watch the drone take off on its own. ViTFly uses the depth camera to steer through the trees.
+      Watch ViTFly guide a drone through the forest! Follow in the depth camera view to see how it steers around trees.
       <br />
       <a href="examples/cu_flight_controller">Source code</a>
     </td>
@@ -51,7 +51,7 @@ Already flying, driving, swimming, spacefaring, powering humanoids, and moving r
       <br />
       <strong><a href="https://cdn.copper-robotics.com/demo/drone-show/index.html">Deterministic Autonomous Robot Swarm</a></strong>
       <br />
-      Press <kbd>A</kbd> to launch 200 drones, then <kbd>H</kbd> for a double helix. Select the leader and press <kbd>Enter</kbd> to trigger an election.
+      Start a 200-drone show! Press <kbd>A</kbd> to launch, then <kbd>S</kbd> for a sphere, <kbd>H</kbd> for a DNA helix, or <kbd>R</kbd> for a running cheetah. Select a few drones in the console, press <kbd>Enter</kbd> to disable them, and watch the formation heal itself.
       <br />
       <a href="examples/cu_drone_show">Source code</a>
     </td>
@@ -64,7 +64,7 @@ Already flying, driving, swimming, spacefaring, powering humanoids, and moving r
       <br />
       <strong><a href="https://cdn.copper-robotics.com/demo/balancebot/index.html">BalanceBot</a></strong>
       <br />
-      A self-balancing robot simulation using the application that runs on Raspberry Pi hardware.
+      Start here to see Copper in action! Watch a two-wheeled robot sense its tilt and drive its wheels to stay upright. The same Copper application runs on a real Raspberry Pi robot.
       <br />
       <a href="examples/cu_rp_balancebot">Source code</a>
     </td>
@@ -75,7 +75,7 @@ Already flying, driving, swimming, spacefaring, powering humanoids, and moving r
       <br />
       <strong><a href="https://cdn.copper-robotics.com/demo/fc-urban/index.html">Fly the city in FPV</a></strong>
       <br />
-      Use the keyboard to fly the quadcopter and see the city through its onboard camera.
+      Take the controls! Once calibration finishes, hold <kbd>Space</kbd> to lift off. Steer with <kbd>WASD</kbd> and press <kbd>V</kbd> to switch between the onboard camera and a chase view.
       <br />
       <a href="examples/cu_flight_controller">Source code</a>
     </td>
