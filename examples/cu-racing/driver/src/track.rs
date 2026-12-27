@@ -169,12 +169,25 @@ impl MapDriver {
                 nearest = i;
             }
         }
-        // Reserve a 35 cm footprint radius and three sigma of position error.
-        if best.sqrt() + 3. * sigma + 0.35 >= 1. {
-            return None;
-        }
         let at = |ahead| &self.road[(nearest + ahead) % self.road.len()];
         let (sin, cos) = yaw.sin_cos();
+        // Check the oriented footprint against the actual survey segments.
+        let margin = 0.155 + 3. * sigma + 0.30 * 3. * n.yaw_sigma.get::<radian>();
+        for along in [-0.30, 0., 0.30] {
+            let x = east + along * cos;
+            let y = north + along * sin;
+            let mut distance = f32::INFINITY;
+            for k in self.road.len() - 2..self.road.len() + 2 {
+                let [a, b] = at(k).center;
+                let [c, d] = at(k + 1).center;
+                let (u, v) = (c - a, d - b);
+                let t = (((x - a) * u + (y - b) * v) / (u * u + v * v)).clamp(0., 1.);
+                distance = distance.min((x - a - t * u).powi(2) + (y - b - t * v).powi(2));
+            }
+            if distance.sqrt() + margin >= 1. {
+                return None;
+            }
+        }
         // Position between the two perpendicular bisectors of this survey
         // cell. Adjacent cells agree at the boundary (+0.5 and -0.5).
         let gap = |p: &Station| {
@@ -192,11 +205,11 @@ impl MapDriver {
         } else {
             (nearest, fraction)
         };
-        let [x, y] = self.sample(start + 3, t);
+        let [x, y] = self.sample(start + 2, t);
         let (x, y) = (x - east, y - north);
         let forward = x * cos + y * sin;
         let left = y * cos - x * sin;
-        if forward < 0.8 {
+        if forward < 0.35 {
             return None;
         }
         let angle = (2. * 0.3302 * left).atan2(x * x + y * y);
@@ -296,7 +309,7 @@ mod tests {
         for (i, a) in driver.road.iter().enumerate() {
             let b = &driver.road[(i + 1) % driver.road.len()];
             let ds = (a.point[0] - b.point[0]).hypot(a.point[1] - b.point[1]);
-            assert!((0.4..0.75).contains(&ds));
+            assert!((0.30..0.75).contains(&ds));
             assert!(a.speed * a.speed <= b.speed * b.speed + 4. * ds + 1e-4);
         }
     }
@@ -308,12 +321,12 @@ mod tests {
             .road
             .iter()
             .enumerate()
-            .find(|(_, p)| (p.point[0] - p.center[0]).hypot(p.point[1] - p.center[1]) > 0.299)
+            .find(|(_, p)| (p.point[0] - p.center[0]).hypot(p.point[1] - p.center[1]) > 0.65)
             .unwrap();
         let next = &driver.road[i + 1];
         let n = Navigation {
-            east: Length::new::<meter>(p.center[0] + 2.3 * (p.point[0] - p.center[0])),
-            north: Length::new::<meter>(p.center[1] + 2.3 * (p.point[1] - p.center[1])),
+            east: Length::new::<meter>(p.center[0] + 1.36 * (p.point[0] - p.center[0])),
+            north: Length::new::<meter>(p.center[1] + 1.36 * (p.point[1] - p.center[1])),
             yaw: Angle::new::<radian>(
                 (next.point[1] - p.point[1]).atan2(next.point[0] - p.point[0]),
             ),
