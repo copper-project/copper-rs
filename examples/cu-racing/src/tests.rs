@@ -9,6 +9,12 @@ fn fixture() -> (App, Entity) {
 }
 
 fn fixture_on(circuit: bool) -> (App, Entity) {
+    build_fixture(circuit.then_some(track::spawn_fixture as RoadSetup))
+}
+
+type RoadSetup = fn(Commands, ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>);
+
+fn build_fixture(road: Option<RoadSetup>) -> (App, Entity) {
     let mut app = App::new();
     app.add_plugins((
         MinimalPlugins,
@@ -20,13 +26,13 @@ fn fixture_on(circuit: bool) -> (App, Entity) {
     .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
         1. / HZ,
     )));
-    if circuit {
+    if let Some(setup) = road {
         app.init_asset::<StandardMaterial>()
-            .add_systems(Startup, track::spawn_fixture);
+            .add_systems(Startup, setup);
     }
     app.finish();
     app.cleanup();
-    if !circuit {
+    if road.is_none() {
         app.world_mut().spawn((
             RigidBody::Static,
             Collider::cuboid(200., 1., 200.),
