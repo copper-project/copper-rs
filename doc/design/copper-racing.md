@@ -12,7 +12,9 @@ the next command arriving on time?
 The first playable slice lives in [examples/cu-racing](../../examples/cu-racing).
 It runs natively with Bevy and Avian. From the workspace root, run
 `cargo run -p cu-racing`. Use `cargo test -p cu-racing` for headless checks.
-The Copper control graph, autonomous driver and browser build are future work.
+Manual driving remains the interactive mode. A separate headless test now
+closes the steering loop through Copper. See [progress](#evidence-and-milestones)
+for the path to a full lap and hardware deployment.
 
 | Input | Action |
 | --- | --- |
@@ -386,31 +388,99 @@ is a simple rendering reference. Reconcile its dimensions with the physics.
 
 For hardware, measure the loaded car's mass distribution, steering response,
 drive and brake delays and grip. Validate on separate recorded maneuvers.
-Fuse camera corrections with IMU and wheel speed, tracking observation age
-and wheel slip. Keep simulated ground truth available for estimator scoring.
+
+## Localization and perception
+
+The first autonomous lap uses a preloaded map, RTK and an IMU on an empty,
+access-controlled circuit. Keep the paint experiment separate. Add perception
+later for obstacles and independent localization checks. Require a hardware
+watchdog and independent emergency stop before powered field trials.
+
+Assume a surveyed outdoor course with open sky and access to base station
+or network RTK corrections. Survey both edges in the same reference frame as
+the receiver. Export a versioned map with a fixed geodetic origin. Project
+coordinates in double precision before converting to local meters. Use east,
+north, up for the world and forward, left, up for the car. Measure the antenna,
+camera and IMU transforms relative to the loaded center of mass.
+
+| Measurement | Estimator use | Failure case to exercise |
+| --- | --- | --- |
+| RTK GNSS position and velocity | Absolute corrections in the map frame. Include antenna offset and rotational velocity at the antenna | Fixed to float, stale corrections, multipath and biased fixes despite a fixed flag |
+| IMU acceleration and angular rate | Propagate attitude, velocity, position and sensor biases between fixes. Remove gravity using roll and pitch | Vibration, saturation, gyro bias and crest unloading |
+| Motor speed, current and measured steering | Check actuator response and estimate slip. Reduce wheel odometry weight during spin or lock | Differential action, braking and airborne wheels |
+| Magnetometer | Optional independent heading observation after calibration on the assembled car | Check innovations across motor current and steering sweeps. Reject interference |
+| Calibrated onboard camera | Detect paint and obstacles. Compare observed edges with projected map edges | Occlusion, glare, worn paint, changing pitch and blind crests |
+
+Start with an error-state Kalman filter. Initialize heading on a surveyed
+starting grid and estimate stationary gyro bias. A single antenna measures
+course over ground. During a drift, forcing yaw to match course erases the
+very sideslip we need to control. Rotate corrected velocity into the body
+frame and compute sideslip as `atan2(v_left, v_forward)` above a validated
+minimum speed. Track yaw uncertainty independently. Evaluate dual-antenna
+heading on the available baseline or mapped visual landmarks if drift grows
+too large. Wheel speed alone cannot establish lateral velocity.
+
+Gate observations on status, uncertainty, age and innovation. A fresh estimate
+can still depend on old data. Reduce speed as the footprint uncertainty grows
+and leave racing mode before losing clearance. For indoor tracks with mapped
+vertical surfaces, evaluate lidar scan matching in place of GNSS. The painted
+Laguna course has no continuous walls. Localization on a map cannot detect
+a new obstacle. Keep early trials on a controlled, empty course.
+
+### GPS time and delayed measurements
+
+Use Copper's [clock reference interface](../../core/cu29_runtime/src/clock_sync/maintenance.rs)
+and [clock discipline](../../core/cu29_clock/src/sync.rs). Enable the
+[u-blox Linux PPS provider](../../components/sources/cu_gnss_ublox/README.md)
+and set `gps_tov` on the navigation source. The default remains processing
+time for existing users.
+
+1. Capture the GPS-grid rising edge through LinuxPPS. Pair the assert
+   second with validated NAV-TIMEGPS on a dedicated timing port. This
+   implementation requires coarse host UTC within 250 ms and bounded
+   clock slew. Validate both ports and the kernel timestamp on the bench.
+2. Publish paired observations through one clock reference with
+   `ClockSource::Gnss` and `ClockEpoch::Gps`. Acquire lock before arming.
+   Keep execution time monotonic and record clock corrections for replay.
+3. Resolve each navigation epoch against validated GPS week and time,
+   handling rollover and receiver reset. Stamp the fix and accuracy with the
+   same acquisition `Tov` in robot time. Preserve delivery time separately.
+   Align IMU sample times and camera exposure times to the same timeline.
+4. Apply a delayed fix at its epoch and propagate the bounded IMU history
+   forward again. Reject future, duplicate and out-of-history observations.
+   At 20 m/s a 20 ms delay corresponds to 40 cm of travel. Synchronization
+   reveals the delay and the estimator compensates for motion during it.
+5. Test lost PPS separately from lost RTK. Bound holdover by measured clock
+   drift and stop accepting absolute timestamps once uncertainty exceeds
+   budget. Test startup, week rollover, jitter, reacquisition and replay.
+
+See the [u-blox integration manual](https://content.u-blox.com/sites/default/files/ZED-F9P_IntegrationManual_UBX-18010802.pdf)
+for time validity and pulse configuration. Validate the selected receiver
+and firmware on the bench before using this design.
 
 ## Copper graph and simulation
 
-Start headless with one car, a known circuit and a fixed simulation step.
-Use a dynamic bicycle model with tire saturation and steering and brake
-response limits. Give the controller timestamped synthetic pose, wheel speed
-and IMU observations. Reserve exact simulator state for scoring and rendering.
+**The driver must work unchanged on the real car.** Only device bindings,
+calibration and the external environment change. Keep Bevy, Avian, scoring,
+the browser and fault injection outside the driver crate. Only the sensor
+models and independent scorer may read plant truth for autonomy tests.
+Never pass pose, sideslip, grip, nearest track sample, applied tire forces
+or a simulator flag from the plant into the graph. A surveyed map is allowed.
+The car must estimate its own location on it.
 
 ```text
-camera pose + IMU + wheel speed → estimator → timestamped state
-                                      │             │
-                                      ↓             ↓
-track geometry + limits → MPCC → validated plan → tracker
-                                                    ↓
-state + plan age + operator mode ──────────────→ supervisor
-                                                    ↓
-next observations ← plant ← actuator queue ← applied command
+GNSS + IMU + drivetrain + visual observations → estimator → vehicle state
+camera → perception → edges and obstacles                      │
+surveyed map + limits + state + obstacles → MPCC → validated plan
+state + plan → stabilizer → supervisor → steering and motor commands
 ```
 
-Use typed messages across each boundary. Share estimation, planning, tracking
-and supervision between missions. Swap the simulated sensors and plant for
-device sources and actuator bridges on hardware. Keep the browser renderer
-and pit-wall telemetry outside the control loop.
+The harness generates instrument readings with sample times, finite
+resolution, latency, noise and dropouts. It may substitute only source and
+sink I/O. Run every perception, estimation, planning and control task in
+Copper. Check that identical recorded sensor messages and timing produce
+identical commands with the simulator absent. Use new closed-loop runs
+when comparing controller performance.
 
 | Proposed message | Fields needed for control and diagnosis |
 | --- | --- |
@@ -441,7 +511,9 @@ Show the predicted line moving as the available grip or latency changes.
    jumping between adjacent legs of a hairpin.
 2. Predict position, heading, longitudinal and lateral velocity, yaw rate and
    steering angle. Add unwrapped virtual progress s. Optimize steering rate,
-   longitudinal acceleration and virtual progress rate v_s. Integrate
+   motor torque request and virtual progress rate v_s. Model brake and
+   motor response, axle wheel speeds, load transfer, combined tire slip and
+   front/rear drive coupling. Fit the reduced predictor to measured data. Integrate
    s[k+1] = s[k] + dt * v_s[k]. Wrap only for track lookup.
 3. Start the prediction at expected actuation time by propagating the measured
    state through commands already queued. Use a low-speed kinematic model
@@ -458,9 +530,18 @@ Minimize the sum over the horizon of
 
 ```text
 dt * (w_contour * contour_error² + w_lag * lag_error²
-    + w_slip * sideslip² + input_cost + input_change_cost
+    + w_slip * (sideslip - beta_ref)² + w_yaw * (yaw_rate - yaw_ref)²
+    + input_cost + input_change_cost
     - w_progress * v_s)
 ```
+
+Start with grip driving. Generate candidate rotation, slide and recovery
+references from validated skidpad maneuvers. Bind both references to each
+candidate so the solver cannot cancel its penalties by choosing them freely.
+Require a feasible exit into the measured recovery region. Select a slide
+only if it improves valid sector time including exit. Score deliberate drift
+demonstrations separately. The fast stabilizer corrects yaw rate, sideslip
+and traction with steering and motor feedback between plans.
 
 Normalize errors by physical scales before tuning weights. Start with a
 modest contour penalty so using the full track width is worthwhile. Let the
@@ -489,13 +570,15 @@ rate separately from the software loop.
 
 | Work | Initial target | Scheduling rule |
 | --- | --- | --- |
-| Plant, state propagation, tracker and supervisor | 1 ms tick | Advance without waiting for optimization or rendering |
+| Plant, state propagation, stabilizer and supervisor | 4 ms tick initially | Advance without waiting for optimization or rendering |
 | MPCC | New request every 20 ms | One active solve, retain only the newest pending request |
 | Prediction | 20 intervals of 25 ms | Shift warm starts by elapsed robot time, interpolating between knots |
 | Display | Browser refresh | Read completed snapshots, skip frames under load |
 
-The initial 0.5 s horizon covers only 10 m at 20 m/s. Sweep horizon length
-and knot spacing against hairpin entry speed, solve cost and clearance.
+The initial 0.5 s horizon covers only 10 m at 20 m/s. The shell needs
+23.12 m to reach 6 m/s in the flat braking fixture. Keep the backward speed
+envelope and compare against 1.5–2.5 s predictions with closely spaced
+early knots and coarser distant knots. Measure solve time and exit speed.
 The request period and knot interval differ, so advancing the solver by
 one knot per request would cause timing drift.
 
@@ -561,6 +644,7 @@ clock profiling data out of the equality check.
 | Equal mean delay with different jitter | Measurement age, command application distance, missed deadlines and first diverging command |
 | Unexpected wet patch | Predicted versus measured slip, grip estimate, intervention tick and track exits |
 | Solver stall, infeasible problem and invalid numeric result | Separate reason codes, last accepted plan ID, expiry tick and uninterrupted supervisor trace |
+| GNSS and clock faults | Fix status, pulse age, epoch uncertainty, estimator innovation, clearance and supervisor response |
 | Camera dropout during braking | Last camera acquisition time, uncertainty, mode transitions and reproducible stop request |
 
 Keep failed runs in the report. Rank only complete laps within track limits
@@ -569,27 +653,64 @@ rate and lap-time spread over a published seed set.
 
 ## Evidence and milestones
 
-Continue in `examples/cu-racing`. Keep the first test small
-enough to run headlessly without a browser, GPU or physical devices.
+### Implemented
 
-1. **Model and baseline.** Pin reference dynamics fixtures, construct one
-   hairpin and test the baseline tracker, projection, gate ordering and
-   actuator queue. Save a reproducible clean run and a late-braking case.
-2. **Headless MPCC.** Compare braking points and exit speed on the same bend.
-   Extend to a closed lap. Run the acceptance scenarios above.
-   Reproduce the intervention from a keyframe. Change one margin and show
-   where the two closed-loop trajectories separate.
-3. **Browser time attack.** Validate the native lap against survey
+- [x] Manual 250 Hz Avian plant and scripted dynamics regressions.
+- [x] [First steering graph](../../examples/cu-racing/copperconfig.ron).
+  Run `cargo test -p cu-racing follows_paint`. The [external fixture](../../examples/cu-racing/src/tests/vision.rs)
+  projects two straight paint stripes into 50 Hz grayscale images with
+  20 ms delivery delay. The [driver](../../examples/cu-racing/driver/src/lib.rs)
+  detects both stripes on two rows and computes a pursuit angle. From ±15 cm
+  offsets the car must travel at least 3 m and finish within 5 cm of center
+  in three seconds. The fixture supplies constant throttle. The camera is
+  idealized and distinct from the HUD. This test covers lateral control only.
+- [x] `cargo test -p cu-racing-driver` checks missing or ambiguous stripes
+  and stale or invalid timestamps. Missing steering means no valid request.
+  A supervisor and hardware watchdog are required before powering a car.
+- [x] Linux PPS clock reference and opt-in GPS measurement timestamps.
+  Synthetic UBX and pulse tests cover navigation delay, holdover, expiry
+  and week rollover. Hardware timing remains unmeasured.
+- [x] [RTK and IMU fusion](../../components/tasks/cu_gnss_imu/README.md)
+  and a separate [navigation graph](../../examples/cu-racing/navigation.ron).
+  Run `cargo test -p cu-racing estimate_slide`. The [fixture](../../examples/cu-racing/src/tests/navigation.rs)
+  feeds a quantized 250 Hz IMU and 10 Hz fixes delayed by 40 ms.
+  Over a scripted 5.8 s rolling circle with peak sideslip above 0.7 rad,
+  regression bounds after initialization are 8 cm horizontal error,
+  0.25 m/s planar body velocity error and 0.06 rad yaw error. Check
+  sideslip within 0.06 rad above 2 m/s. No random noise or bias is injected.
+  This measures localization independently of steering.
+
+### Driving milestones
+
+1. **Baseline lap.** Connect the navigation estimate to the surveyed map
+   tracker. Exercise bias, jitter, false fixes, clock loss and sensor dropout.
+   Add the supervisor, actuator queue, independent lap scorer and
+   curvature-based speed control. Pass a hairpin and a full unassisted lap.
+2. **Recoverability.** Sweep speed, signed sideslip and yaw rate on the pad.
+   Vary grip, load, entry direction and delay. Record successful recovery,
+   distance consumed and failures under feedback. Validate on held-out runs.
+3. **MPCC.** Beat baseline sector times under identical sensor and actuator
+   limits. Pass the acceptance scenarios and reproduce an intervention from
+   a keyframe.
+4. **Drifting.** Command entry, sustained rotation and exit in both directions.
+   Score tracking error, recovery margin, footprint and speed at the next gate.
+5. **Calibration and learning.** Fit the physical model from synchronized logs.
+   Compare learned residuals against that baseline on separate maneuvers.
+   Measure inference cost and retain a validated fallback.
+
+### Deployment and presentation
+
+1. **Browser time attack.** Validate the native lap against survey
    data and port the course to the browser. Ship the three views, rewind and ghost comparison.
    Add wet patches, obstacles and sensor dropout as repeatable scenarios.
    Check that changing render rate leaves the control trace unchanged.
-4. **Native benchmark.** Explore a 1 kHz inner loop as a target. Publish
+2. **Native benchmark.** Explore a 1 kHz inner loop as a target. Publish
    hardware, build, logging settings, workload, duration and raw traces.
    Report p50, p99, p99.9 and maximum execution time, deadline misses, CPU
    use and observation-to-actuation latency under idle and stressed conditions.
    Separate injected delays from measured costs. Browser frame rate cannot
    establish a real-time guarantee.
-5. **Physical car.** Evaluate an F1TENTH-style platform. Validate actuator
+3. **Physical car.** Evaluate an F1TENTH-style platform. Validate actuator
    timing, loss of command, independent watchdog, manual takeover and
    hardware emergency stop on a bench before low-speed closed-course trials.
    Keep fault injection in simulation. Compare synchronized onboard logs
