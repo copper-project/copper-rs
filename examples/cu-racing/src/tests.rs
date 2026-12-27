@@ -721,3 +721,32 @@ fn shell_load_reaches_both_axles_and_follows_body_selection() {
 
 mod navigation;
 mod vision;
+
+#[test]
+fn automatic_start_and_manual_takeover() {
+    let (mut app, id) = fixture();
+    app.world_mut().spawn(Window {
+        focused: true,
+        ..default()
+    });
+    app.init_resource::<ButtonInput<KeyCode>>()
+        .add_systems(PreUpdate, reset);
+    driving(&mut app);
+    advance(&mut app, 750);
+    assert!(app.world().get::<LinearVelocity>(id).unwrap().length() < 0.1);
+    advance(&mut app, 375);
+    assert!(app.world().get::<LinearVelocity>(id).unwrap().length() > 3.);
+    for automatic in [false, true] {
+        let mut keys = ButtonInput::default();
+        keys.press(KeyCode::Tab);
+        app.insert_resource(keys);
+        app.update();
+        assert_eq!(
+            app.world()
+                .get_non_send::<crate::navigation::Pilot>()
+                .is_some(),
+            automatic
+        );
+        assert_eq!(app.world().resource::<Controls>().pedal, 0.);
+    }
+}

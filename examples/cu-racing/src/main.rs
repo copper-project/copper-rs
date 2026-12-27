@@ -1,8 +1,9 @@
-//! Manual driving sandbox for the Copper Racing reference car.
+//! Autonomous and manual driving sandbox for the Copper Racing reference car.
 mod car;
 mod drivetrain;
 mod laguna;
 mod model;
+mod navigation;
 mod neighborhood;
 mod shell;
 #[cfg(test)]
@@ -26,6 +27,19 @@ fn simulation(app: &mut App) {
         .add_systems(FixedUpdate, drive);
 }
 
+fn driving(app: &mut App) {
+    app.insert_non_send(navigation::Pilot::default())
+        .add_systems(
+            FixedUpdate,
+            (
+                manual_input.run_if(|pilot: Option<NonSend<navigation::Pilot>>| pilot.is_none()),
+                navigation::automatic_input
+                    .run_if(|pilot: Option<NonSend<navigation::Pilot>>| pilot.is_some()),
+            )
+                .before(drive),
+        );
+}
+
 fn main() {
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
@@ -46,7 +60,7 @@ fn main() {
             PreUpdate,
             (reset, model::select_body).after(bevy::input::InputSystems),
         )
-        .add_systems(FixedUpdate, manual_input.before(drive))
+        .add_plugins(driving)
         .add_systems(Update, (camera, telemetry, model::animate))
         .run();
 }
@@ -135,7 +149,11 @@ fn manual_input(
 }
 
 fn reset(
-    window: Single<&Window>,
+    (window, mut commands, pilot): (
+        Single<&Window>,
+        Commands,
+        Option<NonSend<navigation::Pilot>>,
+    ),
     mut on_pad: Local<bool>,
     course: Option<Res<laguna::Course>>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -152,6 +170,19 @@ fn reset(
     if !window.focused {
         *input = default();
     }
+    let toggle = keys.just_pressed(KeyCode::Tab);
+    let automatic = toggle && pilot.is_none();
+    if automatic {
+        *on_pad = false;
+    }
+    if toggle || keys.just_pressed(KeyCode::KeyP) || keys.just_pressed(KeyCode::Backspace) {
+        *input = default();
+        if pilot.is_some() {
+            commands.queue(|world: &mut World| {
+                world.remove_non_send::<navigation::Pilot>();
+            });
+        }
+    }
     let switch = keys.just_pressed(KeyCode::KeyP);
     if switch {
         *on_pad = !*on_pad;
@@ -164,9 +195,16 @@ fn reset(
                 CenterDiff::Stiff => CenterDiff::Soft,
             };
         }
-        let restart = switch || keys.just_pressed(KeyCode::KeyR);
+        let restart = automatic || switch || keys.just_pressed(KeyCode::KeyR);
         if restart || keys.just_pressed(KeyCode::Backspace) || position.y < -2.5 {
             *input = default();
+            if automatic
+                || (pilot.is_some() && !toggle && !switch && !keys.just_pressed(KeyCode::Backspace))
+            {
+                commands.queue(|world: &mut World| {
+                    world.insert_non_send(navigation::Pilot::default());
+                });
+            }
             let setting = car.motor.setting;
             *car = default();
             car.motor.setting = setting;
@@ -286,6 +324,7 @@ fn camera(
 }
 
 fn telemetry(
+    pilot: Option<NonSend<navigation::Pilot>>,
     aero: Res<Aerodynamics>,
     keys: Res<ButtonInput<KeyCode>>,
     pads: Query<&Gamepad>,
@@ -314,13 +353,15 @@ fn telemetry(
     } else {
         String::from("--")
     };
-    let source = if pads.is_empty() {
+    let source = if let Some(pilot) = pilot {
+        pilot.status
+    } else if pads.is_empty() {
         "Keyboard"
     } else {
         "Pad connected"
     };
     text.0 = format!(
-        "COPPER   /   1:10      {:.1} m/s    {:.0} km/h\nRoll {:+.1}°    Pitch {:+.1}°    Sideslip {:+.1}°\nMotor {:5.0} rpm    {:+5.1} A\nPower {:3.0}%   Brake {:3.0}%   Front Fx {share}\nSteer {:+5.1}°   Load L / R     Slip L / R\nFront       {:4.1} / {:4.1} N    {:+4.0} / {:+4.0} %\nRear        {:4.1} / {:4.1} N    {:+4.0} / {:+4.0} %\n{source}    Steer request {:+4.0}%\n{:?}    Downforce {:.2} N\nD  Center diff  {:?}    M Map   Backspace Rejoin\nA  Power     Z  Brake     P  Pad / track\n, .  Steer   C  View   V  Body   R  Reset",
+        "COPPER   /   1:10      {:.1} m/s    {:.0} km/h\nRoll {:+.1}°    Pitch {:+.1}°    Sideslip {:+.1}°\nMotor {:5.0} rpm    {:+5.1} A\nPower {:3.0}%   Brake {:3.0}%   Front Fx {share}\nSteer {:+5.1}°   Load L / R     Slip L / R\nFront       {:4.1} / {:4.1} N    {:+4.0} / {:+4.0} %\nRear        {:4.1} / {:4.1} N    {:+4.0} / {:+4.0} %\n{source}    Steer request {:+4.0}%\n{:?}    Downforce {:.2} N\nD  Center diff  {:?}    M Map   Backspace Rejoin\nA  Power     Z  Brake     P  Pad / track\n, .  Steer   C  View   V  Body   R  Reset\nTab  Auto / manual",
         v.length(),
         v.length() * 3.6,
         roll.to_degrees(),
