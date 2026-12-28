@@ -15,6 +15,12 @@ fn fixture_on(circuit: bool) -> (App, Entity) {
 type RoadSetup = fn(Commands, ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>);
 
 fn build_fixture(road: Option<RoadSetup>) -> (App, Entity) {
+    let (mut app, id) = spawn_fixture(road);
+    advance(&mut app, 250);
+    (app, id)
+}
+
+fn spawn_fixture(road: Option<RoadSetup>) -> (App, Entity) {
     let mut app = App::new();
     app.add_plugins((
         MinimalPlugins,
@@ -40,7 +46,6 @@ fn build_fixture(road: Option<RoadSetup>) -> (App, Entity) {
         ));
     }
     let id = app.world_mut().spawn(chassis()).id();
-    advance(&mut app, 250);
     (app, id)
 }
 
@@ -774,4 +779,35 @@ fn automatic_start_and_manual_takeover() {
         );
         assert_eq!(app.world().resource::<Controls>().pedal, 0.);
     }
+}
+
+#[test]
+fn automatic_pilot_crosses_finish_at_speed() {
+    // Exercise the interactive FixedUpdate order, including calibration and
+    // actuator delay. The navigation scorer samples after the physics step.
+    let (mut app, id) = spawn_fixture(Some(track::spawn));
+    app.insert_resource(grip::Grip(Some(42)));
+    driving(&mut app);
+    let mut previous_z = 0.;
+    let mut laps = 0;
+    for tick in 0..26000 {
+        app.update();
+        let body = app.world().entity(id);
+        let p = body.get::<Position>().unwrap().0;
+        if tick > 1125 {
+            let speed = body.get::<LinearVelocity>().unwrap().length();
+            assert!(
+                speed > 2.,
+                "pilot stopped at tick {tick}, position {p:?}, speed {speed}"
+            );
+            if p.x.abs() < 1. && previous_z > 0. && p.z <= 0. {
+                laps += 1;
+                if laps == 2 {
+                    return;
+                }
+            }
+        }
+        previous_z = p.z;
+    }
+    panic!("pilot completed {laps} laps");
 }
