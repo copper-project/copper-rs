@@ -194,11 +194,12 @@ fn run(scenario: Scenario) -> CuResult<usize> {
                 command.unwrap_or_else(|| panic!("no drive at {tick}, gate {gate}, {observed:?}"));
             if dropout {
                 if tick == 500 {
-                    assert!(v.length() > 4.);
+                    eprintln!("dropout begins at {} m/s", v.length());
+                    assert!(v.length() > 8.);
                 }
                 // Last fix was sampled at tick 475. Exceed 180 ms at tick 521.
                 if tick >= 521 {
-                    assert_eq!(c.pedal, -0.5);
+                    assert_eq!(c.pedal, -1.);
                 }
                 if tick == 560 {
                     assert!(observed.is_none());
@@ -342,7 +343,7 @@ fn run(scenario: Scenario) -> CuResult<usize> {
                             assert!(rms < 0.01);
                         }
                         if matches!(scenario, Scenario::Mpcc | Scenario::TireLoss(_)) {
-                            assert!(rms < 0.012 && peak > 9.);
+                            assert!(rms < 0.012 && peak > 12.);
                         }
                         assert!(rms < 0.025 && wide.iter().all(|d| d.abs() < 0.045));
                         assert!(localization.iter().all(|d| d.abs() < 0.02));

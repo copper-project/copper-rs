@@ -28,10 +28,10 @@ struct Cursor {
     offset: f32,
 }
 
-fn adjust(base: Drive, [steer, pedal]: [f32; 2]) -> Drive {
+fn adjust(range: f32, base: Drive, [steer, pedal]: [f32; 2]) -> Drive {
     Drive {
         angle: Angle::new::<radian>((base.angle.get::<radian>() + steer).clamp(-0.4189, 0.4189)),
-        pedal: (base.pedal + pedal).clamp(-0.5, 0.5),
+        pedal: (base.pedal + pedal).clamp(-range, range),
     }
 }
 
@@ -57,8 +57,8 @@ impl MapDriver {
         }
         let controller = self.controller.as_mut()?;
         controller.phase = (controller.phase + 1) % 5;
-        let mut output = adjust(base, controller.correction);
-        if controller.progress {
+        let mut output = adjust(self.envelope.pedal, base, controller.correction);
+        if controller.progress && self.cap.is_finite() {
             // Keep motor lag headroom even between replans.
             let ceiling = (self.cap - controller.observer.state.forward - 0.10).max(-0.5);
             output.pedal = output.pedal.min(ceiling);
@@ -127,9 +127,9 @@ impl MapDriver {
         let mut solution = None;
         // Move blocking over 240 ms. Evaluate joint steering/pedal
         // requests including both committed inputs before actuation.
-        for steer in [0., -0.008, 0.008, -0.020, 0.020] {
-            for pedal in [0., -0.08, 0.08] {
-                let drive = adjust(base, [steer, pedal]);
+        for steer in [0., -0.006, 0.006, -0.022, 0.022] {
+            for pedal in [0., -0.20, 0.12] {
+                let drive = adjust(self.envelope.pedal, base, [steer, pedal]);
                 let mut rollout = ctrl.observer.clone();
                 let mut cost = 0.6 * steer * steer
                     + 0.01 * pedal * pedal
@@ -165,7 +165,7 @@ impl MapDriver {
                             break;
                         }
                         let lag = (s.east - x) * dx + (s.north - y) * dy;
-                        cost += 0.25 * contour * contour + 2. * lag * lag - 0.16 * ds
+                        cost += 1.5 * contour * contour + 2. * lag * lag - 0.16 * ds
                             + 0.05 * (s.forward - self.cap + 0.19).max(0.).powi(2)
                             + 0.004 * error.max(0.).powi(2)
                             + 0.01 * s.slip().powi(2);

@@ -27,6 +27,7 @@ pub struct MapDriver {
     profile: Vec<f32>,
     lengths: Vec<f32>,
     cap: f32,
+    envelope: Envelope,
     controller: Option<control::Controller>,
 }
 
@@ -88,6 +89,27 @@ const STEPS: usize = 8;
 const LATERAL: f32 = 3.;
 const BRAKING: f32 = 2.;
 
+// Provisional acceleration budgets in m/s² for the backward speed pass.
+// Preserve the comparison configuration for explicitly capped laps.
+#[derive(Reflect)]
+struct Envelope {
+    lateral: f32,
+    braking: f32,
+    pedal: f32,
+}
+impl Envelope {
+    const BASELINE: Self = Self {
+        lateral: LATERAL,
+        braking: BRAKING,
+        pedal: 0.5,
+    };
+    const RACE: Self = Self {
+        lateral: 4.2,
+        braking: 3.,
+        pedal: 1.,
+    };
+}
+
 /// Offline flying-lap estimate for a closed line in ENU meters. Use the
 /// onboard spline, speed ceiling and braking model. A forward pass adds
 /// a provisional 4 m/s² acceleration bound. No standing start or delays.
@@ -124,6 +146,11 @@ impl MapDriver {
             .collect();
         let mut driver = Self {
             cap,
+            envelope: if cap.is_finite() {
+                Envelope::BASELINE
+            } else {
+                Envelope::RACE
+            },
             controller: None,
             lengths: Vec::with_capacity(road.len() * STEPS),
             profile: Vec::with_capacity(road.len() * STEPS),
@@ -194,7 +221,7 @@ impl MapDriver {
         for k in 0..count {
             let curvature = self.curvature(k / STEPS, (k % STEPS) as f32 / STEPS as f32);
             self.profile
-                .push((LATERAL / curvature.abs().max(1e-6)).min(self.cap * self.cap));
+                .push((self.envelope.lateral / curvature.abs().max(1e-6)).min(self.cap * self.cap));
             let [x, y] = self.position_at(k);
             let [u, v] = self.position_at((k + 1) % count);
             self.lengths.push((x - u).hypot(y - v));
@@ -204,7 +231,8 @@ impl MapDriver {
             let i = k % count;
             let j = (i + 1) % count;
             let ds = self.lengths[i];
-            self.profile[i] = self.profile[i].min(self.profile[j] + 2. * BRAKING * ds);
+            self.profile[i] =
+                self.profile[i].min(self.profile[j] + 2. * self.envelope.braking * ds);
         }
     }
 
@@ -228,7 +256,8 @@ impl MapDriver {
             let j = (i + 1) % count;
 
             if distance < ds {
-                reference = reference.min(self.profile[j] + 2. * BRAKING * (ds - distance));
+                reference =
+                    reference.min(self.profile[j] + 2. * self.envelope.braking * (ds - distance));
                 break;
             }
             reference = reference.min(self.profile[j]);
@@ -360,12 +389,13 @@ impl MapDriver {
         let angle = (2. * 0.3302 * left).atan2(x * x + y * y);
         // Linear bicycle understeer gradient in rad/(m/s²). Provisional
         // for grip driving, pending steady-circle calibration on the car.
-        let lateral = (speed * speed * self.curvature(start, t)).clamp(-4., 4.);
+        let lateral = (speed * speed * self.curvature(start, t)).clamp(-8., 8.);
         let angle = angle + 0.003 * lateral;
         let reference = self.target_speed(start, t, speed);
         Some(Drive {
             angle: Angle::new::<radian>(angle.clamp(-0.4189, 0.4189)),
-            pedal: (0.04 + 0.60 * (reference - speed)).clamp(-0.5, 0.5),
+            pedal: (0.04 + 0.60 * (reference - speed))
+                .clamp(-self.envelope.pedal, self.envelope.pedal),
         })
     }
 }
@@ -432,7 +462,7 @@ impl CuTask for MapDriver {
             out.tov = Tov::Time(now);
             out.set_payload(Drive {
                 angle: Angle::default(),
-                pedal: -0.5,
+                pedal: -self.envelope.pedal,
             });
         }
         Ok(())
