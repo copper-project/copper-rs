@@ -1,6 +1,6 @@
 //! Closed, forward-running Laguna Seca centerline. See the design notes for
 //! layout references, scale checks and the limits of the elevation model.
-use crate::track::Section;
+use crate::track::{Course, Section};
 use bevy::prelude::*;
 
 pub const LAP: f32 = 360.17;
@@ -105,30 +105,6 @@ fn elevation(s: f32, turns: &[f32; 12]) -> f32 {
     0.
 }
 
-#[derive(Resource)]
-pub struct Course {
-    pub road: Vec<Section>,
-    pub turns: [usize; 12],
-}
-
-impl Course {
-    // A recovery is infrequent. Search only on demand and ignore the
-    // car's height so a fall off the crest still returns to the hill.
-    pub fn recovery(&self, pos: Vec3) -> Transform {
-        let distance = |s: &Section| s.center.xz().distance_squared(pos.xz());
-        let (i, section) = self
-            .road
-            .iter()
-            .enumerate()
-            .min_by(|(_, a), (_, b)| distance(a).total_cmp(&distance(b)))
-            .unwrap();
-        let along = self.road[(i + 1) % COUNT].center - self.road[(i + COUNT - 1) % COUNT].center;
-        let normal = section.right.cross(along).normalize();
-        Transform::from_translation(section.center + normal * crate::car::START.y)
-            .looking_to(along, normal)
-    }
-}
-
 pub fn course() -> Course {
     let (mut points, knots) = plan();
     points.push(Vec2::ZERO);
@@ -165,15 +141,12 @@ pub fn course() -> Course {
         .enumerate()
         .map(|(i, &center)| {
             let along = centers[(i + 1) % COUNT] - centers[(i + COUNT - 1) % COUNT];
-            Section {
-                center,
-                right: along.cross(Vec3::Y).normalize(),
-            }
+            Section::new(center, along.cross(Vec3::Y).normalize())
         })
         .collect();
     Course {
         road,
-        turns: turns.map(|s| (s / STEP).round() as usize),
+        turns: turns.map(|s| (s / STEP).round() as usize).to_vec(),
     }
 }
 

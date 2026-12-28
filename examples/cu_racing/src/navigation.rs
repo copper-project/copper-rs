@@ -6,6 +6,12 @@ use crate::{
 use avian3d::prelude::{AngularVelocity, LinearVelocity, Position, Rotation, SpatialQuery};
 use bevy::prelude::{NonSendMut, ResMut, Single, Vec3, With};
 
+#[cfg(not(test))]
+#[derive(bevy::prelude::Resource)]
+pub(crate) struct RaceRecording(
+    pub std::sync::Arc<std::sync::Mutex<cu29::prelude::UnifiedLoggerWrite>>,
+);
+
 pub(crate) fn sensor_axes(v: Vec3) -> [f32; 3] {
     [-v.z, -v.x, v.y].map(|x| (x * 1000.).round() / 1000.)
 }
@@ -39,6 +45,7 @@ pub fn automatic_input(
     car: Single<(&Position, &Rotation, &LinearVelocity, &AngularVelocity), With<Car>>,
     spatial: SpatialQuery,
     vehicle: Single<&Car>,
+    #[cfg(not(test))] recording: bevy::prelude::Res<RaceRecording>,
     #[cfg(feature = "twin")] destination: Option<bevy::prelude::Res<crate::twin::Destination>>,
     pilot: Option<NonSendMut<Pilot>>,
     mut input: ResMut<Controls>,
@@ -57,6 +64,10 @@ pub fn automatic_input(
     let sensors = pilot.sensors.get_or_insert_with(|| {
         Sensors::new(
             v.0,
+            #[cfg(not(test))]
+            recording.0.clone(),
+            #[cfg(test)]
+            std::sync::Arc::new(std::sync::Mutex::new(cu29::prelude::NoopLogger::new())),
             #[cfg(feature = "twin")]
             destination.and_then(|peer| {
                 crate::twin::Publisher::new(peer.0)

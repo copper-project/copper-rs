@@ -15,7 +15,7 @@
         (path: "mpcc.ron", when: Not(Feature("pursuit"))),
         (path: "pursuit.ron", when: Feature("pursuit")),
     ],
-    logging: (enable_keyframe_logging: false),
+    logging: (section_size_mib: 1, enable_keyframe_logging: false),
     tasks: [
         (
             id: "measurements",

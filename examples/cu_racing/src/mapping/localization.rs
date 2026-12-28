@@ -174,17 +174,30 @@ impl VehicleState {
                 let mut best = 0.32f32.powi(2);
                 let mut pair = None;
                 for j in 0..101 {
-                    let section = road[(base + n + j - 50) % n];
+                    let station = (base + n + j - 50) % n;
+                    let section = road[station];
                     let normal = section.right;
-                    let wall = section.center
-                        + normal * 1.2 * (point - section.center).dot(normal).signum();
+                    let [left, right] = section.limits;
+                    let cross = (point - section.center).dot(normal);
+                    let side = usize::from(cross >= (right - left) * 0.5);
+                    let wall = section.wall(side);
                     let dist = point.xz().distance_squared(wall.xz());
                     if dist < best {
                         best = dist;
-                        pair = Some((normal, wall));
+                        pair = Some((station, side, wall));
                     }
                 }
-                if let Some((normal, wall)) = pair {
+                if let Some((station, side, wall)) = pair {
+                    let section = road[station];
+                    let before = road[(station + n - 2) % n];
+                    let after = road[(station + 2) % n];
+                    let normal = if (before.limits[side] - after.limits[side]).abs() < 0.02 {
+                        section.right
+                    } else {
+                        (after.wall(side) - before.wall(side))
+                            .cross(Vec3::Y)
+                            .normalize_or(section.right)
+                    };
                     let residual = (wall - point).dot(normal);
                     let row = Vec3::new(normal.x, normal.z, rel.cross(normal).y);
                     let weight = 0.05 / residual.abs().max(0.05);

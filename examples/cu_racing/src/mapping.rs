@@ -29,7 +29,6 @@ pub mod control;
 pub mod corridor;
 pub mod localization;
 pub mod measurements;
-#[cfg(feature = "pursuit")]
 pub mod racing_line;
 pub(crate) mod skidpad;
 pub mod survey;

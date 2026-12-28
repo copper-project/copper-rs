@@ -2,6 +2,7 @@
 mod car;
 mod drivetrain;
 mod grip;
+mod gymkhana;
 mod laguna;
 mod lidar;
 mod lines;
@@ -34,6 +35,9 @@ use drivetrain::CenterDiff;
 
 #[derive(Parser)]
 struct Options {
+    /// Course to load in the simulator.
+    #[arg(long, value_enum, default_value = "laguna")]
+    track: track::Track,
     /// Uniform dry asphalt or a reproducible slippery patch layout.
     #[arg(long, default_value = "dry")]
     grip_seed: grip::Grip,
@@ -106,15 +110,30 @@ fn main() {
         app.run();
         return;
     }
-    app.add_plugins(DefaultPlugins.set(WindowPlugin {
-        primary_window: Some(Window {
-            title: "Copper Racing  /  1:10".into(),
+    #[cfg(not(test))]
+    {
+        std::fs::create_dir_all("logs").expect("create racing log directory");
+        let logger =
+            cu29::supervisor::open_log(std::path::Path::new("logs/racer.copper"), Some(16 << 20))
+                .expect("open logs/racer.copper");
+        app.insert_resource(navigation::RaceRecording(logger));
+    }
+    app.add_plugins(
+        DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window {
+                title: match options.track {
+                    track::Track::Laguna => "Copper Racing  /  1:10",
+                    track::Track::Gymkhana => "Copper Racing  /  Gymkhana",
+                }
+                .into(),
+                ..default()
+            }),
             ..default()
         }),
-        ..default()
-    }))
+    )
     .add_plugins(simulation)
     .insert_resource(SkidpadResponses::embedded())
+    .insert_resource(options.track)
     .insert_resource(options.grip_seed)
     .insert_resource(GlobalAmbientLight {
         brightness: 650.,
@@ -247,7 +266,8 @@ fn reset(
     ),
     mut on_pad: Local<bool>,
     mut grip: ResMut<grip::Grip>,
-    course: Option<Res<laguna::Course>>,
+    course: Option<Res<track::Course>>,
+    track: Option<Res<track::Track>>,
     keys: Res<ButtonInput<KeyCode>>,
     mut input: ResMut<Controls>,
     mut cars: Query<(
@@ -290,7 +310,11 @@ fn reset(
             });
         }
     }
-    let start = if *on_pad { START + track::PAD } else { START };
+    let start = if *on_pad {
+        START + track::PAD
+    } else {
+        track.as_deref().copied().unwrap_or_default().start()
+    };
     for (mut car, mut pose, mut position, mut rotation, mut v, mut omega) in &mut cars {
         if new_seed {
             for wheel in &mut car.wheels {
@@ -326,7 +350,7 @@ fn reset(
             *car = default();
             car.motor.setting = setting;
             *pose = match &course {
-                Some(track) if !restart && !*on_pad => track.recovery(position.0),
+                Some(course) if !restart && !*on_pad => course.recovery(position.0),
                 _ => Transform::from_translation(start),
             };
             position.0 = pose.translation;
@@ -357,7 +381,7 @@ fn load_hud_font(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
     commands.insert_resource(HudFont(font));
 }
 
-fn setup(mut commands: Commands, hud_font: Res<HudFont>) {
+fn setup(mut commands: Commands, hud_font: Res<HudFont>, track: Res<track::Track>) {
     commands.spawn((
         DirectionalLight {
             illuminance: 16000.,
@@ -371,7 +395,8 @@ fn setup(mut commands: Commands, hud_font: Res<HudFont>) {
         IsDefaultUiCamera,
         Projection::Perspective(hood_lens()),
         bevy::core_pipeline::tonemapping::Tonemapping::ReinhardLuminance,
-        Transform::from_xyz(0., 0.8, 1.5).looking_at(START, Vec3::Y),
+        Transform::from_translation(track.start() + Vec3::new(0., 0.8, 1.5))
+            .looking_at(track.start(), Vec3::Y),
     ));
     // Match the flight controller demo's two-column simulator cartouche.
     commands.spawn((
@@ -457,20 +482,45 @@ fn camera(
     (scroll, conversion): (Res<AccumulatedMouseScroll>, Res<MouseScrollPixelsPerLine>),
     (mut mode, mut orbits): (Local<Option<usize>>, Local<[Orbit; 4]>),
     time: Res<Time<Real>>,
+    track: Res<track::Track>,
 ) {
     let (pose, v) = *car;
     let (mut view, mut projection) = view.into_inner();
-    let mode = mode.get_or_insert(1);
+    let mode = mode.get_or_insert(if *track == track::Track::Gymkhana {
+        4
+    } else {
+        1
+    });
     if keys.just_pressed(KeyCode::KeyC) {
         *mode = (*mode + 1) % 4;
     }
     let Projection::Perspective(lens) = &mut *projection else {
         return;
     };
-    if keys.pressed(KeyCode::KeyM) {
-        let center = Vec3::new(-43., 0., -8.);
+    if *track == track::Track::Gymkhana && keys.pressed(KeyCode::KeyH) {
+        let can = gymkhana::ORIGIN + gymkhana::CAN;
         lens.fov = PerspectiveProjection::default().fov;
-        let height = 54. / ((lens.fov * 0.5).tan() * lens.aspect_ratio.min(1.));
+        lens.near = PerspectiveProjection::default().near;
+        *view = Transform::from_translation(can + Vec3::new(2.6, 0.85, -1.85))
+            .looking_at(can + Vec3::Y * 0.12, Vec3::Y);
+        return;
+    }
+    if *track == track::Track::Gymkhana && keys.pressed(KeyCode::KeyJ) {
+        let exit = gymkhana::CARTON_EXIT;
+        let target = gymkhana::ORIGIN + Vec3::new(exit.x - 0.55, 0.28, exit.y);
+        lens.fov = PerspectiveProjection::default().fov;
+        lens.near = PerspectiveProjection::default().near;
+        *view = Transform::from_translation(target + Vec3::new(3.1, 1.4, 2.2))
+            .looking_at(target, Vec3::Y);
+        return;
+    }
+    if *mode == 4 || keys.pressed(KeyCode::KeyM) {
+        let (center, span) = match *track {
+            track::Track::Laguna => (Vec3::new(-43., 0., -8.), 54.),
+            track::Track::Gymkhana => (gymkhana::ORIGIN + Vec3::new(3., 0., -9.1), 10.8),
+        };
+        lens.fov = PerspectiveProjection::default().fov;
+        let height = span / ((lens.fov * 0.5).tan() * lens.aspect_ratio.min(1.));
         *view =
             Transform::from_translation(center + Vec3::Y * height).looking_at(center, Vec3::NEG_X);
         return;

@@ -9,6 +9,7 @@ use avian3d::prelude::{LayerMask, SpatialQuery, SpatialQueryFilter};
 use bevy::prelude::{Dir3, Quat, Vec3};
 use cu_hokuyo::{BEAMS, Scan, bearing};
 use cu29::prelude::*;
+use std::sync::{Arc, Mutex};
 
 #[copper_runtime(config = "copperconfig.ron", sim_mode = true, ignore_resources = true)]
 struct RacingApp {}
@@ -17,17 +18,27 @@ pub(crate) use skidpad::{
     CuStampedDataSet as SkidpadData, RacingApp as SkidpadApp, SimStep as SkidpadStep,
 };
 
-type Lifecycle<A, State> = app::CuSimAppLifecycle<NoopSectionStorage, NoopLogger, A, State>;
-type Running<A> = Lifecycle<A, app::Running>;
-type Ready = Lifecycle<race::RacingApp, app::Initialized>;
+#[cfg(not(test))]
+type DriverStorage = memmap::MmapSectionStorage;
+#[cfg(test)]
+type DriverStorage = NoopSectionStorage;
+#[cfg(not(test))]
+type DriverLogger = UnifiedLoggerWrite;
+#[cfg(test)]
+type DriverLogger = NoopLogger;
 
-pub enum Session<S, R> {
-    Survey(S, Ready),
-    Race(R),
+type Running<A, S, L> = app::CuSimAppLifecycle<S, L, A, app::Running>;
+type Ready<S, L> = app::CuSimAppLifecycle<S, L, race::RacingApp, app::Initialized>;
+
+pub enum Session<Survey, Race, Next> {
+    Survey(Survey, Next),
+    Race(Race),
 }
-type Driver = Session<Running<survey::RacingApp>, Running<race::RacingApp>>;
+type Driver<S, L> =
+    Session<Running<survey::RacingApp, S, L>, Running<race::RacingApp, S, L>, Ready<S, L>>;
 #[cfg(feature = "twin")]
-pub type Replay = Session<Box<survey::RacingApp>, Box<race::RacingApp>>;
+pub type Replay =
+    Session<Box<survey::RacingApp>, Box<race::RacingApp>, Ready<NoopSectionStorage, NoopLogger>>;
 
 #[cfg(feature = "twin")]
 pub type SurveyData = survey::CuStampedDataSet;
@@ -59,23 +70,29 @@ macro_rules! lifecycle {
     };
 }
 
-fn prepare(clock: RobotClock, tx: &mut Publisher) -> CuResult<Driver> {
+fn prepare<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static>(
+    clock: RobotClock,
+    tx: &mut Publisher,
+    logger: Arc<Mutex<L>>,
+) -> CuResult<Driver<S, L>> {
     let next = race::RacingApp::builder()
         .with_clock(clock.clone())
+        .with_logger::<S, L>(logger.clone())
         .with_sim_callback(lifecycle!(race, tx))
         .build()?;
     let survey = survey::RacingApp::builder()
         .with_clock(clock)
+        .with_logger::<S, L>(logger)
         .with_sim_callback(lifecycle!(survey, tx))
         .build()?;
     Ok(Session::Survey(survey.start(lifecycle!(survey, tx))?, next))
 }
 
-fn start_race(
+fn start_race<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static>(
     mut old: Box<survey::RacingApp>,
-    mut next: Ready,
+    mut next: Ready<S, L>,
     tx: &mut Publisher,
-) -> CuResult<Running<race::RacingApp>> {
+) -> CuResult<Running<race::RacingApp, S, L>> {
     next.inner_mut()
         .migrate_from_survey(&mut old, lifecycle!(survey, tx))?;
     drop(old);
@@ -86,13 +103,15 @@ fn start_race(
 impl Replay {
     pub fn new() -> CuResult<(Self, cu29::clock::RobotClockMock)> {
         let (clock, mock) = RobotClock::mock();
-        let Session::Survey(app, next) = prepare(clock, &mut None)? else {
+        let Session::Survey(app, next) =
+            prepare(clock, &mut None, Arc::new(Mutex::new(NoopLogger::new())))?
+        else {
             unreachable!()
         };
         #[cfg(not(feature = "pursuit"))]
         let next = {
             let mut next = next;
-            next.inner_mut().copper_runtime_mut().tasks.6.prediction = Some(Vec::new());
+            next.inner_mut().copper_runtime_mut().tasks.7.prediction = Some(Vec::new());
             next
         };
         Ok((Self::Survey(app.into_boxed(), next), mock))
@@ -115,16 +134,18 @@ pub struct MissionView<'a> {
     pub velocity: Vec3,
     pub distance: f32,
     pub road: &'a [Section],
-    pub trace: &'a [Vec3],
+    pub trace: &'a [crate::mapping::track_builder::SurveySample],
     pub matches: &'a [(Vec3, Vec3)],
-    #[cfg(feature = "pursuit")]
     pub racing_line: &'a [Vec3],
     pub stopped: bool,
 }
 
 #[cfg(any(test, feature = "twin"))]
-impl<S: std::ops::Deref<Target = survey::RacingApp>, R: std::ops::Deref<Target = race::RacingApp>>
-    Session<S, R>
+impl<
+    S: std::ops::Deref<Target = survey::RacingApp>,
+    R: std::ops::Deref<Target = race::RacingApp>,
+    N,
+> Session<S, R, N>
 {
     pub fn view(&self) -> (MissionView<'_>, &'static str) {
         let mut view = MissionView::default();
@@ -144,9 +165,14 @@ impl<S: std::ops::Deref<Target = survey::RacingApp>, R: std::ops::Deref<Target =
                 view.road = localize.road.as_deref().map_or(&[], Vec::as_slice);
                 view.matches = &localize.matches;
                 view.stopped = brake.stopped;
+                view.racing_line = app
+                    .tasks()
+                    .7
+                    .line
+                    .as_deref()
+                    .map_or(&[], |line| line.points.as_slice());
                 #[cfg(feature = "pursuit")]
                 {
-                    view.racing_line = app.tasks().7.line.as_deref().map_or(&[], Vec::as_slice);
                     label = "LIDAR   Pure pursuit";
                 }
                 #[cfg(not(feature = "pursuit"))]
@@ -172,7 +198,7 @@ impl<S: std::ops::Deref<Target = survey::RacingApp>, R: std::ops::Deref<Target =
 pub fn prediction(app: &Replay) -> Option<&[crate::optimizer::PredictedPose]> {
     let Session::Race(app) = app else { return None };
     app.tasks()
-        .6
+        .7
         .prediction
         .as_deref()
         .filter(|p| !app.tasks().3.stopped && !p.is_empty())
@@ -224,8 +250,12 @@ impl SimLaser {
     }
 }
 
-pub struct Sensors {
-    app: Option<Driver>,
+pub struct Sensors<S = DriverStorage, L = DriverLogger>
+where
+    S: SectionStorage + 'static,
+    L: UnifiedLogWrite<S> + 'static,
+{
+    app: Option<Driver<S, L>>,
     clock: RobotClock,
     mock: cu29::clock::RobotClockMock,
     publisher: Publisher,
@@ -235,7 +265,7 @@ pub struct Sensors {
     laser: SimLaser,
 }
 
-impl Drop for Sensors {
+impl<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static> Drop for Sensors<S, L> {
     fn drop(&mut self) {
         if let Some(app) = self.app.take() {
             match app {
@@ -250,7 +280,7 @@ impl Drop for Sensors {
     }
 }
 
-impl Sensors {
+impl<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static> Sensors<S, L> {
     #[cfg(test)]
     pub fn status(&self) -> &'static str {
         self.app.as_ref().unwrap().view().1
@@ -264,13 +294,14 @@ impl Sensors {
     }
     pub fn new(
         v: Vec3,
+        logger: Arc<Mutex<L>>,
         #[cfg(feature = "twin")] publisher: Option<crate::twin::Publisher>,
     ) -> CuResult<Self> {
         let (clock, mock) = RobotClock::mock();
         #[cfg(not(feature = "twin"))]
         let publisher = ();
         let mut publisher = publisher;
-        let app = prepare(clock.clone(), &mut publisher)?;
+        let app = prepare(clock.clone(), &mut publisher, logger)?;
         Ok(Self {
             app: Some(app),
             clock,
@@ -381,8 +412,13 @@ impl Sensors {
 
 #[test]
 fn fixed_sensor_sequence_holds_then_latches_the_brake() {
+    let directory = tempfile::tempdir().unwrap();
+    let log = directory.path().join("racer.copper");
+    let old_tail = directory.path().join("racer_1.copper");
+    std::fs::write(&old_tail, b"previous recording").unwrap();
     let mut sensors = Sensors::new(
         Vec3::ZERO,
+        cu29::supervisor::open_log(&log, Some(16 << 20)).unwrap(),
         #[cfg(feature = "twin")]
         None,
     )
@@ -410,4 +446,20 @@ fn fixed_sensor_sequence_holds_then_latches_the_brake() {
         };
         assert_eq!((drive.servo, drive.milliamps), expected, "tick {tick}");
     }
+    drop(sensors);
+
+    assert!(!old_tail.exists());
+    let UnifiedLogger::Read(mut reader) = UnifiedLoggerBuilder::new()
+        .file_base_name(&log)
+        .build()
+        .unwrap()
+    else {
+        panic!("expected log reader");
+    };
+    assert!(reader.raw_main_header().clean_close);
+    assert!(
+        std::iter::from_fn(|| reader.raw_skip_section().ok())
+            .take_while(|header| header.entry_type != UnifiedLogType::LastEntry)
+            .any(|header| header.entry_type == UnifiedLogType::CopperList)
+    );
 }

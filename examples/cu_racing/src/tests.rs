@@ -20,7 +20,7 @@ fn build_fixture(road: Option<RoadSetup>) -> (App, Entity) {
     (app, id)
 }
 
-fn spawn_fixture(road: Option<RoadSetup>) -> (App, Entity) {
+fn spawn_fixture<M>(road: Option<impl IntoSystem<(), (), M>>) -> (App, Entity) {
     let mut app = App::new();
     app.add_plugins((
         MinimalPlugins,
@@ -32,13 +32,14 @@ fn spawn_fixture(road: Option<RoadSetup>) -> (App, Entity) {
     .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
         1. / HZ,
     )));
+    let flat_ground = road.is_none();
     if let Some(setup) = road {
         app.init_asset::<StandardMaterial>()
             .add_systems(Startup, setup);
     }
     app.finish();
     app.cleanup();
-    if road.is_none() {
+    if flat_ground {
         app.world_mut().spawn((
             RigidBody::Static,
             Collider::cuboid(200., 1., 200.),
@@ -697,6 +698,190 @@ fn laguna_road_matches_suspension_rays() {
     }
 }
 
+#[test]
+fn gymkhana_has_solid_box_gates_and_wider_turnaround_rails() {
+    let (mut app, _) = spawn_fixture(Some(track::spawn));
+    app.insert_resource(track::Track::Gymkhana);
+    advance(&mut app, 4);
+    let mut query = bevy::ecs::system::SystemState::<SpatialQuery>::new(app.world_mut());
+    let spatial = query.get(app.world()).unwrap();
+    let origin = gymkhana::ORIGIN;
+    let floor = SpatialQueryFilter::from_mask(LayerMask::DEFAULT);
+    for (x, z, expected) in [(-3., -14., 1.), (5.8, -9., 0.85), (7., -9., 1.)] {
+        let hit = spatial
+            .cast_ray(origin + Vec3::new(x, 1., z), Dir3::NEG_Y, 1.1, true, &floor)
+            .unwrap();
+        assert!((hit.distance - expected).abs() < 0.001, "{hit:?}");
+    }
+    let obstacles = SpatialQueryFilter::from_mask(0b10);
+    let hit = spatial
+        .cast_ray(
+            origin + Vec3::new(1.12, START.y + crate::lidar::LASER_OFFSET.y, -8.7),
+            Dir3::X,
+            2.,
+            true,
+            &obstacles,
+        )
+        .unwrap();
+    assert!((hit.distance - 0.6925).abs() < 0.005, "{hit:?}");
+    let exit = gymkhana::CARTON_EXIT;
+    let entry_ray = |x, y| {
+        spatial.cast_ray(
+            origin + Vec3::new(exit.x + x, y, exit.y - 1.12),
+            Dir3::Z,
+            1.23,
+            true,
+            &obstacles,
+        )
+    };
+    assert!(
+        entry_ray(0., 0.2).is_none(),
+        "the truck must fit through the carton"
+    );
+    for hit in [entry_ray(-0.40, 0.2), entry_ray(0.40, 0.2)] {
+        let hit = hit.unwrap();
+        assert!((0.98..1.12).contains(&hit.distance), "{hit:?}");
+    }
+    assert!((entry_ray(0., 0.4).unwrap().distance - 1.111).abs() < 0.005);
+    for (direction, expected) in [(Dir3::NEG_Z, 1.45), (Dir3::Z, 1.20)] {
+        let hit = spatial
+            .cast_ray(
+                origin + gymkhana::CAN + Vec3::new(0., 0.21, -1.27),
+                direction,
+                3.,
+                true,
+                &obstacles,
+            )
+            .unwrap();
+        assert!((hit.distance - expected).abs() < 0.015, "{hit:?}");
+    }
+}
+
+#[test]
+#[cfg(not(feature = "pursuit"))]
+fn gymkhana_survey_and_race_clear_the_props() {
+    let (mut app, id) = spawn_fixture(Some(track::spawn));
+    app.insert_resource(track::Track::Gymkhana);
+    app.init_resource::<ButtonInput<KeyCode>>()
+        .add_systems(PreUpdate, reset);
+    app.world_mut().spawn((
+        bevy::window::PrimaryWindow,
+        Window {
+            focused: true,
+            ..default()
+        },
+    ));
+    app.world_mut()
+        .entity_mut(id)
+        .insert(Transform::from_translation(track::Track::Gymkhana.start()));
+    driving(&mut app);
+    let mut previous_z = 0.;
+    let mut laps = 0;
+    let mut lap_start = None;
+    let mut last_distance = 0.;
+    let mut stationary = 0;
+    let mut entry_speeds = Vec::new();
+    let mut exit_speeds = Vec::new();
+    let mut exit_slip = 0_f32;
+    for tick in 0..42_000 {
+        app.update();
+        let world = app.world();
+        let p = world.get::<Position>(id).unwrap().0 - gymkhana::ORIGIN;
+        let pilot = world.non_send::<navigation::Pilot>();
+        for pair in world.resource::<ContactGraph>().contact_pairs_with(id) {
+            let other = if pair.collider1 == id {
+                pair.collider2
+            } else {
+                pair.collider1
+            };
+            assert!(
+                !pair.is_touching()
+                    || (world.get::<Position>(other).is_none_or(|p| p.0.y < 0.02)
+                        && world.get::<Mesh3d>(other).is_none()),
+                "hit a prop or rail on lap {} at tick {tick}: car {p:?}, speed {:.2}, obstacle {:?}",
+                laps + 1,
+                world.get::<LinearVelocity>(id).unwrap().0.length(),
+                world.get::<Position>(other).map(|p| p.0 - gymkhana::ORIGIN),
+            );
+        }
+        if let Some(sensors) = &pilot.sensors
+            && sensors.has_track()
+        {
+            let mission = sensors.mission();
+            let start = *lap_start.get_or_insert(tick);
+            let speed = world.get::<LinearVelocity>(id).unwrap().0.length();
+            let exit = gymkhana::CARTON_EXIT;
+            if (p.x - exit.x).abs() < 0.7 {
+                if previous_z < exit.y - 0.95 && p.z >= exit.y - 0.95 {
+                    entry_speeds.push(speed);
+                }
+                if previous_z < exit.y && p.z >= exit.y {
+                    exit_speeds.push(speed);
+                }
+            }
+            if (exit.x - 1.85..exit.x + 1.1).contains(&p.x)
+                && (exit.y + 0.35..exit.y + 2.1).contains(&p.z)
+                && speed > 2.
+            {
+                let q = world.get::<Rotation>(id).unwrap().0;
+                let v = q.inverse() * world.get::<LinearVelocity>(id).unwrap().0;
+                exit_slip = exit_slip.max(v.x.abs().atan2((-v.z).max(0.)).to_degrees());
+            }
+            stationary = if speed < 0.3 { stationary + 1 } else { 0 };
+            assert!(
+                !mission.stopped && stationary < 250 && tick - start < 5_500,
+                "lap {} stalled at tick {tick}: car {p:?}, pose {:?}, velocity {:?}, drive {:?}, brake {}, matches {}",
+                laps + 1,
+                mission.position,
+                mission.velocity,
+                world.resource::<Controls>(),
+                mission.stopped,
+                mission.matches.len()
+            );
+            if mission.distance - last_distance > 35.
+                && previous_z > 0.
+                && p.z <= 0.
+                && p.x.abs() < 1.
+            {
+                last_distance = mission.distance;
+                lap_start = Some(tick);
+                laps += 1;
+                if laps == 8 {
+                    eprintln!(
+                        "Carton entry {entry_speeds:.2?} m/s, exit {exit_speeds:.2?} m/s, peak exit slip {exit_slip:.1}°"
+                    );
+                    assert!(
+                        mission
+                            .road
+                            .iter()
+                            .any(|s| (s.limits[0] - s.limits[1]).abs() > 0.20)
+                    );
+                    assert!(mission.road.iter().any(|s| {
+                        s.center.xz().distance(gymkhana::CARTON_EXIT) < 0.5
+                            && s.limits.iter().sum::<f32>() < 0.80
+                    }));
+                    return;
+                }
+            }
+        }
+        previous_z = p.z;
+    }
+    let world = app.world();
+    let sensors = world
+        .non_send::<navigation::Pilot>()
+        .sensors
+        .as_ref()
+        .unwrap();
+    let pose = world.get::<Position>(id).unwrap().0 - gymkhana::ORIGIN;
+    let mission = sensors.mission();
+    panic!(
+        "completed {laps} of eight laps: {} at {pose:?}, estimated {:?}, distance {} m",
+        sensors.status(),
+        mission.position,
+        mission.distance
+    );
+}
+
 // Rolling start with matched tread speed and no residual drive current.
 // These distances describe the provisional 64 A / 550 W setup only.
 #[test]
@@ -971,6 +1156,10 @@ fn survey_race() {
     let mut surveyed = false;
     let mut finished = false;
     let mut takeover = None;
+    let mut active_line = None;
+    let mut refinements = 0;
+    #[cfg(feature = "twin")]
+    let mut race_start_tick = None;
     for i in 0..59000 {
         // Coast briefly after the survey, then resume from the moving car.
         let mut keys = ButtonInput::default();
@@ -991,6 +1180,16 @@ fn survey_race() {
             continue;
         };
         let m = sensors.mission();
+        if !m.racing_line.is_empty() {
+            let line = m.racing_line.as_ptr();
+            if active_line
+                .replace(line)
+                .is_some_and(|previous| previous != line)
+            {
+                refinements += 1;
+                eprintln!("Refinement {refinements} adopted at {:.2} m", m.distance);
+            }
+        }
         if let Some(start) = takeover {
             assert!(!m.road.is_empty());
             assert_eq!(pilot.manual, (start..start + 25).contains(&i));
@@ -1001,27 +1200,40 @@ fn survey_race() {
         #[cfg(feature = "twin")]
         {
             let rx = app.world().non_send::<crate::twin::Receiver>();
-            assert_eq!(rx.command, Some(pilot.issued()));
-            let twin = rx.mission().unwrap();
-            assert_eq!(twin.position, m.position, "tick {i}");
-            assert_eq!(twin.rotation, m.rotation, "tick {i}");
-            assert_eq!(twin.velocity, m.velocity, "tick {i}");
-            assert_eq!(twin.distance, m.distance, "tick {i}");
-            assert_eq!(twin.road.len(), m.road.len());
-            assert_eq!(twin.stopped, m.stopped);
-            assert_eq!(twin.matches, m.matches);
-            #[cfg(not(feature = "pursuit"))]
-            assert_eq!(rx.prediction().is_some(), !m.road.is_empty() && !m.stopped);
-            if i % 250 == 0 {
-                assert_eq!(twin.trace, m.trace);
-                #[cfg(feature = "pursuit")]
-                assert_eq!(twin.racing_line, m.racing_line);
+            let caught_up = if m.road.is_empty() {
+                true
+            } else {
+                let start = *race_start_tick.get_or_insert(i);
+                let sent = (i - start + 1) as u64;
+                let received = rx.race_lists();
                 assert!(
-                    twin.road
-                        .iter()
-                        .map(|s| s.center)
-                        .eq(m.road.iter().map(|s| s.center))
+                    (received..=received + 4).contains(&sent),
+                    "Twin fell behind at tick {i}"
                 );
+                sent == received
+            };
+            if caught_up {
+                assert_eq!(rx.command, Some(pilot.issued()));
+                let twin = rx.mission().unwrap();
+                assert_eq!(twin.position, m.position, "tick {i}");
+                assert_eq!(twin.rotation, m.rotation, "tick {i}");
+                assert_eq!(twin.velocity, m.velocity, "tick {i}");
+                assert_eq!(twin.distance, m.distance, "tick {i}");
+                assert_eq!(twin.road.len(), m.road.len());
+                assert_eq!(twin.stopped, m.stopped);
+                assert_eq!(twin.matches, m.matches);
+                #[cfg(not(feature = "pursuit"))]
+                assert_eq!(rx.prediction().is_some(), !m.road.is_empty() && !m.stopped);
+                if i % 250 == 0 {
+                    assert_eq!(twin.trace, m.trace);
+                    assert_eq!(twin.racing_line, m.racing_line);
+                    assert!(
+                        twin.road
+                            .iter()
+                            .map(|s| s.center)
+                            .eq(m.road.iter().map(|s| s.center))
+                    );
+                }
             }
         }
         let p = app.world().entity(id).get::<Position>().unwrap().0;
@@ -1047,7 +1259,6 @@ fn survey_race() {
                 .assert_transition();
             eprintln!("Survey closed after {:.2} s", (i - 250) as f32 * 0.004);
             assert!(i < 30000, "survey should beat a single 3 m/s lap");
-            #[cfg(feature = "pursuit")]
             crate::mapping::racing_line::check(m.road, m.racing_line);
             surveyed = true;
             takeover = Some(i + 50);
@@ -1065,11 +1276,74 @@ fn survey_race() {
                 .last
                 .is_some();
         if finished {
+            assert!(refinements > 0, "race never adopted a refined line");
             return;
         }
         last_z = p.z;
     }
     panic!("did not complete race");
+}
+
+#[test]
+#[cfg(not(feature = "pursuit"))]
+#[ignore = "headless Laguna lap timing"]
+fn laguna_lap_times() {
+    let (mut app, id) = spawn_fixture(Some(track::spawn));
+    app.init_resource::<ButtonInput<KeyCode>>();
+    driving(&mut app);
+
+    let mut rail_contacts = 0;
+    let mut last_rail_contact = false;
+    let mut race_start = None;
+    let mut first_crossing = None;
+    let mut previous_z = 0.;
+    for tick in 0..100_000 {
+        app.update();
+        let world = app.world();
+        let p = world.get::<Position>(id).unwrap().0;
+        let pilot = world.non_send::<navigation::Pilot>();
+        if let Some(sensors) = &pilot.sensors
+            && sensors.has_track()
+        {
+            let start = *race_start.get_or_insert(tick as f32);
+            let mission = sensors.mission();
+            let contact = world
+                .resource::<ContactGraph>()
+                .contact_pairs_with(id)
+                .any(|pair| {
+                    let other = if pair.collider1 == id {
+                        pair.collider2
+                    } else {
+                        pair.collider1
+                    };
+                    pair.is_touching() && world.get::<Mesh3d>(other).is_some()
+                });
+            if contact && !last_rail_contact {
+                rail_contacts += 1;
+                eprintln!("Laguna rail contact tick {tick}, position {p:?}");
+            }
+            last_rail_contact = contact;
+            assert!(!mission.stopped, "race stopped at {p:?}, tick {tick}");
+            if previous_z > 0. && p.z <= 0. && p.x.abs() < 1. && mission.distance > 300. {
+                let crossing = tick as f32 - 1. + previous_z / (previous_z - p.z);
+                if let Some((first, distance)) = first_crossing {
+                    if mission.distance - distance > 300. {
+                        eprintln!("Laguna flying lap {:.3} s", (crossing - first) / HZ as f32);
+                        eprintln!("Laguna rail contacts across both race laps: {rail_contacts}");
+                        return;
+                    }
+                } else {
+                    first_crossing = Some((crossing, mission.distance));
+                    eprintln!(
+                        "Laguna first race lap {:.3} s",
+                        (crossing - start) / HZ as f32
+                    );
+                }
+            }
+        }
+        previous_z = p.z;
+    }
+    panic!("Laguna timed run did not complete two race laps");
 }
 
 #[test]

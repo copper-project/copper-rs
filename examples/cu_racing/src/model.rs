@@ -235,6 +235,7 @@ pub fn spawn(
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    track: Res<crate::track::Track>,
 ) {
     let palette = COLORS.map(|rgb| {
         materials.add(StandardMaterial {
@@ -277,6 +278,7 @@ pub fn spawn(
     let rod_mesh = meshes.add(Cylinder::new(0.5, 1.));
     commands
         .spawn((chassis(), Visibility::default()))
+        .insert(Transform::from_translation(track.start()))
         .with_children(|parent| {
             for part in frame {
                 parent.spawn(part);

@@ -87,6 +87,12 @@ impl Receiver {
     }
 
     #[cfg(test)]
+    pub fn race_lists(&self) -> u64 {
+        assert_eq!(self.mission_id, Some(RACE));
+        self.next_list
+    }
+
+    #[cfg(test)]
     pub fn assert_transition(&self) {
         assert_eq!(self.mission_id, Some(RACE));
         assert_eq!(self.events.len(), 3);
@@ -309,12 +315,11 @@ fn setup(
             for (label, color) in [
                 ("LiDAR", LIDAR),
                 ("Survey", SURVEY_TRACE),
-                ("Reference", REFERENCE),
+                ("Centerline", REFERENCE),
                 ("ICP pairs", PAIRS),
+                ("Racing line", RACING_LINE),
                 #[cfg(not(feature = "pursuit"))]
-                ("MPCC  2 s", PLAN),
-                #[cfg(feature = "pursuit")]
-                ("Pursuit line", PLAN),
+                ("MPCC prediction", PLAN),
                 ("Hold X to zoom", Color::WHITE),
             ] {
                 row.spawn((
@@ -334,6 +339,7 @@ const LAVENDER: Color = Color::srgb_u8(203, 166, 247);
 const REFERENCE: Color = Color::srgb_u8(137, 180, 250);
 const SURVEY_TRACE: Color = Color::srgb_u8(140, 151, 165);
 const PAIRS: Color = Color::srgb_u8(111, 144, 188);
+const RACING_LINE: Color = Color::srgb_u8(245, 194, 231);
 const PLAN: Color = Color::srgb_u8(166, 227, 161);
 
 fn prediction_view(car: Vec3, path: impl IntoIterator<Item = Vec3>, size: Vec2) -> (Vec3, f32) {
@@ -433,16 +439,18 @@ fn draw(
         );
     }
     g.circle_2d(map(Vec3::ZERO), 6., REFERENCE);
-    g.linestrip_2d(m.trace.iter().copied().map(map), SURVEY_TRACE);
+    g.linestrip_2d(
+        m.trace.iter().map(|sample| map(sample.center)),
+        SURVEY_TRACE,
+    );
     g.lineloop_2d(m.road.iter().map(|s| map(s.center)), REFERENCE);
-    for sign in [-1., 1.] {
+    for side in 0..2 {
         g.lineloop_2d(
-            m.road.iter().step_by(4).map(|s| map(s.point(sign * 1.2))),
+            m.road.iter().map(|s| map(s.wall(side))),
             Color::srgb_u8(88, 91, 112),
         );
     }
-    #[cfg(feature = "pursuit")]
-    g.lineloop_2d(m.racing_line.iter().copied().map(map), PLAN);
+    g.lineloop_2d(m.racing_line.iter().copied().map(map), RACING_LINE);
     for &(p, q) in m.matches {
         g.line_2d(map(p), map(q), PAIRS);
     }

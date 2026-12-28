@@ -1,4 +1,4 @@
-//! Laguna Seca and the headless crest fixture. Each section supplies both the road mesh and tire surface.
+//! Circuit geometry shared by the rendered road, tire surfaces and LiDAR borders.
 use crate::car::Grass;
 use avian3d::prelude::*;
 use bevy::asset::RenderAssetUsages;
@@ -11,16 +11,76 @@ use std::f32::consts::TAU;
 
 // Extra passing room for the wide RC truck. Distances are from the centerline.
 pub const HALF_WIDTH: f32 = 1.0;
+pub(crate) const NOMINAL_LIMIT: f32 = HALF_WIDTH + 0.2;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Resource, clap::ValueEnum)]
+pub enum Track {
+    #[default]
+    Laguna,
+    Gymkhana,
+}
+
+impl Track {
+    pub fn start(self) -> Vec3 {
+        let origin = match self {
+            Self::Laguna => Vec3::ZERO,
+            Self::Gymkhana => crate::gymkhana::ORIGIN,
+        };
+        origin + crate::car::START
+    }
+}
+
+#[derive(Resource)]
+pub struct Course {
+    pub road: Vec<Section>,
+    pub turns: Vec<usize>,
+}
+
+impl Course {
+    pub fn recovery(&self, pos: Vec3) -> Transform {
+        // Ignore height so a fall off a crest still returns to the road.
+        let distance = |s: &Section| s.center.xz().distance_squared(pos.xz());
+        let (i, section) = self
+            .road
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| distance(a).total_cmp(&distance(b)))
+            .unwrap();
+        let n = self.road.len();
+        let along = self.road[(i + 1) % n].center - self.road[(i + n - 1) % n].center;
+        let normal = section.right.cross(along).normalize();
+        Transform::from_translation(section.center + normal * crate::car::START.y)
+            .looking_to(along, normal)
+    }
+}
 
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct Section {
     pub center: Vec3,
     pub(crate) right: Vec3,
+    /// Measured distances from the reference center to the left and right limits.
+    pub(crate) limits: [f32; 2],
 }
 
 impl Section {
+    pub(crate) const fn new(center: Vec3, right: Vec3) -> Self {
+        Self {
+            center,
+            right,
+            limits: [NOMINAL_LIMIT; 2],
+        }
+    }
+
     pub(crate) fn point(self, offset: f32) -> Vec3 {
         self.center + self.right * offset
+    }
+
+    pub(crate) fn wall(self, side: usize) -> Vec3 {
+        self.point(if side == 0 {
+            -self.limits[0]
+        } else {
+            self.limits[1]
+        })
     }
 }
 
@@ -29,10 +89,10 @@ pub fn circuit() -> Vec<Section> {
     let mut road = Vec::new();
     // Begin 6 m behind the grid. The first 24 m are flat.
     for i in 0..240 {
-        road.push(Section {
-            center: Vec3::new(0., 0., 6. - i as f32 * 0.1),
-            right: Vec3::X,
-        });
+        road.push(Section::new(
+            Vec3::new(0., 0., 6. - i as f32 * 0.1),
+            Vec3::X,
+        ));
     }
     // Integrate a symmetric left-right at constant 3D arc step. Zero grade
     // at both joins. Only the length and drop come from the design brief.
@@ -40,38 +100,29 @@ pub fn circuit() -> Vec<Section> {
     for i in 0..140 {
         let t = i as f32 / 140.;
         let yaw = |t: f32| Quat::from_rotation_y(0.53 * (TAU * t).sin());
-        road.push(Section {
-            center,
-            right: yaw(t) * Vec3::X,
-        });
+        road.push(Section::new(center, yaw(t) * Vec3::X));
         let y = 0.9 * ((PI * (t + 1. / 140.)).cos() - 1.);
         let ds: f32 = 13.72 / 140.;
         center += yaw(t + 0.5 / 140.) * Vec3::NEG_Z * (ds * ds - (y - center.y).powi(2)).sqrt();
         center.y = y;
     }
     for i in 0..100 {
-        road.push(Section {
-            center: center - Vec3::Z * i as f32 * 0.1,
-            right: Vec3::X,
-        });
+        road.push(Section::new(center - Vec3::Z * i as f32 * 0.1, Vec3::X));
     }
     let end = center.z - 10.;
     let hairpin = |z, y, angle: f32| {
         let right = Quat::from_rotation_y(-angle) * Vec3::X;
-        Section {
-            center: Vec3::new(5., y, z) - 5. * right,
-            right,
-        }
+        Section::new(Vec3::new(5., y, z) - 5. * right, right)
     };
     for i in 0..160 {
         road.push(hairpin(end, -1.8, PI * i as f32 / 160.));
     }
     for i in 0..480 {
         let t = i as f32 / 480.;
-        road.push(Section {
-            center: Vec3::new(10., -0.9 * (1. + (PI * t).cos()), end + (6. - end) * t),
-            right: Vec3::NEG_X,
-        });
+        road.push(Section::new(
+            Vec3::new(10., -0.9 * (1. + (PI * t).cos()), end + (6. - end) * t),
+            Vec3::NEG_X,
+        ));
     }
     for i in 0..160 {
         road.push(hairpin(6., 0., PI + PI * i as f32 / 160.));
@@ -112,13 +163,13 @@ fn edge_height(road: &[Section], i: usize, side: f32) -> f32 {
 }
 
 #[derive(Default)]
-struct Strip {
-    vertices: Vec<Vec3>,
-    faces: Vec<[u32; 3]>,
+pub(crate) struct Strip {
+    pub(crate) vertices: Vec<Vec3>,
+    pub(crate) faces: Vec<[u32; 3]>,
 }
 
 impl Strip {
-    fn quad(&mut self, points: [Vec3; 4]) {
+    pub(crate) fn quad(&mut self, points: [Vec3; 4]) {
         let a = self.vertices.len() as u32;
         self.vertices.extend(points);
         self.faces
@@ -184,7 +235,29 @@ pub fn spawn(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    track: Option<Res<Track>>,
 ) {
+    let track = track.as_deref().copied().unwrap_or_default();
+    if track == Track::Gymkhana {
+        let course = crate::gymkhana::course();
+        crate::gymkhana::spawn(&mut commands, &mut meshes, &mut materials);
+        spawn_borders(
+            &mut commands,
+            &mut meshes,
+            &mut materials,
+            borders(&course.road, crate::gymkhana::border),
+            Color::srgba(0.67, 0.62, 0.95, 0.24),
+        );
+        skidpad(
+            &mut commands,
+            &mut meshes,
+            &mut materials,
+            Color::srgb_u8(62, 68, 77),
+            Color::srgb_u8(244, 240, 219),
+        );
+        commands.insert_resource(course);
+        return;
+    }
     let course = crate::laguna::course();
     crate::neighborhood::spawn(&mut commands, &mut meshes, &mut materials, &course);
     surface(
@@ -194,8 +267,27 @@ pub fn spawn(
         &course.road,
         HALF_WIDTH,
         HALF_WIDTH + 1.,
+        track.start().with_y(0.),
     );
-    let walls = borders(&course.road);
+    spawn_borders(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        borders(&course.road, |section, side| {
+            Some(section.wall(usize::from(side > 0.)))
+        }),
+        Color::srgba(0.35, 0.8, 1., 0.26),
+    );
+    commands.insert_resource(course);
+}
+
+fn spawn_borders(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    walls: Strip,
+    color: Color,
+) {
     let mesh = Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::default(),
@@ -209,7 +301,7 @@ pub fn spawn(
         Collider::trimesh(walls.vertices, walls.faces),
         Mesh3d(meshes.add(mesh)),
         MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgba(0.35, 0.8, 1., 0.26),
+            base_color: color,
             alpha_mode: AlphaMode::Blend,
             double_sided: true,
             cull_mode: None,
@@ -217,7 +309,6 @@ pub fn spawn(
         })),
         bevy::light::NotShadowCaster,
     ));
-    commands.insert_resource(course);
 }
 
 #[cfg(test)]
@@ -226,7 +317,15 @@ pub fn spawn_fixture(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    surface(commands, &mut meshes, &mut materials, &circuit(), 1.2, 4.);
+    surface(
+        commands,
+        &mut meshes,
+        &mut materials,
+        &circuit(),
+        1.2,
+        4.,
+        Vec3::ZERO,
+    );
 }
 
 fn pavement_lanes(half: f32) -> [f32; 9] {
@@ -240,6 +339,7 @@ fn surface(
     road: &[Section],
     half: f32,
     runoff: f32,
+    grid: Vec3,
 ) {
     let asphalt = Color::srgb_u8(62, 68, 77);
     let grass = Color::srgb_u8(106, 133, 75);
@@ -374,12 +474,14 @@ fn surface(
         commands.spawn((
             Mesh3d(tile.clone()),
             MeshMaterial3d(paint.clone()),
-            Transform::from_xyz((i as f32 - 5.5) * size, 0., -size * (i % 2) as f32),
+            Transform::from_translation(
+                grid + Vec3::new((i as f32 - 5.5) * size, 0., -size * (i % 2) as f32),
+            ),
         ));
     }
 }
 
-fn layout(course: &crate::laguna::Course, seed: u32) -> crate::grip::Patches {
+fn layout(course: &Course, seed: u32) -> crate::grip::Patches {
     use crate::grip::{Patch, Patches};
     let mut state = u64::from(seed);
     let mut unit = || {
@@ -396,7 +498,8 @@ fn layout(course: &crate::laguna::Course, seed: u32) -> crate::grip::Patches {
     // Mix the same three size ranges around the rest of the lap.
     let corners = course
         .turns
-        .into_iter()
+        .iter()
+        .copied()
         .flat_map(|a| [(Some((a, 0)), 2), (Some((a, -1)), 0), (Some((a, 1)), 1)]);
     let scattered = (0..24).map(|i| (None, i % 3));
     for (corner, size) in corners.chain(scattered) {
@@ -405,13 +508,21 @@ fn layout(course: &crate::laguna::Course, seed: u32) -> crate::grip::Patches {
         let radius = radii.max_element();
         for _ in 0..12 {
             let (i, lateral) = if let Some((a, direction)) = corner {
-                let side = road[a + 15].right.cross(road[a - 15].right).y.signum();
+                let n = road.len();
+                let side = road[(a + 15) % n]
+                    .right
+                    .cross(road[(a + n - 15) % n].right)
+                    .y
+                    .signum();
                 let offset = if direction == 0 {
                     (unit() * 5.) as isize - 2
                 } else {
                     direction * (11 + (unit() * 7.) as isize)
                 };
-                (a.wrapping_add_signed(offset), side * (0.45 + 0.5 * unit()))
+                (
+                    (a + n).wrapping_add_signed(offset) % n,
+                    side * (0.45 + 0.5 * unit()),
+                )
             } else {
                 ((unit() * road.len() as f32) as usize, 2. * unit() - 1.)
             };
@@ -430,7 +541,7 @@ fn layout(course: &crate::laguna::Course, seed: u32) -> crate::grip::Patches {
 
 pub fn update_patches(
     grip: Res<crate::grip::Grip>,
-    course: Res<crate::laguna::Course>,
+    course: Res<Course>,
     mut patches: Single<&mut crate::grip::Patches>,
 ) {
     if grip.is_changed() {
@@ -443,7 +554,7 @@ pub(crate) struct WetAsphalt;
 
 pub fn draw_patches(
     mut commands: Commands,
-    course: Res<crate::laguna::Course>,
+    course: Res<Course>,
     patches: Single<Ref<crate::grip::Patches>>,
     previous: Query<Entity, With<WetAsphalt>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -519,14 +630,14 @@ pub fn draw_patches(
     ));
 }
 
-/// Follow the outside of the curb, including the closing segment.
-fn borders(road: &[Section]) -> Strip {
+fn borders(road: &[Section], edge: impl Fn(Section, f32) -> Option<Vec3>) -> Strip {
     let mut walls = Strip::default();
+    let up = Vec3::Y * 0.45;
     for (&a, &b) in road.iter().zip(road.iter().cycle().skip(1)) {
-        for offset in [-1., 1.] {
-            let [p, q] = [a, b].map(|s| s.point(offset * (HALF_WIDTH + 0.2)));
-            let up = Vec3::Y * 0.45;
-            walls.quad([p, p + up, q, q + up]);
+        for side in [-1., 1.] {
+            if let [Some(p), Some(q)] = [a, b].map(|section| edge(section, side)) {
+                walls.quad([p, p + up, q, q + up]);
+            }
         }
     }
     walls

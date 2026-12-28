@@ -160,10 +160,8 @@ fn survey_is_excluded_and_grid_jitter_does_not_count() {
     let mut t = Timing::default();
     let mut m = MissionView::default();
     t.sample(4000, &m);
-    m.road = &[crate::track::Section {
-        center: Vec3::ZERO,
-        right: Vec3::X,
-    }; 100];
+    let road = [crate::track::Section::new(Vec3::ZERO, Vec3::X); 100];
+    m.road = &road;
     t.sample(64000, &m);
     assert_eq!(t.lap, 1);
     assert_eq!(t.last, None);

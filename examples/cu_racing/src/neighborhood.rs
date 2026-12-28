@@ -1,5 +1,5 @@
 //! Visual landmarks only. Keep props out of the suspension queries.
-use crate::laguna::{Course, STEP};
+use crate::{laguna::STEP, track::Course};
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::Indices;
 use bevy::prelude::*;

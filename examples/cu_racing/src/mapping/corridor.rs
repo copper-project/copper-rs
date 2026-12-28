@@ -1,4 +1,5 @@
 //! Wall measurements in the laser frame, independent of vehicle pose.
+use crate::track::NOMINAL_LIMIT;
 use bincode::{Decode, Encode};
 use cu_hokuyo::{BEAMS, Scan};
 use cu29::prelude::*;
@@ -9,6 +10,7 @@ pub struct Corridor {
     pub offset: Length,
     pub ahead: Length,
     pub sight: Length,
+    pub walls: [Option<Length>; 2],
 }
 
 // No message between scans. A complete scan without walls cancels the
@@ -58,17 +60,16 @@ pub(super) fn detect(scan: &Scan) -> Option<Corridor> {
     let (l, r) = (side(900), side(180));
     // A crest can lift the scan plane clear of one border. Use the
     // near wall and nominal corridor width until both return.
-    let midpoint = |left: f32, right: f32| {
-        let ok = |x: f32| (0.06..2.2).contains(&x);
-        match (ok(left), ok(right)) {
-            (true, true) => Some((right - left) * 0.5),
-            (true, false) => Some(1.2 - left),
-            (false, true) => Some(right - 1.2),
-            _ => None,
-        }
+    let valid = |distance: f32| (0.06..2.2).contains(&distance).then_some(distance);
+    let midpoint = |[left, right]: [Option<f32>; 2]| match (left, right) {
+        (Some(left), Some(right)) => Some((right - left) * 0.5),
+        (Some(left), None) => Some(NOMINAL_LIMIT - left),
+        (None, Some(right)) => Some(right - NOMINAL_LIMIT),
+        _ => None,
     };
-    let offset = midpoint(l, r)?;
-    let ahead = midpoint(side(800) * 0.9063, side(280) * 0.9063).unwrap_or(offset);
+    let walls = [valid(l), valid(r)];
+    let offset = midpoint(walls)?;
+    let ahead = midpoint([valid(side(800) * 0.9063), valid(side(280) * 0.9063)]).unwrap_or(offset);
     // Two fans at ±12° see both walls about 5.8 m away on a straight.
     let mut sight = side(492).min(side(588)) * 12_f32.to_radians().cos();
     // A straight can extend beyond the scanner range. Only actual
@@ -84,6 +85,7 @@ pub(super) fn detect(scan: &Scan) -> Option<Corridor> {
         offset: Length::new::<meter>(offset),
         ahead: Length::new::<meter>(ahead),
         sight: Length::new::<meter>(sight),
+        walls: walls.map(|distance| distance.map(Length::new::<meter>)),
     })
 }
 
