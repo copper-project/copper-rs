@@ -59,8 +59,7 @@ specific force and static moment balance. Body changes in the simulator
 are invisible to the Twin. Load estimates are approximate during suspension
 transients. The simulator shows surface settings and grip loss.
 
-The Twin session clock starts at the first VESC sample. Lap 1 starts when
-the survey closes. Forward crossings of the estimated grid line update the
+Lap 1 starts when the survey closes. Forward crossings of the estimated grid line update the
 last and best race times. Resetting the session clears all times.
 
 After survey closure, manual driving keeps the sensor stream, localization
@@ -73,6 +72,7 @@ If navigation or prediction fails after launch, the car brakes until reset.
 
 | Input | Action |
 | --- | --- |
+| F | Hold for 8× simulation speed. Release to return to 1×. Physics stays at 250 Hz in simulation time. |
 | Tab | Toggle manual control. After survey closure, Auto resumes in place. During an unfinished survey, returning to Auto starts a new survey at the grid. |
 | Left stick horizontal | Progressive steering with 80% cubic expo |
 | Right stick vertical | Up for power, center to coast, down to brake |
@@ -85,7 +85,7 @@ If navigation or prediction fails after launch, the car brakes until reset.
 | D | Toggle center differential damping between Soft (default) and Stiff (previous). The selection survives resets. |
 | M | Hold for an overhead view of the whole circuit. Driving continues. |
 | L | Toggle the translucent driven trail. It uses simulator pose only for display. |
-| X | Hold to frame the full MPCC prediction in the Twin. Without a prediction, the view follows the car. |
+| X | Hold to frame the full MPCC prediction in the Twin. The white arrow shows the current heading and green arrows show predicted headings. Without a prediction, the view follows the car. |
 | Backspace | Take manual control and rejoin the nearest section facing forward, or reset on the skidpad |
 | P | Take manual control and switch between the circuit and the paved skidpad |
 | R | Reset pose, velocities, steering and wheel state on the same surface |

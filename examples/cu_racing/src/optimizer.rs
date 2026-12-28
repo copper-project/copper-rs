@@ -11,6 +11,12 @@ use cu_racing_driver::track::Drive;
 use cu29::units::si::angle::radian;
 use cu29::units::si::f32::Angle;
 
+#[cfg(feature = "twin")]
+pub(crate) struct PredictedPose {
+    pub position: Vec3,
+    pub rotation: Quat,
+}
+
 pub(crate) struct Model {
     tires: Tires<'static>,
     aero: Aerodynamics,
@@ -158,7 +164,7 @@ impl Optimizer {
         nav: &cu_racing_driver::predictor::State,
         road: &[crate::track::Section],
         model: &Model,
-        #[cfg(feature = "twin")] prediction: Option<&mut Vec<Vec3>>,
+        #[cfg(feature = "twin")] prediction: Option<&mut Vec<PredictedPose>>,
     ) -> Option<Drive> {
         if self.tick == 0 {
             self.estimate.body.rotation = Quat::from_rotation_y(nav.yaw);
@@ -172,13 +178,19 @@ impl Optimizer {
             g.gravity(self.estimate.body.position);
             self.index = g.index;
             let (best, c) = solve(&self.estimate, model, g, &self.warm, self.tick / PERIOD)?;
-            // Only the replay instance requests positions. Trace the winning
+            // Only the replay instance requests poses. Trace the winning
             // inputs before the warm start shifts to the next control period.
             #[cfg(feature = "twin")]
             if let Some(path) = prediction {
                 path.clear();
-                path.push(self.estimate.body.position);
-                if rollout(&self.estimate, model, g, &best, |p| path.push(p)).is_err() {
+                let mut record = |s: &State| {
+                    path.push(PredictedPose {
+                        position: s.position,
+                        rotation: s.rotation,
+                    })
+                };
+                record(&self.estimate.body);
+                if rollout(&self.estimate, model, g, &best, record).is_err() {
                     path.clear();
                 }
             }
@@ -250,7 +262,7 @@ fn rollout(
     m: &Model,
     g: Grade,
     inputs: &Inputs,
-    mut trace: impl FnMut(Vec3),
+    mut trace: impl FnMut(&State),
 ) -> Result<(f32, Drive), &'static str> {
     let mut s = start.body.clone();
     let mut grade = Some(g);
@@ -302,7 +314,7 @@ fn rollout(
         let g = grade.as_mut().unwrap();
         g.gravity(s.position);
         let section = g.road[g.index];
-        trace(s.position);
+        trace(&s);
         let local = s.rotation.inverse() * section.right;
         let e = (s.position - section.center).dot(section.right);
         let edge = e.abs() + 0.155 * local.x.abs() + 0.30 * local.z.abs();

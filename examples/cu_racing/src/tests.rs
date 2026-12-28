@@ -56,6 +56,33 @@ fn advance(app: &mut App, ticks: usize) {
 }
 
 #[test]
+fn fast_forward_runs_more_fixed_ticks_at_the_same_step_size() {
+    let (mut app, _) = fixture();
+    app.init_resource::<ButtonInput<KeyCode>>()
+        .add_systems(PreUpdate, fast_forward);
+    let step = Duration::from_secs_f64(1. / HZ);
+    for multiplier in [1, 8, 8, 1] {
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        if multiplier == 8 {
+            keys.press(KeyCode::KeyF);
+        } else {
+            keys.release(KeyCode::KeyF);
+        }
+        app.update();
+        // Bevy advances virtual time before PreUpdate reads this frame's keys.
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+        let before = app.world().resource::<Time<Fixed>>().elapsed();
+        app.update();
+        let fixed = app.world().resource::<Time<Fixed>>();
+        assert_eq!(fixed.delta(), step);
+        assert_eq!(fixed.elapsed() - before, step * multiplier);
+        assert_eq!(app.world().resource::<Time<Real>>().delta(), step);
+    }
+}
+
+#[test]
 fn static_equilibrium() {
     let (app, id) = fixture();
     let body = app.world().entity(id);
