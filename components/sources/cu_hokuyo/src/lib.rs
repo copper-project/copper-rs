@@ -126,6 +126,8 @@ impl CuSrcTask for Hokuyo {
         Ok(())
     }
     fn process<'o>(&mut self, ctx: &CuContext, out: &mut Self::Output<'o>) -> CuResult<()> {
+        out.clear_payload();
+        out.tov = Tov::None;
         let s = self.socket.as_mut().ok_or("UST disconnected")?;
         if self.used == self.buffer.len() {
             return Err("UST frame too large".into());
