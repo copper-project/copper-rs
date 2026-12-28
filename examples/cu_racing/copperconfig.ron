@@ -5,11 +5,9 @@
         (path: "pursuit.ron", when: Feature("pursuit")),
     ],
     logging: (enable_keyframe_logging: false),
-    tasks: [(id: "actuators", type: "Actuators")],
     cnx: [
         (src: "laser", dst: "driver", msg: "cu_hokuyo::Scan"),
-        (src: "imu", dst: "driver", msg: "cu_sensor_payloads::ImuPayload"),
-        (src: "shaft", dst: "driver", msg: "cu_racing_driver::ShaftSpeed"),
-        (src: "driver", dst: "actuators", msg: "crate::car::Controls"),
+        (src: "vesc/feedback", dst: "driver", msg: "cu_vesc::Feedback"),
+        (src: "driver", dst: "vesc/drive", msg: "cu_vesc::Drive"),
     ],
 )

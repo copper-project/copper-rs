@@ -77,7 +77,12 @@ impl Receiver {
             }
             #[cfg(test)]
             {
-                self.command = list.msgs.get_driver_output().payload().copied();
+                self.command = list
+                    .msgs
+                    .get_driver_output()
+                    .payload()
+                    .copied()
+                    .map(Into::into);
             }
             self.count += 1;
             let (state, status) = driver_state(app);
