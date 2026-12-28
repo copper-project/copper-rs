@@ -8,7 +8,7 @@ is limited to a 1 km region around the survey origin.
 
 ## Inputs and setup
 
-See the [racing navigation graph](../../../examples/cu-racing/navigation.ron)
+See the [racing navigation graph](../../../examples/cu_racing/navigation.ron)
 for input ordering and configuration. Use a common clock for sensor
 acquisition. The [u-blox GPS timestamp option](../../sources/cu_gnss_ublox/README.md)
 provides the fix and accuracy stamps.
