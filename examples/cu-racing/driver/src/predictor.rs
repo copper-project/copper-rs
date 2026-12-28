@@ -9,7 +9,7 @@ const FRONT: f32 = 0.15875;
 const REAR: f32 = 0.17145;
 
 /// Body velocities positive forward and left. Yaw is unwrapped during prediction.
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone)]
 pub struct State {
     pub east: f32,
     pub north: f32,
@@ -85,7 +85,7 @@ impl State {
 
 /// Three ticks from observation to the end of the first actuated tick.
 /// The two intervening inputs are already committed.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Forecast {
     pub state: State,
     pending: [Drive; 2],
