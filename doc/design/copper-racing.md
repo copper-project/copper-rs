@@ -846,6 +846,19 @@ and three tire seeds at 7 m/s, position RMS was about 3 mm at 100 ms,
 25 cm. Use a short initial horizon and retain the measured footprint guard.
 These are grip-lap measurements. Slide prediction needs separate evidence.
 
+With `controller = "mpc"`, a 50 Hz shooting solver compares 15 joint
+steering and pedal moves held over 240 ms. Apply the winning correction to
+the 250 Hz pursuit feedback for five ticks. A missing 4 ms navigation tick
+latches braking. Keyframes now include the observer, delay queue, last
+timestamp, phase and correction. Older experimental driver keyframes are
+incompatible.
+
+The dry MPC lap took 58.800 s with 4.60 mm cross-track RMS and 10.57 cm
+minimum body clearance, versus pursuit at 58.760 s and 23.8 mm RMS. A
+release test on the development host measured 74 µs median and 79 µs p95
+for 100 replanning ticks with a fixed grid observation. This synchronous
+prototype still needs target hardware deadline testing.
+
 ### Driving milestones
 
 1. **Baseline robustness.** Exercise bias,

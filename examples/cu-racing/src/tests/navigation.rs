@@ -11,6 +11,11 @@ fn estimate_slide_from_delayed_rtk_and_imu() -> CuResult<()> {
 }
 
 #[test]
+fn predictive_lap() -> CuResult<()> {
+    run(Scenario::Mpc).map(drop)
+}
+
+#[test]
 fn autonomous_lap() -> CuResult<()> {
     let baseline = run(Scenario::Center)?;
     let five = run(Scenario::Five)?;
@@ -35,6 +40,7 @@ fn brake_on_rtk_dropout() -> CuResult<()> {
 
 #[derive(PartialEq)]
 enum Scenario {
+    Mpc,
     Slide,
     Lap,
     Center,
@@ -101,11 +107,16 @@ fn run(scenario: Scenario) -> CuResult<usize> {
     let mut body_margin = f32::INFINITY;
     let mut max_error = 0f32;
     let initial = world.world().get::<LinearVelocity>(id).unwrap().0;
-    let mut rig = if matches!(scenario, Scenario::Center | Scenario::Five) {
+    let mut rig = if matches!(scenario, Scenario::Center | Scenario::Five | Scenario::Mpc) {
         let mut config = read_configuration("navigation.ron")?;
         let graph = config.get_graph_mut(None)?;
         let driver = graph.get_node_id_by_name("driver").unwrap();
-        if scenario == Scenario::Five {
+        if scenario == Scenario::Mpc {
+            graph
+                .get_node_mut(driver)
+                .unwrap()
+                .set_param("controller", "mpc".to_owned());
+        } else if scenario == Scenario::Five {
             graph
                 .get_node_mut(driver)
                 .unwrap()
@@ -306,6 +317,9 @@ fn run(scenario: Scenario) -> CuResult<usize> {
                         eprintln!(
                             "cross-track RMS {rms} m, signed apex offsets (+ wide) {wide:?}, lateral localization errors {localization:?}"
                         );
+                        if scenario == Scenario::Mpc {
+                            assert!(rms < 0.01);
+                        }
                         assert!(rms < 0.025 && wide.iter().all(|d| d.abs() < 0.045));
                         assert!(localization.iter().all(|d| d.abs() < 0.02));
                     }

@@ -1,5 +1,6 @@
 //! Fixed survey in local ENU meters, sampled at approximately half-meter intervals.
 //! Grid at (35° N, 120° W, 50 m ellipsoid), heading east. Half-width 1 m.
+mod control;
 use super::*;
 use cu_gnss_imu::Navigation;
 use cu29::units::si::velocity::meter_per_second;
@@ -26,6 +27,7 @@ pub struct MapDriver {
     profile: Vec<f32>,
     lengths: Vec<f32>,
     cap: f32,
+    controller: Option<control::Controller>,
 }
 
 #[derive(Clone, Copy, Reflect, Encode, Decode, PartialEq)]
@@ -40,7 +42,8 @@ impl Freezable for MapDriver {
         &self,
         e: &mut E,
     ) -> Result<(), bincode::error::EncodeError> {
-        Encode::encode(&self.mode, e)
+        Encode::encode(&self.mode, e)?;
+        Encode::encode(&self.controller, e)
     }
 
     fn thaw<D: bincode::de::Decoder>(
@@ -48,6 +51,7 @@ impl Freezable for MapDriver {
         d: &mut D,
     ) -> Result<(), bincode::error::DecodeError> {
         self.mode = Decode::decode(d)?;
+        self.controller = Decode::decode(d)?;
         Ok(())
     }
 }
@@ -120,6 +124,7 @@ impl MapDriver {
             .collect();
         let mut driver = Self {
             cap,
+            controller: None,
             lengths: Vec::with_capacity(road.len() * STEPS),
             profile: Vec::with_capacity(road.len() * STEPS),
             road,
@@ -371,7 +376,18 @@ impl CuTask for MapDriver {
         if !(1.0..=7.0).contains(&cap) {
             return Err(CuError::from("Expected max_speed_mps in 1..=7"));
         }
-        Ok(Self::load(racing_line, cap))
+        let mut driver = Self::load(racing_line, cap);
+        match config
+            .map(|c| c.get::<String>("controller"))
+            .transpose()?
+            .flatten()
+            .as_deref()
+        {
+            None | Some("pursuit") => (),
+            Some("mpc") => driver.controller = Some(Default::default()),
+            _ => return Err(CuError::from("Expected controller pursuit or mpc")),
+        }
+        Ok(driver)
     }
     fn process(
         &mut self,
@@ -386,7 +402,7 @@ impl CuTask for MapDriver {
             && let (Tov::Time(t), Some(n)) = (input.tov, input.payload())
             && t <= now
             && now - t <= CuDuration::from_millis(12)
-            && let Some(command) = self.command(n)
+            && let Some(command) = self.control(n, t)
         {
             self.mode = Mode::Driving;
             out.set_payload(command);
