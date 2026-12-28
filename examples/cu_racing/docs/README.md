@@ -16,10 +16,27 @@ No Jetson GPIO encoder is assumed. Shaft speed includes wheel slip. Steering is 
 
 ## Simulation graph
 
+Run `just race --track gymkhana` for an open garage floor with shoebox gates,
+a soda-can turnaround, a binder jump, and an appliance carton with a narrow
+cutout just before a 90° right.
+Gymkhana opens in the overview and starts the survey automatically. Press
+**C** for chase view, hold **M** for the overview or
+**H** for the turnaround camera or **J** for the carton exit. Press **R** to
+reset to the grid.
+Press **Tab** after the survey to switch to manual driving with **A/Z** and **,/.**.
+Twin shows the left and right limits from the survey. The shoebox banks and the
+carton replace rail sections at their openings.
+The active racing line is pink in Twin. The car starts racing on a seed line
+as soon as the survey closes. A background anytime task refines it in batches
+using calibrated acceleration and braking, corner grip, and grade. Each
+published refinement lowers the modeled lap time and bounds the change in
+position and heading for a mid-lap handoff. MPCC receives the line geometry
+and chooses speed in its own rollout. Twin draws that prediction in green.
+
 Run `just graph` for MPCC or `just graph pursuit` for pure pursuit. Both use the
 [same sensor and survey tasks](../copperconfig.ron). The simulation supplies
 only VESC feedback and Hokuyo scans to the graph. Twin replays those inputs
-and reconstructs every downstream task.
+and captures the exact racing-line refinements delivered by the background task.
 
 - **Survey** runs dead reckoning at 250 Hz. At 40 Hz, corridor detection measures
   the wall offsets and preview distance. Survey control steers between the walls
@@ -33,6 +50,27 @@ and reconstructs every downstream task.
 - **Actuation** latches braking on a missing controller command. The drive
   adapter converts normalized controls to VESC units.
 
+The simulator records survey and race in `logs/racer.copper`. Close the
+simulator or press **Ctrl+C** in its terminal to finish the recording. Keep
+the numbered `racer_*.copper` slabs with it. The next simulator launch
+replaces the recording.
+
+## Simulation lap records
+
+| Track | Controller | Best verified flying lap | Conditions |
+|---|---|---:|---|
+| Laguna Seca | MPCC with fourth-power lateral cost | 32.699 s | Dry asphalt, surveyed racing line, zero rail contacts across both race laps |
+
+The Laguna benchmark times the interval between the first two race crossings,
+using simulator position and interpolating between 250 Hz ticks. Twin's
+**Best** shows the fastest lap in the current timing session.
+
+To reproduce the Laguna benchmark from this directory:
+
+```sh
+cargo test --release -p cu-racing --bin cu-racing tests::laguna_lap_times -- --ignored --exact --nocapture
+```
+
 ## GPS-free skidpad
 
 Press **P** in the simulator to start the `skidpad` mission. When the panel
@@ -41,15 +79,14 @@ start. Press **I** during a lap to take over or **R** to restart and open a new
 recording. Press **C** to cycle to the overhead view. The traces show IMU dead
 reckoning, the LiDAR-corrected estimate, and the simulator reference.
 
-Each run writes a Copper log in `logs/`. After leaving the pad or closing the
+Each run replaces `logs/skidpad.copper`. After leaving the pad or closing the
 simulator, extract the recording:
 
 ```sh
-just race --skidpad-report "logs/skidpad-<timestamp>.copper" > skidpad.csv
+just race --skidpad-report logs/skidpad.copper > skidpad.csv
 ```
 
-Use the base name, without a slab suffix, and replace `<timestamp>` with the
-recording's timestamp. The CSV contains the maneuver phase, tracking status,
+The CSV contains the maneuver phase, tracking status,
 pose, circle radius, speed, sideslip, yaw rate, lateral acceleration, and
 command at each sample. Filter to tracked `Circle` rows for characterization.
 The simulator reference is display-only.

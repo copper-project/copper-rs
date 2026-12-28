@@ -131,14 +131,10 @@ pub(crate) fn start(world: &mut World) {
         return;
     }
     world.remove_non_send::<Run>();
-    let path = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|time| format!("logs/skidpad-{}.copper", time.as_millis()));
     let run = (|| -> CuResult<Run> {
         std::fs::create_dir_all("logs")
             .map_err(|e| CuError::new_with_cause("Create skidpad log directory", e))?;
-        let path = path.map_err(|e| CuError::new_with_cause("Read recording time", e))?;
-        Run::new(Path::new(&path))
+        Run::new(Path::new("logs/skidpad.copper"))
     })();
     match run {
         Ok(run) => world.insert_non_send(run),

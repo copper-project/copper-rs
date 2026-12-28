@@ -9,6 +9,10 @@ use cu29::prelude::{CuResult, CuTime, SectionContext};
 use cu29_logstream_udp::{CuUdpLogStreamConfig, CuUdpLogStreamRx, CuUdpLogStreamTx};
 use std::net::{Ipv4Addr, SocketAddr};
 
+// A race checkpoint can carry a full closed-lap reference.
+const RACE_RECORD_BYTES: usize = 128 * 1024;
+const SURVEY_RECORD_BYTES: usize = 8192;
+
 #[derive(bevy::prelude::Resource)]
 pub struct Destination(pub SocketAddr);
 
@@ -25,9 +29,9 @@ impl Session {
             mtu_bytes: 1200,
             symbol_size: 1128,
             bitrate_bps: 20_000_000,
-            memory_budget_kib: 1024,
+            memory_budget_kib: 2048,
             max_latency_ms: 100,
-            burst_packets: 16,
+            burst_packets: if mission_index == RACE { 160 } else { 16 },
             continuous: stream::ResolvedContinuousFec {
                 field: stream::ResolvedRlcField::Gf256,
                 window_symbols: 32,
@@ -40,7 +44,11 @@ impl Session {
             },
             recovery_interval: 250,
             metadata_repeat_secs: 1,
-            max_record_bytes: 8192,
+            max_record_bytes: if mission_index == RACE {
+                RACE_RECORD_BYTES as u64
+            } else {
+                SURVEY_RECORD_BYTES as u64
+            },
         };
         let config = plan.sender_config(
             StreamIdentity {
@@ -67,6 +75,7 @@ pub struct Publisher {
     race: Session,
     racing: bool,
     failed: bool,
+    capture_buffer: Vec<u8>,
 }
 
 impl Publisher {
@@ -88,13 +97,14 @@ impl Publisher {
             race: Session::new::<RaceData>(run, RACE).map_err(|e| e.to_string())?,
             racing: false,
             failed: false,
+            capture_buffer: vec![0; RACE_RECORD_BYTES],
         })
     }
 
     // A disconnected viewer must never abort a control iteration.
     fn transmit(
         &mut self,
-        f: impl FnOnce(&mut Session, &mut CuUdpLogStreamTx) -> stream::Result<()>,
+        f: impl FnOnce(&mut Session, &mut CuUdpLogStreamTx, &mut [u8]) -> stream::Result<()>,
     ) {
         if self.failed {
             return;
@@ -104,7 +114,7 @@ impl Publisher {
         } else {
             &mut self.survey
         };
-        if let Err(e) = f(session, &mut self.udp) {
+        if let Err(e) = f(session, &mut self.udp, &mut self.capture_buffer) {
             self.failed = true;
             eprintln!("Twin telemetry stopped: {e}");
         }
@@ -112,7 +122,7 @@ impl Publisher {
 
     pub fn lifecycle(&mut self, mission: &str, record: &RuntimeLifecycleRecord) {
         self.racing = mission == "race";
-        self.transmit(|session, udp| {
+        self.transmit(|session, udp, _| {
             session.sender.poll(record.timestamp, udp)?;
             let id = match record.event {
                 RuntimeLifecycleEvent::MissionStarted => 0,
@@ -131,9 +141,8 @@ impl Publisher {
     }
 
     pub fn capture<P: CaptureDataSet>(&mut self, now: CuTime, list: &cu29::prelude::CopperList<P>) {
-        self.transmit(|session, udp| {
-            let mut bytes = [0; 8192];
-            let n = stream::capture::encode_capture_record_into(list, &mut bytes)?;
+        self.transmit(|session, udp, bytes| {
+            let n = stream::capture::encode_capture_record_into(list, bytes)?;
             session.sender.accept_record(&bytes[..n], now)?;
             session.sender.poll(now, udp)?;
             Ok(())
@@ -160,7 +169,7 @@ impl Link {
     fn router() -> Router {
         Router::new(stream::SessionRouterLimits {
             max_sessions: 2,
-            max_record_bytes: 8192,
+            max_record_bytes: RACE_RECORD_BYTES,
             ..Default::default()
         })
         .expect("valid receiver limits")
@@ -214,8 +223,12 @@ mod tests {
         if let Ok(port) = std::env::var(PORT) {
             let tx =
                 Publisher::new((Ipv4Addr::LOCALHOST, port.parse::<u16>().unwrap()).into()).unwrap();
-            let mut sensors =
-                crate::lidar::Sensors::new(bevy::prelude::Vec3::ZERO, Some(tx)).unwrap();
+            let mut sensors = crate::lidar::Sensors::new(
+                bevy::prelude::Vec3::ZERO,
+                std::sync::Arc::new(std::sync::Mutex::new(cu29::prelude::NoopLogger::new())),
+                Some(tx),
+            )
+            .unwrap();
             for _ in 0..12 {
                 sensors
                     .tick(

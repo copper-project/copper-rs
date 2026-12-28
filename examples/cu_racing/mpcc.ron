@@ -1,6 +1,13 @@
 (
     tasks: [
         (
+            id: "line",
+            missions: ["race"],
+            type: "crate::mapping::control::LineOptimizer",
+            background: true,
+            anytime: (max_refines: 4),
+        ),
+        (
             id: "race",
             missions: ["race"],
             type: "crate::mapping::control::Mpcc",
@@ -8,6 +15,12 @@
         ),
     ],
     cnx: [
+        (
+            missions: ["race"],
+            src: "map",
+            dst: "line",
+            msg: "crate::mapping::control::LineSearchRequest",
+        ),
         (
             missions: ["race"],
             src: "localize",
@@ -20,5 +33,6 @@
             dst: "race",
             msg: "crate::mapping::track_builder::CompletedTrack",
         ),
+        (missions: ["race"], src: "line", dst: "race", msg: "crate::mapping::control::RacingLine"),
     ],
 )
