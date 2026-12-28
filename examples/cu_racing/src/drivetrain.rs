@@ -7,7 +7,7 @@ use std::f32::consts::TAU;
 
 pub(crate) const MOTOR_STEPS: usize = 16;
 pub const RADIUS: f32 = 0.1092 / 2.;
-const GEAR: f32 = (54. / 18.) * (37. / 13.);
+pub(crate) const GEAR: f32 = (54. / 18.) * (37. / 13.);
 const KV: f32 = 3200.;
 const VOLTS: f32 = 11.1; // nominal 3S
 const KT: f32 = 60. / (TAU * KV);
@@ -18,10 +18,10 @@ const NO_LOAD_SPEED: f32 = VOLTS * KV * TAU * RADIUS / (60. * GEAR);
 const WHEEL_MASS: f32 = 0.075; // Iwheel / r²
 const ROTOR_INERTIA: f32 = 0.000009;
 const SHAFT_MASS: f32 = 4. * WHEEL_MASS + ROTOR_INERTIA * GEAR * GEAR / (RADIUS * RADIUS);
-const CURRENT_LIMIT: f32 = 3.74 * 9.51 / FORCE_PER_AMP;
+pub(crate) const CURRENT_LIMIT: f32 = 3.74 * 9.51 / FORCE_PER_AMP;
 // Simulation envelope fitted to dry stops and turn-in stability. The power
 // cap acts at the shaft, before electrical losses. No battery model here.
-const BRAKE_AMPS: f32 = 64.;
+pub(crate) const BRAKE_AMPS: f32 = 64.;
 const BRAKE_WATTS: f32 = 550.;
 const RESPONSE: f32 = 0.018;
 // Effective viscous resistance in tread coordinates (N s/m).

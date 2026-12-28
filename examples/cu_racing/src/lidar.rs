@@ -4,19 +4,9 @@ use crate::navigation::sensor_axes;
 use avian3d::prelude::{SpatialQuery, SpatialQueryFilter};
 use bevy::prelude::{Dir3, Quat, Vec3};
 use cu_hokuyo::{BEAMS, Scan, bearing};
-use cu_racing_driver::ShaftSpeed;
-use cu_sensor_payloads::ImuPayload;
 use cu29::prelude::*;
-use cu29::units::si::{f32::Velocity, velocity::meter_per_second};
 
-#[allow(dead_code)]
-type Imu = cu29::simulation::CuSimSrcTask<ImuPayload>;
-#[allow(dead_code)]
-type Shaft = cu29::simulation::CuSimSrcTask<ShaftSpeed>;
-#[allow(dead_code)]
-type Actuators = cu29::simulation::CuSimSinkTask<(Controls,)>;
-
-#[copper_runtime(config = "copperconfig.ron", sim_mode = true)]
+#[copper_runtime(config = "copperconfig.ron", sim_mode = true, ignore_resources = true)]
 struct RacingApp {}
 
 #[cfg(feature = "twin")]
@@ -26,10 +16,8 @@ pub type Data = default::CuStampedDataSet;
 
 type Running =
     app::CuSimAppLifecycle<NoopSectionStorage, NoopLogger, default::RacingApp, app::Running>;
-// The root actuator sink precedes the three included sources and driver
-// in the generated task tuple. Both controllers expose the same mission.
 pub fn driver_state(app: &default::RacingApp) -> (&crate::mapping::Mission, &'static str) {
-    let driver = &app.tasks().4;
+    let driver = &app.tasks().1;
     (&driver.mission, driver.status())
 }
 
@@ -125,11 +113,13 @@ impl Sensors {
         {
             self.scan = scan.clone();
         }
-        let imu =
-            ImuPayload::from_raw(sensor_axes(specific), sensor_axes(q.inverse() * omega), 20.);
-        let shaft = ShaftSpeed(Velocity::new::<meter_per_second>(
-            (shaft * 100.).round() / 100.,
-        ));
+        let feedback = cu_vesc::Feedback {
+            erpm: (shaft * crate::mapping::ERPM_PER_MPS).round() as i32,
+            decivolts: 111,
+            fault: 0,
+            accel_g: sensor_axes(specific).map(|a| a / 9.80665),
+            gyro_dps: sensor_axes(q.inverse() * omega).map(f32::to_degrees),
+        };
         let clock = &self.clock;
         self.mock.increment(CuDuration::from_millis(4));
         let mut result = None;
@@ -152,22 +142,15 @@ impl Sensors {
                     }
                     SimOverride::ExecutedBySim
                 }
-                default::SimStep::Shaft(CuTaskCallbackState::Process(_, out)) => {
+                default::SimStep::VescRxFeedback { msg: out, .. } => {
                     out.metadata.process_time.start = clock.now().into();
                     out.metadata.process_time.end = clock.now().into();
                     out.tov = Tov::Time(clock.now());
-                    out.set_payload(shaft);
+                    out.set_payload(feedback);
                     SimOverride::ExecutedBySim
                 }
-                default::SimStep::Imu(CuTaskCallbackState::Process(_, out)) => {
-                    out.metadata.process_time.start = clock.now().into();
-                    out.metadata.process_time.end = clock.now().into();
-                    out.tov = Tov::Time(clock.now());
-                    out.set_payload(imu);
-                    SimOverride::ExecutedBySim
-                }
-                default::SimStep::Actuators(CuTaskCallbackState::Process(input, _)) => {
-                    result = input.payload().copied();
+                default::SimStep::VescTxDrive { msg, .. } => {
+                    result = msg.payload().copied();
                     SimOverride::ExecutedBySim
                 }
                 #[cfg(feature = "twin")]
@@ -183,6 +166,8 @@ impl Sensors {
                 }
                 _ => SimOverride::ExecuteByRuntime,
             })?;
-        result.ok_or_else(|| "Missing drive command".into())
+        result
+            .map(Controls::from)
+            .ok_or_else(|| "Missing VESC actuation".into())
     }
 }
