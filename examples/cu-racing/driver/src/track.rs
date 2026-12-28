@@ -239,6 +239,57 @@ impl MapDriver {
         reference.sqrt()
     }
 
+    fn clearance(
+        &self,
+        nearest: usize,
+        [east, north, yaw]: [f32; 3],
+        sigma: f32,
+        yaw_sigma: f32,
+    ) -> Option<()> {
+        let at = |ahead| &self.road[(nearest + ahead) % self.road.len()];
+        let (sin, cos) = yaw.sin_cos();
+        // Contact clearance includes paint, and only extends over surveyed
+        // drivable curbs on the corresponding side. Test both axle centers.
+        for along in [-0.30, -0.17145, 0., 0.15875, 0.30] {
+            let x = east + along * cos;
+            let y = north + along * sin;
+            let mut distance = f32::INFINITY;
+            let mut segment = 0;
+            let mut fraction = 0.;
+            for k in self.road.len() - 2..self.road.len() + 2 {
+                let [a, b] = at(k).center;
+                let [c, d] = at(k + 1).center;
+                let (u, v) = (c - a, d - b);
+                let t = (((x - a) * u + (y - b) * v) / (u * u + v * v)).clamp(0., 1.);
+                let ds = (x - a - t * u).powi(2) + (y - b - t * v).powi(2);
+                if ds < distance {
+                    distance = ds;
+                    segment = k;
+                    fraction = t;
+                }
+            }
+            // The shell narrows past the axles to 132 mm at the bumpers.
+            let half_width = if along.abs() > 0.2 { 0.132 } else { 0.155 };
+            let edge = distance.sqrt() + half_width + 3. * (sigma + along.abs() * yaw_sigma);
+            if edge < 1.04 {
+                continue;
+            }
+            let [a, b] = at(segment).center;
+            let [c, d] = at(segment + 1).center;
+            let s = ((nearest + segment) % self.road.len()) as f32 + fraction;
+            let side = ((c - a) * (y - b) - (d - b) * (x - a)).signum();
+            // Stay a quarter station back from either end of the strip.
+            if edge >= 1.20
+                || !crate::curbs::INSIDE
+                    .iter()
+                    .any(|&(l, r, dir)| dir as f32 == side && s >= l + 0.25 && s <= r - 0.25)
+            {
+                return None;
+            }
+        }
+        Some(())
+    }
+
     fn command(&self, n: &Navigation) -> Option<Drive> {
         let east = n.east.get::<meter>();
         let north = n.north.get::<meter>();
@@ -264,47 +315,12 @@ impl MapDriver {
         }
         let at = |ahead| &self.road[(nearest + ahead) % self.road.len()];
         let (sin, cos) = yaw.sin_cos();
-        // Contact clearance includes paint, and only extends over surveyed
-        // drivable curbs on the corresponding side. Test both axle centers.
-        for along in [-0.30, -0.17145, 0., 0.15875, 0.30] {
-            let x = east + along * cos;
-            let y = north + along * sin;
-            let mut distance = f32::INFINITY;
-            let mut segment = 0;
-            let mut fraction = 0.;
-            for k in self.road.len() - 2..self.road.len() + 2 {
-                let [a, b] = at(k).center;
-                let [c, d] = at(k + 1).center;
-                let (u, v) = (c - a, d - b);
-                let t = (((x - a) * u + (y - b) * v) / (u * u + v * v)).clamp(0., 1.);
-                let ds = (x - a - t * u).powi(2) + (y - b - t * v).powi(2);
-                if ds < distance {
-                    distance = ds;
-                    segment = k;
-                    fraction = t;
-                }
-            }
-            // The shell narrows past the axles to 132 mm at the bumpers.
-            let half_width = if along.abs() > 0.2 { 0.132 } else { 0.155 };
-            let edge = distance.sqrt()
-                + half_width
-                + 3. * (sigma + along.abs() * n.yaw_sigma.get::<radian>());
-            if edge < 1.04 {
-                continue;
-            }
-            let [a, b] = at(segment).center;
-            let [c, d] = at(segment + 1).center;
-            let s = ((nearest + segment) % self.road.len()) as f32 + fraction;
-            let side = ((c - a) * (y - b) - (d - b) * (x - a)).signum();
-            // Stay a quarter station back from either end of the strip.
-            if edge >= 1.20
-                || !crate::curbs::INSIDE
-                    .iter()
-                    .any(|&(l, r, dir)| dir as f32 == side && s >= l + 0.25 && s <= r - 0.25)
-            {
-                return None;
-            }
-        }
+        self.clearance(
+            nearest,
+            [east, north, yaw],
+            sigma,
+            n.yaw_sigma.get::<radian>(),
+        )?;
         // Position between the two perpendicular bisectors of this survey
         // cell. Adjacent cells agree at the boundary (+0.5 and -0.5).
         let gap = |p: &Station| {
@@ -385,7 +401,8 @@ impl CuTask for MapDriver {
         {
             None | Some("pursuit") => (),
             Some("mpc") => driver.controller = Some(Default::default()),
-            _ => return Err(CuError::from("Expected controller pursuit or mpc")),
+            Some("mpcc") => driver.controller = Some(control::Controller::contouring()),
+            _ => return Err(CuError::from("Expected controller pursuit, mpc or mpcc")),
         }
         Ok(driver)
     }
