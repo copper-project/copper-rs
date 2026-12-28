@@ -77,13 +77,13 @@ impl Sensors {
                     }
                     default::SimStep::Imu(CuTaskCallbackState::Process(_, out)) => {
                         out.tov = Tov::Time(clock.now());
-                        out.set_payload(r.imu.clone());
+                        out.set_payload(r.imu);
                         SimOverride::ExecutedBySim
                     }
                     default::SimStep::Measurements(CuTaskCallbackState::Process(input, _)) => {
                         result = Some(Reading {
                             scan: input.0.payload().cloned(),
-                            imu: input.1.payload().unwrap().clone(),
+                            imu: *input.1.payload().unwrap(),
                             shaft: *input.2.payload().unwrap(),
                         });
                         SimOverride::ExecutedBySim

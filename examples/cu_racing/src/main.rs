@@ -6,6 +6,8 @@ mod laguna;
 #[cfg(feature = "lidar")]
 mod lidar;
 mod lines;
+#[cfg(feature = "mapping")]
+mod mapping;
 mod model;
 mod navigation;
 mod neighborhood;
@@ -30,7 +32,7 @@ struct Options {
     #[arg(long, default_value = "dry")]
     grip_seed: grip::Grip,
     /// Autonomous driver to use at startup and after resets.
-    #[arg(long, value_enum, default_value_t = Controller::Survey)]
+    #[arg(long, value_enum, default_value_t = Controller::startup())]
     controller: Controller,
 }
 
@@ -38,10 +40,28 @@ struct Options {
 enum Controller {
     Survey,
     Map,
+    #[cfg(feature = "mapping")]
+    Mapping,
 }
 
 impl Controller {
+    fn startup() -> Self {
+        #[cfg(feature = "mapping")]
+        {
+            Self::Mapping
+        }
+        #[cfg(not(feature = "mapping"))]
+        {
+            Self::Survey
+        }
+    }
     fn pilot(self) -> navigation::Pilot {
+        #[cfg(feature = "mapping")]
+        if self == Self::Mapping {
+            let mut p = navigation::Pilot::new(false);
+            p.mapping = true;
+            return p;
+        }
         navigation::Pilot::new(self == Self::Survey)
     }
 }
@@ -333,7 +353,7 @@ fn camera(
     let (pose, v) = *car;
     let (mut view, mut projection) = view.into_inner();
     let initial = mode.is_none();
-    let mode = mode.get_or_insert_with(|| u8::from(*controller == Controller::Survey));
+    let mode = mode.get_or_insert_with(|| u8::from(*controller != Controller::Map));
     if keys.just_pressed(KeyCode::KeyC) {
         *mode = (*mode + 1) % 4;
     }

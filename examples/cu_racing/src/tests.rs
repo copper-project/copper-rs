@@ -29,7 +29,7 @@ fn spawn_fixture(road: Option<RoadSetup>) -> (App, Entity) {
         MeshPlugin,
         simulation,
     ))
-    .insert_resource(Options::parse_from(["cu-racing"]).controller)
+    .insert_resource(Controller::Survey)
     .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
         1. / HZ,
     )));
@@ -796,7 +796,7 @@ fn automatic_pilot_crosses_finish_at_speed() {
 #[test]
 #[ignore = "two interactive laps with the two-second optimizer"]
 fn survey_pilot_crosses_finish_at_speed() {
-    check_pilot(Options::parse_from(["cu-racing"]));
+    check_pilot(Options::parse_from(["cu-racing", "--controller", "survey"]));
 }
 
 fn check_pilot(options: Options) {
@@ -886,7 +886,7 @@ fn embedded_skidpad_matches_plant_and_calibration() {
 #[test]
 fn test_launch_options() {
     let defaults = Options::parse_from(["cu-racing"]);
-    assert!(defaults.controller == Controller::Survey);
+    assert!(defaults.controller == Controller::startup());
     assert_eq!(defaults.grip_seed.0, None);
     let replay = Options::parse_from(["cu-racing", "--grip-seed", "42", "--controller", "map"]);
     assert_eq!(replay.grip_seed.0, Some(42));
@@ -922,4 +922,41 @@ fn lidar_grid() {
         }
     }
     assert_eq!(scans, 40);
+}
+
+#[cfg(feature = "mapping")]
+#[test]
+#[ignore = "two full survey laps and a race lap"]
+fn survey_race() {
+    let (mut app, id) = spawn_fixture(Some(track::spawn));
+    app.insert_non_send(Controller::Mapping.pilot())
+        .add_systems(
+            FixedUpdate,
+            crate::navigation::automatic_input.before(drive),
+        );
+    let mut last_z = 0.;
+    for i in 0..75000 {
+        app.update();
+        let pilot = app.world().non_send::<crate::navigation::Pilot>();
+        let m = &pilot.mission;
+        let p = app.world().entity(id).get::<Position>().unwrap().0;
+        if i % 1000 == 0 {
+            eprintln!(
+                "{i} {} {:.1} true {p:.2} estimated {:.2}",
+                pilot.status, m.distance, m.position
+            );
+        }
+        assert!(
+            !pilot.status.contains("Stopped"),
+            "{i} {p} {} est {} matches {}",
+            m.distance,
+            m.position,
+            m.matches.len()
+        );
+        if m.laps == 2 && m.distance > 300. && last_z > 0. && p.z <= 0. && p.x.abs() < 1. {
+            return;
+        }
+        last_z = p.z;
+    }
+    panic!("did not complete race");
 }

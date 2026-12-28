@@ -52,3 +52,4 @@ cu29-build.workspace = true
 [features]
 borders = []
 lidar = ["borders", "dep:cu-hokuyo"]
+mapping = ["lidar"]

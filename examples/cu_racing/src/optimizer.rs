@@ -160,10 +160,14 @@ pub(crate) struct Optimizer {
 
 impl Optimizer {
     pub(crate) fn new() -> Self {
+        Self::from_survey(crate::laguna::course().road)
+    }
+
+    pub(crate) fn from_survey(survey: Vec<crate::track::Section>) -> Self {
         Self {
             model: Model::default(),
             estimate: Estimate::default(),
-            survey: crate::laguna::course().road,
+            survey,
             index: 0,
             warm: [[0., 0.]; N],
             issued: Drive::default(),
