@@ -444,6 +444,18 @@ impl<T: CuMsgPayload + 'static> CuStampedData<T, CuMsgMetadata> {
 /// The internal state of a task needs to be serializable
 /// so the framework can take a snapshot of the task graph.
 pub trait Freezable {
+    /// Move live state to a freshly constructed component before its first start.
+    ///
+    /// Called only for explicit mission migrations, after a successful stop.
+    /// Leave both instances safe to drop even on failure. The default keeps
+    /// the destination's initial state. Snapshot restore never calls this hook.
+    fn migrate(&mut self, _next: &mut Self) -> CuResult<()>
+    where
+        Self: Sized,
+    {
+        Ok(())
+    }
+
     /// This method is called by the framework when it wants to save the task state.
     /// The default implementation is to encode nothing (stateless).
     /// If you have a state, you need to implement this method.

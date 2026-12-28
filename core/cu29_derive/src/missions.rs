@@ -1,10 +1,65 @@
 //! Typed mission selection for live multi-mission applications.
+use cu29_runtime::config::MissionTransition;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use syn::{Ident, Visibility};
 
-pub(crate) fn generate(app: &Ident, vis: &Visibility, modules: &[Ident]) -> TokenStream {
+// Resolve tuple slots from the actual generated layouts, including filtered
+// bridge channels and pipeline component regions. Sim and live use the same calls.
+pub(crate) fn migrations(
+    app: &Ident,
+    transitions: &[MissionTransition],
+    slots: &BTreeMap<(String, String), TokenStream>,
+) -> Result<TokenStream, String> {
+    let mut methods = TokenStream::new();
+    for transition in transitions {
+        let from = format_ident!("{}", transition.from);
+        let to = format_ident!("{}", transition.to);
+        let method = format_ident!("migrate_from_{}", from);
+        let mut calls = Vec::new();
+        for migration in &transition.migrate {
+            let (src, dst, with) = migration.endpoints();
+            let slot = |mission: &str, id: &str| {
+                slots
+                    .get(&(mission.to_owned(), id.to_owned()))
+                    .ok_or_else(|| {
+                        format!("Mission '{mission}' has no active component '{id}' to migrate")
+                    })
+            };
+            let old = slot(&transition.from, src)?;
+            let new = slot(&transition.to, dst)?;
+            let call = match with {
+                Some(path) => {
+                    let path = syn::parse_str::<syn::Path>(path)
+                        .map_err(|_| format!("Invalid migration function '{path}'"))?;
+                    quote!(#path)
+                }
+                None => quote!(::cu29::cutask::Freezable::migrate),
+            };
+            calls.push(quote! { #call(&mut previous.#old, &mut next.#new)?; });
+        }
+        methods.extend(quote! {
+            impl #to::#app {
+                /// Apply the configured transfers from a stopped mission before starting this one.
+                pub fn #method(&mut self, old: &mut #from::#app) -> ::cu29::CuResult<()> {
+                    let previous = old.copper_runtime_mut();
+                    let next = self.copper_runtime_mut();
+                    #(#calls)*
+                    Ok(())
+                }
+            }
+        });
+    }
+    Ok(methods)
+}
+
+pub(crate) fn generate(
+    app: &Ident,
+    vis: &Visibility,
+    modules: &[Ident],
+    transitions: &[MissionTransition],
+) -> TokenStream {
     let mission = format_ident!("{app}Mission");
     let active = format_ident!("{app}RunningMission");
     let names: Vec<_> = modules.iter().map(ToString::to_string).collect();
@@ -24,6 +79,35 @@ pub(crate) fn generate(app: &Ident, vis: &Visibility, modules: &[Ident]) -> Toke
     let pre = quote!(::cu29::prelude);
     let result = quote!(::cu29::CuResult);
     let runner = format_ident!("{app}Runner");
+    let activate = |local: TokenStream| {
+        let arms = transitions.iter().map(|transition| {
+            let index = |id:&str| names.iter().position(|n|n==id).expect("validated mission");
+            let source = &variants[index(&transition.from)];
+            let dest = &variants[index(&transition.to)];
+            let module = &modules[index(&transition.to)];
+            let method = format_ident!("migrate_from_{}",transition.from);
+            quote! {
+                (Some(#active::#source(old)), Self::#dest) => {
+                    let mut stopped = old.stop().map_err(|failure|failure.error)?;
+                    let running = #module::start_supervised::<_,_,#local>(settings, logger, move |next| {
+                        next.#method(stopped.stopped_mut())
+                    })?;
+                    Ok(#active::#dest(running))
+                }
+            }
+        });
+        quote! {
+            match (previous,self) {
+                #(#arms)*
+                (old,target) => {
+                    if let Some(old) = old { #api::ActiveMission::stop(old)?; }
+                    match target { #(Self::#variants => Ok(#active::#variants(#modules::start_supervised::<_,_,#local>(settings,logger, |_| Ok(()))?))),* }
+                }
+            }
+        }
+    };
+    let logged = activate(quote!(#pre::LogStream<S,L>));
+    let default = activate(quote!(::cu29::curuntime::NullWriteStream));
     quote! {
         /// Runs the missions declared by this app.
         #vis type #runner<'a, S = #pre::NoopSectionStorage, L = #pre::NoopLogger> =
@@ -54,16 +138,16 @@ pub(crate) fn generate(app: &Ident, vis: &Visibility, modules: &[Ident]) -> Toke
         impl ::cu29::supervisor::ConfiguredMission for #mission {
             type Active<S: #pre::SectionStorage + 'static, L: #pre::UnifiedLogWrite<S> + 'static> = #active<S,L>;
             fn activate<S: #pre::SectionStorage + 'static, L: #pre::UnifiedLogWrite<S> + 'static>(
-                self, settings: &mut ::cu29::supervisor::MissionSettings<'_>,
+                self, previous: Option<Self::Active<S,L>>, settings: &mut ::cu29::supervisor::MissionSettings<'_>,
                 logger: ::cu29::__private::sync::Arc<::cu29::__private::sync::Mutex<L>>
             ) -> #result<Self::Active<S,L>> {
-                match self { #(Self::#variants => Ok(#active::#variants(#modules::start_supervised::<S,L,#pre::LogStream<S,L>>(settings,logger)?))),* }
+                #logged
             }
             fn activate_default(
-                self, settings: &mut ::cu29::supervisor::MissionSettings<'_>,
+                self, previous: Option<Self::Active<#pre::NoopSectionStorage,#pre::NoopLogger>>, settings: &mut ::cu29::supervisor::MissionSettings<'_>,
                 logger: ::cu29::__private::sync::Arc<::cu29::__private::sync::Mutex<#pre::NoopLogger>>
             ) -> #result<Self::Active<#pre::NoopSectionStorage, #pre::NoopLogger>> {
-                match self { #(Self::#variants => Ok(#active::#variants(#modules::start_supervised::<_,_,::cu29::curuntime::NullWriteStream>(settings,logger)?))),* }
+                #default
             }
 
         }

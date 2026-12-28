@@ -316,6 +316,8 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
         Ok(plan) => plan,
         Err(error) => return return_error(format!("Could not compute copperlist plan: {error}")),
     };
+    let transitions = copper_config.mission_transitions();
+    let mut migration_slots = BTreeMap::new();
     let mut all_missions_tokens = Vec::<proc_macro2::TokenStream>::new();
     for (mission_index, (mission, graph)) in all_missions.iter().enumerate() {
         let mission_index = mission_index as u32;
@@ -391,6 +393,17 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
             }
         }
         let task_specs = task_specs;
+        if !transitions.is_empty() {
+            let value = distributed_selected.then(|| quote!(.value));
+            for (index,id) in task_specs.ids.iter().enumerate() {
+                let slot = syn::Index::from(index);
+                migration_slots.insert((mission.clone(), id.clone()), quote!(tasks.#slot #value));
+            }
+            for bridge in &culist_bridge_specs {
+                let slot = syn::Index::from(bridge.tuple_index);
+                migration_slots.insert((mission.clone(),bridge.id.clone()), quote!(bridges.#slot #value));
+            }
+        }
         let schedule_max_in_flight = lane_plan
             .map(|plan| plan.max_in_flight as usize)
             .unwrap_or(1);
@@ -5655,7 +5668,8 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
             let telemetry = logstream_enabled.then(|| quote!(builder.logstream = settings.telemetry.as_mut().map(|open| open()).transpose()?;));
             quote! {
                 pub(super) fn start_supervised<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static, Local: #local_sink_bound>(
-                    settings: &mut ::cu29::supervisor::MissionSettings<'_>, logger: Arc<Mutex<L>>
+                    settings: &mut ::cu29::supervisor::MissionSettings<'_>, logger: Arc<Mutex<L>>,
+                    migrate: impl FnOnce(&mut #application_name) -> CuResult<()>
                 ) -> CuResult<::cu29::app::CuAppLifecycle<S,L,#application_name,::cu29::app::Running>> {
                     let mut builder = #application_name::builder()
                         .with_local_sink::<S,L,Local>(logger)
@@ -5666,7 +5680,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                     #reference
                     #telemetry
                     #manual_telemetry
-                    let app = if let Some(resources) = settings.resources.as_mut() {
+                    let mut app = if let Some(resources) = settings.resources.as_mut() {
                         builder.with_resources(resources).build()?
                     } else {
                         builder.build()?
@@ -5674,6 +5688,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                     if settings.clock.is_none() {
                         settings.clock = Some(app.clock());
                     }
+                    migrate(app.inner_mut())?;
                     ::cu29::app::start_managed(app)
                 }
             }
@@ -5854,9 +5869,13 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
         .collect::<BTreeSet<_>>();
     let root_constant_modules = constant_modules.root_modules_except(&mission_module_names);
 
+    let migrations = match missions::migrations(application_name, &transitions, &migration_slots) {
+        Ok(tokens) => tokens,
+        Err(error) => return return_error(error),
+    };
     let mission_api = if !sim_mode && all_missions.iter().any(|(name, _)| name != "default") {
         let modules = all_missions.iter().map(|(name, _)| parse_str::<Ident>(name).unwrap()).collect::<Vec<_>>();
-        missions::generate(application_name, &application_struct.vis, &modules)
+        missions::generate(application_name, &application_struct.vis, &modules, &transitions)
     } else {
         quote!()
     };
@@ -5864,6 +5883,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
     let result: proc_macro2::TokenStream = quote! {
         #root_constant_modules
         #mission_api
+        #migrations
         #(#all_missions_tokens)*
         #default_application_tokens
     };

@@ -1,0 +1,21 @@
+(
+    missions: [(id: "first"), (id: "second")],
+    transitions: [
+        (from: "first", to: "second", migrate: ["bus", (from: "source", to: "other")]),
+        (
+            from: "second",
+            to: "first",
+            migrate: [(from: "other", to: "source", with: "return_state")],
+        ),
+    ],
+    logging: (enable_task_logging: false),
+    tasks: [
+        (id: "source", type: "Source", missions: ["first"]),
+        (id: "other", type: "Source", missions: ["second"]),
+    ],
+    bridges: [(id: "bus", type: "Bus", channels: [Tx(id: "sample")])],
+    cnx: [
+        (src: "source", dst: "bus/sample", msg: "u32", missions: ["first"]),
+        (src: "other", dst: "bus/sample", msg: "u32", missions: ["second"]),
+    ],
+)

@@ -533,6 +533,21 @@ impl<S, L, A, State> CuAppLifecycle<S, L, A, State> {
     }
 }
 
+impl<S, L, A> CuAppLifecycle<S, L, A, Stopped> {
+    #[doc(hidden)]
+    pub fn stopped_mut(&mut self) -> &mut A {
+        &mut self.app
+    }
+}
+
+#[cfg(feature = "std")]
+impl<S, L, A> CuSimAppLifecycle<S, L, A, Stopped> {
+    #[doc(hidden)]
+    pub fn stopped_mut(&mut self) -> &mut A {
+        &mut self.app
+    }
+}
+
 impl<S, L, A> CuAppLifecycle<S, L, A, Initialized>
 where
     S: SectionStorage,
@@ -808,6 +823,11 @@ where
     L: UnifiedLogWrite<S> + 'static,
     A: CuSimApplication<S, L>,
 {
+    /// Configure a simulation before its first start, including mission handoffs.
+    pub fn inner_mut(&mut self) -> &mut A {
+        &mut self.app
+    }
+
     /// Wraps a freshly built simulation application in the `Initialized` state.
     pub fn new(app: A) -> Self {
         CuSimAppLifecycle {
