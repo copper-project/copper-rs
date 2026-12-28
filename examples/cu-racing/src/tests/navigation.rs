@@ -23,7 +23,7 @@ fn autonomous_lap() -> CuResult<()> {
 #[test]
 fn seeded_grip_laps() -> CuResult<()> {
     for seed in [7, 42, 2026] {
-        run(Scenario::Patches(seed))?;
+        run(Scenario::TireLoss(seed))?;
     }
     Ok(())
 }
@@ -39,22 +39,37 @@ enum Scenario {
     Lap,
     Center,
     Five,
-    Patches(u32),
+    TireLoss(u32),
     Dropout,
 }
 
 // Independent tire and body scoring on the dense road. Project onto
 // nearby segments around the current gate, including across the lap seam.
-fn clearance(road: &[crate::track::Section], gate: usize, point: Vec3) -> f32 {
+fn clearance(
+    road: &[crate::track::Section],
+    gate: usize,
+    point: Vec3,
+) -> (f32, Option<(usize, f32)>) {
     let mut best = f32::INFINITY;
-    for j in gate + road.len() - 8..gate + road.len() + 8 {
+    let mut index = 0;
+    for j in gate + road.len() - 10..gate + road.len() + 10 {
         let a = road[j % road.len()].center.xz();
         let d = road[(j + 1) % road.len()].center.xz() - a;
         let p = point.xz() - a;
         let t = (p.dot(d) / d.length_squared()).clamp(0., 1.);
-        best = best.min((p - t * d).length_squared());
+        let ds = (p - t * d).length_squared();
+        if ds < best {
+            best = ds;
+            index = j % road.len();
+        }
     }
-    crate::track::HALF_WIDTH - best.sqrt()
+    let side = (point - road[index].center).dot(road[index].right).signum();
+    let curb = crate::track::curb(road, index, side);
+    let reach = best.sqrt() - 1.04;
+    (
+        if curb { 0.16 - reach } else { -reach },
+        (reach > 0. && crate::track::inside_curb(road, index, side)).then_some((index, reach)),
+    )
 }
 
 fn run(scenario: Scenario) -> CuResult<usize> {
@@ -65,7 +80,7 @@ fn run(scenario: Scenario) -> CuResult<usize> {
     } else {
         fixture()
     };
-    if let Scenario::Patches(seed) = scenario {
+    if let Scenario::TireLoss(seed) = scenario {
         world.insert_resource(crate::grip::Grip(Some(seed)));
         eprintln!("grip seed {seed}");
     }
@@ -79,7 +94,8 @@ fn run(scenario: Scenario) -> CuResult<usize> {
     let mut wide = [f32::NAN; 12];
     let mut localization = [f32::NAN; 12];
     let mut squared = 0_f32;
-    let mut apex_margin = [f32::INFINITY; 12];
+    let mut tread = [0_f32; 12];
+    let mut ray = [0_f32; 12];
     let mut tire_margin = f32::INFINITY;
     let mut body_margin = f32::INFINITY;
     let mut max_error = 0f32;
@@ -193,32 +209,33 @@ fn run(scenario: Scenario) -> CuResult<usize> {
                     worst_loss = worst_loss.max(wheel.grip_loss);
                 }
                 let contact = crate::car::mount(i) - Vec3::Y * wheel.travel;
+                if let Some((j, reach)) = clearance(road, gate, p + q * contact).1
+                    && wheel.load > 0.
+                {
+                    let k = (0..12)
+                        .min_by_key(|&k| course.turns[k].abs_diff(j))
+                        .unwrap();
+                    ray[k] = ray[k].max(reach);
+                }
                 let shoulder = Quat::from_rotation_y(wheel.steer) * Vec3::X * 0.024;
                 for edge in [contact - shoulder, contact + shoulder] {
                     let point = p + q * edge;
-                    tire_margin = tire_margin.min(clearance(road, gate, point));
-                    // Score the inside shoulder as it crosses each apex plane.
-                    for (k, &apex) in course.turns.iter().enumerate() {
-                        if gate.abs_diff(apex) < 10 {
-                            let side = road[apex + 15]
-                                .right
-                                .cross(road[apex - 15].right)
-                                .y
-                                .signum();
-                            let a = road[apex];
-                            let d = point - a.center;
-                            if d.dot(Vec3::Y.cross(a.right)).abs() < 0.02 {
-                                apex_margin[k] = apex_margin[k]
-                                    .min(crate::track::HALF_WIDTH - side * d.dot(a.right));
-                            }
-                        }
+                    let (margin, hit) = clearance(road, gate, point);
+                    tire_margin = tire_margin.min(margin);
+                    if let Some((j, reach)) = hit
+                        && wheel.load > 0.
+                    {
+                        let k = (0..12)
+                            .min_by_key(|&k| course.turns[k].abs_diff(j))
+                            .unwrap();
+                        tread[k] = tread[k].max(reach);
                     }
                 }
             }
             for x in [-0.155, 0.155] {
                 for z in [-0.30, 0., 0.30] {
                     body_margin =
-                        body_margin.min(clearance(road, gate, p + q * Vec3::new(x, 0., z)));
+                        body_margin.min(clearance(road, gate, p + q * Vec3::new(x, 0., z)).0);
                 }
             }
             assert!(
@@ -265,6 +282,9 @@ fn run(scenario: Scenario) -> CuResult<usize> {
                     eprintln!(
                         "lap {tick} ticks, peak speed {peak}, peak center offset {max_error} m, tire margin {tire_margin} m, body margin {body_margin} m"
                     );
+                    eprintln!(
+                        "Peak inside curb overlap in meters, tread shoulder {tread:?}, contact center {ray:?}"
+                    );
                     if scenario != Scenario::Center {
                         let rms = (squared / road.len() as f32).sqrt();
                         eprintln!(
@@ -273,25 +293,19 @@ fn run(scenario: Scenario) -> CuResult<usize> {
                         assert!(rms < 0.025 && wide.iter().all(|d| d.abs() < 0.045));
                         assert!(localization.iter().all(|d| d.abs() < 0.02));
                     }
-                    if let Scenario::Patches(seed) = scenario {
+                    if let Scenario::TireLoss(seed) = scenario {
                         eprintln!("seed {seed} peak grip loss {worst_loss}");
                         assert!((0.10..=0.15).contains(&worst_loss));
                     } else {
                         assert_eq!(worst_loss, 0.);
                     }
 
-                    assert!(apex_margin.iter().all(|m| m.is_finite()));
-                    eprintln!(
-                        "T1 through T11 including T8A inside tire clearance in meters {apex_margin:?}"
-                    );
-                    let limit = if scenario == Scenario::Center {
-                        0.2
+                    if scenario == Scenario::Center {
+                        assert!(max_error < 0.2);
                     } else {
-                        assert!(apex_margin.iter().all(|m| *m < 0.23), "{apex_margin:?}");
-                        assert!(body_margin > 0.08 && tire_margin > 0.10);
-                        0.78
-                    };
-                    assert!(max_error < limit, "peak offset {max_error} at tick {tick}");
+                        assert!(body_margin > 0.08 && tire_margin > 0.08);
+                        assert!(tread.iter().filter(|x| **x > 0.).count() >= 8);
+                    }
                     return Ok(tick);
                 }
             }

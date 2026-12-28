@@ -713,14 +713,22 @@ rate and lap-time spread over a published seed set.
   [optimizer](../../examples/cu-racing/driver/examples/racing_line.rs)
   updates all 720 lateral offsets together with accelerated projected
   gradient descent. It penalizes heading changes, variation in those
-  changes and unnecessary lateral travel on straights. Every term wraps
-  around the lap. Rotating the survey origin must give the same solution.
-  The original 30 cm offset limit left at least 46 cm from tires to
-  asphalt edge. The revised solve uses 12 offline ENU apex landmarks on
-  this survey. It constrains inside offsets to 71 cm (68 cm for shallow
-  turns) and tapers the available offset toward 56 cm on fast approaches.
-  Replace both landmarks and survey for a different course. The Copper
-  graph receives a static path and navigation estimates only.
+  changes and path length. The survey center defines coordinates and the
+  launch position. There is no penalty for staying off center elsewhere.
+  Reserve 61 cm of lateral travel on approaches and open the inside to
+  90.5 or 94 cm at [surveyed curbs](../../examples/cu-racing/driver/src/curbs.rs).
+  Soft clip targets allow a compromise across linked bends. A second pass
+  tries smooth changes at three scales around the closed loop. It scores
+  flying seconds plus 18 s/m² of squared clip error and 1 s/m² of squared
+  grid error. Rotating the input must preserve the solution. Replace the
+  survey, curb extents and clip targets together for a different course.
+
+- [x] Compare lines by integrating `2 ds / (v_start + v_end)` across the
+  periodic speed profile. Add a provisional 4 m/s² forward acceleration
+  limit to the curvature and braking constraints below. At 7 m/s the
+  estimated flying times are 66.908 s on center, 59.296 s on the previous
+  line and 57.319 s on the revised line. This offline estimate omits
+  launch, transient tire dynamics and controller delay.
 
 - [x] Curvature and braking preview. Set `path` to `racing` or `center`
   and `max_speed_mps` to a target between 1 and 7 in `navigation.ron`.
@@ -733,22 +741,32 @@ rate and lap-time spread over a published seed set.
   This provisional allowance includes transport and controller response.
   Steering looks farther ahead above 4.8 m/s.
 
-  Check the front, middle and rear against survey segments with 15.5 cm
-  half-width and three-sigma position and yaw allowances. Independently
-  score tread shoulders and six body points against the dense road every
-  tick. Measure inside tire clearance at each apex cross-section. These
-  are sampled checks on an ideal survey, without a swept collision proof.
+  Score the driven trace against the green spline at all 3,602 gates.
+  Originally all 12 apex errors were wide by 1.0–6.46 cm with at most
+  2.58 mm lateral localization error there. Correcting pursuit with
+  estimated sideslip and signed curvature feedforward reduced whole-lap
+  RMS from 4.46 to 1.56 cm on that line. The standing time went from
+  60.572 to 60.404 s before changing the path.
+
+  Check both bumpers, both axles and the middle with three-sigma position
+  and yaw allowances. Paint ends at 1.04 m. Allow up to 1.20 m only on
+  the surveyed side away from strip ends. Independently score both tire
+  shoulders and six body points on the dense road each tick. These are
+  sampled checks on an ideal survey, without a swept collision proof.
 
   | Simulated standing start | Target maximum | Time | Peak measured speed |
   | --- | ---: | ---: | ---: |
-  | Centerline | 7 m/s | 67.840 s | 7.13 m/s |
-  | Racing line | 5 m/s | 74.720 s | 5.33 m/s |
-  | Racing line | 7 m/s | 60.572 s | 7.20 m/s |
+  | Centerline | 7 m/s | 67.728 s | 7.13 m/s |
+  | Racing line | 5 m/s | 73.032 s | 5.33 m/s |
+  | Racing line | 7 m/s | 58.760 s | 7.14 m/s |
 
-  The default 7 m/s racing run left 14.5–21.1 cm at the twelve apexes,
-  including 16.3 and 19.0 cm through T8 and T8A. Require under 23 cm at
-  each apex and over 10 cm tire and 8 cm body clearance around the lap.
-  A separate three-lap run recorded flying laps of 59.608 and 59.604 s.
+  At 7 m/s dry, RMS was 2.38 cm. Loaded tread overlapped 10 of 11
+  inside curbs. The modeled contact center reached eight. T1 has paint
+  only and the line misses T7. T8 and T8A saw 4.0 and 2.8 cm of tread
+  overlap. Minimum tire and body margins to grass were 10.2 and 10.1 cm.
+  Require at least eight shoulder overlaps overall, 8 cm margins, under
+  2.5 cm RMS and under 4.5 cm absolute error at each marked apex.
+  Tire seeds 7, 42 and 2026 took 58.764, 58.760 and 58.764 s from rest.
   Actual speed can overshoot the requested speed. Revalidate clearance,
   grip, delays and stopping behavior before any physical driving.
   Minimum-time planning with combined tire forces and online adaptation

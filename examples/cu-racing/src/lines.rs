@@ -91,7 +91,7 @@ fn overlay_matches_grid_and_breaks_at_recovery() {
             .center
             .iter()
             .zip(lines.racing.iter().step_by(5))
-            .all(|(c, r)| c.distance(*r) < 0.711)
+            .all(|(c, r)| c.distance(*r) < 0.941)
     );
     lines.record(Vec3::ZERO);
     lines.record(Vec3::Z * 0.1);
