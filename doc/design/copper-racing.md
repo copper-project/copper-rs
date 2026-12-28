@@ -793,6 +793,44 @@ rate and lap-time spread over a published seed set.
   one straight. A centered stop can leave the road in a bend. The task
   cannot protect against a stalled runtime or failed actuator.
 
+### Speed ceiling experiment before MPCC
+
+The baseline uses pursuit, estimated sideslip, curvature feedforward and
+proportional speed feedback. It has braking preview but no online vehicle
+rollout or receding-horizon optimization.
+
+In a temporary headless build of `dbd9e483648`, widen the configuration
+range and vary only `max_speed_mps` for standing starts. Report tracking
+and margin failures without aborting the run. Keep the clearance latch,
+3 m/s² lateral budget, 2 m/s² braking profile and 12 ms queue. The
+overspeed rejection threshold follows the selected cap plus 1 m/s.
+The checked-in maximum remains 7 m/s.
+
+| Dry target (m/s) | Time (s) | RMS (cm) | Outcome |
+| ---: | ---: | ---: | --- |
+| 7.0 | 58.760 | 2.38 | Baseline |
+| 7.2 | 58.052 | 2.44 | Within RMS limit |
+| 7.3 | 57.744 | 2.55 | First sampled breach of 2.5 cm RMS |
+| 8.0 | 56.216 | 4.01 | Finished |
+| 8.5 | 55.576 | 4.80 | Minimum body clearance 5.97 cm, below 8 cm |
+| 8.6, 8.8, 9.0 | — | — | Clearance latch at T6 |
+| 10.0 | 54.836 | 4.56 | Minimum body clearance 7.91 cm |
+| 12.0 and 100.0 | 54.780 | 4.67 | Same peak of 10.55 m/s |
+
+At 8.6 m/s the dry car was doing 6.16 m/s when the uncertainty-expanded
+footprint exceeded the 1.20 m inside limit at T6. It slowed below 0.1 m/s
+in 1.488 s without a sampled exit. Seeds 7, 42 and 2026 also tripped
+there and stopped on course. At the nonbinding 100 m/s setting all three
+seeds finished in 54.780 s. Dry peak tracking error reached 16.3 cm at
+gate 3533 on the final straight. Completion varies with approach speed.
+A single fast lap cannot establish an operating envelope.
+
+Use both T6 and the final straight as prediction benchmarks. First roll
+out a reduced bicycle model from navigation and queued commands, scoring
+its prediction errors externally at multiple horizons. Then compare
+constrained steering and pedal optimization against this baseline before
+letting MPCC trade the line against progress.
+
 ### Driving milestones
 
 1. **Baseline robustness.** Exercise bias,
