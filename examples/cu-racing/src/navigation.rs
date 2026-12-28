@@ -183,7 +183,9 @@ impl Rig {
 
 pub struct Pilot {
     rig: Option<Rig>,
-    queue: [Controls; 3],
+    // FixedUpdate samples before drive. Two committed inputs plus the
+    // first actuated tick give the predictor's 12 ms response time.
+    queue: [Controls; 2],
     ticks: usize,
     pub status: &'static str,
 }
@@ -227,7 +229,7 @@ pub fn automatic_input(
         .unwrap()
         .step(sample)
         .expect("Copper navigation tick");
-    let slot = pilot.ticks % 3;
+    let slot = pilot.ticks % pilot.queue.len();
     *input = pilot.queue[slot];
     pilot.queue[slot] = match response.command {
         Some(c) => {

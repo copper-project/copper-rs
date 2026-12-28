@@ -12,9 +12,7 @@ fn estimate_slide_from_delayed_rtk_and_imu() -> CuResult<()> {
 
 #[test]
 fn contouring_lap() -> CuResult<()> {
-    let capped = run(Scenario::Capped)?;
-    assert!(run(Scenario::Mpcc)? < capped);
-    Ok(())
+    run(Scenario::Mpcc).map(drop)
 }
 
 #[test]
@@ -25,9 +23,7 @@ fn predictive_lap() -> CuResult<()> {
 #[test]
 fn autonomous_lap() -> CuResult<()> {
     let baseline = run(Scenario::Center)?;
-    let five = run(Scenario::Five)?;
     let racing = run(Scenario::Lap)?;
-    assert!(racing < five);
     assert!(racing < baseline, "racing {racing}, center {baseline}");
     Ok(())
 }
@@ -47,13 +43,11 @@ fn brake_on_rtk_dropout() -> CuResult<()> {
 
 #[derive(PartialEq)]
 enum Scenario {
-    Capped,
     Mpcc,
     Mpc,
     Slide,
     Lap,
     Center,
-    Five,
     TireLoss(u32),
     Dropout,
 }
@@ -100,6 +94,10 @@ fn run(scenario: Scenario) -> CuResult<usize> {
         eprintln!("grip seed {seed}");
     }
     let mut trace = Vec::new();
+    // Six 10 m sections where the original line induced repeated reversals.
+    // Integrate each yaw direction separately, including between gates.
+    const STRAIGHTS: [usize; 6] = [800, 1300, 1700, 2100, 2200, 3400];
+    let mut turns = [[0_f32; 2]; STRAIGHTS.len()];
     let mut worst_loss = 0_f32;
     let mut queue = [Controls::default(); 3];
     let mut gate = 1;
@@ -116,29 +114,20 @@ fn run(scenario: Scenario) -> CuResult<usize> {
     let mut body_margin = f32::INFINITY;
     let mut max_error = 0f32;
     let initial = world.world().get::<LinearVelocity>(id).unwrap().0;
-    let mut rig = if matches!(
-        scenario,
-        Scenario::Center | Scenario::Five | Scenario::Mpc | Scenario::Lap | Scenario::Capped
-    ) {
+    let mut rig = if matches!(scenario, Scenario::Center | Scenario::Mpc | Scenario::Lap) {
         let mut config = read_configuration("navigation.ron")?;
         let graph = config.get_graph_mut(None)?;
         let driver = graph.get_node_id_by_name("driver").unwrap();
         let node = graph.get_node_mut(driver).unwrap();
         node.set_param(
             "controller",
-            if scenario == Scenario::Capped {
-                "mpcc"
-            } else if scenario == Scenario::Mpc {
+            if scenario == Scenario::Mpc {
                 "mpc"
             } else {
                 "pursuit"
             }
             .to_owned(),
         );
-        node.set_param("max_speed_mps", 7f32);
-        if scenario == Scenario::Five {
-            node.set_param("max_speed_mps", 5f32);
-        }
         if scenario == Scenario::Center {
             node.set_param("path", "center".to_owned());
         }
@@ -229,6 +218,16 @@ fn run(scenario: Scenario) -> CuResult<usize> {
                         (-body.x).atan2((-body.z).max(0.5)),
                     ],
                 });
+            }
+            if scenario == Scenario::Mpcc && trace.len() >= 2 {
+                let i = trace.len() - 1;
+                let delta = trace[i].truth[2] - trace[i - 1].truth[2];
+                let yaw = delta.sin().atan2(delta.cos());
+                for (start, totals) in STRAIGHTS.into_iter().zip(&mut turns) {
+                    if (start..start + 100).contains(&gate) {
+                        totals[usize::from(yaw > 0.)] += yaw.abs();
+                    }
+                }
             }
             queue[tick % 3] = Controls {
                 steer: c.angle.get::<radian>() / 0.4189,
@@ -336,9 +335,6 @@ fn run(scenario: Scenario) -> CuResult<usize> {
                         eprintln!(
                             "cross-track RMS {rms} m, signed apex offsets (+ wide) {wide:?}, lateral localization errors {localization:?}"
                         );
-                        if scenario == Scenario::Capped {
-                            assert!(rms < 0.012 && peak <= 7.);
-                        }
                         if scenario == Scenario::Mpc {
                             assert!(rms < 0.01);
                         }
@@ -360,6 +356,13 @@ fn run(scenario: Scenario) -> CuResult<usize> {
                     } else {
                         assert!(body_margin > 0.08 && tire_margin > 0.08);
                         assert!(tread.iter().filter(|x| **x > 0.).count() >= 8);
+                    }
+                    if scenario == Scenario::Mpcc {
+                        // The smaller of the two totals is yaw undone within
+                        // the section. A smooth one-way bend contributes zero.
+                        let reversed = turns.map(|[left, right]| left.min(right).to_degrees());
+                        eprintln!("Reversed yaw per straight in degrees {reversed:?}");
+                        assert!(reversed.iter().all(|&angle| angle < 1.));
                     }
                     if !trace.is_empty() {
                         score_predictions(&trace);

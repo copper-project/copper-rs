@@ -6,15 +6,31 @@ fn delta(a: Point, b: Point) -> Point {
     [a[0] - b[0], a[1] - b[1]]
 }
 
-// Squared circumcircle curvature weighted by local arc length.
-#[cfg(test)]
-fn cost(a: Point, b: Point, c: Point) -> f64 {
+// Signed circumcircle curvature and local arc length.
+fn bend(a: Point, b: Point, c: Point) -> (f64, f64) {
     let [x, y] = delta(b, a);
     let [u, v] = delta(c, b);
     let ab = x.hypot(y);
     let bc = u.hypot(v);
     let k = 2. * (x * v - y * u) / (ab * bc * (x + u).hypot(y + v));
-    k * k * (ab + bc) * 0.5
+    (k, (ab + bc) * 0.5)
+}
+
+// Integrate absolute heading change and total variation of curvature.
+// Opposing turns cost extra even if their net heading change is zero.
+fn smoothness(line: &[Point]) -> (f64, f64) {
+    let n = line.len();
+    let at = |i: usize| bend(line[(i + n - 1) % n], line[i], line[(i + 1) % n]);
+    let mut previous = at(n - 1).0;
+    let mut turn = 0.;
+    let mut variation = 0.;
+    for i in 0..n {
+        let (k, ds) = at(i);
+        turn += k.abs() * ds;
+        variation += (k - previous).abs();
+        previous = k;
+    }
+    (turn, variation)
 }
 
 fn survey() -> Vec<Point> {
@@ -136,7 +152,8 @@ fn optimize(center: &[Point]) -> Vec<Point> {
             .filter(|(target, _)| **target != 0.)
             .map(|(target, actual)| (target - actual).powi(2))
             .sum();
-        travel + 18. * miss + d[origin] * d[origin]
+        let (turn, variation) = smoothness(&candidate);
+        travel + 18. * miss + d[origin] * d[origin] + 0.7 * turn + 1.5 * variation
     };
     // Compare smooth local changes by the cost of the entire closed lap.
     let mut best = score(&offsets);
@@ -164,14 +181,14 @@ fn optimize(center: &[Point]) -> Vec<Point> {
 
 fn time(line: &[Point]) -> f64 {
     let points: Vec<_> = line.iter().map(|p| p.map(|x| x as f32)).collect();
-    cu_racing_driver::track::flying_lap_seconds(&points, 7.)
+    cu_racing_driver::track::flying_lap_seconds(&points)
 }
 
 fn main() {
     let center = survey();
     let line = optimize(&center);
     eprintln!(
-        "Predicted flying seconds at 7 m/s ceiling, center {:.3}, racing {:.3}",
+        "Predicted flying seconds, center {:.3}, racing {:.3}",
         time(&center),
         time(&line)
     );
@@ -187,9 +204,15 @@ fn reduces_bending_inside_reserved_corridor() {
     let line = optimize(&road);
     let total = |p: &[Point]| {
         (0..p.len())
-            .map(|i| cost(p[i], p[(i + 1) % p.len()], p[(i + 2) % p.len()]))
+            .map(|i| {
+                let (k, ds) = bend(p[i], p[(i + 1) % p.len()], p[(i + 2) % p.len()]);
+                k * k * ds
+            })
             .sum::<f64>()
     };
+    let (turn, variation) = smoothness(&line);
+    // A time-only refinement measured 18.68 rad and 5.40 /m.
+    assert!(turn < 18.5 && variation < 4.8, "{turn}, {variation}");
     assert!(time(&line) < time(&road));
     assert!(total(&line) < 0.9 * total(&road));
 
