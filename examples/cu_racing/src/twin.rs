@@ -2,10 +2,7 @@
 //! Each reset starts a fresh session at list zero, with no late joins.
 mod instruments;
 mod timing;
-use crate::{
-    lidar::{Data, Replay, driver_state},
-    mapping::Mission,
-};
+use crate::lidar::{Data, MissionView, Replay, driver_state};
 use bevy::{
     camera::{RenderTarget, visibility::RenderLayers},
     prelude::*,
@@ -42,17 +39,13 @@ impl Drop for Receiver {
 }
 
 impl Receiver {
-    pub fn mission(&self) -> Option<&Mission> {
+    pub fn mission(&self) -> Option<MissionView<'_>> {
         self.replay.as_ref().map(|(app, _)| driver_state(app).0)
     }
     #[cfg(not(feature = "pursuit"))]
     pub fn prediction(&self) -> Option<&[crate::optimizer::PredictedPose]> {
         self.stream.as_ref()?;
-        let driver = &self.replay.as_ref()?.0.tasks().1;
-        driver
-            .prediction
-            .as_deref()
-            .filter(|p| !driver.mission.stopped && !p.is_empty())
+        crate::lidar::prediction(&self.replay.as_ref()?.0)
     }
 
     pub fn connect(&mut self) -> Publisher {
@@ -63,7 +56,7 @@ impl Receiver {
         #[cfg(not(feature = "pursuit"))]
         {
             let (app, _) = self.replay.as_mut().unwrap();
-            app.copper_runtime_mut().tasks.1.prediction = Some(Vec::new());
+            crate::lidar::enable_prediction(app);
         }
         tx
     }
@@ -82,7 +75,7 @@ impl Receiver {
             let (capture, _) = decode_capture::<Data>(record.payload).expect("sensor capture");
             let mut list = capture.copperlist;
             #[cfg(test)]
-            assert!(list.msgs.get_driver_output().payload().is_none());
+            assert!(list.msgs.get_drive_output().payload().is_none());
             let replayed = app.replay_capture(clock, &mut list, None);
             if list.id != self.count || replayed.is_err() {
                 eprintln!(
@@ -95,7 +88,7 @@ impl Receiver {
             }
             self.command = list
                 .msgs
-                .get_driver_output()
+                .get_drive_output()
                 .payload()
                 .copied()
                 .map(Into::into);
@@ -107,7 +100,7 @@ impl Receiver {
             let (state, status) = driver_state(app);
             self.status = status;
             if let cu29::prelude::Tov::Time(time) = list.msgs.get_vesc_rx_feedback().tov {
-                self.timing.sample(time.as_millis(), state);
+                self.timing.sample(time.as_millis(), &state);
             }
             if let Some(scan) = list.msgs.get_laser_output().payload() {
                 self.points.clear();
@@ -335,7 +328,7 @@ fn draw(
     }
     #[cfg(feature = "pursuit")]
     g.lineloop_2d(m.racing_line.iter().copied().map(map), PLAN);
-    for &(p, q) in &m.matches {
+    for &(p, q) in m.matches {
         g.line_2d(map(p), map(q), PAIRS);
     }
     for &p in receiver.points.iter().step_by(if zoom { 1 } else { 3 }) {

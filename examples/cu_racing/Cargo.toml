@@ -32,7 +32,7 @@ bevy = { workspace = true, features = [
 ] }
 clap.workspace = true
 cu-lut.workspace = true
-serde.workspace = true
+serde = { workspace = true, features = ["rc"] }
 bincode = { workspace = true, features = ["serde"] }
 cu-racing-driver = { path = "driver" }
 cu29 = { workspace = true, features = ["logstream"] }

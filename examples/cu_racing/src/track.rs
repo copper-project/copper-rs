@@ -12,7 +12,7 @@ use std::f32::consts::TAU;
 // Extra passing room for the wide RC truck. Distances are from the centerline.
 pub const HALF_WIDTH: f32 = 1.0;
 
-#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct Section {
     pub center: Vec3,
     pub(crate) right: Vec3,

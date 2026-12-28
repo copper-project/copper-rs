@@ -1,6 +1,10 @@
 //! Copper racing graph with simulation overrides at the physical endpoints.
 use crate::car::Controls;
+#[cfg(any(test, feature = "twin"))]
+use crate::mapping::localization::VehicleState;
 use crate::navigation::sensor_axes;
+#[cfg(any(test, feature = "twin"))]
+use crate::track::Section;
 use avian3d::prelude::{SpatialQuery, SpatialQueryFilter};
 use bevy::prelude::{Dir3, Quat, Vec3};
 use cu_hokuyo::{BEAMS, Scan, bearing};
@@ -16,10 +20,79 @@ pub type Data = default::CuStampedDataSet;
 
 type Running =
     app::CuSimAppLifecycle<NoopSectionStorage, NoopLogger, default::RacingApp, app::Running>;
+
+// Only the viewer and tests need a combined view. The graph owns all buffers.
 #[cfg(any(test, feature = "twin"))]
-pub fn driver_state(app: &default::RacingApp) -> (&crate::mapping::Mission, &'static str) {
-    let driver = &app.tasks().1;
-    (&driver.mission, driver.status())
+#[derive(Default)]
+pub struct MissionView<'a> {
+    pub position: Vec3,
+    pub rotation: Quat,
+    pub velocity: Vec3,
+    pub distance: f32,
+    pub road: &'a [Section],
+    pub trace: &'a [Vec3],
+    pub matches: &'a [(Vec3, Vec3)],
+    #[cfg(feature = "pursuit")]
+    pub racing_line: &'a [Vec3],
+    pub stopped: bool,
+}
+
+#[cfg(any(test, feature = "twin"))]
+pub fn driver_state(app: &default::RacingApp) -> (MissionView<'_>, &'static str) {
+    // RON declaration order, followed by the sensor and selected controller includes.
+    let (_, _, odometry, builder, localize, _, supervisor, ..) = app.tasks();
+    let stopped = supervisor.stopped;
+    let road = localize.road.as_deref().map_or(&[][..], Vec::as_slice);
+    let state: &VehicleState = if road.is_empty() {
+        &odometry.state
+    } else {
+        &localize.state
+    };
+    #[cfg(feature = "pursuit")]
+    let (label, line) = (
+        "LIDAR   Pure pursuit",
+        app.tasks()
+            .10
+            .line
+            .as_deref()
+            .map_or(&[][..], Vec::as_slice),
+    );
+    #[cfg(not(feature = "pursuit"))]
+    let label = "LIDAR   2 s MPCC";
+    (
+        MissionView {
+            position: state.position,
+            rotation: state.rotation,
+            velocity: state.velocity,
+            distance: state.distance.value,
+            road,
+            trace: &builder.trace,
+            matches: &localize.matches,
+            stopped,
+            #[cfg(feature = "pursuit")]
+            racing_line: line,
+        },
+        if stopped {
+            "LIDAR   Stopped"
+        } else if road.is_empty() {
+            "SURVEY"
+        } else {
+            label
+        },
+    )
+}
+
+#[cfg(all(feature = "twin", not(feature = "pursuit")))]
+pub fn prediction(app: &Replay) -> Option<&[crate::optimizer::PredictedPose]> {
+    app.tasks()
+        .9
+        .prediction
+        .as_deref()
+        .filter(|p| !app.tasks().6.stopped && !p.is_empty())
+}
+#[cfg(all(feature = "twin", not(feature = "pursuit")))]
+pub fn enable_prediction(app: &mut Replay) {
+    app.copper_runtime_mut().tasks.9.prediction = Some(Vec::new());
 }
 
 pub struct Sensors {
@@ -48,8 +121,12 @@ impl Sensors {
     pub fn status(&self) -> &'static str {
         driver_state(self.app.as_ref().unwrap().inner()).1
     }
-    pub fn mission(&self) -> &crate::mapping::Mission {
-        &self.app.as_ref().unwrap().inner().tasks().1.mission
+    pub fn has_track(&self) -> bool {
+        self.app.as_ref().unwrap().inner().tasks().4.road.is_some()
+    }
+    #[cfg(test)]
+    pub fn mission(&self) -> MissionView<'_> {
+        driver_state(self.app.as_ref().unwrap().inner()).0
     }
     pub fn new(
         v: Vec3,
@@ -90,7 +167,7 @@ impl Sensors {
         self.poses[0] = (p, q);
         self.elapsed += 4000;
         let lag = self.elapsed % 25000;
-        let mut scan = (lag < 4000).then(|| {
+        let scan = (lag < 4000).then(|| {
             let filter = SpatialQueryFilter::from_mask(0b10);
             let ranges_mm = (0..BEAMS)
                 .map(|i| {
@@ -121,6 +198,14 @@ impl Sensors {
             accel_g: sensor_axes(specific).map(|a| a / 9.80665),
             gyro_dps: sensor_axes(q.inverse() * omega).map(f32::to_degrees),
         };
+        self.tick(scan, feedback).map(Controls::from)
+    }
+
+    fn tick(
+        &mut self,
+        mut scan: Option<Scan>,
+        feedback: cu_vesc::Feedback,
+    ) -> CuResult<cu_vesc::Drive> {
         let clock = &self.clock;
         self.mock.increment(CuDuration::from_millis(4));
         let mut result = None;
@@ -167,8 +252,39 @@ impl Sensors {
                 }
                 _ => SimOverride::ExecuteByRuntime,
             })?;
-        result
-            .map(Controls::from)
-            .ok_or_else(|| "Missing VESC actuation".into())
+        result.ok_or_else(|| "Missing VESC actuation".into())
+    }
+}
+
+#[test]
+fn fixed_sensor_sequence_holds_then_latches_the_brake() {
+    let mut sensors = Sensors::new(
+        Vec3::ZERO,
+        #[cfg(feature = "twin")]
+        None,
+    )
+    .unwrap();
+    let feedback = cu_vesc::Feedback {
+        accel_g: [0., 0., 1.],
+        ..Default::default()
+    };
+    let walls = || {
+        let mut scan = Scan {
+            ranges_mm: vec![0; BEAMS],
+        };
+        scan.ranges_mm[896..=904].fill(1000);
+        scan.ranges_mm[176..=184].fill(1400);
+        scan
+    };
+    // First scan after 25 ms. Drop 51 feedback periods of scans, then recover.
+    for tick in 1..=59 {
+        let scan = matches!(tick, 7 | 59).then(walls);
+        let drive = sensors.tick(scan, feedback).unwrap();
+        let expected = match tick {
+            1..=6 => (500, 0),
+            7..=57 => (600, 26675),
+            _ => (500, -64000),
+        };
+        assert_eq!((drive.servo, drive.milliamps), expected, "tick {tick}");
     }
 }

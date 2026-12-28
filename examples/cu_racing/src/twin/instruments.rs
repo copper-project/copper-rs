@@ -270,7 +270,7 @@ pub(super) fn update(
             receiver.instruments.feedback?,
         ))
     });
-    let (speed, steer, pedal) = data.map_or((0., 0., 0.), |(m, c, _)| {
+    let (speed, steer, pedal) = data.as_ref().map_or((0., 0., 0.), |(m, c, _)| {
         (
             m.velocity.length(),
             c.steer.clamp(-1., 1.),

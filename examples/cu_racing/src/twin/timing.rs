@@ -1,5 +1,5 @@
 //! Lap timing from replayed VESC timestamps and estimated pose.
-use super::{LAVENDER, Mission, Receiver, instruments};
+use super::{LAVENDER, MissionView, Receiver, instruments};
 use bevy::prelude::*;
 
 pub(super) const HEIGHT: f32 = 60.;
@@ -16,7 +16,7 @@ pub(crate) struct Timing {
 }
 
 impl Timing {
-    pub(super) fn sample(&mut self, now: u64, m: &Mission) {
+    pub(super) fn sample(&mut self, now: u64, m: &MissionView) {
         if m.stopped || m.road.is_empty() {
             return;
         }
@@ -116,15 +116,12 @@ pub(super) fn update(receiver: NonSend<Receiver>, mut clocks: Query<(&Clock, &mu
 #[test]
 fn survey_is_excluded_and_grid_jitter_does_not_count() {
     let mut t = Timing::default();
-    let mut m = Mission::default();
+    let mut m = MissionView::default();
     t.sample(4000, &m);
-    m.road = vec![
-        crate::track::Section {
-            center: Vec3::ZERO,
-            right: Vec3::X
-        };
-        100
-    ];
+    m.road = &[crate::track::Section {
+        center: Vec3::ZERO,
+        right: Vec3::X,
+    }; 100];
     t.sample(64000, &m);
     assert_eq!(t.lap, 1);
     assert_eq!(t.last, None);

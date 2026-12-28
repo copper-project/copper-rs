@@ -1,1 +1,7 @@
-(tasks: [(id: "driver", type: "crate::mapping::Mpcc", streaming: (replay: reconstruct))])
+(
+    tasks: [(id: "race", type: "crate::mapping::control::Mpcc", streaming: (replay: reconstruct))],
+    cnx: [
+        (src: "localize", dst: "race", msg: "crate::mapping::localization::VehicleState"),
+        (src: "track", dst: "race", msg: "crate::mapping::track_builder::CompletedTrack"),
+    ],
+)
