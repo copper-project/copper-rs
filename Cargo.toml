@@ -97,6 +97,7 @@ members = [
   "components/tasks/cu_peer_triangulation",
   "components/tasks/cu_flight_control",
   "components/tasks/cu_gnss_imu",
+  "components/tasks/cu_lut",
   "components/tasks/cu_pid",
   "components/tasks/cu_python_task",
   "components/tasks/cu_ratelimit",
