@@ -27,7 +27,19 @@ impl Default for Alignment {
 }
 pub const START: Vec3 = Vec3::new(0., HEIGHT, 0.);
 
-#[derive(Resource, Default, Clone, Copy)]
+#[derive(
+    Resource,
+    PartialEq,
+    Default,
+    Clone,
+    Copy,
+    Debug,
+    serde::Serialize,
+    serde::Deserialize,
+    bincode::Encode,
+    bincode::Decode,
+    cu29::prelude::Reflect,
+)]
 pub struct Controls {
     pub steer: f32,
     /// Normalized motor request. Positive drives, negative brakes.

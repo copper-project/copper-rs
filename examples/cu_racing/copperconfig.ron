@@ -1,17 +1,15 @@
 (
-    tasks: [
-        (id: "camera", type: "Camera"),
-        (
-            id: "edges",
-            type: "cu_racing_driver::LaneDetector",
-            config: {"focal_px": 200.0, "camera_height_m": 0.20, "road_width_m": 2.0},
-        ),
-        (id: "tracker", type: "cu_racing_driver::Pursuit"),
-        (id: "servo", type: "Servo"),
+    includes: [
+        (path: "sensors.ron"),
+        (path: "mpcc.ron", when: Not(Feature("pursuit"))),
+        (path: "pursuit.ron", when: Feature("pursuit")),
     ],
+    logging: (enable_keyframe_logging: false),
+    tasks: [(id: "actuators", type: "Actuators")],
     cnx: [
-        (src: "camera", dst: "edges", msg: "cu_sensor_payloads::CuImage<Vec<u8>>"),
-        (src: "edges", dst: "tracker", msg: "cu_racing_driver::LaneTarget"),
-        (src: "tracker", dst: "servo", msg: "cu_racing_driver::Steering"),
+        (src: "laser", dst: "driver", msg: "cu_hokuyo::Scan"),
+        (src: "imu", dst: "driver", msg: "cu_sensor_payloads::ImuPayload"),
+        (src: "shaft", dst: "driver", msg: "cu_racing_driver::ShaftSpeed"),
+        (src: "driver", dst: "actuators", msg: "crate::car::Controls"),
     ],
 )

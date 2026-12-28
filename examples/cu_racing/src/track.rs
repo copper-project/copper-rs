@@ -12,7 +12,7 @@ use std::f32::consts::TAU;
 // Extra passing room for the wide RC truck. Distances are from the centerline.
 pub const HALF_WIDTH: f32 = 1.0;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct Section {
     pub center: Vec3,
     pub(crate) right: Vec3,
@@ -189,28 +189,50 @@ pub fn spawn(
     crate::neighborhood::spawn(&mut commands, &mut meshes, &mut materials, &course);
     surface(
         commands.reborrow(),
-        meshes,
-        materials,
+        &mut meshes,
+        &mut materials,
         &course.road,
         HALF_WIDTH,
         HALF_WIDTH + 1.,
     );
+    let walls = borders(&course.road);
+    let mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, walls.vertices.clone())
+    .with_inserted_indices(Indices::U32(walls.faces.clone().into_flattened()))
+    .with_computed_normals();
+    commands.spawn((
+        RigidBody::Static,
+        CollisionLayers::new(0b10, LayerMask::ALL),
+        Collider::trimesh(walls.vertices, walls.faces),
+        Mesh3d(meshes.add(mesh)),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgba(0.35, 0.8, 1., 0.26),
+            alpha_mode: AlphaMode::Blend,
+            double_sided: true,
+            cull_mode: None,
+            ..default()
+        })),
+        bevy::light::NotShadowCaster,
+    ));
     commands.insert_resource(course);
 }
 
 #[cfg(test)]
 pub fn spawn_fixture(
     commands: Commands,
-    meshes: ResMut<Assets<Mesh>>,
-    materials: ResMut<Assets<StandardMaterial>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    surface(commands, meshes, materials, &circuit(), 1.2, 4.);
+    surface(commands, &mut meshes, &mut materials, &circuit(), 1.2, 4.);
 }
 
 fn surface(
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
     road: &[Section],
     half: f32,
     runoff: f32,
@@ -218,7 +240,7 @@ fn surface(
     let asphalt = Color::srgb_u8(62, 68, 77);
     let grass = Color::srgb_u8(106, 133, 75);
     let white = Color::srgb_u8(244, 240, 219);
-    skidpad(&mut commands, &mut meshes, &mut materials, asphalt, white);
+    skidpad(&mut commands, meshes, materials, asphalt, white);
     let red = Color::srgb_u8(211, 51, 37);
     let mut embankment = Strip::default();
     let [mut pavement, mut paint, mut turf, mut stripes] =
@@ -339,31 +361,6 @@ fn surface(
             TrimeshFlags::FIX_INTERNAL_EDGES,
         ),
     ));
-    #[cfg(feature = "borders")]
-    if half == HALF_WIDTH {
-        let walls = borders(road);
-        let mesh = Mesh::new(
-            PrimitiveTopology::TriangleList,
-            RenderAssetUsages::default(),
-        )
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, walls.vertices.clone())
-        .with_inserted_indices(Indices::U32(walls.faces.clone().into_flattened()))
-        .with_computed_normals();
-        commands.spawn((
-            RigidBody::Static,
-            CollisionLayers::new(0b10, LayerMask::ALL),
-            Collider::trimesh(walls.vertices, walls.faces),
-            Mesh3d(meshes.add(mesh)),
-            MeshMaterial3d(materials.add(StandardMaterial {
-                base_color: Color::srgba(0.35, 0.8, 1., 0.26),
-                alpha_mode: AlphaMode::Blend,
-                double_sided: true,
-                cull_mode: None,
-                ..default()
-            })),
-            bevy::light::NotShadowCaster,
-        ));
-    }
     let size = 2. * half / 12.;
     let tile = meshes.add(Cuboid::new(size, 0.003, size));
     let paint = materials.add(white);
@@ -376,6 +373,35 @@ fn surface(
     }
 }
 
+/// Follow the outside of the curb, including the closing segment.
+fn borders(road: &[Section]) -> Strip {
+    let mut walls = Strip::default();
+    for (&a, &b) in road.iter().zip(road.iter().cycle().skip(1)) {
+        for offset in [-1., 1.] {
+            let [p, q] = [a, b].map(|s| s.point(offset * (HALF_WIDTH + 0.2)));
+            let up = Vec3::Y * 0.45;
+            walls.quad([p, p + up, q, q + up]);
+        }
+    }
+    walls
+}
+
+/// Start at the previous station so adjacent hairpin legs cannot steal a match.
+pub(crate) fn nearest_station(road: &[Section], p: Vec3, mut i: usize) -> usize {
+    let n = road.len();
+    let distance = |i: usize| (road[i].center - p).xz().length_squared();
+    loop {
+        let prev = (i + n - 1) % n;
+        let next = (i + 1) % n;
+        if distance(prev) < distance(i) {
+            i = prev;
+        } else if distance(next) < distance(i) {
+            i = next;
+        } else {
+            return i;
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -399,18 +425,4 @@ mod tests {
             assert!(edge_height(&road, i, side) > edge_height(&road, i + 1, side));
         }
     }
-}
-
-/// Follow the outside of the curb, including the closing segment.
-#[cfg(feature = "borders")]
-fn borders(road: &[Section]) -> Strip {
-    let mut walls = Strip::default();
-    for (&a, &b) in road.iter().zip(road.iter().cycle().skip(1)) {
-        for offset in [-1., 1.] {
-            let [p, q] = [a, b].map(|s| s.point(offset * (HALF_WIDTH + 0.2)));
-            let up = Vec3::Y * 0.45;
-            walls.quad([p, p + up, q, q + up]);
-        }
-    }
-    walls
 }

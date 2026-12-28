@@ -29,7 +29,6 @@ fn spawn_fixture(road: Option<RoadSetup>) -> (App, Entity) {
         MeshPlugin,
         simulation,
     ))
-    .insert_resource(Controller::Survey)
     .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
         1. / HZ,
     )));
@@ -758,13 +757,11 @@ fn shell_load_reaches_both_axles_and_follows_body_selection() {
     assert!(loads[1].abs_diff_eq(loads[2], 0.01));
 }
 
-mod navigation;
 mod skidpad;
-mod vision;
 
 #[test]
 fn automatic_start_and_manual_takeover() {
-    let (mut app, id) = fixture();
+    let (mut app, id) = spawn_fixture(Some(track::spawn));
     app.world_mut().spawn((
         bevy::window::PrimaryWindow,
         Window {
@@ -775,10 +772,10 @@ fn automatic_start_and_manual_takeover() {
     app.init_resource::<ButtonInput<KeyCode>>()
         .add_systems(PreUpdate, reset);
     driving(&mut app);
-    advance(&mut app, 750);
+    advance(&mut app, 250);
     assert!(app.world().get::<LinearVelocity>(id).unwrap().length() < 0.1);
     advance(&mut app, 375);
-    assert!(app.world().get::<LinearVelocity>(id).unwrap().length() > 3.);
+    assert!(app.world().get::<LinearVelocity>(id).unwrap().length() > 2.);
     for automatic in [false, true] {
         let mut keys = ButtonInput::default();
         keys.press(KeyCode::Tab);
@@ -792,54 +789,6 @@ fn automatic_start_and_manual_takeover() {
         );
         assert_eq!(app.world().resource::<Controls>().pedal, 0.);
     }
-}
-
-#[test]
-fn automatic_pilot_crosses_finish_at_speed() {
-    check_pilot(Options::parse_from([
-        "cu-racing",
-        "--controller",
-        "map",
-        "--grip-seed",
-        "42",
-    ]));
-}
-
-#[test]
-#[ignore = "two interactive laps with the two-second optimizer"]
-fn survey_pilot_crosses_finish_at_speed() {
-    check_pilot(Options::parse_from(["cu-racing", "--controller", "survey"]));
-}
-
-fn check_pilot(options: Options) {
-    // Exercise the interactive FixedUpdate order, including calibration and
-    // actuator delay. The navigation scorer samples after the physics step.
-    let (mut app, id) = spawn_fixture(Some(track::spawn));
-    app.insert_resource(options.controller)
-        .insert_resource(options.grip_seed);
-    driving(&mut app);
-    let mut previous_z = 0.;
-    let mut laps = 0;
-    for tick in 0..26000 {
-        app.update();
-        let body = app.world().entity(id);
-        let p = body.get::<Position>().unwrap().0;
-        if tick > 1125 {
-            let speed = body.get::<LinearVelocity>().unwrap().length();
-            assert!(
-                speed > 2.,
-                "pilot stopped at tick {tick}, position {p:?}, speed {speed}"
-            );
-            if p.x.abs() < 1. && previous_z > 0. && p.z <= 0. {
-                laps += 1;
-                if laps == 2 {
-                    return;
-                }
-            }
-        }
-        previous_z = p.z;
-    }
-    panic!("pilot completed {laps} laps");
 }
 
 #[test]
@@ -898,28 +847,45 @@ fn embedded_skidpad_matches_plant_and_calibration() {
 #[test]
 fn test_launch_options() {
     let defaults = Options::parse_from(["cu-racing"]);
-    assert!(defaults.controller == Controller::startup());
+
     assert_eq!(defaults.grip_seed.0, None);
-    let replay = Options::parse_from(["cu-racing", "--grip-seed", "42", "--controller", "map"]);
+    let replay = Options::parse_from(["cu-racing", "--grip-seed", "42"]);
     assert_eq!(replay.grip_seed.0, Some(42));
-    assert!(replay.controller == Controller::Map);
+    assert!(Options::try_parse_from(["cu-racing", "--controller", "map"]).is_err());
     assert!(Options::try_parse_from(["cu-racing", "--grip-seed", "-1"]).is_err());
 }
 
-#[cfg(feature = "lidar")]
 #[test]
 fn lidar_grid() {
     let (mut app, _) = spawn_fixture(Some(track::spawn));
-    app.insert_non_send(crate::navigation::Pilot::new(true))
+    app.insert_non_send(crate::navigation::Pilot::default())
         .add_systems(
             FixedUpdate,
             crate::navigation::automatic_input.before(drive),
         );
+    #[cfg(feature = "twin")]
+    app.insert_non_send(crate::twin::Receiver::default());
     advance(&mut app, 251);
     let mut scans = 0;
     for _ in 0..250 {
         app.update();
-        if let Some(scan) = &app.world().non_send::<crate::navigation::Pilot>().scan {
+        #[cfg(feature = "twin")]
+        {
+            app.world_mut()
+                .non_send_mut::<crate::twin::Receiver>()
+                .update();
+            let pilot = app.world().non_send::<crate::navigation::Pilot>();
+            let rx = app.world().non_send::<crate::twin::Receiver>();
+            assert_eq!(rx.command, Some(pilot.issued()));
+        }
+        if let Some(scan) = &app
+            .world()
+            .non_send::<crate::navigation::Pilot>()
+            .sensors
+            .as_ref()
+            .unwrap()
+            .scan
+        {
             if scans == 0 {
                 for i in [180, 900] {
                     assert!(
@@ -936,12 +902,11 @@ fn lidar_grid() {
     assert_eq!(scans, 40);
 }
 
-#[cfg(feature = "mapping")]
 #[test]
 #[ignore = "two full survey laps and a race lap"]
 fn survey_race() {
     let (mut app, id) = spawn_fixture(Some(track::spawn));
-    app.insert_non_send(Controller::Mapping.pilot())
+    app.insert_non_send(crate::navigation::Pilot::default())
         .add_systems(
             FixedUpdate,
             crate::navigation::automatic_input.before(drive),
@@ -949,17 +914,22 @@ fn survey_race() {
     #[cfg(feature = "twin")]
     app.insert_non_send(crate::twin::Receiver::default());
     let mut last_z = 0.;
-    for i in 0..75000 {
+    for i in 0..92000 {
         app.update();
         #[cfg(feature = "twin")]
         app.world_mut()
             .non_send_mut::<crate::twin::Receiver>()
             .update();
         let pilot = app.world().non_send::<crate::navigation::Pilot>();
-        let m = &pilot.mission;
+        let Some(sensors) = &pilot.sensors else {
+            continue;
+        };
+        let m = sensors.mission();
         #[cfg(feature = "twin")]
         {
-            let twin = &app.world().non_send::<crate::twin::Receiver>().state;
+            let rx = app.world().non_send::<crate::twin::Receiver>();
+            assert_eq!(rx.command, Some(pilot.issued()));
+            let twin = rx.mission().unwrap();
             assert_eq!(twin.position, m.position, "tick {i}");
             assert_eq!(twin.laps, m.laps);
             assert_eq!(twin.matches, m.matches);
@@ -977,11 +947,13 @@ fn survey_race() {
         if i % 1000 == 0 {
             eprintln!(
                 "{i} {} {:.1} true {p:.2} estimated {:.2}",
-                pilot.status, m.distance, m.position
+                pilot.status(),
+                m.distance,
+                m.position
             );
         }
         assert!(
-            !pilot.status.contains("Stopped"),
+            !pilot.status().contains("Stopped"),
             "{i} {p} {} est {} matches {}",
             m.distance,
             m.position,

@@ -1,11 +1,50 @@
 //! Isolated skidpad experiment. Only the scorer can see chassis motion.
 use super::{Controls, fixture};
-use crate::navigation::{Rig, Sample};
+use bevy::prelude::Quat;
+use cu_racing_driver::predictor::State;
+
+struct Sample {
+    p: Vec3,
+    q: Quat,
+    v: Vec3,
+    omega: Vec3,
+}
+
+/// Short inertial-only trials start at rest. Quantize the same body
+/// acceleration and angular rate as the simulated IMU.
+#[derive(Default)]
+struct PadImu {
+    prev: Vec3,
+    rotation: Quat,
+    velocity: Vec3,
+    position: Vec3,
+}
+impl PadImu {
+    fn step(&mut self, s: &Sample) -> State {
+        let quantize = |v: Vec3| (v * 1000.).round() / 1000.;
+        let gyro = quantize(s.q.inverse() * s.omega);
+        let force = quantize(s.q.inverse() * ((s.v - self.prev) * 250. + Vec3::Y * 9.80665));
+        self.prev = s.v;
+        self.rotation = (self.rotation * Quat::from_scaled_axis(gyro * 0.004)).normalize();
+        self.velocity += (self.rotation * force - Vec3::Y * 9.80665) * 0.004;
+        self.position += self.velocity * 0.004;
+        let body = self.rotation.inverse() * self.velocity;
+        let mut n = State::default();
+        n.east = -self.position.z;
+        n.north = -self.position.x;
+        n.forward = -body.z;
+        n.left = -body.x;
+        let nose = self.rotation * Vec3::NEG_Z;
+        n.yaw = (-nose.x).atan2(-nose.z);
+        n
+    }
+}
+
 use avian3d::prelude::{AngularVelocity, LinearVelocity, Position, Rotation};
 use bevy::prelude::{App, Entity, Vec3};
 use cu_racing_driver::{predictor::Forecast, track::Drive};
 use cu29::prelude::*;
-use cu29::units::si::{angle::radian, f32::Angle, velocity::meter_per_second};
+use cu29::units::si::{angle::radian, f32::Angle};
 
 fn advance_pad(app: &mut App, id: Entity) -> Sample {
     app.update();
@@ -15,7 +54,6 @@ fn advance_pad(app: &mut App, id: Entity) -> Sample {
         q: car.get::<Rotation>().unwrap().0,
         v: car.get::<LinearVelocity>().unwrap().0,
         omega: car.get::<AngularVelocity>().unwrap().0,
-        dropout: false,
     }
 }
 
@@ -23,10 +61,10 @@ fn recover(slip: f32) -> (f32, f32) {
     ((slip * 1.4).clamp(-0.5, 0.5), 0.2)
 }
 
-fn request(tick: usize, side: f32, nav: &cu_gnss_imu::Navigation) -> Drive {
-    let speed = nav.forward.get::<meter_per_second>();
-    assert!(tick < 500 || nav.sideslip_valid);
-    let slip = nav.sideslip.get::<radian>() * side;
+fn request(tick: usize, side: f32, nav: &State) -> Drive {
+    let speed = nav.forward;
+
+    let slip = nav.slip() * side;
     let (steer, pedal) = match tick {
         0..500 => (0., (0.05 + 0.8 * (6.5 - speed)).clamp(0., 0.5)),
         500..575 => (0.85, 0.25),
@@ -45,7 +83,7 @@ fn controlled_slide() -> CuResult<()> {
         for side in [-1., 1.] {
             let (mut app, id) = fixture();
             app.insert_resource(crate::grip::Grip(seed));
-            let mut rig = Rig::new(Vec3::ZERO)?;
+            let mut rig = PadImu::default();
             let mut queue = [Controls::default(); 3];
             let mut peak = 0f32;
             let mut held = 0;
@@ -59,11 +97,11 @@ fn controlled_slide() -> CuResult<()> {
                 app.insert_resource(queue[step % 3]);
                 let sample = advance_pad(&mut app, id);
                 let Sample { p, q, v, omega, .. } = sample;
-                let response = rig.step(sample)?;
+                let nav = rig.step(&sample);
                 if step < 510 {
                     continue;
                 }
-                let nav = response.observed.unwrap();
+
                 let tick = step - 510;
                 let input = request(tick, side, &nav);
                 queue[step % 3] = Controls {
@@ -74,7 +112,7 @@ fn controlled_slide() -> CuResult<()> {
                 // Replay issued commands without further pose updates.
                 if tick <= 640 {
                     forecast.state.observe(&nav, yaw);
-                    yaw = Some(nav.yaw.get::<radian>());
+                    yaw = Some(nav.yaw);
                 }
                 if tick == 575 {
                     hold = forecast.clone();
@@ -168,7 +206,7 @@ fn run_trial(t: Trial) -> CuResult<(Outcome, Score)> {
         // Let the loaded suspension settle before stationary IMU calibration.
         super::advance(&mut app, 250);
     }
-    let mut rig = Rig::new(Vec3::ZERO)?;
+    let mut rig = PadImu::default();
     let mut queue = vec![Controls::default(); t.delay];
     let mut score = Score::default();
     let mut stable = 0;
@@ -181,11 +219,11 @@ fn run_trial(t: Trial) -> CuResult<(Outcome, Score)> {
         let speed = body.x.hypot(body.z);
         let slip = (-body.x).atan2(-body.z).to_degrees();
         let rate = sample.omega.y;
-        let response = rig.step(sample)?;
+        let nav = rig.step(&sample);
         if step < 510 {
             continue;
         }
-        let nav = response.observed.unwrap();
+
         if step == turn {
             score.entry = speed;
         }
@@ -218,15 +256,11 @@ fn run_trial(t: Trial) -> CuResult<(Outcome, Score)> {
             }
         }
         let (steer, pedal) = if step < turn {
-            (
-                0.,
-                (0.05 + 0.8 * (t.speed - nav.forward.get::<meter_per_second>())).clamp(0., 1.),
-            )
+            (0., (0.05 + 0.8 * (t.speed - nav.forward)).clamp(0., 1.))
         } else if step < release {
             (t.side * t.steer, t.pedal)
         } else {
-            assert!(nav.sideslip_valid);
-            recover(nav.sideslip.get::<radian>())
+            recover(nav.slip())
         };
         queue[step % t.delay] = Controls { steer, pedal };
     }
