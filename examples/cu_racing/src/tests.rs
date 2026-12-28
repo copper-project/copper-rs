@@ -903,7 +903,7 @@ fn lidar_grid() {
 }
 
 #[test]
-#[ignore = "two full survey laps and a race lap"]
+#[ignore = "one survey lap and a race lap"]
 fn survey_race() {
     let (mut app, id) = spawn_fixture(Some(track::spawn));
     app.insert_non_send(crate::navigation::Pilot::default())
@@ -914,7 +914,8 @@ fn survey_race() {
     #[cfg(feature = "twin")]
     app.insert_non_send(crate::twin::Receiver::default());
     let mut last_z = 0.;
-    for i in 0..92000 {
+    let mut surveyed = false;
+    for i in 0..59000 {
         app.update();
         #[cfg(feature = "twin")]
         app.world_mut()
@@ -931,7 +932,7 @@ fn survey_race() {
             assert_eq!(rx.command, Some(pilot.issued()));
             let twin = rx.mission().unwrap();
             assert_eq!(twin.position, m.position, "tick {i}");
-            assert_eq!(twin.laps, m.laps);
+            assert_eq!(twin.road.is_empty(), m.road.is_empty());
             assert_eq!(twin.matches, m.matches);
             if i % 250 == 0 {
                 assert_eq!(twin.trace, m.trace);
@@ -959,7 +960,12 @@ fn survey_race() {
             m.position,
             m.matches.len()
         );
-        if m.laps == 2 && m.distance > 300. && last_z > 0. && p.z <= 0. && p.x.abs() < 1. {
+        if !surveyed && !m.road.is_empty() {
+            eprintln!("Survey closed after {:.2} s", (i - 250) as f32 * 0.004);
+            assert!(i < 30000, "survey should beat a single 3 m/s lap");
+            surveyed = true;
+        }
+        if surveyed && m.distance > 300. && last_z > 0. && p.z <= 0. && p.x.abs() < 1. {
             return;
         }
         last_z = p.z;
