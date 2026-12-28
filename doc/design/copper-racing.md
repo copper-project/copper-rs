@@ -697,9 +697,12 @@ rate and lap-time spread over a published seed set.
   The grid is at 35° N, 120° W, 50 m ellipsoid height, facing east. Keep
   these parameters aligned with the receiver and replace the survey for
   a physical course. Only the test harness sees the plant or scores progress.
-  The original [controller](../../examples/cu-racing/driver/src/track.rs) used a 5 m/s
-  cap, 3 m/s² lateral budget and a backward braking pass at 2 m/s².
-  Three queued control ticks add 12 ms of transport delay.
+  Allow 12 ms from observation to the end of the first actuated tick.
+  The interactive pilot samples before physics, so two pending commands
+  precede the new command. The lap scorer samples after physics and
+  writes into a three-slot ring after consuming the current slot.
+  Exercise the interactive schedule for two laps with
+  `cargo test -r -p cu-racing automatic_pilot_crosses_finish_at_speed`.
   Require all 3602 cross-sections in order in 85 s after stationary
   calibration. The original centerline run used a 35 cm footprint radius
   and required under 20 cm peak cross-track error. That run reached
@@ -720,23 +723,21 @@ rate and lap-time spread over a published seed set.
   Soft clip targets allow a compromise across linked bends. A second pass
   tries smooth changes at three scales around the closed loop. It scores
   flying seconds plus 18 s/m² of squared clip error and 1 s/m² of squared
-  grid error. Rotating the input must preserve the solution. Replace the
+  grid error. Also charge 0.7 s/rad of absolute heading change and
+  1.5 s·m per unit of total curvature variation, including the seam.
+  This discourages alternating steering corrections on shallow bends.
+  Rotating the input must preserve the solution. Replace the
   survey, curb extents and clip targets together for a different course.
 
 - [x] Compare lines by integrating `2 ds / (v_start + v_end)` across the
-  periodic speed profile. Add a provisional 4 m/s² forward acceleration
-  limit to the curvature and braking constraints below. At 7 m/s the
-  estimated flying times are 66.908 s on center, 59.296 s on the previous
-  line and 57.319 s on the revised line. This offline estimate omits
-  launch, transient tire dynamics and controller delay.
+  periodic speed profile. The optimizer and driver use the same combined
+  force calculation. The offline estimate omits launch, transient tire
+  dynamics and controller delay.
 
-- [x] Curvature and braking preview. Set `path` to `racing` or `center`
-  and `max_speed_mps` to a target between 1 and 7 in `navigation.ron`.
+- [x] Set `path` to `racing` or `center` in `navigation.ron`.
   Fit a periodic cubic B-spline at startup. The driver and green overlay
   sample the same curve. Evaluate the first two derivatives eight times
-  per interval (5,760 samples). Limit speed to the smaller of the configured
-  target and `sqrt(3 m/s² / |curvature|)`. Propagate the 2 m/s² braking
-  constraint backward across the seam. At each tick interpolate squared
+  per interval (5,760 samples). At each tick interpolate squared
   speed and preview braking over 120 ms of travel at estimated speed.
   This provisional allowance includes transport and controller response.
   Steering looks farther ahead above 4.8 m/s.
@@ -754,23 +755,10 @@ rate and lap-time spread over a published seed set.
   shoulders and six body points on the dense road each tick. These are
   sampled checks on an ideal survey, without a swept collision proof.
 
-  | Simulated standing start | Target maximum | Time | Peak measured speed |
-  | --- | ---: | ---: | ---: |
-  | Centerline | 7 m/s | 67.728 s | 7.13 m/s |
-  | Racing line | 5 m/s | 73.032 s | 5.33 m/s |
-  | Racing line | 7 m/s | 58.760 s | 7.14 m/s |
-
-  At 7 m/s dry, RMS was 2.38 cm. Loaded tread overlapped 10 of 11
-  inside curbs. The modeled contact center reached eight. T1 has paint
-  only and the line misses T7. T8 and T8A saw 4.0 and 2.8 cm of tread
-  overlap. Minimum tire and body margins to grass were 10.2 and 10.1 cm.
   Require at least eight shoulder overlaps overall, 8 cm margins, under
   2.5 cm RMS and under 4.5 cm absolute error at each marked apex.
-  Tire seeds 7, 42 and 2026 took 58.764, 58.760 and 58.764 s from rest.
-  Actual speed can overshoot the requested speed. Revalidate clearance,
-  grip, delays and stopping behavior before any physical driving.
-  Minimum-time planning with combined tire forces and online adaptation
-  remain open.
+  Revalidate clearance, grip, delays and stopping behavior before any
+  physical driving.
 
 - [x] Seeded tire adhesion. Each loaded tire sees an independent sequence
   of 3–8 cm pulses separated by 1–4 m of absolute tread travel on pavement.
@@ -785,52 +773,13 @@ rate and lap-time spread over a published seed set.
   Run `cargo test -r -p cu-racing seeded_grip_laps -- --nocapture`.
 
 - [x] The map driver waits for the first usable estimate, then latches
-  centered steering and braking on loss of a valid command. Uncapped MPCC
-  requests full brake. Capped comparisons use half brake. Restart
+  centered steering and full braking on loss of a valid command. Restart
   on the grid to clear the latch. Run `cargo test -p cu-racing brake_on_rtk_dropout`.
   Withhold fixes for 400 ms on the opening straight above 8 m/s. Require
   braking when fix age exceeds 180 ms and speed below 0.1 m/s two seconds
   after dropout begins, even after navigation recovers. This test covers
   one straight. A centered stop can leave the road in a bend. The task
   cannot protect against a stalled runtime or failed actuator.
-
-### Speed ceiling experiment before MPCC
-
-The baseline uses pursuit, estimated sideslip, curvature feedforward and
-proportional speed feedback. It has braking preview but no online vehicle
-rollout or receding-horizon optimization.
-
-In a temporary headless build of `dbd9e483648`, widen the configuration
-range and vary only `max_speed_mps` for standing starts. Report tracking
-and margin failures without aborting the run. Keep the clearance latch,
-3 m/s² lateral budget, 2 m/s² braking profile and 12 ms queue. The
-overspeed rejection threshold follows the selected cap plus 1 m/s.
-That baseline was checked in with a 7 m/s maximum.
-
-| Dry target (m/s) | Time (s) | RMS (cm) | Outcome |
-| ---: | ---: | ---: | --- |
-| 7.0 | 58.760 | 2.38 | Baseline |
-| 7.2 | 58.052 | 2.44 | Within RMS limit |
-| 7.3 | 57.744 | 2.55 | First sampled breach of 2.5 cm RMS |
-| 8.0 | 56.216 | 4.01 | Finished |
-| 8.5 | 55.576 | 4.80 | Minimum body clearance 5.97 cm, below 8 cm |
-| 8.6, 8.8, 9.0 | — | — | Clearance latch at T6 |
-| 10.0 | 54.836 | 4.56 | Minimum body clearance 7.91 cm |
-| 12.0 and 100.0 | 54.780 | 4.67 | Same peak of 10.55 m/s |
-
-At 8.6 m/s the dry car was doing 6.16 m/s when the uncertainty-expanded
-footprint exceeded the 1.20 m inside limit at T6. It slowed below 0.1 m/s
-in 1.488 s without a sampled exit. Seeds 7, 42 and 2026 also tripped
-there and stopped on course. At the nonbinding 100 m/s setting all three
-seeds finished in 54.780 s. Dry peak tracking error reached 16.3 cm at
-gate 3533 on the final straight. Completion varies with approach speed.
-A single fast lap cannot establish an operating envelope.
-
-Use both T6 and the final straight as prediction benchmarks. First roll
-out a reduced bicycle model from navigation and queued commands, scoring
-its prediction errors externally at multiple horizons. Then compare
-constrained steering and pedal optimization against this baseline before
-letting MPCC trade the line against progress.
 
 ### Predictive control experiments
 
@@ -841,24 +790,15 @@ Load transfer and tire saturation are approximate. It has no wheel speed,
 surface, curb, grade or grip seed input.
 
 The navigation lap tests start forecasts every 100 ms and replay issued
-commands open loop, scoring against independent chassis motion. On dry
-and three tire seeds at 7 m/s, position RMS was about 3 mm at 100 ms,
-15 mm at 250 ms and 73 mm at 500 ms. The worst half-second miss approached
-25 cm. Use a short initial horizon and retain the measured footprint guard.
-These are grip-lap measurements. Slide prediction needs separate evidence.
+commands open loop, scoring against independent chassis motion at 100,
+250 and 500 ms. Slide prediction needs separate evidence.
 
 With `controller = "mpc"`, a 50 Hz shooting solver compares 15 joint
 steering and pedal moves held over 240 ms. Apply the winning correction to
 the 250 Hz pursuit feedback for five ticks. A missing 4 ms navigation tick
 latches braking. Keyframes now include the observer, delay queue, last
-timestamp, phase and correction. Older experimental driver keyframes are
+timestamp, phase, recovery countdown and correction. Older experimental driver keyframes are
 incompatible.
-
-The dry MPC lap took 58.800 s with 4.60 mm cross-track RMS and 10.57 cm
-minimum body clearance, versus pursuit at 58.760 s and 23.8 mm RMS. A
-release test on the development host measured 74 µs median and 79 µs p95
-for 100 replanning ticks with a fixed grid observation. This synchronous
-prototype still needs target hardware deadline testing.
 
 The live navigation graph selects `mpcc`. This reduced contouring variant
 uses the optimized spline as a soft reference and the survey for containment.
@@ -867,50 +807,56 @@ along the tangent. This eliminates an independent virtual speed input.
 Penalize lag, cross-track error, slip and profile overspeed. Reward physical
 progress and reject predicted footprints outside the surveyed corridor at
 20 ms knots. Reject terminal speeds more than 0.65 m/s above the backward
-braking profile. A separate pedal ceiling reserves 0.10 m/s of motor
-response headroom at 250 Hz.
+braking profile. All controllers use the full pedal range. The motor,
+available tire forces and upcoming geometry determine speed.
 
-Dry MPCC took 58.612 s with 7.41 mm RMS, 6.963 m/s peak or less and
-10.77 cm body margin. The same host timing probe measured 90 µs median
-and 95 µs p95. The original capped tests required peak speed at most 7 m/s and RMS
-below 12 mm. A speed target alone allowed overshoot on descents.
-This is still a local search around pursuit with one constant move per
-rollout. Longer multi-move horizons, continuous swept clearance, braking
-continuation and demonstrated apex tradeoffs remain open.
+### Combined tire forces and two-move MPCC
 
-### Uncapped MPCC
+The reduced predictor splits shaft demand between axles using 75% load
+share and 25% equal split. Limit each axle to its load-dependent friction
+circle. Rotate both components of the front force into the body frame.
+This is a provisional approximation of differential action. Wheel speeds
+and online grip adaptation remain open.
 
-Omitting `max_speed_mps` on MPCC removes the top speed target, overspeed
-trip and pedal governor. Explicit finite ceilings remain available for
-comparison runs. Remove the separate artificial motor cutoff at 20 m/s.
-The drivetrain retains current, power and back EMF constraints.
+Use 84% of nominal adhesion for planning. Reserve extra margin for tracking
+by using 41% of nominal adhesion for steady cornering. At each spline
+sample subtract lateral demand in quadrature before computing available
+braking or drive force. Use 38% of the remaining force on entry to allow for
+brake response. Propagate braking backward across the seam and available
+drive force forward, accounting for motor power and drag.
 
-The first uncapped dry run with the same line and 3 m/s² lateral and
-2 m/s² braking budgets took 53.632 s, peaked at 10.66 m/s and tracked
-within 10.60 mm RMS. This isolates the effect of the speed ceiling.
-A comparison test keeps the 7 m/s reference lap.
+Pursuit uses 45% of nominal grip as its planning input. Above 4.8 m/s,
+extend its 1.7 station steering preview by 0.5 stations per extra m/s.
+The predictive controllers start at 2 stations and add 0.4 per extra m/s. MPC, MPCC and the offline optimizer use nominal grip.
+These fractions are provisional simulator settings.
 
-The next iteration opens the full pedal range, raises the lateral and
-braking budgets to 4.2 and 3.0 m/s², and retunes the same 15 moves for
-finer steering, stronger braking and tighter contour tracking. The model
-now keeps small-slip axle stiffness approximately constant under load
-transfer, while changing the peak force with load. The line is unchanged.
-Explicitly capped comparisons retain the original acceleration budgets
-and half pedal range.
+In ordinary grip driving MPCC evaluates up to 15 sequences over 240 ms. Eleven hold both commands.
+Two tighten steering and add power after 120 ms. Two unwind steering
+and release the brake correction at the same point. Roll both blocks
+through the same two queued commands, score the transition and apply
+only the first correction for 20 ms before solving again. This sparse
+search still needs continuous swept clearance and a braking continuation
+beyond the horizon.
 
-| Standing lap | Time (s) | Peak (m/s) | RMS (mm) |
-| --- | ---: | ---: | ---: |
-| Capped MPCC | 58.636 | 6.92 | 3.56 |
-| Uncapped dry | 44.832 | 12.84 | 9.38 |
-| Uncapped seeds 7, 42, 2026 | 44.840 | 12.84 | 9.06–10.02 |
+On the original line the dry standing lap took 45.160 s, peaked at 12.66 m/s and tracked
+within 9.88 mm RMS. Seeds 7, 42 and 2026 took 45.156–45.164 s. Minimum
+body clearance exceeded 10 cm. The previous single-move controller took
+44.832 s dry.
+A trial using 41% of remaining force for braking missed the 500 ms
+speed and sideslip forecast tolerances.
 
-Minimum body margin exceeded 10 cm. A dry 4.4/3.0 m/s² trial ran 44.140 s
-but exceeded the 12 mm RMS and 45 mm apex tolerances and failed the
-half-second forecast check. A 5.0/4.0 trial latched a stop at gate 397.
-These are controller and prediction limits. Tire saturation across a lap
-remains unproven. The opening straight dropout at 10.55 m/s crossed the
-body boundary at gate 248 with half brake. Full braking passed that test.
-No real-car measurements are included.
+### Straight-line smoothness
+
+With the same MPCC settings, regenerating the line for the current tire
+model and penalizing curvature variation gave a 43.852 s standing lap,
+14.63 m/s peak and 5.51 mm RMS tracking error. Grip seeds 7, 42 and 2026
+took 43.848 s with more than 10 cm body clearance. A time-only refinement
+took 43.592 s dry but retained more heading reversals.
+
+On six 10 m sections, integrate left and right chassis yaw separately.
+The smaller total measures how much rotation the car undoes. Require
+less than one degree per section in the dry MPCC test. The smooth line
+measured at most 0.54 degrees. A continuous one-way turn scores zero.
 
 ### Controlled slide experiment
 
@@ -933,6 +879,79 @@ The revised model reduced the worst hold-to-exit miss to 24.8 cm and
 5.6 degrees. Keep slides off the live course until the predictor covers rotation and
 recovery across entry speeds, grip, latency and load, with a validated
 exit corridor and a timed advantage over grip driving.
+
+### Spin and recovery sweep
+
+Run `cargo test -r -p cu-racing spin_sweep -- --ignored --nocapture`.
+Keep the lines beginning with `pad,` for CSV, including the header. The
+regular `spin_and_recovery` test checks both outcomes in both directions.
+
+On the flat pad, request 6.5, 9 or 12 m/s, then hold 65% or full steering
+with 60% braking, 25% power or full power for 300, 600 or 900 ms. At
+release, issue the controlled slide's countersteer from estimated sideslip
+with 20% power. Measure from command issue, including queued delay. Only
+the scorer reads chassis truth. Record actual entry speed, speed at release,
+signed sideslip and yaw rate at release, peak absolute sideslip since
+turn-in, and path length and time from release to the outcome. Empty
+release fields mean the run ended during turn-in.
+
+- **Slow** takes precedence below 2 m/s, where slip becomes less informative.
+- **Spin** marks loss of forward motion in body coordinates at 90 degrees
+  of absolute sideslip. This does not prove recovery is impossible.
+- **Recovered** requires 100 consecutive ms below 1 degree of absolute
+  sideslip and 0.12 rad/s of absolute yaw rate.
+- **Timeout** means none of these occurred within 2 s of release.
+
+At full steering and power, bisect the 600–900 ms interval down to one
+4 ms command tick. This locates one local transition. Longer holds can
+also reduce speed, so the result need not be monotonic. Repeat at 6.5 m/s
+with transient tire losses, doubled command delay or 350 g added at the
+center of mass. Check the endpoints again on held-out grip seed 2026.
+
+The dry right turn gave these adjacent results with 12 ms delay. Slip
+and path length refer to the recovered run.
+
+| Entry (m/s) | Recovered hold (ms) | Spin hold (ms) | Slip at release (degrees) | Recovery path (m) |
+|---:|---:|---:|---:|---:|
+| 6.51 | 848 | 852 | 77.7 | 3.31 |
+| 8.97 | 744 | 748 | 75.7 | 4.87 |
+| 11.78 | 608 | 612 | 70.5 | 8.55 |
+
+At 11.78 m/s, holding full steering for 600 ms under 60% braking led to
+a spin despite releasing at only 60.1 degrees of slip. Include pending
+pedal and steering commands when assessing recovery. A stable exit on
+the pad can still miss the next gate by meters.
+
+### Recovery in MPCC
+
+When predicted sideslip reaches 12 degrees at a knot, check a competitive
+candidate from its terminal state with its pending commands intact.
+Countersteer using the pad feedback at 250 Hz for up to 2 s. Reject a
+spin, slow exit, backwards progress or exhausted forecast. At each 20 ms
+block inflate the five body sections at the middle pose by three ticks
+of peak translation and rotational motion, in addition to navigation
+uncertainty. This sweep applies to the recovery continuation. The initial
+plan still checks discrete poses.
+
+After 100 ms settled, require crossing the next spline station plane
+within 10 degrees of its tangent including three sigma of yaw uncertainty.
+Apply the braking profile tolerance there. Charge 0.02 per meter traveled
+through the gate plus squared heading error in radians. Both the angle
+and cost weights are provisional. Each continuation spends part of the
+same 180 knots per solve. A move without enough budget to establish
+recovery cannot win.
+
+If observed slip reaches 12 degrees, immediately replan around countersteer
+and 20% power. Compare one 20 ms move followed by the recovery forecast.
+Return to pursuit at a solve after 25 consecutive settled observations.
+This countdown changes the experimental driver keyframe format. The
+existing latched brake remains the fallback if no move qualifies.
+
+An 8 degree trigger rejected normal cornering near gate 381. The provisional
+12 degree trigger retained the 45.160 s dry lap. Mirrored straight-line
+tests at 6.5 m/s exercise recovery and rejection near the edge in the
+reduced model. Deliberate slide entries still need independent plant
+validation in corners.
 
 ### Driving milestones
 

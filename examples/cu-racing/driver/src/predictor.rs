@@ -10,6 +10,30 @@ pub const DT: f32 = 0.004;
 const FRONT: f32 = 0.15875;
 const REAR: f32 = 0.17145;
 
+// Tire forces divided by vehicle mass, in m/s².
+pub(crate) const GRIP: f32 = 10.2;
+
+pub(crate) fn drag(speed_squared: f32) -> f32 {
+    0.15 + 0.0044 * speed_squared
+}
+
+pub(crate) fn drive_limit(speed: f32) -> f32 {
+    8.35 * (7.32 / speed.max(7.32))
+}
+
+pub(crate) fn remaining(limit: f32, used: f32) -> f32 {
+    (limit * limit - used * used).max(0.).sqrt()
+}
+
+// Saturate shaft demand first, then use the remaining force for cornering.
+fn axle(load: f32, demand: f32, cornering: f32) -> (f32, f32) {
+    let limit = GRIP * load;
+    let x = demand.clamp(-limit, limit);
+    let capacity = remaining(limit, x);
+    let y = capacity * (cornering / load).tanh();
+    (x, y)
+}
+
 /// Body velocities positive forward and left. Yaw is unwrapped during prediction.
 #[derive(Default, Debug, Clone, Reflect, Encode, Decode)]
 pub struct State {
@@ -50,37 +74,37 @@ impl State {
         let delta = input.angle.get::<radian>().clamp(-0.4189, 0.4189);
         self.steer += ((delta - self.steer) / 0.028).clamp(-3.2, 3.2) * DT;
         let pedal = input.pedal.clamp(-1., 1.);
-        let gain = if pedal >= 0. {
-            8.35 * (7.32 / u.max(7.32))
-        } else {
-            7.
-        };
+        let gain = if pedal >= 0. { drive_limit(u) } else { 7. };
         self.motor += 0.2 * (gain * pedal - self.motor);
         if pedal < 0. {
             self.motor = self.motor.min(0.);
         }
-        let ax = self.motor - 0.15 - 0.0044 * u * u;
+        let resistance = drag(u * u);
+        let ax = self.motor - resistance;
         // Static axle loads corrected for longitudinal weight transfer.
         // Bound lateral acceleration by the remaining friction circle.
         let front = (REAR - 0.074 * ax / 9.81) / (FRONT + REAR);
-        let available = (10.2_f32.powi(2) - self.motor.powi(2)).max(0.).sqrt();
         let speed = u.max(1.);
         let af = self.steer - ((v + FRONT * r) / speed).atan();
         let ar = -((v - REAR * r) / speed).atan();
         // Static front and rear fractions are LR/wheelbase and LF/wheelbase.
         // Approximate constant small-slip cornering stiffness near static
         // load. Transfer changes peak force and the slip at saturation.
-        let fy = front * available * (4.72 * af * 0.5192 / front).tanh();
-        let ry = (1. - front) * available * (5.46 * ar * 0.4808 / (1. - front)).tanh();
+        // Approximate differential coupling between equal torque and
+        // load-proportional traction. Do not redirect saturated demand.
+        let split = 0.75 * front + 0.25 * 0.5;
+        let (fx, fy) = axle(front, split * self.motor, 4.72 * af * 0.5192);
+        let (rx, ry) = axle(1. - front, (1. - split) * self.motor, 5.46 * ar * 0.4808);
         let (sin, cos) = self.steer.sin_cos();
-        let lateral = fy * cos + front * self.motor * sin;
+        let lateral = fy * cos + fx * sin;
+        let longitudinal = rx + fx * cos - fy * sin - resistance;
         let dynamic_v = v + DT * (lateral + ry - u * r);
         let dynamic_r = r + DT * (FRONT * lateral - REAR * ry) * 3.74 / 0.04712;
         let blend = (u - 1.).clamp(0., 1.);
         let kinematic = u * self.steer.tan() / (FRONT + REAR);
         self.rate = kinematic + blend * (dynamic_r - kinematic);
         self.left = REAR * kinematic + blend * (dynamic_v - REAR * kinematic);
-        self.forward = (u + DT * (ax + blend * (r * v - fy * sin))).max(0.);
+        self.forward = (u + DT * (longitudinal + blend * r * v)).max(0.);
         let (s, c) = (self.yaw + 0.5 * DT * self.rate).sin_cos();
         self.east += DT * (c * self.forward - s * self.left);
         self.north += DT * (s * self.forward + c * self.left);
@@ -108,6 +132,20 @@ impl Forecast {
 mod tests {
     use super::*;
     use cu29::units::si::f32::Angle;
+    #[test]
+    fn braking_and_drive_share_grip_with_cornering() {
+        for load in [0.3, 0.5, 0.7] {
+            let limit = GRIP * load;
+            let (_, coast) = axle(load, 0., 0.4);
+            for sign in [-1., 1.] {
+                let (x, y) = axle(load, sign * limit * 0.8, 0.4);
+                assert!(x * sign > 0. && y > 0. && y < coast);
+                assert!(x.hypot(y) <= limit);
+                assert_eq!(axle(load, sign * 20., 0.4), (sign * limit, 0.));
+            }
+        }
+    }
+
     #[test]
     fn delay_and_mirrored_turns() {
         let mut a = Forecast::default();
