@@ -770,10 +770,14 @@ fn render_mission(
     .unwrap();
     let mut y = 79.0;
     for pool in pools {
+        let background_tasks = stages
+            .iter()
+            .filter(|step| step.node.is_background() && step.node.background_pool() == pool.id)
+            .count();
         writeln!(
             svg,
             r#"<text class="meta mono" x="0" y="{y}">{}</text>"#,
-            xml(&format_pool(pool))
+            xml(&format_pool(&pool.resolve_auto_threads(background_tasks)))
         )
         .unwrap();
         y += 16.0;
@@ -1676,9 +1680,10 @@ fn render_staggered_wavefront(
     }
 }
 
-struct BackgroundPoolView<'a> {
+struct BackgroundPoolView {
     id: String,
-    config: Option<&'a ThreadPoolConfig>,
+    /// Pool settings, with `threads: auto` resolved for this mission.
+    config: Option<ThreadPoolConfig>,
     stage_indices: Vec<usize>,
 }
 
@@ -1691,10 +1696,10 @@ struct BackgroundTrigger<'a> {
     cl_label: String,
 }
 
-fn background_pool_views<'a>(
-    config: &'a CuConfig,
+fn background_pool_views(
+    config: &CuConfig,
     stages: &[&CuExecutionStep],
-) -> Vec<BackgroundPoolView<'a>> {
+) -> Vec<BackgroundPoolView> {
     let mut assignments = BTreeMap::<String, Vec<usize>>::new();
     for (stage_index, step) in stages.iter().enumerate() {
         if step.node.is_background() {
@@ -1712,7 +1717,10 @@ fn background_pool_views<'a>(
     assignments
         .into_iter()
         .map(|(id, stage_indices)| BackgroundPoolView {
-            config: configured.iter().find(|pool| pool.id == id),
+            config: configured
+                .iter()
+                .find(|pool| pool.id == id)
+                .map(|pool| pool.resolve_auto_threads(stage_indices.len())),
             id,
             stage_indices,
         })
@@ -1723,7 +1731,7 @@ fn background_pool_views<'a>(
 fn render_background_lanes(
     stages: &[&CuExecutionStep],
     entities: &[PlanEntity],
-    pools: &[BackgroundPoolView<'_>],
+    pools: &[BackgroundPoolView],
     triggers: &[BackgroundTrigger<'_>],
     block_start: usize,
     block_end: usize,
@@ -1742,7 +1750,7 @@ fn render_background_lanes(
     let mut y = top + 29.0;
     for pool in pools {
         pool_tops.insert(pool.id.clone(), y);
-        let threads = pool.config.map(|pool| pool.threads).unwrap_or(1);
+        let threads = pool.config.as_ref().map_or(1, |pool| pool.threads);
         let queue_rows = usize::from(pool.stage_indices.len() > threads);
         y += 25.0 + (threads + queue_rows) as f64 * 39.0 + 12.0;
     }
@@ -1757,7 +1765,7 @@ fn render_background_lanes(
 
     for pool in pools {
         let pool_y = pool_tops[&pool.id];
-        let threads = pool.config.map(|pool| pool.threads).unwrap_or(1);
+        let threads = pool.config.as_ref().map_or(1, |pool| pool.threads);
         let active_slots = threads.min(pool.stage_indices.len());
         let task_labels = pool
             .stage_indices
@@ -1770,6 +1778,7 @@ fn render_background_lanes(
             .collect::<Vec<_>>();
         let metadata = pool
             .config
+            .as_ref()
             .map(format_pool)
             .unwrap_or_else(|| format!("{}: pool metadata unavailable", pool.id));
         writeln!(
@@ -2413,6 +2422,36 @@ mod tests {
         assert!(!svg.contains("excess jobs can wait here"));
         assert!(svg.contains("S02 detect (background job) ↔ S03 refine (background job)"));
         assert!(!svg.contains("Resource conflict: gpu0"));
+    }
+
+    #[test]
+    fn auto_thread_pools_show_the_mission_thread_count() {
+        let config = config(
+            r#"(
+                runtime: (thread_pools: [(id: "background", threads: auto)]),
+                tasks: [
+                    (id: "src", type: "demo::Src", kind: source),
+                    (id: "detect", type: "demo::Detect", kind: task, background: true),
+                    (id: "refine", type: "demo::Refine", kind: task, background: true),
+                    (id: "sink", type: "demo::Sink", kind: sink),
+                ],
+                cnx: [
+                    (src: "src", dst: "detect", msg: "demo::A"),
+                    (src: "detect", dst: "refine", msg: "demo::B"),
+                    (src: "refine", dst: "sink", msg: "demo::C"),
+                ],
+            )"#,
+        );
+        let svg = render_document(
+            &config,
+            &selected_graphs(&config, None).unwrap(),
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(svg.contains("background: threads=2"));
+        assert!(!svg.contains("threads=0"));
+        assert!(!svg.contains("FIFO queue"));
     }
 
     #[test]

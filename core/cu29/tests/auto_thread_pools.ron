@@ -1,0 +1,22 @@
+(
+    missions: [(id: "busy"), (id: "quiet")],
+    runtime: (thread_pools: [(id: "background", threads: auto), (id: "vision", threads: auto)]),
+    logging: (enable_keyframe_logging: false),
+    tasks: [
+        (id: "src", type: "Source"),
+        (id: "a", type: "Probe", background: true, config: {"slot": 0}),
+        (id: "b", type: "Probe", background: true, config: {"slot": 1}, missions: ["busy"]),
+        (id: "c", type: "Probe", background: true, config: {"slot": 2}, missions: ["busy"]),
+        (id: "d", type: "Probe", background: (pool: "vision"), config: {"slot": 3}),
+    ],
+    cnx: [
+        (src: "src", dst: "a", msg: "u32"),
+        (src: "src", dst: "b", msg: "u32", missions: ["busy"]),
+        (src: "src", dst: "c", msg: "u32", missions: ["busy"]),
+        (src: "src", dst: "d", msg: "u32"),
+        (src: "a", dst: "__nc__", msg: "u32"),
+        (src: "b", dst: "__nc__", msg: "u32", missions: ["busy"]),
+        (src: "c", dst: "__nc__", msg: "u32", missions: ["busy"]),
+        (src: "d", dst: "__nc__", msg: "u32"),
+    ],
+)

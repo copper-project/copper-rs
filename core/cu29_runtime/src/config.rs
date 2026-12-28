@@ -2467,6 +2467,12 @@ pub struct ThreadPoolConfig {
     /// engine) and [`DEFAULT_BACKGROUND_POOL`] (the default background pool).
     pub id: String,
     /// Number of worker threads in the pool.
+    ///
+    /// Either a fixed count or `auto`, which gives the pool one thread per
+    /// background task assigned to it in the running mission (minimum 1). In
+    /// memory `auto` is [`ThreadPoolConfig::AUTO_THREADS`]. The [`RT_POOL`] runs no
+    /// background tasks, so it needs a fixed count.
+    #[serde(with = "thread_count")]
     pub threads: usize,
     /// Optional set of logical CPU cores the pool may use. When set, worker `i`
     /// is pinned to `affinity[i % affinity.len()]` (Spread): `threads ==
@@ -2481,9 +2487,65 @@ pub struct ThreadPoolConfig {
     pub on_error: OnError,
 }
 
+impl ThreadPoolConfig {
+    /// Value of [`threads`](Self::threads) when the config says `threads: auto`.
+    pub const AUTO_THREADS: usize = 0;
+
+    /// Returns this pool with `threads: auto` replaced by `background_tasks`, the
+    /// number of background tasks the mission assigns to it (minimum 1). Fixed
+    /// counts are left alone.
+    #[doc(hidden)]
+    #[allow(dead_code)] // consumed by generated runtimes; unused in some binary targets
+    pub fn resolve_auto_threads(&self, background_tasks: usize) -> Self {
+        let mut resolved = self.clone();
+        if resolved.threads == Self::AUTO_THREADS {
+            resolved.threads = background_tasks.max(1);
+        }
+        resolved
+    }
+}
+
+/// Reads and writes [`ThreadPoolConfig::threads`] as a count or the word `auto`.
+mod thread_count {
+    use super::ThreadPoolConfig;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum Keyword {
+        Auto,
+    }
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(untagged, expecting = "expected a thread count or `auto`")]
+    enum ThreadCount {
+        Fixed(usize),
+        Keyword(Keyword),
+    }
+
+    pub(super) fn serialize<S: Serializer>(threads: &usize, s: S) -> Result<S::Ok, S::Error> {
+        match *threads {
+            ThreadPoolConfig::AUTO_THREADS => ThreadCount::Keyword(Keyword::Auto),
+            count => ThreadCount::Fixed(count),
+        }
+        .serialize(s)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<usize, D::Error> {
+        match ThreadCount::deserialize(d)? {
+            // An explicit 0 is a mistake, not another spelling of `auto`.
+            ThreadCount::Fixed(0) => Err(D::Error::custom(
+                "A thread pool must have at least 1 thread; use `threads: auto` for one per background task",
+            )),
+            ThreadCount::Fixed(count) => Ok(count),
+            ThreadCount::Keyword(Keyword::Auto) => Ok(ThreadPoolConfig::AUTO_THREADS),
+        }
+    }
+}
+
 /// Validates the declarative thread pool definitions of a runtime config.
 ///
-/// Checks ids are non-empty and unique, thread counts are non-zero, real-time
+/// Checks ids are non-empty and unique, the [`RT_POOL`] has a fixed thread count, real-time
 /// priorities and niceness values are in range, and affinity lists are non-empty
 /// when present. This is purely a config-level check; pools are built later.
 #[cfg(feature = "std")]
@@ -2505,10 +2567,9 @@ where
         }
         seen.push(pool.id.as_str());
 
-        if pool.threads == 0 {
+        if pool.id == RT_POOL && pool.threads == ThreadPoolConfig::AUTO_THREADS {
             return Err(E::from(format!(
-                "Thread pool '{}' must have at least 1 thread",
-                pool.id
+                "Thread pool '{RT_POOL}' cannot use `threads: auto`; no background task can be assigned to it"
             )));
         }
 

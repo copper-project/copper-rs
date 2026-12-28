@@ -1,5 +1,6 @@
 (
-    runtime: (thread_pools: [(id: "background", threads: 1), (id: "slow", threads: 1)]),
+    // `auto` gives a pool one thread per background task assigned to it.
+    runtime: (thread_pools: [(id: "background", threads: auto), (id: "slow", threads: 1)]),
     // Background jobs can be active at every CopperList boundary. This example records
     // CopperLists but deliberately compiles out task-state snapshots.
     logging: (enable_keyframe_logging: false),

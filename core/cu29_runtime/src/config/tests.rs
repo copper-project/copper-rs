@@ -2603,6 +2603,50 @@ fn test_thread_pools_parse_and_round_trip() {
 }
 
 #[test]
+fn thread_pool_auto_threads_round_trips_as_auto() {
+    let pool: ThreadPoolConfig = ron::from_str(r#"(id: "background", threads: auto)"#).unwrap();
+    assert_eq!(pool.threads, ThreadPoolConfig::AUTO_THREADS);
+    assert_eq!(pool.resolve_auto_threads(4).threads, 4);
+    assert_eq!(pool.resolve_auto_threads(0).threads, 1);
+
+    let serialized = ron::to_string(&pool).unwrap();
+    assert!(serialized.contains("threads:auto"), "{serialized}");
+    assert_eq!(ron::from_str::<ThreadPoolConfig>(&serialized), Ok(pool));
+
+    let fixed: ThreadPoolConfig = ron::from_str(r#"(id: "background", threads: 3)"#).unwrap();
+    assert_eq!(fixed.resolve_auto_threads(4), fixed);
+
+    let err = ron::from_str::<ThreadPoolConfig>(r#"(id: "background", threads: all)"#).unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("expected a thread count or `auto`"),
+        "unexpected error: {err}"
+    );
+}
+
+#[cfg(feature = "std")]
+#[test]
+fn thread_pool_auto_threads_survives_full_config_round_trip() {
+    let config = CuConfig::deserialize_ron(
+        r#"(
+            runtime: (thread_pools: [(id: "background", threads: auto), (id: "vision", threads: 3)]),
+            tasks: [(id: "t", type: "tasks::Foo", background: true)],
+        )"#,
+    )
+    .unwrap();
+    let restored = CuConfig::deserialize_ron(&config.serialize_ron().unwrap()).unwrap();
+    let threads = restored
+        .runtime
+        .as_ref()
+        .unwrap()
+        .thread_pools
+        .iter()
+        .map(|pool| pool.threads)
+        .collect::<Vec<_>>();
+    assert_eq!(threads, [ThreadPoolConfig::AUTO_THREADS, 3]);
+}
+
+#[test]
 fn test_background_flag_and_pool_forms() {
     let txt = r#"(
             tasks: [
@@ -2635,6 +2679,10 @@ fn test_thread_pool_validation_rejects_bad_configs() {
         (
             r#"( runtime: ( thread_pools: [ ( id: "rt", threads: 0 ) ] ), tasks: [] )"#,
             "at least 1 thread",
+        ),
+        (
+            r#"( runtime: ( thread_pools: [ ( id: "rt", threads: auto ) ] ), tasks: [] )"#,
+            "cannot use `threads: auto`",
         ),
         (
             r#"( runtime: ( thread_pools: [ ( id: "a", threads: 1 ), ( id: "a", threads: 1 ) ] ), tasks: [] )"#,
