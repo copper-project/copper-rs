@@ -73,6 +73,12 @@ fn run(scenario: Scenario) -> CuResult<usize> {
     let mut queue = [Controls::default(); 3];
     let mut gate = 1;
     let mut last_position = Vec3::ZERO;
+    let reference: Vec<_> = cu_racing_driver::track::racing_curve(5)
+        .map(|[east, north]| Vec3::new(-north, 0., -east))
+        .collect();
+    let mut wide = [f32::NAN; 12];
+    let mut localization = [f32::NAN; 12];
+    let mut squared = 0_f32;
     let mut apex_margin = [f32::INFINITY; 12];
     let mut tire_margin = f32::INFINITY;
     let mut body_margin = f32::INFINITY;
@@ -220,11 +226,53 @@ fn run(scenario: Scenario) -> CuResult<usize> {
                 "exit at {tick}, gate {gate}, tire {tire_margin}, body {body_margin}"
             );
             if offset.dot(forward) >= 0. && (last_position - section.center).dot(forward) < 0. {
+                if !dropout && scenario != Scenario::Center {
+                    // Compare at the same road cross-section, independent of speed
+                    // or steering lookahead. Both traces cross the plane between samples.
+                    let crossing = |a: Vec3, b: Vec3| {
+                        let t = (section.center - a).dot(forward) / (b - a).dot(forward);
+                        a.lerp(b, t)
+                    };
+                    let count = reference.len();
+                    // Five samples per station match the scorer spacing except
+                    // for the last interval, which spans seven sections.
+                    let target = (gate + count - 6..gate + count + 5)
+                        .find_map(|j| {
+                            let a = reference[j % count];
+                            let b = reference[(j + 1) % count];
+                            ((a - section.center).dot(forward) < 0.
+                                && (b - section.center).dot(forward) >= 0.)
+                                .then(|| crossing(a, b))
+                        })
+                        .expect("racing line crosses the scoring gate");
+                    let delta = (crossing(last_position, p) - target).dot(section.right);
+                    squared += delta * delta;
+                    if let Some(k) = course.turns.iter().position(|&s| s == gate) {
+                        let side = road[gate + 15]
+                            .right
+                            .cross(road[gate - 15].right)
+                            .y
+                            .signum();
+                        wide[k] = -side * delta;
+                        let n = observed.as_ref().unwrap();
+                        let estimate =
+                            Vec3::new(-n.north.get::<meter>(), 0., -n.east.get::<meter>());
+                        localization[k] = -side * (estimate - p).dot(section.right);
+                    }
+                }
                 gate += 1;
                 if gate > road.len() {
                     eprintln!(
                         "lap {tick} ticks, peak speed {peak}, peak center offset {max_error} m, tire margin {tire_margin} m, body margin {body_margin} m"
                     );
+                    if scenario != Scenario::Center {
+                        let rms = (squared / road.len() as f32).sqrt();
+                        eprintln!(
+                            "cross-track RMS {rms} m, signed apex offsets (+ wide) {wide:?}, lateral localization errors {localization:?}"
+                        );
+                        assert!(rms < 0.06 && wide.iter().all(|d| d.abs() < 0.09));
+                        assert!(localization.iter().all(|d| d.abs() < 0.02));
+                    }
                     if let Scenario::Patches(seed) = scenario {
                         eprintln!("seed {seed} peak grip loss {worst_loss}");
                         assert!((0.10..=0.15).contains(&worst_loss));
