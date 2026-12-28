@@ -183,6 +183,8 @@ impl Rig {
 
 pub struct Pilot {
     rig: Option<Rig>,
+    survey: Option<crate::optimizer::Optimizer>,
+    stopped: bool,
     // FixedUpdate samples before drive. Two committed inputs plus the
     // first actuated tick give the predictor's 12 ms response time.
     queue: [Controls; 2],
@@ -190,9 +192,21 @@ pub struct Pilot {
     pub status: &'static str,
 }
 
+pub(crate) fn survey_requested() -> bool {
+    std::env::args_os().any(|arg| arg == "--survey")
+}
+
 impl Default for Pilot {
     fn default() -> Self {
+        Self::new(survey_requested())
+    }
+}
+
+impl Pilot {
+    pub(crate) fn new(survey: bool) -> Self {
         Self {
+            survey: survey.then(crate::optimizer::Optimizer::new),
+            stopped: false,
             rig: None,
             queue: Default::default(),
             ticks: 0,
@@ -231,6 +245,37 @@ pub fn automatic_input(
         .expect("Copper navigation tick");
     let slot = pilot.ticks % pilot.queue.len();
     *input = pilot.queue[slot];
+    let stopped = pilot.stopped;
+    if let Some(survey) = pilot.survey.as_mut() {
+        // Leave the graph's map driver in shadow. Never switch controllers
+        // mid-lap when navigation or the calibrated prediction is unavailable.
+        let command = if stopped {
+            None
+        } else if let Some(packet) = response.observed.as_ref() {
+            survey.drive(packet)
+        } else if !survey.started() {
+            pilot.status = "SURVEY   Calibrating";
+            pilot.queue[slot] = Controls::default();
+            return;
+        } else {
+            None
+        };
+        pilot.queue[slot] = if let Some(c) = command {
+            pilot.status = "SURVEY   2 s MPCC";
+            Controls {
+                steer: c.angle.get::<radian>() / 0.4189,
+                pedal: c.pedal,
+            }
+        } else {
+            pilot.stopped = true;
+            pilot.status = "SURVEY   Stopped   R to reset";
+            Controls {
+                steer: 0.,
+                pedal: -1.,
+            }
+        };
+        return;
+    }
     pilot.queue[slot] = match response.command {
         Some(c) => {
             pilot.status = if response.observed.is_none() {

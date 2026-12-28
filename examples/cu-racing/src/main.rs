@@ -7,9 +7,13 @@ mod lines;
 mod model;
 mod navigation;
 mod neighborhood;
+mod optimizer;
+#[path = "build_lut/predictor.rs"]
+mod predictor;
 mod shell;
 #[cfg(test)]
 mod tests;
+mod tires;
 mod track;
 
 use avian3d::prelude::*;
@@ -17,17 +21,28 @@ use bevy::prelude::*;
 use car::*;
 use drivetrain::CenterDiff;
 
-const HZ: f64 = 250.;
+/// The image carries both the flash-backed table and its calibration record.
+/// No asset server or file access is needed when the simulator starts.
+#[derive(Resource)]
+pub struct SkidpadResponses {
+    pub table: cu_lut::Lut<'static, 5, 13>,
+    pub tires: tires::Tires<'static>,
+    pub calibration: &'static str,
+}
 
-fn simulation(app: &mut App) {
-    app.add_plugins(PhysicsPlugins::default())
-        .insert_resource(Time::<Fixed>::from_hz(HZ))
-        .insert_resource(SubstepCount(2))
-        .init_resource::<grip::Grip>()
-        .init_resource::<Controls>()
-        .init_resource::<Alignment>()
-        .init_resource::<Aerodynamics>()
-        .add_systems(FixedUpdate, drive);
+impl SkidpadResponses {
+    fn embedded() -> Self {
+        Self {
+            tires: tires::Tires::new(
+                include_bytes!("../assets/gain.lut"),
+                include_bytes!("../assets/traction.lut"),
+            )
+            .expect("invalid tire tables"),
+            table: cu_lut::Lut::from_bytes(include_bytes!("../assets/skidpad.lut"))
+                .expect("invalid embedded skidpad table"),
+            calibration: include_str!("../assets/skidpad.json"),
+        }
+    }
 }
 
 fn driving(app: &mut App) {
@@ -53,6 +68,7 @@ fn main() {
             ..default()
         }))
         .add_plugins(simulation)
+        .insert_resource(SkidpadResponses::embedded())
         .insert_resource(grip::Grip::interactive())
         .insert_resource(GlobalAmbientLight {
             brightness: 650.,
@@ -280,19 +296,23 @@ fn camera(
     car: Single<(&Transform, &LinearVelocity), With<Car>>,
     view: Single<(&mut Transform, &mut Projection), Without<Car>>,
     keys: Res<ButtonInput<KeyCode>>,
-    mut mode: Local<u8>,
+    mut mode: Local<Option<u8>>,
     mut orbit: Local<f32>,
     time: Res<Time>,
 ) {
     let (pose, v) = *car;
     let (mut view, mut projection) = view.into_inner();
+    let initial = mode.is_none();
+    let mode = mode.get_or_insert_with(|| u8::from(navigation::survey_requested()));
     if keys.just_pressed(KeyCode::KeyC) {
         *mode = (*mode + 1) % 4;
-        if let Projection::Perspective(lens) = &mut *projection {
-            let settings = if *mode == 0 { hood_lens() } else { default() };
-            lens.fov = settings.fov;
-            lens.near = settings.near;
-        }
+    }
+    if (initial || keys.just_pressed(KeyCode::KeyC))
+        && let Projection::Perspective(lens) = &mut *projection
+    {
+        let settings = if *mode == 0 { hood_lens() } else { default() };
+        lens.fov = settings.fov;
+        lens.near = settings.near;
     }
     if keys.pressed(KeyCode::KeyM) {
         let center = Vec3::new(-43., 0., -8.);
