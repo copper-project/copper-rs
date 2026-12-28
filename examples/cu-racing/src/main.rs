@@ -19,7 +19,30 @@ mod track;
 use avian3d::prelude::*;
 use bevy::prelude::*;
 use car::*;
+use clap::Parser;
 use drivetrain::CenterDiff;
+
+#[derive(Parser)]
+struct Options {
+    /// Uniform dry asphalt or a reproducible tire grip seed.
+    #[arg(long, default_value = "dry")]
+    grip_seed: grip::Grip,
+    /// Autonomous driver to use at startup and after resets.
+    #[arg(long, value_enum, default_value_t = Controller::Survey)]
+    controller: Controller,
+}
+
+#[derive(Resource, Clone, Copy, PartialEq, clap::ValueEnum)]
+enum Controller {
+    Survey,
+    Map,
+}
+
+impl Controller {
+    fn pilot(self) -> navigation::Pilot {
+        navigation::Pilot::new(self == Self::Survey)
+    }
+}
 
 /// The image carries both the flash-backed table and its calibration record.
 /// No asset server or file access is needed when the simulator starts.
@@ -46,19 +69,20 @@ impl SkidpadResponses {
 }
 
 fn driving(app: &mut App) {
-    app.insert_non_send(navigation::Pilot::default())
-        .add_systems(
-            FixedUpdate,
-            (
-                manual_input.run_if(|pilot: Option<NonSend<navigation::Pilot>>| pilot.is_none()),
-                navigation::automatic_input
-                    .run_if(|pilot: Option<NonSend<navigation::Pilot>>| pilot.is_some()),
-            )
-                .before(drive),
-        );
+    let controller = *app.world().resource::<Controller>();
+    app.insert_non_send(controller.pilot()).add_systems(
+        FixedUpdate,
+        (
+            manual_input.run_if(|pilot: Option<NonSend<navigation::Pilot>>| pilot.is_none()),
+            navigation::automatic_input
+                .run_if(|pilot: Option<NonSend<navigation::Pilot>>| pilot.is_some()),
+        )
+            .before(drive),
+    );
 }
 
 fn main() {
+    let options = Options::parse();
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
@@ -69,7 +93,8 @@ fn main() {
         }))
         .add_plugins(simulation)
         .insert_resource(SkidpadResponses::embedded())
-        .insert_resource(grip::Grip::interactive())
+        .insert_resource(options.controller)
+        .insert_resource(options.grip_seed)
         .insert_resource(GlobalAmbientLight {
             brightness: 650.,
             ..default()
@@ -169,10 +194,11 @@ fn manual_input(
 }
 
 fn reset(
-    (window, mut commands, pilot): (
+    (window, mut commands, pilot, controller): (
         Single<&Window>,
         Commands,
         Option<NonSend<navigation::Pilot>>,
+        Res<Controller>,
     ),
     mut on_pad: Local<bool>,
     mut grip: ResMut<grip::Grip>,
@@ -226,8 +252,9 @@ fn reset(
             if automatic
                 || (pilot.is_some() && !toggle && !switch && !keys.just_pressed(KeyCode::Backspace))
             {
-                commands.queue(|world: &mut World| {
-                    world.insert_non_send(navigation::Pilot::default());
+                let selected = *controller;
+                commands.queue(move |world: &mut World| {
+                    world.insert_non_send(selected.pilot());
                 });
             }
             let setting = car.motor.setting;
@@ -296,6 +323,7 @@ fn camera(
     car: Single<(&Transform, &LinearVelocity), With<Car>>,
     view: Single<(&mut Transform, &mut Projection), Without<Car>>,
     keys: Res<ButtonInput<KeyCode>>,
+    controller: Res<Controller>,
     mut mode: Local<Option<u8>>,
     mut orbit: Local<f32>,
     time: Res<Time>,
@@ -303,7 +331,7 @@ fn camera(
     let (pose, v) = *car;
     let (mut view, mut projection) = view.into_inner();
     let initial = mode.is_none();
-    let mode = mode.get_or_insert_with(|| u8::from(navigation::survey_requested()));
+    let mode = mode.get_or_insert_with(|| u8::from(*controller == Controller::Survey));
     if keys.just_pressed(KeyCode::KeyC) {
         *mode = (*mode + 1) % 4;
     }

@@ -10,18 +10,17 @@ the next command arriving on time?
 ## Driving the prototype
 
 The first playable slice lives in [examples/cu-racing](../../examples/cu-racing).
-It runs natively with Bevy and Avian. From the workspace root, run
-`cargo run -r -p cu-racing`. The car settles for one second, calibrates
+From that directory, run `cargo run -r`. From the workspace root, run
+`cargo run -r -p cu-racing`. Both start the two-second survey MPCC on dry
+asphalt with the chase camera. The car settles for one second, calibrates
 the gyro for two seconds, then drives repeated laps under Copper control.
 The [external sensor adapter](../../examples/cu-racing/src/navigation.rs)
-is shared with the headless tests. The HUD displays plant telemetry for
-the operator. The controller sees only navigation estimates and a fixed map.
-Run `cargo test -p cu-racing` for headless checks. See
-[progress](#evidence-and-milestones) for measured limits.
+is shared with the headless tests. Run `cargo test -p cu-racing` for headless
+checks. See [progress](#evidence-and-milestones) for measured limits.
 
-To watch the experimental two-second optimizer from the chase camera, run
-`CU_RACING_GRIP_SEED=dry cargo run -r -p cu-racing -- --survey`.
-The HUD shows `SURVEY   2 s MPCC`. The green line is a visual reference only.
+Use `cargo run -r -- --controller map` from the example directory to select
+the original map driver. With the default survey driver, the HUD shows
+`SURVEY   2 s MPCC`. The green line is a visual reference only.
 Press **C** for overhead view or **R** to restart. The optimizer runs
 synchronously in the simulator, so slow solves can affect frame pacing.
 If navigation or prediction fails after launch, the car brakes until reset.
@@ -43,10 +42,9 @@ If navigation or prediction fails after launch, the car brakes until reset.
 | R | Reset pose, velocities, steering and wheel state on the same surface |
 | G | Restart with the next grip seed |
 
-The interactive simulator chooses a fresh tire grip seed on launch.
+Use `cargo run -r -- --grip-seed 42` to replay seeded grip losses.
 The HUD shows the seed and the largest current loss at a loaded tire.
-Use `CU_RACING_GRIP_SEED=42 cargo run -r -p cu-racing` to replay a run
-or set the value to `dry` for the original uniform asphalt.
+Omit the option or pass `--grip-seed dry` for uniform asphalt.
 
 The hood camera follows chassis roll, pitch and yaw directly. Its fixed 60°
 vertical field of view and 6° downward tilt keep the hood in frame. Compare
@@ -1099,8 +1097,8 @@ with `cargo test -r -p cu-racing survey_laps -- --ignored --nocapture`.
 The normal Copper graph supplies navigation. The fixture discards the
 existing driver's commands and sends the optimizer's commands through
 the same delay to Avian. The optimizer receives only navigation, its own
-command history and the dense 3D road survey. The default map driver still has
-a 2D survey. The simulator’s optional `--survey` mode uses the same optimizer
+command history and the dense 3D road survey. The optional map driver uses
+a 2D survey. The simulator’s default survey mode uses the same optimizer
 as this campaign.
 
 Every 20 ms the solver shifts the previous plan, tries three constant

@@ -1,24 +1,20 @@
 //! Independent transient tire adhesion, indexed by loaded tread travel.
 use bevy::prelude::*;
 
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Clone)]
 pub struct Grip(pub Option<u32>);
 
-impl Grip {
-    pub fn interactive() -> Self {
-        use std::time::SystemTime;
-        let seed = match std::env::var("CU_RACING_GRIP_SEED") {
-            Ok(s) if s == "dry" => None,
-            Ok(s) => Some(s.parse().expect("CU_RACING_GRIP_SEED expects dry or a u32")),
-            Err(std::env::VarError::NotPresent) => Some(
-                SystemTime::now()
-                    .duration_since(SystemTime::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .subsec_nanos(),
-            ),
-            Err(e) => panic!("Invalid CU_RACING_GRIP_SEED {e}"),
-        };
-        Self(seed)
+impl std::str::FromStr for Grip {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        if value == "dry" {
+            return Ok(Self(None));
+        }
+        value
+            .parse()
+            .map(|seed| Self(Some(seed)))
+            .map_err(|_| "expected dry or a u32 seed")
     }
 }
 
