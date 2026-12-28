@@ -96,6 +96,7 @@ members = [
   "components/tasks/cu_peer_range_accumulator",
   "components/tasks/cu_peer_triangulation",
   "components/tasks/cu_flight_control",
+  "components/tasks/cu_lut",
   "components/tasks/cu_pid",
   "components/tasks/cu_python_task",
   "components/tasks/cu_ratelimit",
@@ -328,6 +329,7 @@ cu-zenoh-bridge = { path = "components/bridges/cu_zenoh_bridge", version = "~1.5
 cu-sensor-payloads = { path = "components/payloads/cu_sensor_payloads", version = "~1.5.0-dev" }
 cu-gnss-payloads = { path = "components/payloads/cu_gnss_payloads", version = "~1.5.0-dev" }
 cu-ros2-payloads = { path = "components/payloads/cu_ros2_payloads", version = "~1.5.0-dev" }
+cu-lut = { path = "components/tasks/cu_lut", version = "~1.5.0-dev", default-features = false }
 cu-pid = { path = "components/tasks/cu_pid", version = "~1.5.0-dev" }
 
 # Serialization
