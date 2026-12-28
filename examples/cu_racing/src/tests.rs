@@ -371,10 +371,13 @@ fn full_power_circles_settle_in_both_directions() {
     for (key, sign) in [(KeyCode::Comma, 1.), (KeyCode::Period, -1.)] {
         let (mut app, id) = fixture_on(true);
         let start = START + track::PAD;
-        app.world_mut().spawn(Window {
-            focused: true,
-            ..default()
-        });
+        app.world_mut().spawn((
+            bevy::window::PrimaryWindow,
+            Window {
+                focused: true,
+                ..default()
+            },
+        ));
         let mut keys = ButtonInput::default();
         keys.press(KeyCode::KeyP);
         app.insert_resource(keys)
@@ -537,10 +540,13 @@ fn rolling_circle_to_full_power() {
 #[test]
 fn restart_keeps_grip_until_new_seed_requested() {
     let (mut app, id) = fixture();
-    app.world_mut().spawn(Window {
-        focused: true,
-        ..default()
-    });
+    app.world_mut().spawn((
+        bevy::window::PrimaryWindow,
+        Window {
+            focused: true,
+            ..default()
+        },
+    ));
     app.insert_resource(grip::Grip(Some(42)))
         .add_systems(PreUpdate, reset);
     for (key, seed) in [
@@ -561,10 +567,13 @@ fn restart_keeps_grip_until_new_seed_requested() {
 #[test]
 fn center_diff_selection_survives_reset() {
     let (mut app, id) = fixture();
-    app.world_mut().spawn(Window {
-        focused: true,
-        ..default()
-    });
+    app.world_mut().spawn((
+        bevy::window::PrimaryWindow,
+        Window {
+            focused: true,
+            ..default()
+        },
+    ));
     app.init_resource::<ButtonInput<KeyCode>>()
         .add_systems(PreUpdate, reset);
     for (key, expected) in [
@@ -756,10 +765,13 @@ mod vision;
 #[test]
 fn automatic_start_and_manual_takeover() {
     let (mut app, id) = fixture();
-    app.world_mut().spawn(Window {
-        focused: true,
-        ..default()
-    });
+    app.world_mut().spawn((
+        bevy::window::PrimaryWindow,
+        Window {
+            focused: true,
+            ..default()
+        },
+    ));
     app.init_resource::<ButtonInput<KeyCode>>()
         .add_systems(PreUpdate, reset);
     driving(&mut app);
@@ -934,11 +946,33 @@ fn survey_race() {
             FixedUpdate,
             crate::navigation::automatic_input.before(drive),
         );
+    #[cfg(feature = "twin")]
+    app.insert_non_send(crate::twin::Receiver::default());
     let mut last_z = 0.;
     for i in 0..75000 {
         app.update();
+        #[cfg(feature = "twin")]
+        app.world_mut()
+            .non_send_mut::<crate::twin::Receiver>()
+            .update();
         let pilot = app.world().non_send::<crate::navigation::Pilot>();
         let m = &pilot.mission;
+        #[cfg(feature = "twin")]
+        {
+            let twin = &app.world().non_send::<crate::twin::Receiver>().state;
+            assert_eq!(twin.position, m.position, "tick {i}");
+            assert_eq!(twin.laps, m.laps);
+            assert_eq!(twin.matches, m.matches);
+            if i % 250 == 0 {
+                assert_eq!(twin.trace, m.trace);
+                assert!(
+                    twin.road
+                        .iter()
+                        .map(|s| s.center)
+                        .eq(m.road.iter().map(|s| s.center))
+                );
+            }
+        }
         let p = app.world().entity(id).get::<Position>().unwrap().0;
         if i % 1000 == 0 {
             eprintln!(

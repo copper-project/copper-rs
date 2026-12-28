@@ -19,6 +19,8 @@ mod shell;
 mod tests;
 mod tires;
 mod track;
+#[cfg(feature = "twin")]
+mod twin;
 
 use avian3d::prelude::*;
 use bevy::prelude::*;
@@ -105,31 +107,35 @@ fn driving(app: &mut App) {
 
 fn main() {
     let options = Options::parse();
-    App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: "Copper Racing  /  1:10".into(),
-                ..default()
-            }),
+    let mut app = App::new();
+    app.add_plugins(DefaultPlugins.set(WindowPlugin {
+        primary_window: Some(Window {
+            title: "Copper Racing  /  1:10".into(),
             ..default()
-        }))
-        .add_plugins(simulation)
-        .insert_resource(SkidpadResponses::embedded())
-        .insert_resource(options.controller)
-        .insert_resource(options.grip_seed)
-        .insert_resource(GlobalAmbientLight {
-            brightness: 650.,
-            ..default()
-        })
-        .insert_resource(ClearColor(Color::srgb_u8(149, 198, 226)))
-        .add_systems(Startup, (track::spawn, setup, model::spawn))
-        .add_systems(
-            PreUpdate,
-            (reset, model::select_body).after(bevy::input::InputSystems),
-        )
-        .add_plugins(driving)
-        .add_systems(Update, (camera, telemetry, model::animate, lines::display))
-        .run();
+        }),
+        ..default()
+    }))
+    .add_plugins(simulation)
+    .insert_resource(SkidpadResponses::embedded())
+    .insert_resource(options.controller)
+    .insert_resource(options.grip_seed)
+    .insert_resource(GlobalAmbientLight {
+        brightness: 650.,
+        ..default()
+    })
+    .insert_resource(ClearColor(Color::srgb_u8(149, 198, 226)))
+    .add_systems(Startup, (track::spawn, setup, model::spawn))
+    .add_systems(
+        PreUpdate,
+        (reset, model::select_body).after(bevy::input::InputSystems),
+    )
+    .add_plugins(driving)
+    .add_systems(Update, (camera, telemetry, model::animate, lines::display));
+    #[cfg(feature = "twin")]
+    if options.controller == Controller::Mapping {
+        app.add_plugins(twin::viewer);
+    }
+    app.run();
 }
 
 // Full-scale travel times for keyboard input only. The motor and servo
@@ -181,7 +187,7 @@ fn stick_axis(value: f32) -> f32 {
 
 fn manual_input(
     pads: Query<&Gamepad>,
-    windows: Query<&Window>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     mut using_pad: Local<bool>,
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time<Fixed>>,
@@ -215,9 +221,11 @@ fn manual_input(
     input.pedal = ramp_axis(input.pedal, target.pedal, time.delta_secs());
 }
 
+type DrivingWindow<'w, 's> = Single<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>;
+
 fn reset(
     (window, mut commands, pilot, controller): (
-        Single<&Window>,
+        DrivingWindow,
         Commands,
         Option<NonSend<navigation::Pilot>>,
         Res<Controller>,
@@ -305,6 +313,7 @@ fn setup(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
     ));
     commands.spawn((
         Camera3d::default(),
+        IsDefaultUiCamera,
         Projection::Perspective(hood_lens()),
         bevy::core_pipeline::tonemapping::Tonemapping::ReinhardLuminance,
         Transform::from_xyz(0., 0.8, 1.5).looking_at(START, Vec3::Y),
@@ -341,9 +350,11 @@ fn hood_lens() -> PerspectiveProjection {
     }
 }
 
+type DrivingView = (Without<Car>, With<Camera3d>);
+
 fn camera(
     car: Single<(&Transform, &LinearVelocity), With<Car>>,
-    view: Single<(&mut Transform, &mut Projection), Without<Car>>,
+    view: Single<(&mut Transform, &mut Projection), DrivingView>,
     keys: Res<ButtonInput<KeyCode>>,
     controller: Res<Controller>,
     mut mode: Local<Option<u8>>,
@@ -409,7 +420,7 @@ fn telemetry(
     pads: Query<&Gamepad>,
     input: Res<Controls>,
     car: Single<(&Car, &Transform, &LinearVelocity)>,
-    mut text: Single<&mut Text>,
+    mut text: Single<&mut Text, Without<UiTargetCamera>>,
 ) {
     if keys.pressed(KeyCode::KeyM) {
         text.0.clear();
