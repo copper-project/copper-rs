@@ -12,7 +12,7 @@ the next command arriving on time?
 The first playable slice lives in [examples/cu_racing](../../examples/cu_racing).
 From that directory, run `cargo run -r`. From the workspace root, run
 `cargo run -r -p cu-racing`. Both open the 3D circuit and a top-down Copper Twin.
-The default car follows the borders for two laps before handing its measured
+The default car follows the borders for one survey lap before handing its measured
 reference to the two-second MPCC. Hold **Z** to inspect the latest returns and
 ICP correspondences near the car. Press **R** to start a fresh session.
 
@@ -449,7 +449,14 @@ forward-looking rays guide it between the walls. When only one side is
 visible it assumes half the corridor width. This relies on a known width
 and a single crossing of the starting line near the origin per lap.
 
-After the second closure, both controllers use the same smoothed reference.
+Survey targets 3 m/s in bends and up to 4 m/s on clear straights.
+The shorter of two forward wall ranges at ±12° limits the preview.
+Closer central returns shorten it further. The speed planner reserves
+3 m of preview and 0.8 m for response delay, then assumes 3 m/s²
+deceleration to reach the corner target. Steering demand reduces the
+extra speed. These are simulation assumptions pending hardware tests.
+
+After the first closure, both controllers use the same smoothed reference.
 The estimator reduces shaft weighting and aligns the rolling scan to
 the surveyed walls by point-to-line ICP. The inertial prior constrains
 motion along straight walls. Height comes from the surveyed profile.
@@ -657,7 +664,7 @@ rate and lap-time spread over a published seed set.
   borders. From the example directory run
   `cargo test -r --bin cu-racing survey_race -- --ignored` and
   `cargo test -r --features pursuit --bin cu-racing survey_race -- --ignored`.
-  Each test drives two survey laps and one race lap. With Twin enabled
+  Each test drives one survey lap and one race lap. With Twin enabled
   it checks that captures omit driver outputs, reconstructed commands
   agree each tick and both sides build the same reference.
 
@@ -819,7 +826,7 @@ cover the old navigation fixture and variable-resolution preview.
 
 The [optimizer](../../examples/cu_racing/src/optimizer.rs) receives
 the estimated state, its command history and the learned 3D reference.
-Run `just race` to drive it after the two survey laps.
+Run `just race` to drive it after the survey lap.
 
 Every 20 ms the solver shifts the previous plan, tries three constant
 pedal seeds and searches blocks of pedal and steering adjustments, up to
