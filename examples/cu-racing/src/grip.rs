@@ -1,4 +1,4 @@
-//! Fixed patches of low adhesion in world coordinates. No per-tick RNG.
+//! Independent transient tire adhesion, indexed by loaded tread travel.
 use bevy::prelude::*;
 
 #[derive(Resource, Default)]
@@ -20,50 +20,62 @@ impl Grip {
         };
         Self(seed)
     }
+}
 
-    pub fn loss(&self, point: Vec3) -> f32 {
-        let Some(seed) = self.0 else {
-            return 0.;
-        };
-        // One in five lattice nodes carries a 5–15% loss. Smoothstep
-        // blends adjacent nodes so all tires see the same continuous road.
-        let p = point.xz() / 1.5;
-        let cell = p.floor();
-        let fraction = p - cell;
-        let blend = fraction * fraction * (Vec2::splat(3.) - 2. * fraction);
-        let node = |x: i32, z: i32| {
-            // SplitMix64 finalizer on signed lattice coordinates and seed.
-            let key = ((x as u32 as u64) << 32) | z as u32 as u64;
-            let mut h = key ^ (u64::from(seed) + 1).wrapping_mul(0x9e3779b97f4a7c15);
+#[derive(Default, Clone, Copy)]
+pub struct Adhesion {
+    event: u32,
+    remaining: f32,
+    length: f32,
+    peak: f32,
+}
+
+impl Adhesion {
+    pub fn advance(&mut self, seed: u32, wheel: usize, travel: f32) -> f32 {
+        self.remaining -= travel;
+        if self.remaining <= 0. {
+            // SplitMix64 finalizer, keyed by run, wheel and event. Keep the
+            // substep overshoot so timing follows distance across step sizes.
+            let key = (u64::from(seed) << 32) | u64::from(self.event);
+            let mut h = key.wrapping_add((wheel as u64 + 1).wrapping_mul(0x9e3779b97f4a7c15));
             h = (h ^ (h >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
             h = (h ^ (h >> 27)).wrapping_mul(0x94d049bb133111eb);
             h ^= h >> 31;
-            if h.is_multiple_of(5) {
-                0.05 + 0.10 * ((h >> 40) as f32 / 16_777_216.)
-            } else {
-                0.
-            }
-        };
-        let [x, z] = cell.as_ivec2().to_array();
-        let row = |j| node(x, j).lerp(node(x + 1, j), blend.x);
-        row(z).lerp(row(z + 1), blend.y)
+            let unit = |shift: u32| ((h >> shift) & 65535) as f32 / 65535.;
+            self.length = 0.03 + 0.05 * unit(16);
+            self.peak = 0.05 + 0.10 * unit(32);
+            self.remaining += 1. + 3. * unit(0) + self.length;
+            self.event = self.event.wrapping_add(1);
+        }
+        if self.remaining >= self.length {
+            return 0.;
+        }
+        let t = self.remaining / self.length;
+        self.peak * (4. * t * (1. - t))
     }
 }
 
 #[test]
-fn surface_is_bounded_continuous_and_independent_of_contact_order() {
-    let road = Grip(Some(42));
-    let mut peak = 0_f32;
-    let mut changed = false;
-    for i in -200..200 {
-        let p = Vec3::new(i as f32 * 0.1, 1., -0.3);
-        let loss = road.loss(p);
-        assert!((0.0..=0.15).contains(&loss));
-        assert_eq!(Grip::default().loss(p), 0.);
-        changed |= Grip(Some(43)).loss(p) != loss;
-        assert!((road.loss(p + Vec3::X * 0.001) - loss).abs() < 0.0005);
-        assert_eq!(loss, road.loss(p.with_y(9.)));
-        peak = peak.max(loss);
+fn losses_follow_centimeters_of_travel_and_replay_per_wheel() {
+    let trace = |seed, wheel| {
+        let mut tire = Adhesion::default();
+        (0..20000)
+            .map(|_| {
+                let loss = tire.advance(seed, wheel, 0.001);
+                assert_eq!(loss, tire.advance(seed, wheel, 0.));
+                assert!((0.0..=0.15).contains(&loss));
+                loss
+            })
+            .collect::<Vec<_>>()
+    };
+    let run = trace(42, 0);
+    assert_eq!(run, trace(42, 0));
+    assert_ne!(run, trace(42, 1));
+    assert_ne!(run, trace(43, 0));
+    let mut events = 0;
+    for pulse in run.split(|x| *x == 0.).filter(|x| !x.is_empty()) {
+        assert!((30..=80).contains(&pulse.len()));
+        events += 1;
     }
-    assert!(changed && peak > 0.07);
+    assert!(events >= 4);
 }

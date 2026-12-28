@@ -99,6 +99,7 @@ pub struct Car {
 pub struct Wheel {
     pub load: f32,
     pub grip_loss: f32,
+    pub adhesion: crate::grip::Adhesion,
     pub longitudinal: f32,
     pub travel: f32,
     pub slip: f32,
@@ -189,15 +190,11 @@ pub fn drive(
             let velocity = body.velocity_at_point(point);
             wheel.travel = hit.distance;
             wheel.load = (SPRING * (rest - hit.distance) - DAMPING * velocity.dot(normal)).max(0.);
-            let mu = if grass.contains(hit.entity) {
-                0.48
-            } else {
-                wheel.grip_loss = grip.loss(point);
-                MU * (1. - wheel.grip_loss)
-            };
+            let on_grass = grass.contains(hit.entity);
             contacts[i] = Contact {
                 velocity: Vec2::new(velocity.dot(forward), velocity.dot(right)),
-                mu,
+                mu: if on_grass { 0.48 } else { MU },
+                grip_seed: if on_grass { None } else { grip.0 },
                 normal,
                 forward,
                 point,
