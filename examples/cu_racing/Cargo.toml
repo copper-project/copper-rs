@@ -47,3 +47,6 @@ serde_json.workspace = true
 
 [build-dependencies]
 cu29-build.workspace = true
+
+[features]
+borders = []

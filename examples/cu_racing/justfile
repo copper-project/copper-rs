@@ -1,0 +1,11 @@
+# Run the original dry MPCC or pass simulator options.
+race *args:
+    cargo run -r -- {{args}}
+
+# Run the same controller with physical track borders.
+borders *args:
+    cargo run -r --features borders -- {{args}}
+
+# Train the MPCC response table on the dry skidpad. Pass --check to verify.
+train *args:
+    cargo run -r --example build-lut -- {{args}}
