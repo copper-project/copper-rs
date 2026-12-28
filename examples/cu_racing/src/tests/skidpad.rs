@@ -96,6 +96,14 @@ fn controlled_slide() -> CuResult<()> {
             for step in 0..=1250 {
                 app.insert_resource(queue[step % 3]);
                 let sample = advance_pad(&mut app, id);
+                assert!(
+                    app.world()
+                        .get::<crate::Car>(id)
+                        .unwrap()
+                        .wheels
+                        .iter()
+                        .all(|wheel| wheel.grip_loss == 0.)
+                );
                 let Sample { p, q, v, omega, .. } = sample;
                 let nav = rig.step(&sample);
                 if step < 510 {
@@ -172,7 +180,6 @@ struct Trial {
     steer: f32,
     pedal: f32,
     turn_ticks: usize,
-    seed: Option<u32>,
     delay: usize,
     ballast: f32,
 }
@@ -197,7 +204,6 @@ struct Score {
 
 fn run_trial(t: Trial) -> CuResult<(Outcome, Score)> {
     let (mut app, id) = fixture();
-    app.insert_resource(crate::grip::Grip(t.seed));
     app.world_mut()
         .get_mut::<avian3d::prelude::Mass>(id)
         .unwrap()
@@ -273,7 +279,6 @@ const POWER_TURN: Trial = Trial {
     steer: 1.,
     pedal: 1.,
     turn_ticks: 150,
-    seed: None,
     delay: 3,
     ballast: 0.,
 };
@@ -299,13 +304,12 @@ fn spin_and_recovery() -> CuResult<()> {
 
 fn report(t: Trial) -> CuResult<Outcome> {
     let (outcome, score) = run_trial(t)?;
-    let seed = t.seed.map_or_else(|| "dry".to_owned(), |s| s.to_string());
     let release = match score.release {
         Some([v, slip, rate]) => format!("{v:.4},{slip:.4},{rate:.4}"),
         None => ",,".to_owned(),
     };
     eprintln!(
-        "pad,{seed},{},{},{},{},{},{},{},{:.4},{release},{:.4},{:.4},{},{outcome:?}",
+        "pad,dry,{},{},{},{},{},{},{},{:.4},{release},{:.4},{:.4},{},{outcome:?}",
         t.delay * 4,
         t.ballast,
         t.speed,
@@ -362,16 +366,9 @@ fn spin_sweep() -> CuResult<()> {
                 }
             }
         }
-        // Change one condition at a time. Keep the final seed for validation.
-        for (seed, delay, ballast) in [
-            (Some(42), 3, 0.),
-            (None, 6, 0.),
-            (None, 3, 0.35),
-            (Some(2026), 3, 0.),
-        ] {
+        for (delay, ballast) in [(6, 0.), (3, 0.35)] {
             bracket(Trial {
                 side,
-                seed,
                 delay,
                 ballast,
                 ..POWER_TURN

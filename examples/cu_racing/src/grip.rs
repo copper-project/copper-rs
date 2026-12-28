@@ -1,4 +1,4 @@
-//! Independent transient tire adhesion, indexed by loaded tread travel.
+//! Seeded pavement grip at suspension contact points.
 use bevy::prelude::*;
 
 #[derive(Resource, Default, Clone)]
@@ -18,60 +18,65 @@ impl std::str::FromStr for Grip {
     }
 }
 
-#[derive(Default, Clone, Copy)]
-pub struct Adhesion {
-    event: u32,
-    remaining: f32,
-    length: f32,
-    peak: f32,
+/// Fixed footprints shared by the pavement renderer and suspension contacts.
+#[derive(Component, Default)]
+pub struct Patches {
+    pub spots: Vec<Patch>,
 }
 
-impl Adhesion {
-    pub fn advance(&mut self, seed: u32, wheel: usize, travel: f32) -> f32 {
-        self.remaining -= travel;
-        if self.remaining <= 0. {
-            // SplitMix64 finalizer, keyed by run, wheel and event. Keep the
-            // substep overshoot so timing follows distance across step sizes.
-            let key = (u64::from(seed) << 32) | u64::from(self.event);
-            let mut h = key.wrapping_add((wheel as u64 + 1).wrapping_mul(0x9e3779b97f4a7c15));
-            h = (h ^ (h >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-            h = (h ^ (h >> 27)).wrapping_mul(0x94d049bb133111eb);
-            h ^= h >> 31;
-            let unit = |shift: u32| ((h >> shift) & 65535) as f32 / 65535.;
-            self.length = 0.03 + 0.05 * unit(16);
-            self.peak = 0.05 + 0.10 * unit(32);
-            self.remaining += 1. + 3. * unit(0) + self.length;
-            self.event = self.event.wrapping_add(1);
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Patch {
+    pub center: Vec2,
+    pub bound: f32,
+    to_unit_circle: Mat2,
+    pub peak: f32,
+}
+
+impl Patch {
+    pub fn new(center: Vec2, radii: Vec2, angle: f32, peak: f32) -> Self {
+        Self {
+            center,
+            bound: radii.max_element(),
+            to_unit_circle: Mat2::from_diagonal(radii.recip()) * Mat2::from_angle(-angle),
+            peak,
         }
-        if self.remaining >= self.length {
-            return 0.;
+    }
+
+    // The same unit circle drives the texture mask and tire contact.
+    pub fn local(&self, point: Vec2) -> Vec2 {
+        self.to_unit_circle * (point - self.center)
+    }
+}
+
+impl Patches {
+    pub fn loss(&self, point: Vec2) -> f32 {
+        let mut loss = 0_f32;
+        for spot in &self.spots {
+            if point.distance_squared(spot.center) >= spot.bound * spot.bound {
+                continue;
+            }
+            let d2 = spot.local(point).length_squared();
+            if d2 < 1. {
+                // Keep most of the footprint slippery and taper the outer rim.
+                loss = loss.max(spot.peak * ((1. - d2) * 3.).min(1.));
+            }
         }
-        let t = self.remaining / self.length;
-        self.peak * (4. * t * (1. - t))
+        loss
     }
 }
 
 #[test]
-fn losses_follow_centimeters_of_travel_and_replay_per_wheel() {
-    let trace = |seed, wheel| {
-        let mut tire = Adhesion::default();
-        (0..20000)
-            .map(|_| {
-                let loss = tire.advance(seed, wheel, 0.001);
-                assert_eq!(loss, tire.advance(seed, wheel, 0.));
-                assert!((0.0..=0.15).contains(&loss));
-                loss
-            })
-            .collect::<Vec<_>>()
+fn rotated_patch_matches_both_radii() {
+    let center = Vec2::new(2., -3.);
+    let angle = 0.7;
+    let patches = Patches {
+        spots: vec![Patch::new(center, Vec2::new(0.4, 0.2), angle, 0.12)],
     };
-    let run = trace(42, 0);
-    assert_eq!(run, trace(42, 0));
-    assert_ne!(run, trace(42, 1));
-    assert_ne!(run, trace(43, 0));
-    let mut events = 0;
-    for pulse in run.split(|x| *x == 0.).filter(|x| !x.is_empty()) {
-        assert!((30..=80).contains(&pulse.len()));
-        events += 1;
+    let axes = Mat2::from_angle(angle);
+    assert_eq!(patches.loss(center + axes.x_axis * 0.3), 0.12);
+    assert_eq!(patches.loss(center + axes.y_axis * 0.3), 0.);
+    for edge in [axes.x_axis * 0.4, axes.y_axis * 0.2] {
+        assert!(patches.loss(center + edge * 0.99) > 0.);
+        assert_eq!(patches.loss(center + edge * 1.01), 0.);
     }
-    assert!(events >= 4);
 }

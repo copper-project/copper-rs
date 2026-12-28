@@ -1087,3 +1087,35 @@ fn orbit_respects_view_distance_and_height() {
     let far = orbit.offset(chase);
     assert!(far.y > 0. && far.length() > chase.length());
 }
+
+#[test]
+fn patches_follow_seed_and_only_affect_pavement() {
+    let (mut app, id) = spawn_fixture(Some(track::spawn));
+    app.init_asset::<Image>()
+        .add_systems(PreUpdate, track::update_patches)
+        .add_systems(Update, track::draw_patches)
+        .insert_resource(grip::Grip(Some(0)));
+    advance(&mut app, 100);
+    let mut overlays = app
+        .world_mut()
+        .query_filtered::<Entity, With<track::WetAsphalt>>();
+    let overlay = overlays.single(app.world()).unwrap();
+    let mut surfaces = app.world_mut().query::<&mut grip::Patches>();
+    let initial = surfaces.single(app.world()).unwrap().spots.clone();
+    assert!(!initial.is_empty());
+    app.insert_resource(grip::Grip(Some(1)));
+    app.update();
+    assert_ne!(overlay, overlays.single(app.world()).unwrap());
+    assert_ne!(initial, surfaces.single(app.world()).unwrap().spots);
+
+    let center = (app.world().get::<Position>(id).unwrap().0 + mount(0)).xz();
+    surfaces.single_mut(app.world_mut()).unwrap().spots =
+        vec![grip::Patch::new(center, Vec2::splat(0.1), 0., 0.12)];
+    app.update();
+    let wheels = app.world().get::<Car>(id).unwrap().wheels;
+    assert_eq!(wheels.map(|wheel| wheel.grip_loss), [0.12, 0., 0., 0.]);
+    app.insert_resource(grip::Grip(None));
+    app.update();
+    assert_eq!(overlays.iter(app.world()).count(), 0);
+    assert!(surfaces.single(app.world()).unwrap().spots.is_empty());
+}

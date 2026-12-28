@@ -229,6 +229,10 @@ pub fn spawn_fixture(
     surface(commands, &mut meshes, &mut materials, &circuit(), 1.2, 4.);
 }
 
+fn pavement_lanes(half: f32) -> [f32; 9] {
+    std::array::from_fn(|k| half * (k as f32 - 4.) / 4.)
+}
+
 fn surface(
     mut commands: Commands,
     meshes: &mut Assets<Mesh>,
@@ -250,7 +254,7 @@ fn surface(
         let next = road[j];
         // A single diagonal across the width gives the centerline the
         // inside edge's much steeper grade in the Corkscrew.
-        let lanes = std::array::from_fn::<_, 9, _>(|k| half * (k as f32 - 4.) / 4.);
+        let lanes = pavement_lanes(half);
         for lane in lanes.windows(2) {
             pavement.quad([
                 section.point(lane[0]),
@@ -342,6 +346,8 @@ fn surface(
         ));
         if color == grass {
             collider.insert(Grass);
+        } else if color == asphalt {
+            collider.insert(crate::grip::Patches::default());
         }
         draw(
             &mut commands,
@@ -371,6 +377,146 @@ fn surface(
             Transform::from_xyz((i as f32 - 5.5) * size, 0., -size * (i % 2) as f32),
         ));
     }
+}
+
+fn layout(course: &crate::laguna::Course, seed: u32) -> crate::grip::Patches {
+    use crate::grip::{Patch, Patches};
+    let mut state = u64::from(seed);
+    let mut unit = || {
+        // SplitMix64, independent of frame timing and the car's path.
+        state = state.wrapping_add(0x9e3779b97f4a7c15);
+        let mut h = state;
+        h = (h ^ (h >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+        h = (h ^ (h >> 27)).wrapping_mul(0x94d049bb133111eb);
+        ((h ^ (h >> 31)) >> 40) as f32 / 16777216.
+    };
+    let road = &course.road;
+    let mut spots = Vec::new();
+    // A broad slick near each apex, with smaller spots on entry and exit.
+    // Mix the same three size ranges around the rest of the lap.
+    let corners = course
+        .turns
+        .into_iter()
+        .flat_map(|a| [(Some((a, 0)), 2), (Some((a, -1)), 0), (Some((a, 1)), 1)]);
+    let scattered = (0..24).map(|i| (None, i % 3));
+    for (corner, size) in corners.chain(scattered) {
+        let (min, max) = [(0.12_f32, 0.30), (0.32, 0.60), (0.65, 0.94)][size];
+        let radii = Vec2::new(min.lerp(max, unit()), (0.65 * min).lerp(max, unit()));
+        let radius = radii.max_element();
+        for _ in 0..12 {
+            let (i, lateral) = if let Some((a, direction)) = corner {
+                let side = road[a + 15].right.cross(road[a - 15].right).y.signum();
+                let offset = if direction == 0 {
+                    (unit() * 5.) as isize - 2
+                } else {
+                    direction * (11 + (unit() * 7.) as isize)
+                };
+                (a.wrapping_add_signed(offset), side * (0.45 + 0.5 * unit()))
+            } else {
+                ((unit() * road.len() as f32) as usize, 2. * unit() - 1.)
+            };
+            let center = road[i].point(lateral * (HALF_WIDTH - radius)).xz();
+            if spots
+                .iter()
+                .all(|p: &Patch| p.center.distance(center) > radius + p.bound)
+            {
+                spots.push(Patch::new(center, radii, PI * unit(), 0.05 + 0.10 * unit()));
+                break;
+            }
+        }
+    }
+    Patches { spots }
+}
+
+pub fn update_patches(
+    grip: Res<crate::grip::Grip>,
+    course: Res<crate::laguna::Course>,
+    mut patches: Single<&mut crate::grip::Patches>,
+) {
+    if grip.is_changed() {
+        **patches = grip.0.map_or_else(default, |seed| layout(&course, seed));
+    }
+}
+
+#[derive(Component)]
+pub(crate) struct WetAsphalt;
+
+pub fn draw_patches(
+    mut commands: Commands,
+    course: Res<crate::laguna::Course>,
+    patches: Single<Ref<crate::grip::Patches>>,
+    previous: Query<Entity, With<WetAsphalt>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    if !patches.is_changed() {
+        return;
+    }
+    for entity in &previous {
+        commands.entity(entity).despawn();
+    }
+    if patches.spots.is_empty() {
+        return;
+    }
+    // Reuse pavement triangles so the patches follow grades and the Corkscrew.
+    let mut strip = Strip::default();
+    let mut uv = Vec::new();
+    for spot in &patches.spots {
+        for (i, section) in course.road.iter().enumerate() {
+            let next = course.road[(i + 1) % course.road.len()];
+            if section.center.xz().distance_squared(spot.center) > 4. {
+                continue;
+            }
+            for lane in pavement_lanes(HALF_WIDTH).windows(2) {
+                let points = [
+                    section.point(lane[0]),
+                    section.point(lane[1]),
+                    next.point(lane[0]),
+                    next.point(lane[1]),
+                ];
+                uv.extend(points.map(|p| (spot.local(p.xz()) * 0.5 + Vec2::splat(0.5)).to_array()));
+                strip.quad(points);
+            }
+        }
+    }
+    let mesh = Mesh::new(PrimitiveTopology::TriangleList, default())
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, strip.vertices)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+        .with_inserted_indices(Indices::U32(strip.faces.into_flattened()))
+        .with_computed_normals();
+    let mut pixels = Vec::new();
+    for y in 0..64 {
+        for x in 0..64 {
+            let d = (Vec2::new(x as f32, y as f32) - Vec2::splat(31.5)).length();
+            pixels.extend([255, 255, 255, ((31.5 - d) * 55.) as u8]);
+        }
+    }
+    let mask = Image::new(
+        Extent3d {
+            width: 64,
+            height: 64,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        pixels,
+        TextureFormat::Rgba8UnormSrgb,
+        default(),
+    );
+    commands.spawn((
+        WetAsphalt,
+        Mesh3d(meshes.add(mesh)),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgb_u8(17, 27, 48),
+            base_color_texture: Some(images.add(mask)),
+            alpha_mode: AlphaMode::Blend,
+            perceptual_roughness: 0.19,
+            depth_bias: 2.,
+            ..default()
+        })),
+        bevy::light::NotShadowCaster,
+    ));
 }
 
 /// Follow the outside of the curb, including the closing segment.
@@ -405,6 +551,41 @@ pub(crate) fn nearest_station(road: &[Section], p: Vec3, mut i: usize) -> usize 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seeded_patches_favor_inside_apexes() {
+        let course = crate::laguna::course();
+        let spots = layout(&course, 0);
+        assert_eq!(spots.spots, layout(&course, 0).spots);
+        assert_ne!(spots.spots, layout(&course, 1).spots);
+        let mut inside = 0;
+        let mut total = 0;
+        for seed in 0..32 {
+            let patches = layout(&course, seed);
+            assert!(patches.spots.len() >= 48);
+            assert!(patches.spots.iter().filter(|p| p.bound <= 0.3).count() >= 8);
+            assert!(patches.spots.iter().filter(|p| p.bound >= 0.65).count() >= 12);
+            for p in &patches.spots {
+                assert_eq!(patches.loss(p.center), p.peak);
+                assert_eq!(patches.loss(p.center + Vec2::X * (p.bound + 0.001)), 0.);
+                total += 1;
+                if course.turns.iter().any(|&a| {
+                    let turn = course.road[a];
+                    let delta = p.center - turn.center.xz();
+                    if delta.length_squared() >= 4. {
+                        return false;
+                    }
+                    let nearest = nearest_station(&course.road, p.center.extend(0.).xzy(), a);
+                    let section = course.road[nearest];
+                    (p.center - section.center.xz()).dot(section.right.xz()) * bend(&course.road, a)
+                        > 0.
+                }) {
+                    inside += 1;
+                }
+            }
+        }
+        assert!(inside * 2 > total, "{inside} of {total}");
+    }
 
     #[test]
     fn rumble_strips_follow_apexes_and_exits() {

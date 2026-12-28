@@ -111,7 +111,6 @@ pub struct Car {
 pub struct Wheel {
     pub load: f32,
     pub grip_loss: f32,
-    pub adhesion: crate::grip::Adhesion,
     pub longitudinal: f32,
     pub travel: f32,
     pub slip: f32,
@@ -171,7 +170,7 @@ pub fn drive(
     alignment: Res<Alignment>,
     aero: Res<Aerodynamics>,
     spatial: SpatialQuery,
-    (grass, grip): (Query<(), With<Grass>>, Res<crate::grip::Grip>),
+    surfaces: Query<(Has<Grass>, Option<&crate::grip::Patches>)>,
     mut cars: Query<(Entity, &mut Car, Forces)>,
 ) {
     let dt = time.delta_secs();
@@ -216,11 +215,19 @@ pub fn drive(
             let velocity = body.velocity_at_point(point);
             wheel.travel = hit.distance;
             wheel.load = (SPRING * (rest - hit.distance) - DAMPING * velocity.dot(normal)).max(0.);
-            let on_grass = grass.contains(hit.entity);
+            let (on_grass, patches) = surfaces.get(hit.entity).unwrap_or_default();
+            if wheel.load > 0.
+                && let Some(spots) = patches
+            {
+                wheel.grip_loss = spots.loss(point.xz());
+            }
             contacts[i] = Contact {
                 velocity: Vec2::new(velocity.dot(forward), velocity.dot(right)),
-                mu: if on_grass { 0.48 } else { MU },
-                grip_seed: if on_grass { None } else { grip.0 },
+                mu: if on_grass {
+                    0.48
+                } else {
+                    MU * (1. - wheel.grip_loss)
+                },
                 normal,
                 forward,
                 point,
