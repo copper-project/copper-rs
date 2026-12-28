@@ -56,7 +56,7 @@ pub fn circuit() -> Vec<Section> {
         });
     }
     let end = center.z - 10.;
-    let hairpin = |z, y, angle| {
+    let hairpin = |z, y, angle: f32| {
         let right = Quat::from_rotation_y(-angle) * Vec3::X;
         Section {
             center: Vec3::new(5., y, z) - 5. * right,

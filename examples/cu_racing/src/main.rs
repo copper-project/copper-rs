@@ -3,6 +3,8 @@ mod car;
 mod drivetrain;
 mod grip;
 mod laguna;
+#[cfg(feature = "lidar")]
+mod lidar;
 mod lines;
 mod model;
 mod navigation;

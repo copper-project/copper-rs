@@ -1,0 +1,13 @@
+(
+    tasks: [
+        (id: "laser", type: "cu_hokuyo::Hokuyo"),
+        (id: "imu", type: "Imu"),
+        (id: "shaft", type: "Shaft"),
+        (id: "measurements", type: "Measurements"),
+    ],
+    cnx: [
+        (src: "laser", dst: "measurements", msg: "cu_hokuyo::Scan"),
+        (src: "imu", dst: "measurements", msg: "cu_sensor_payloads::ImuPayload"),
+        (src: "shaft", dst: "measurements", msg: "cu_racing_driver::ShaftSpeed"),
+    ],
+)
