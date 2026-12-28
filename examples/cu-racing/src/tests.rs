@@ -29,6 +29,7 @@ fn spawn_fixture(road: Option<RoadSetup>) -> (App, Entity) {
         MeshPlugin,
         simulation,
     ))
+    .insert_resource(Options::parse_from(["cu-racing"]).controller)
     .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
         1. / HZ,
     )));
@@ -783,22 +784,28 @@ fn automatic_start_and_manual_takeover() {
 
 #[test]
 fn automatic_pilot_crosses_finish_at_speed() {
-    check_pilot(false, Some(42));
+    check_pilot(Options::parse_from([
+        "cu-racing",
+        "--controller",
+        "map",
+        "--grip-seed",
+        "42",
+    ]));
 }
 
 #[test]
 #[ignore = "two interactive laps with the two-second optimizer"]
 fn survey_pilot_crosses_finish_at_speed() {
-    check_pilot(true, None);
+    check_pilot(Options::parse_from(["cu-racing"]));
 }
 
-fn check_pilot(survey: bool, seed: Option<u32>) {
+fn check_pilot(options: Options) {
     // Exercise the interactive FixedUpdate order, including calibration and
     // actuator delay. The navigation scorer samples after the physics step.
     let (mut app, id) = spawn_fixture(Some(track::spawn));
-    app.insert_resource(grip::Grip(seed));
+    app.insert_resource(options.controller)
+        .insert_resource(options.grip_seed);
     driving(&mut app);
-    app.insert_non_send(crate::navigation::Pilot::new(survey));
     let mut previous_z = 0.;
     let mut laps = 0;
     for tick in 0..26000 {
@@ -874,4 +881,15 @@ fn embedded_skidpad_matches_plant_and_calibration() {
             .table
             .sample(&[17., 0., 0., 0., 0.], &mut predicted)
     );
+}
+
+#[test]
+fn test_launch_options() {
+    let defaults = Options::parse_from(["cu-racing"]);
+    assert!(defaults.controller == Controller::Survey);
+    assert_eq!(defaults.grip_seed.0, None);
+    let replay = Options::parse_from(["cu-racing", "--grip-seed", "42", "--controller", "map"]);
+    assert_eq!(replay.grip_seed.0, Some(42));
+    assert!(replay.controller == Controller::Map);
+    assert!(Options::try_parse_from(["cu-racing", "--grip-seed", "-1"]).is_err());
 }

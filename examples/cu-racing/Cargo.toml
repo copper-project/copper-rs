@@ -27,6 +27,7 @@ bevy = { workspace = true, features = [
   "default_font",
   "bevy_log",
 ] }
+clap.workspace = true
 cu-lut.workspace = true
 cu-gnss-imu.workspace = true
 cu-gnss-payloads.workspace = true

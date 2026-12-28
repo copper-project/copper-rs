@@ -192,16 +192,6 @@ pub struct Pilot {
     pub status: &'static str,
 }
 
-pub(crate) fn survey_requested() -> bool {
-    std::env::args_os().any(|arg| arg == "--survey")
-}
-
-impl Default for Pilot {
-    fn default() -> Self {
-        Self::new(survey_requested())
-    }
-}
-
 impl Pilot {
     pub(crate) fn new(survey: bool) -> Self {
         Self {
