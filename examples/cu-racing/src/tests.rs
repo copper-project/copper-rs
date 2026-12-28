@@ -529,7 +529,7 @@ fn rolling_circle_to_full_power() {
 }
 
 #[test]
-fn restart_keeps_grip_until_new_surface_requested() {
+fn restart_keeps_grip_until_new_seed_requested() {
     let (mut app, id) = fixture();
     app.world_mut().spawn(Window {
         focused: true,
