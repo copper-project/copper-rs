@@ -2,6 +2,8 @@
 //! Inputs are navigation estimates and previously issued commands only.
 use crate::track::Drive;
 use cu_gnss_imu::Navigation;
+use cu29::bincode::{Decode, Encode};
+use cu29::prelude::Reflect;
 use cu29::units::si::{angle::radian, length::meter, velocity::meter_per_second};
 
 pub const DT: f32 = 0.004;
@@ -9,7 +11,7 @@ const FRONT: f32 = 0.15875;
 const REAR: f32 = 0.17145;
 
 /// Body velocities positive forward and left. Yaw is unwrapped during prediction.
-#[derive(Default, Debug, Clone)]
+#[derive(Default, Debug, Clone, Reflect, Encode, Decode)]
 pub struct State {
     pub east: f32,
     pub north: f32,
@@ -85,7 +87,7 @@ impl State {
 
 /// Three ticks from observation to the end of the first actuated tick.
 /// The two intervening inputs are already committed.
-#[derive(Default, Clone)]
+#[derive(Default, Clone, Reflect, Encode, Decode)]
 pub struct Forecast {
     pub state: State,
     pending: [Drive; 2],
