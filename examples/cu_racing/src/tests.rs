@@ -998,7 +998,11 @@ fn survey_race() {
             assert_eq!(rx.command, Some(pilot.issued()));
             let twin = rx.mission().unwrap();
             assert_eq!(twin.position, m.position, "tick {i}");
-            assert_eq!(twin.road.is_empty(), m.road.is_empty());
+            assert_eq!(twin.rotation, m.rotation, "tick {i}");
+            assert_eq!(twin.velocity, m.velocity, "tick {i}");
+            assert_eq!(twin.distance, m.distance, "tick {i}");
+            assert_eq!(twin.road.len(), m.road.len());
+            assert_eq!(twin.stopped, m.stopped);
             assert_eq!(twin.matches, m.matches);
             #[cfg(not(feature = "pursuit"))]
             assert_eq!(rx.prediction().is_some(), !m.road.is_empty() && !m.stopped);
@@ -1034,7 +1038,7 @@ fn survey_race() {
             eprintln!("Survey closed after {:.2} s", (i - 250) as f32 * 0.004);
             assert!(i < 30000, "survey should beat a single 3 m/s lap");
             #[cfg(feature = "pursuit")]
-            crate::mapping::racing_line::check(&m.road, &m.racing_line);
+            crate::mapping::racing_line::check(m.road, m.racing_line);
             surveyed = true;
             takeover = Some(i + 50);
         }

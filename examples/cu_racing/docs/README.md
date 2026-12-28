@@ -14,6 +14,25 @@ The [Core Kit](https://orders.ambimat.com/product/roboracer-core-kit/) is the re
 
 No Jetson GPIO encoder is assumed. Shaft speed includes wheel slip. Steering is a commanded position with no measured wheel angle in this protocol subset.
 
+## Simulation graph
+
+Run `just graph` for MPCC or `just graph pursuit` for pure pursuit. Both use the
+[same sensor and survey tasks](../copperconfig.ron). The simulation supplies
+only VESC feedback and Hokuyo scans to the graph. Twin replays those inputs
+and reconstructs every downstream task.
+
+- **Survey** runs dead reckoning at 250 Hz. At 40 Hz, corridor detection measures
+  the wall offsets and preview distance. Survey control steers between the walls
+  while the track builder accumulates the centerline.
+- **Lap closure** publishes the corrected vehicle state and immutable track once.
+  Racing starts on that tick. The two `delivery: next` connections disable survey
+  perception and odometry on the following tick.
+- **Racing** corrects inertial motion by matching scans to the track.
+  [MPCC](../mpcc.ron) solves every fifth tick and predicts motion between solves.
+  [Pure pursuit](../pursuit.ron) computes a racing line once and follows it every tick.
+- **Actuation** selects the active controller and latches braking if its command
+  disappears. The drive adapter converts normalized controls to VESC units.
+
 ## First connection
 
 1. Secure the car on a stand with every wheel clear. Keep people, cables and tools away from moving parts. Follow the [RoboRacer VESC setup guide](https://f1tenth.readthedocs.io/en/main/getting_started/firmware/firmware_vesc.html) for power, motor identification and controller setup. Back up both application and motor settings in VESC Tool. Record board ID, firmware version, IMU orientation, motor poles and timeout behavior. Avoid flashing an unknown board.

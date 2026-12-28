@@ -241,11 +241,7 @@ fn reset(
         automatic = false;
     } else if toggle && let Some(pilot) = pilot.as_mut() {
         *input = default();
-        if pilot
-            .sensors
-            .as_ref()
-            .is_some_and(|s| !s.mission().road.is_empty())
-        {
+        if pilot.sensors.as_ref().is_some_and(|s| s.has_track()) {
             pilot.manual = !pilot.manual;
             automatic = !pilot.manual;
         } else {
