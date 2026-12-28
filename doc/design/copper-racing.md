@@ -804,7 +804,7 @@ range and vary only `max_speed_mps` for standing starts. Report tracking
 and margin failures without aborting the run. Keep the clearance latch,
 3 m/s² lateral budget, 2 m/s² braking profile and 12 ms queue. The
 overspeed rejection threshold follows the selected cap plus 1 m/s.
-The checked-in maximum remains 7 m/s.
+That baseline was checked in with a 7 m/s maximum.
 
 | Dry target (m/s) | Time (s) | RMS (cm) | Outcome |
 | ---: | ---: | ---: | --- |
@@ -871,11 +871,23 @@ response headroom at 250 Hz.
 
 Dry MPCC took 58.612 s with 7.41 mm RMS, 6.963 m/s peak or less and
 10.77 cm body margin. The same host timing probe measured 90 µs median
-and 95 µs p95. The seeded tests require peak speed at most 7 m/s and RMS
+and 95 µs p95. The original capped tests required peak speed at most 7 m/s and RMS
 below 12 mm. A speed target alone allowed overshoot on descents.
 This is still a local search around pursuit with one constant move per
 rollout. Longer multi-move horizons, continuous swept clearance, braking
 continuation and demonstrated apex tradeoffs remain open.
+
+### Uncapped MPCC
+
+Omitting `max_speed_mps` on MPCC removes the top speed target, overspeed
+trip and pedal governor. Explicit finite ceilings remain available for
+comparison runs. Remove the separate artificial motor cutoff at 20 m/s.
+The drivetrain retains current, power and back EMF constraints.
+
+The first uncapped dry run with the same line and 3 m/s² lateral and
+2 m/s² braking budgets took 53.632 s, peaked at 10.66 m/s and tracked
+within 10.60 mm RMS. This isolates the effect of the speed ceiling.
+A comparison test keeps the 7 m/s reference lap.
 
 ### Controlled slide experiment
 

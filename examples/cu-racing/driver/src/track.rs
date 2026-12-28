@@ -387,18 +387,21 @@ impl CuTask for MapDriver {
         let cap = config
             .map(|c| c.get::<f32>("max_speed_mps"))
             .transpose()?
-            .flatten()
-            .unwrap_or(5.);
-        if !(1.0..=7.0).contains(&cap) {
-            return Err(CuError::from("Expected max_speed_mps in 1..=7"));
+            .flatten();
+        if cap.is_some_and(|v| !v.is_finite() || v <= 0.) {
+            return Err(CuError::from("Expected positive finite max_speed_mps"));
         }
-        let mut driver = Self::load(racing_line, cap);
-        match config
+        let controller = config
             .map(|c| c.get::<String>("controller"))
             .transpose()?
-            .flatten()
-            .as_deref()
-        {
+            .flatten();
+        let default_cap = if controller.as_deref() == Some("mpcc") {
+            f32::INFINITY
+        } else {
+            5.
+        };
+        let mut driver = Self::load(racing_line, cap.unwrap_or(default_cap));
+        match controller.as_deref() {
             None | Some("pursuit") => (),
             Some("mpc") => driver.controller = Some(Default::default()),
             Some("mpcc") => driver.controller = Some(control::Controller::contouring()),
