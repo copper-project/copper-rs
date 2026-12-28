@@ -270,7 +270,7 @@ fn run(scenario: Scenario) -> CuResult<usize> {
                         eprintln!(
                             "cross-track RMS {rms} m, signed apex offsets (+ wide) {wide:?}, lateral localization errors {localization:?}"
                         );
-                        assert!(rms < 0.06 && wide.iter().all(|d| d.abs() < 0.09));
+                        assert!(rms < 0.025 && wide.iter().all(|d| d.abs() < 0.045));
                         assert!(localization.iter().all(|d| d.abs() < 0.02));
                     }
                     if let Scenario::Patches(seed) = scenario {
