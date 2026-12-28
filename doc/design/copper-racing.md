@@ -19,6 +19,13 @@ the operator. The controller sees only navigation estimates and a fixed map.
 Run `cargo test -p cu-racing` for headless checks. See
 [progress](#evidence-and-milestones) for measured limits.
 
+To watch the experimental two-second optimizer from the chase camera, run
+`CU_RACING_GRIP_SEED=dry cargo run -r -p cu-racing -- --survey`.
+The HUD shows `SURVEY   2 s MPCC`. The green line is a visual reference only.
+Press **C** for overhead view or **R** to restart. The optimizer runs
+synchronously in the simulator, so slow solves can affect frame pacing.
+If navigation or prediction fails after launch, the car brakes until reset.
+
 | Input | Action |
 | --- | --- |
 | Tab | Take manual control. Press again to restart autonomous driving from the grid. |
@@ -791,7 +798,7 @@ surface, curb, grade or grip seed input.
 
 The navigation lap tests start forecasts every 100 ms and replay issued
 commands open loop, scoring against independent chassis motion at 100,
-250 and 500 ms. Slide prediction needs separate evidence.
+250 and 500 ms. The hybrid comparison below also measures slides.
 
 With `controller = "mpc"`, a 50 Hz shooting solver compares 15 joint
 steering and pedal moves held over 240 ms. Apply the winning correction to
@@ -857,6 +864,357 @@ On six 10 m sections, integrate left and right chassis yaw separately.
 The smaller total measures how much rotation the car undoes. Require
 less than one degree per section in the dry MPCC test. The smooth line
 measured at most 0.54 degrees. A continuous one-way turn scores zero.
+
+### Rebuilding the skidpad response table
+
+1. Update the shared plant in [car.rs](../../examples/cu-racing/src/car.rs)
+   and [drivetrain.rs](../../examples/cu-racing/src/drivetrain.rs) after
+   measuring the car. Adjust the grid or horizon in the
+   [generator](../../examples/cu-racing/src/build_lut.rs) if needed.
+2. From the workspace root run `cargo run -r -p cu-racing --example build-lut`.
+   To compare a calibration before replacing the assets, append
+   `-- --output-dir target/skidpad-trial`.
+3. Run `cargo run -r -p cu-racing --example build-lut -- --check` to
+   regenerate in memory and compare all four assets byte for byte.
+   Use the same host and toolchain for exact floating-point comparisons.
+4. Rebuild the simulator. Rust embeds [skidpad.lut](../../examples/cu-racing/assets/skidpad.lut)
+   and its [calibration record](../../examples/cu-racing/assets/skidpad.json)
+   plus the two tire curves via `include_bytes!` and `include_str!`.
+   Keep all four with the corresponding
+   binary for replay.
+
+The target uses the simulator's fixed-step Avian plant and dry flat asphalt.
+Each of 6,750 trials starts at settled ride height with zero roll, pitch,
+steering and motor current. All four treads initially roll at body forward
+speed. Hold the input for 25 ticks (100 ms). The independent variables are
+planar speed (1–16 m/s), signed sideslip (±35 degrees), yaw rate (±4 rad/s),
+normalized steering and pedal (both ±1). Positive rotation and lateral
+motion are leftward. The actuator dynamics run inside the trial. The
+navigation queue is outside it.
+
+The 13 outputs are forward and left displacement, yaw change, final body
+forward and left speeds, final yaw rate, mean forward, left and yaw
+accelerations, and four final tread speeds. Displacement and mean linear
+acceleration use the initial frame. The JSON records channel order, units,
+grid sizes, physical parameters, BLAKE3 digest and per-channel RMS errors.
+On 256 held-out Halton samples the first calibration measured 2.6 mm RMS
+position error, 0.0102 rad yaw error, 0.044 m/s forward speed error and
+0.196 rad/s yaw rate error after 100 ms.
+
+The simulator holds a [cu-lut](../../components/tasks/cu_lut/README.md)
+view into the image. On an embedded target use the same bytes with
+`Lut::<5, 13>::from_bytes` or bind a `CuLut` task to a static source.
+Lookup uses 32 neighboring nodes and rejects out-of-domain inputs.
+No track data enters this campaign. This first table measures responses
+from a standardized initial actuator and suspension state. Chaining it
+would reset those hidden states at every step. Validate history-dependent
+predictions against independent trajectories before using it in live MPCC.
+
+### Which states matter between commands?
+
+Run `cargo run -r -p cu-racing --example build-lut -- --history` after
+regenerating the table. This read-only campaign samples 512 pairs of
+independent steering and pedal commands using a Halton sequence. Start at
+4–14 m/s with up to 25 degrees of sideslip and 3 rad/s of yaw rate in either
+direction. After the first 100 ms, use the measured planar velocity and yaw
+rate to query the table and restart the plant with selected state retained.
+Compare each prediction to the uninterrupted second 100 ms. Six transitions
+fell outside the table. All rows use the same 506 accepted transitions.
+
+| State retained on top of planar motion | Position RMS (mm) | Yaw RMS (rad) | Yaw rate RMS (rad/s) |
+|---|---:|---:|---:|
+| LUT, neutral actuators | 16.7 | 0.1052 | 1.4505 |
+| Plant, neutral actuators | 16.9 | 0.1092 | 1.5540 |
+| Drivetrain | 13.5 | 0.1027 | 1.5091 |
+| Steering | 9.6 | 0.0184 | 0.2302 |
+| Steering and current | 6.0 | 0.0176 | 0.2064 |
+| Steering and shaft speeds | 3.8 | 0.0078 | 0.0945 |
+| Steering and full drivetrain | 0.8 | 0.0053 | 0.0729 |
+
+The neutral plant already incurs the large yaw error before interpolation.
+Carry servo angle, shaft and differential speeds and motor current between
+prediction steps. The last row uses true simulator state and resets chassis
+tilt, vertical motion and suspension history. It measures the effect of that
+reset over one interval. It leaves state estimation and accumulated error
+over a full optimization horizon to be validated.
+
+### Chaining the hybrid predictor
+
+Run `cargo run -r -p cu-racing --example build-lut -- --rollout` to
+compare open-loop predictions with the uninterrupted Avian car. Pass
+`--output-dir` to evaluate a separate calibration. Only the offline
+campaign reads the files at runtime. The simulator embeds the same bytes
+and validates the tables at startup.
+
+The [predictor](../../examples/cu-racing/src/build_lut/predictor.rs)
+integrates steering, motor current, shaft and differential speeds, chassis
+translation and rotation at 250 Hz with 16 motor and two body substeps.
+It computes suspension travel from the flat road plane. Each contact
+uses two one-dimensional curves generated from the dry tire model.
+
+| Asset | Input | Outputs | Bytes |
+|---|---|---|---:|
+| gain.lut | Wheel load 0–40 N at 0.25 N spacing | Front and rear cornering gains | 1,308 |
+| traction.lut | Combined demand 0–2.5 at 0.01 spacing | Force magnitude divided by friction capacity | 1,024 |
+
+Excess wheel load fails the prediction. Traction holds its final value in
+full sliding. Direction follows the plant's combined-slip law. No map,
+racing line or maneuver label enters the predictor.
+
+Each of three command sequences runs on 96 dry skidpad starts at 5–15 m/s
+with alternating turn direction. After 100 ms under power, initialize two
+predictions once. Both receive identical steering and drivetrain state.
+One receives the full body state. The other starts level at rest height
+with vertical velocity, roll rate and pitch rate zeroed. Compare horizontal
+position and heading at 100, 240, 500 and 1,000 ms without feedback.
+
+| One-second result | Full state RMS (mm) | Full state yaw RMS (deg) | Level start RMS (mm) | Level start yaw RMS (deg) |
+|---|---:|---:|---:|---:|
+| Brake, reverse steering, accelerate | 0.05 | 0.0008 | 110 | 0.49 |
+| Hold steering and full power | 0.40 | 0.0599 | 141 | 5.48 |
+| Countersteer, center under power | 0.24 | 0.0086 | 432 | 7.10 |
+
+In the last group, 81 cars sustained 15–60 degrees of sideslip for at
+least 200 ms under power. Of those, 58 ended below 5 degrees. All runs
+contribute to the error metrics, including failed recoveries. The worst
+one-second position error across all groups was 3.79 mm with full state
+and 1.25 m after leveling. At 240 ms the level-start recovery group
+already had 3.04 degrees RMS yaw error.
+
+These results measure consistency with shared simulator physics. The
+curves still need physical calibration. The live controller still uses
+its existing prediction model.
+
+### Forecasts from navigation and command history
+
+Reproduce the [offline comparison](../../examples/cu-racing/src/tests/navigation/hybrid.rs)
+from the workspace root.
+
+```sh
+cargo test -r -p cu-racing navigation::hybrid -- --include-ignored --nocapture --test-threads=1
+```
+
+Start from rest. At 250 Hz, correct planar position, heading and body
+velocity with the same delayed RTK and IMU fusion output available to the
+driver. Keep the predicted chassis tilt, vertical motion, steering and
+drivetrain state. Correct yaw rate with 30% of the wrapped heading
+prediction error divided by the sample period, capped at 12 rad/s before
+weighting. Using the driver's filtered heading derivative directly gave
+1.85 degrees RMS yaw error on the skidpad at 240 ms. Correcting the model
+rate instead reduced that to 0.14 degrees with 16 motor substeps.
+
+Every 40 ms, copy the observer and both pending commands. Forecast one
+second using the recorded command sequence without further observations.
+The plant supplies scoring data only. Both hybrid forecasts start from
+the same 16-substep observer. The faster one integrates the drivetrain
+four times per 4 ms forecast tick. The table compares it with the live
+bicycle predictor. Each entry is an RMS error across overlapping windows.
+
+| Trace | Starts | Horizon | Position, live / fast (mm) | Yaw, live / fast (deg) |
+|---|---:|---:|---:|---:|
+| Dry lap | 1,056 | 240 ms | 16.18 / 12.56 | 1.41 / 0.36 |
+| Dry lap | 1,056 | 500 ms | 73.55 / 52.57 | 3.00 / 0.55 |
+| Grip loss seed 7 | 1,056 | 500 ms | 74.29 / 52.62 | 3.09 / 0.57 |
+| Skidpad | 144 | 240 ms | 55.80 / 2.14 | 24.19 / 0.15 |
+| Skidpad | 144 | 500 ms | 479.39 / 3.77 | 45.55 / 0.21 |
+
+The scripted skidpad sequence includes launch, powered steering reversals,
+unwinding and braking, reaching 64.5 degrees peak slip. The lap includes
+elevation changes and curbs. The predictor assumes flat dry pavement and
+receives no surface or grade information. At one second the faster forecast
+has 12 mm RMS position error on the skidpad and 202 mm on the dry lap,
+with a worst lap error of 640 mm. Use the lap results when judging
+containment. These tests do not measure closed-loop lap time.
+
+### Prediction cost
+
+Time 15 constant steering and pedal combinations from each dry lap start
+after 32 warmup batches. Include state cloning and the command queue.
+Exclude sensor fusion, observer correction, track projection, constraints,
+objective evaluation and optimization. The solver runs every 20 ms inside
+a synchronous 4 ms tick. The whole graph shares that tick. The following
+release measurements on an Intel Core Ultra X9 388H are host observations.
+
+| Horizon | Median batch live / 16 / 4 substeps (ms) | 4 substeps median per candidate (µs) | 4 substeps batch p99 / max (ms) |
+|---|---:|---:|---:|
+| 240 ms | 0.056 / 1.326 / 0.513 | 34.2 | 0.532 / 0.627 |
+| 500 ms | 0.116 / 2.824 / 1.083 | 72.2 | 1.122 / 1.209 |
+| 1,000 ms | 0.243 / 5.624 / 2.089 | 139.3 | 2.585 / 2.747 |
+
+All 1,056 full-resolution one-second batches exceeded 4 ms. All four-substep
+batches finished inside 4 ms. The hybrid predictor currently runs
+only in the calibration example and tests.
+
+### Variable-resolution preview
+
+Run the [preview campaign](../../examples/cu-racing/src/tests/navigation/hybrid/preview.rs)
+with `cargo test -r -p cu-racing hybrid::preview -- --include-ignored --nocapture --test-threads=1`.
+Interval boundaries refer to application time. The first two 4 ms commands
+are committed. The remaining 101 steering and pedal pairs cover three seconds
+including the queue. Truncating after 91 pairs gives two seconds.
+
+| Time ahead | Command duration | Maximum body step | Motor step |
+|---|---:|---:|---:|
+| 0–200 ms | 4 ms | 4 ms | 1 ms |
+| 200–600 ms | 20 ms | 8 ms | 1–2 ms |
+| 600–1,500 ms | alternating 48 and 52 ms | 12 ms | 1–2 ms |
+| 1,500–3,000 ms | 100 ms | 16 ms | 1–2 ms |
+
+For each of 1,006 overlapping dry lap windows and 94 skidpad windows,
+replay the recorded commands from estimated state at 4 ms. Then average
+the commands within each interval and repeat at 4 ms. Finally increase
+the physics step while keeping those averages. The recorded future
+commands are an offline fixture. A solver would supply its own plan.
+
+At three seconds, averaging alone moved the predicted endpoint by 3.6 cm
+RMS on the lap and 58.5 cm on the skidpad. Changing integration resolution
+then moved it by 6.3 cm and 19.1 cm respectively. These differences are
+paired distances and do not add linearly. Abrupt pedal and steering
+reversals are particularly sensitive to averaging.
+
+Even the original 4 ms command replay missed by 1.49 m RMS on the lap at
+three seconds. To isolate slope effects, project gravity onto the local
+road tangent at each predicted position, using the simulator's 3D survey.
+This diagnostic assumes perfect knowledge of road grade. The live driver
+has only a 2D survey. The approximation omits vertical curvature and banking.
+
+| Horizon | Lap RMS flat | Lap RMS with grade | Worst with grade | Skidpad RMS |
+|---|---:|---:|---:|---:|
+| 600 ms | 7.7 cm | 2.1 cm | 15.2 cm | 1.0 cm |
+| 1.5 s | 44.4 cm | 9.5 cm | 48.0 cm | 11.4 cm |
+| 2 s | 74.7 cm | 15.7 cm | 75.5 cm | 20.1 cm |
+| 3 s | 148.7 cm | 31.3 cm | 148.8 cm | 50.0 cm |
+
+With grade lookup, 15 previews took 2.27 ms median and 2.40 ms p99 at
+two seconds, or 3.15 ms median and 3.31 ms p99 at three seconds on the
+same host. The three-second flat 4 ms baseline took 6.42 ms median.
+Each timing batch varies the first free pedal command and shares the
+remaining plan. No solver, track constraints or navigation costs are
+included. Distant endpoint accuracy alone cannot establish footprint clearance.
+
+### Closed-loop two-second optimizer
+
+Run the [optimizer](../../examples/cu-racing/src/optimizer.rs)
+with `cargo test -r -p cu-racing survey_laps -- --ignored --nocapture`.
+The normal Copper graph supplies navigation. The fixture discards the
+existing driver's commands and sends the optimizer's commands through
+the same delay to Avian. The optimizer receives only navigation, its own
+command history and the dense 3D road survey. The default map driver still has
+a 2D survey. The simulator’s optional `--survey` mode uses the same optimizer
+as this campaign.
+
+Every 20 ms the solver shifts the previous plan, tries three constant
+pedal seeds and searches blocks of pedal and steering adjustments, up to
+18 forecasts. Each forecast covers 500 ticks including two pending commands.
+It holds 99 free commands for five ticks each and the last for three ticks.
+Maximum integration steps grow from 4 to 8 to 12 ms. Steering adjustments
+are relative to feedback on predicted contour error, lateral velocity,
+yaw rate and survey curvature. This restricts the search compared with
+optimizing every actuator sample independently.
+
+The objective rewards displacement projected onto the local road tangent.
+It penalizes contour error, yaw rate, changes in both commands and projected
+body reach beyond 0.82 m from road center. This soft penalty leaves room for
+forecast error. Independent scoring checks the tire shoulders and body against
+the road and curbs every 4 ms. There is no saved line, speed profile, slip
+target or turn identifier in the solver. A trial using change in centerline
+station instead of tangent displacement left the road on dry and seed 42.
+Tangent displacement can reward a longer path through a bend.
+
+| Grip | Standing lap | Minimum body clearance | Peak sideslip | Full power | Full power above 15° slip |
+|---|---:|---:|---:|---:|---:|
+| Dry | 36.592 s | 12.0 cm | 79.54° | 20.064 s | 6.536 s |
+| Seed 7 | 36.396 s | 14.0 cm | 47.89° | 17.408 s | 2.920 s |
+| Seed 42 | 35.872 s | 10.5 cm | 89.82° | 23.124 s | 8.436 s |
+| Seed 2026 | 36.416 s | 5.1 cm | 58.52° | 16.388 s | 2.956 s |
+
+Sideslip uses simulated body velocity above 1 m/s. Full power counts applied
+pedal at or above 99%. The dry lap improved by 6.684 s over the 43.276 s
+line-based controller. These runs cannot isolate how much time sliding saves.
+The extreme angles need validation against measured tires and drivetrain.
+
+One dry run took 2.82 ms median, 4.64 ms p99 and 9.29 ms maximum per solve.
+107 of 1,828 solves exceeded the synchronous 4 ms tick before graph overhead.
+The optimizer remains simulator-only pending timing and robustness work.
+The test rejects uncalibrated forecasts and fails if every candidate is invalid.
+
+### Power on corner exit
+
+Run `cargo test -r -p cu-racing contouring_lap -- --nocapture` to see
+each modeled apex and the gate 50 road sections (about 5 m) later.
+The scorer reports body forward speed, elapsed time, peak sideslip and
+the first request at or above 99% pedal sustained for 25 ticks (100 ms)
+within that window. Zero means already at full request at the apex.
+The test plant sums combined force magnitudes across tires and substeps,
+divides by the corresponding sum of available friction forces each tick,
+then averages that fraction over the sector. This measures grip use in
+the simulator. The driver has no access to those forces.
+
+The smooth-line driver above never sustained full request in any of the
+12 windows. Its strongest positive correction was 0.12. Now when pursuit
+requests positive pedal, MPCC replaces three of the eleven held moves.
+Below 7 m/s they target full pedal at the solve, with zero or ±0.022 rad
+steering correction. Halve that correction after 120 ms. At higher speeds
+try a +0.25 pedal correction instead. Keep the two smaller steering trims
+at +0.12. Only the first 20 ms correction is applied against live pursuit.
+The candidate count, recovery search and braking constraints stay unchanged.
+The 7 m/s threshold is provisional. Offering full pedal at all speeds
+ran 42.668 s but undid 4.63 degrees of yaw on one straight, failing the
+one-degree limit.
+
+| Dry exit | First sustained request after apex | Time over 5 m | Exit speed | Mean grip used |
+| --- | --- | --- | --- | --- |
+| T2 | absent → 864 ms | 1.072 → 1.040 s | 5.26 → 6.02 m/s | 44.6 → 51.6% |
+| T5 | absent → absent | 0.812 → 0.764 s | 7.24 → 7.67 m/s | 50.5 → 59.6% |
+| T11 | absent → 568 ms | 0.940 → 0.880 s | 6.66 → 7.43 m/s | 48.9 → 61.3% |
+
+The dry standing lap took 43.276 s with 7.69 mm RMS line error, 10.6 cm
+minimum body clearance and at most 0.945 degrees of reversed yaw on the
+six straights. Seeds 7, 42 and 2026 took 43.260–43.276 s. Four exits
+sustained full request on dry asphalt (T2, T7, T8A and T11). Steering
+and one shaft command share the available grip. There is no independent
+wheel torque control. The 41% cornering allowance remains conservative.
+Seed 7 reached 1.24 degrees of reversed yaw on the third straight, above
+the dry target. Seeds 42 and 2026 stayed below one degree.
+
+### Timing a powered slide through the exit
+
+Run `cargo test -r -p cu-racing tests::navigation::drift -- --ignored --nocapture --test-threads=1`.
+The offline [corner experiment](../../examples/cu-racing/src/tests/navigation/drift.rs)
+repeats the approach from the grid and substitutes commands at the same
+scoring plane 1.5 m before the apex. It keeps the actuator queue, sensor
+delays and independent tire and shell checks. After that trigger it uses
+estimated pose, slip and yaw change with the fixed road. MPCC continues
+in the background without observing the substituted commands. Each trial
+ends at its scoring gate or on failure. There is no live handoff.
+
+Try 40, 80, 140 and 220 ms of 85% steering with 25% pedal. Hold 65%
+pedal for 160 ms while steering toward 0.2 rad of signed slip. Then
+countersteer above 0.10 rad, otherwise pursue the road center with yaw
+damping and restore full power below 0.05 rad. Require at least 100 ms
+continuously in the 8–30 degree slide band. At the exit require heading
+error below 10 degrees, slip below 2 degrees and yaw rate below 0.3 rad/s.
+Keep over 8 cm clearance throughout. A candidate must beat MPCC on time
+without sacrificing forward speed. The gates are 12, 10, 26 and 15 m
+past T2, T3, T4 and T5 respectively, on their outgoing straights.
+
+**T3 was the only dry win.** The 80 ms pulse reached 11.9 degrees of
+slip and held the band for 180 ms. At the gate it had 1.2 degrees of slip,
+4.9 degrees of heading error and 0.17 rad/s yaw rate. The 40 ms pulse
+was quicker but still rotating at 0.36 rad/s. All T2 and T5 attempts left
+the corridor. T4 produced higher speeds in some trials but lost time
+or failed to settle. These results apply to the tested entries only.
+
+| T3 entry and exit | Dry time | Dry exit speed | Seeds 7, 42 and 2026 |
+| --- | --- | --- | --- |
+| MPCC throughout | 1.420 s | 10.66 m/s | 1.420 s |
+| MPCC for 240 ms then experimental exit | 1.432 s | 10.76 m/s | 1.432 s, failed alignment on all runs including dry |
+| 80 ms pulse and 160 ms powered hold then experimental exit | 1.404 s | 11.04 m/s | 1.408 s, 10.96–10.98 m/s |
+
+The gain is three to four simulation ticks. The next test is to return
+to MPCC with the actual command history and time through T4. A single
+aligned gate does not establish a faster lap or satisfy the live recovery
+check below.
 
 ### Controlled slide experiment
 

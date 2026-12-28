@@ -783,11 +783,22 @@ fn automatic_start_and_manual_takeover() {
 
 #[test]
 fn automatic_pilot_crosses_finish_at_speed() {
+    check_pilot(false, Some(42));
+}
+
+#[test]
+#[ignore = "two interactive laps with the two-second optimizer"]
+fn survey_pilot_crosses_finish_at_speed() {
+    check_pilot(true, None);
+}
+
+fn check_pilot(survey: bool, seed: Option<u32>) {
     // Exercise the interactive FixedUpdate order, including calibration and
     // actuator delay. The navigation scorer samples after the physics step.
     let (mut app, id) = spawn_fixture(Some(track::spawn));
-    app.insert_resource(grip::Grip(Some(42)));
+    app.insert_resource(grip::Grip(seed));
     driving(&mut app);
+    app.insert_non_send(crate::navigation::Pilot::new(survey));
     let mut previous_z = 0.;
     let mut laps = 0;
     for tick in 0..26000 {
@@ -810,4 +821,57 @@ fn automatic_pilot_crosses_finish_at_speed() {
         previous_z = p.z;
     }
     panic!("pilot completed {laps} laps");
+}
+
+#[test]
+fn embedded_skidpad_matches_plant_and_calibration() {
+    let responses = SkidpadResponses::embedded();
+    let record: serde_json::Value = serde_json::from_str(responses.calibration).unwrap();
+    let digest = blake3::hash(include_bytes!("../assets/skidpad.lut"));
+    assert_eq!(record["blake3"], digest.to_hex().as_str());
+    for (name, bytes) in [
+        ("gain.lut", include_bytes!("../assets/gain.lut").as_slice()),
+        (
+            "traction.lut",
+            include_bytes!("../assets/traction.lut").as_slice(),
+        ),
+    ] {
+        assert_eq!(
+            record["tires"][name]["blake3"],
+            blake3::hash(bytes).to_hex().as_str()
+        );
+    }
+    assert_eq!(record["hz"], HZ);
+    assert_eq!(
+        record["parameters"]["mass_kg"],
+        serde_json::json!(car::MASS)
+    );
+
+    let (mut app, id) = fixture();
+    let mut car = app.world_mut().entity_mut(id);
+    car.get_mut::<Car>().unwrap().motor.speed = 7.;
+    car.get_mut::<LinearVelocity>().unwrap().0 = Vec3::NEG_Z * 7.;
+    app.insert_resource(Controls {
+        steer: 0.5,
+        pedal: 1.,
+    });
+    advance(&mut app, 25);
+    let car = app.world().entity(id);
+    let q = car.get::<Rotation>().unwrap().0;
+    let local = q.inverse() * car.get::<LinearVelocity>().unwrap().0;
+    let mut predicted = [0.; 13];
+    assert!(
+        responses
+            .table
+            .sample(&[7., 0., 0., 0.5, 1.], &mut predicted)
+    );
+    assert!((predicted[3] + local.z).abs() < 0.001);
+    assert!((predicted[4] + local.x).abs() < 0.001);
+    assert!((predicted[5] - car.get::<AngularVelocity>().unwrap().y).abs() < 0.001);
+    assert!(predicted[5] > 0.);
+    assert!(
+        !responses
+            .table
+            .sample(&[17., 0., 0., 0., 0.], &mut predicted)
+    );
 }

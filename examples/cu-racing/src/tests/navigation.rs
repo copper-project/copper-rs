@@ -1,3 +1,5 @@
+mod drift;
+mod hybrid;
 use super::{Controls, fixture};
 use crate::navigation::{Response, Rig, Sample};
 use avian3d::prelude::{AngularVelocity, LinearVelocity, Position, Rotation};
@@ -43,6 +45,7 @@ fn brake_on_rtk_dropout() -> CuResult<()> {
 
 #[derive(PartialEq)]
 enum Scenario {
+    Pure(Option<u32>),
     Mpcc,
     Mpc,
     Slide,
@@ -82,6 +85,18 @@ fn clearance(
 }
 
 fn run(scenario: Scenario) -> CuResult<usize> {
+    simulate(scenario, None)
+}
+
+fn simulate(scenario: Scenario, sector: Option<&mut drift::Sector>) -> CuResult<usize> {
+    record(scenario, sector, &mut Vec::new())
+}
+
+fn record(
+    scenario: Scenario,
+    mut sector: Option<&mut drift::Sector>,
+    trace: &mut Vec<Frame>,
+) -> CuResult<usize> {
     let lap = scenario != Scenario::Slide;
     let dropout = scenario == Scenario::Dropout;
     let (mut world, id) = if lap {
@@ -89,11 +104,11 @@ fn run(scenario: Scenario) -> CuResult<usize> {
     } else {
         fixture()
     };
-    if let Scenario::TireLoss(seed) = scenario {
+    if let Scenario::TireLoss(seed) | Scenario::Pure(Some(seed)) = scenario {
         world.insert_resource(crate::grip::Grip(Some(seed)));
         eprintln!("grip seed {seed}");
     }
-    let mut trace = Vec::new();
+
     // Six 10 m sections where the original line induced repeated reversals.
     // Integrate each yaw direction separately, including between gates.
     const STRAIGHTS: [usize; 6] = [800, 1300, 1700, 2100, 2200, 3400];
@@ -105,6 +120,7 @@ fn run(scenario: Scenario) -> CuResult<usize> {
     let reference: Vec<_> = cu_racing_driver::track::racing_curve(5)
         .map(|[east, north]| Vec3::new(-north, 0., -east))
         .collect();
+    let mut crossings = Vec::new();
     let mut wide = [f32::NAN; 12];
     let mut localization = [f32::NAN; 12];
     let mut squared = 0_f32;
@@ -135,7 +151,11 @@ fn run(scenario: Scenario) -> CuResult<usize> {
     } else {
         Rig::new(initial)?
     };
+    let mut pure = matches!(scenario, Scenario::Pure(_)).then(hybrid::Optimizer::new);
     let mut peak = 0f32;
+    let mut peak_slip = 0f32;
+    let mut powered_slide = 0usize;
+    let mut full = 0usize;
     for step in 0usize..500 + if lap { 21250 } else { 1450 } {
         let tick = step.saturating_sub(500);
         if lap || step <= 500 {
@@ -179,8 +199,23 @@ fn run(scenario: Scenario) -> CuResult<usize> {
 
         if lap {
             peak = peak.max(v.length());
-            let c =
-                command.unwrap_or_else(|| panic!("no drive at {tick}, gate {gate}, {observed:?}"));
+            let c = if let Some(ctrl) = &mut pure {
+                let body = q.inverse() * v;
+                let slip = if body.xz().length() >= 1. {
+                    (-body.x).atan2(-body.z).abs().to_degrees()
+                } else {
+                    0.
+                };
+                peak_slip = peak_slip.max(slip);
+                if queue[tick % 3].pedal >= 0.99 {
+                    full += 1;
+                    powered_slide += usize::from(slip > 15.);
+                }
+                ctrl.drive(observed.as_ref().expect("localization"))
+                    .expect("valid forecast")
+            } else {
+                command.unwrap_or_else(|| panic!("no drive at {tick}, gate {gate}, {observed:?}"))
+            };
             if dropout {
                 if tick == 500 {
                     eprintln!("dropout begins at {} m/s", v.length());
@@ -210,6 +245,7 @@ fn run(scenario: Scenario) -> CuResult<usize> {
                 trace.push(Frame {
                     nav: observed.clone().unwrap(),
                     command: c,
+                    utilization: car.get::<crate::car::Car>().unwrap().motor.utilization,
                     truth: [
                         -p.z,
                         -p.x,
@@ -219,7 +255,7 @@ fn run(scenario: Scenario) -> CuResult<usize> {
                     ],
                 });
             }
-            if scenario == Scenario::Mpcc && trace.len() >= 2 {
+            if matches!(scenario, Scenario::Mpcc | Scenario::TireLoss(_)) && trace.len() >= 2 {
                 let i = trace.len() - 1;
                 let delta = trace[i].truth[2] - trace[i - 1].truth[2];
                 let yaw = delta.sin().atan2(delta.cos());
@@ -283,12 +319,26 @@ fn run(scenario: Scenario) -> CuResult<usize> {
                         body_margin.min(clearance(road, gate, p + q * Vec3::new(x, 0., z)).0);
                 }
             }
+            let crossed =
+                offset.dot(forward) >= 0. && (last_position - section.center).dot(forward) < 0.;
+            if let Some(trial) = sector.as_deref_mut()
+                && let Some(elapsed) = trial.sample(
+                    crossed.then_some(gate),
+                    course,
+                    trace,
+                    &mut queue[tick % 3],
+                    omega.y,
+                    tire_margin.min(body_margin),
+                )
+            {
+                return Ok(elapsed);
+            }
             assert!(
                 tire_margin > 0. && body_margin > 0.,
                 "exit at {tick}, gate {gate}, tire {tire_margin}, body {body_margin}"
             );
-            if offset.dot(forward) >= 0. && (last_position - section.center).dot(forward) < 0. {
-                if !dropout && scenario != Scenario::Center {
+            if crossed {
+                if !dropout && scenario != Scenario::Center && pure.is_none() {
                     // Compare at the same road cross-section, independent of speed
                     // or steering lookahead. Both traces cross the plane between samples.
                     let crossing = |a: Vec3, b: Vec3| {
@@ -322,6 +372,9 @@ fn run(scenario: Scenario) -> CuResult<usize> {
                         localization[k] = -side * (estimate - p).dot(section.right);
                     }
                 }
+                if matches!(scenario, Scenario::Mpcc | Scenario::TireLoss(_)) {
+                    crossings.push(trace.len() - 1);
+                }
                 gate += 1;
                 if gate > road.len() {
                     eprintln!(
@@ -330,6 +383,22 @@ fn run(scenario: Scenario) -> CuResult<usize> {
                     eprintln!(
                         "Peak inside curb overlap in meters, tread shoulder {tread:?}, contact center {ray:?}"
                     );
+                    if let Scenario::TireLoss(seed) | Scenario::Pure(Some(seed)) = scenario {
+                        eprintln!("seed {seed} peak grip loss {worst_loss}");
+                        assert!((0.10..=0.15).contains(&worst_loss));
+                    } else {
+                        assert_eq!(worst_loss, 0.);
+                    }
+
+                    if let Some(ctrl) = pure {
+                        eprintln!(
+                            "peak actual slip {peak_slip:.2} deg, full power {} ms including {} ms above 15 deg",
+                            full * 4,
+                            powered_slide * 4
+                        );
+                        ctrl.report();
+                        return Ok(tick);
+                    }
                     if scenario != Scenario::Center {
                         let rms = (squared / road.len() as f32).sqrt();
                         eprintln!(
@@ -340,32 +409,29 @@ fn run(scenario: Scenario) -> CuResult<usize> {
                         }
                         if matches!(scenario, Scenario::Mpcc | Scenario::TireLoss(_)) {
                             assert!(rms < 0.012 && peak > 12.);
+                            score_exits(trace, &crossings, course.turns);
+                            assert!(tick < 10900, "standing lap took {tick} ticks");
                         }
                         assert!(rms < 0.025 && wide.iter().all(|d| d.abs() < 0.045));
                         assert!(localization.iter().all(|d| d.abs() < 0.02));
                     }
-                    if let Scenario::TireLoss(seed) = scenario {
-                        eprintln!("seed {seed} peak grip loss {worst_loss}");
-                        assert!((0.10..=0.15).contains(&worst_loss));
-                    } else {
-                        assert_eq!(worst_loss, 0.);
-                    }
-
                     if scenario == Scenario::Center {
                         assert!(max_error < 0.2);
                     } else {
                         assert!(body_margin > 0.08 && tire_margin > 0.08);
                         assert!(tread.iter().filter(|x| **x > 0.).count() >= 8);
                     }
-                    if scenario == Scenario::Mpcc {
+                    if matches!(scenario, Scenario::Mpcc | Scenario::TireLoss(_)) {
                         // The smaller of the two totals is yaw undone within
                         // the section. A smooth one-way bend contributes zero.
                         let reversed = turns.map(|[left, right]| left.min(right).to_degrees());
                         eprintln!("Reversed yaw per straight in degrees {reversed:?}");
-                        assert!(reversed.iter().all(|&angle| angle < 1.));
+                        if scenario == Scenario::Mpcc {
+                            assert!(reversed.iter().all(|&angle| angle < 1.));
+                        }
                     }
                     if !trace.is_empty() {
-                        score_predictions(&trace);
+                        score_predictions(trace);
                     }
                     return Ok(tick);
                 }
@@ -414,7 +480,44 @@ fn run(scenario: Scenario) -> CuResult<usize> {
 struct Frame {
     nav: cu_gnss_imu::Navigation,
     command: cu_racing_driver::track::Drive,
+    utilization: f32,
     truth: [f32; 5],
+}
+
+// Compare at fixed road gates, even when the fastest line moves the
+// speed minimum. Each entry is the first sample past gate index + 1.
+fn score_exits(trace: &[Frame], crossings: &[usize], turns: [usize; 12]) {
+    for (k, gate) in turns.into_iter().enumerate() {
+        let start = gate - 1;
+        let exit = &trace[crossings[start]..=crossings[start + 50]];
+        let full = exit
+            .windows(25)
+            .position(|w| w.iter().all(|f| f.command.pedal >= 0.99))
+            .map(|i| i * 4);
+        let grip = 100. * exit.iter().map(|f| f.utilization).sum::<f32>() / exit.len() as f32;
+        let slip = exit
+            .iter()
+            .map(|f| f.truth[4].abs())
+            .fold(0_f32, f32::max)
+            .to_degrees();
+        let turn = [
+            "1", "2", "3", "4", "5", "6", "7", "8", "8A", "9", "10", "11",
+        ][k];
+        eprintln!(
+            "T{turn} +5 m in {} ms, {:.2} to {:.2} m/s, sustained full power {}, peak slip {slip:.1} deg, mean grip {grip:.1}%",
+            (exit.len() - 1) * 4,
+            exit[0].truth[3],
+            exit.last().unwrap().truth[3],
+            full.map_or_else(|| "absent".to_owned(), |ms| format!("at {ms} ms"))
+        );
+
+        // Both slow hairpins must convert the extra throttle into speed.
+        if turn == "2" || turn == "11" {
+            let (deadline, speed) = if turn == "2" { (920, 5.8) } else { (650, 7.2) };
+            assert!(full.is_some_and(|ms| ms <= deadline), "T{turn} throttle");
+            assert!(exit.last().unwrap().truth[3] > speed, "T{turn} speed");
+        }
+    }
 }
 
 // Condition each open-loop rollout on the recorded inputs. No subsequent

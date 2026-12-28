@@ -4,15 +4,15 @@ use avian3d::prelude::*;
 use bevy::prelude::*;
 
 // F1TENTH Gym reference in doc/design/f1tenth-gym.json.
-const MASS: f32 = 3.74;
-const LF: f32 = 0.15875;
-const LR: f32 = 0.17145;
-const HEIGHT: f32 = 0.074;
-const MU: f32 = 1.0489;
+pub(crate) const MASS: f32 = 3.74;
+pub(crate) const LF: f32 = 0.15875;
+pub(crate) const LR: f32 = 0.17145;
+pub(crate) const HEIGHT: f32 = 0.074;
+pub(crate) const MU: f32 = 1.0489;
 
-const SPRING: f32 = 640.0; // N/m per corner
-const DAMPING: f32 = 24.0; // N s/m
-const HALF_TRACK: f32 = 0.127;
+pub(crate) const SPRING: f32 = 640.0; // N/m per corner
+pub(crate) const DAMPING: f32 = 24.0; // N s/m
+pub(crate) const HALF_TRACK: f32 = 0.127;
 // Provisional Slash 4x4 alignment, per side. Positive yaw points left.
 #[derive(Resource)]
 pub struct Alignment {
@@ -46,7 +46,7 @@ pub enum BodyStyle {
 pub struct Aerodynamics {
     pub style: BodyStyle,
     shell_area: f32,
-    center_z: f32,
+    pub(crate) center_z: f32,
 }
 
 impl Default for Aerodynamics {
@@ -62,7 +62,7 @@ impl Default for Aerodynamics {
 
 impl Aerodynamics {
     // Still air. The CdA values and net pressure coefficient are estimates.
-    fn forces(&self, velocity: Vec3, forward: Vec3, up: Vec3) -> (Vec3, Vec3) {
+    pub(crate) fn forces(&self, velocity: Vec3, forward: Vec3, up: Vec3) -> (Vec3, Vec3) {
         const HALF_DENSITY: f32 = 0.5 * 1.225;
         const PRESSURE_COEFFICIENT: f32 = 0.05;
         let drag_area = match self.style {
@@ -117,6 +117,29 @@ pub fn mount(i: usize) -> Vec3 {
     Vec3::new(x, 0., if i < 2 { -LF } else { LR })
 }
 
+pub(crate) const INERTIA: Vec3 = Vec3::new(0.041, 0.04712, 0.019);
+
+pub(crate) fn servo(angle: f32, command: f32, dt: f32) -> f32 {
+    let error = command * 0.4189 - angle;
+    angle + (error * dt / (0.024 + dt)).clamp(-3.2 * dt, 3.2 * dt)
+}
+
+pub(crate) fn wheel_angle(front: bool, offset: Vec3, steering: f32, alignment: &Alignment) -> f32 {
+    // Ackermann steering, positive to the left.
+    if front {
+        steering
+            .tan()
+            .atan2(1. + offset.x * steering.tan() / (LF + LR))
+    } else {
+        offset.x.signum() * alignment.rear_toe
+    }
+}
+
+pub(crate) fn rest_length(front: bool) -> f32 {
+    let share = if front { LR } else { LF } / (LF + LR);
+    HEIGHT + MASS * 9.81 * share / (2. * SPRING)
+}
+
 pub fn chassis() -> impl Bundle {
     (
         Car::default(),
@@ -124,7 +147,7 @@ pub fn chassis() -> impl Bundle {
         RigidBody::Dynamic,
         SleepingDisabled,
         Mass(MASS),
-        AngularInertia::new(Vec3::new(0.041, 0.04712, 0.019)),
+        AngularInertia::new(INERTIA),
         Collider::cuboid(0.22, 0.076, 0.48),
         ColliderDensity(0.),
     )
@@ -144,8 +167,7 @@ pub fn drive(
         let q = body.rotation();
         let up = q * Vec3::Y;
 
-        let error = input.steer * 0.4189 - car.steering;
-        let steering = car.steering + (error * dt / (0.024 + dt)).clamp(-3.2 * dt, 3.2 * dt);
+        let steering = servo(car.steering, input.steer, dt);
         car.steering = steering;
         let mut contacts = [Contact::default(); 4];
         let command = input.pedal.clamp(-1., 1.);
@@ -155,17 +177,9 @@ pub fn drive(
             wheel.grip_loss = 0.;
             let front = i < 2;
             let offset = mount(i);
-            // Ackermann steering, positive to the left.
-            wheel.steer = if front {
-                steering
-                    .tan()
-                    .atan2(1. + offset.x * steering.tan() / (LF + LR))
-            } else {
-                offset.x.signum() * alignment.rear_toe
-            };
+            wheel.steer = wheel_angle(front, offset, steering, &alignment);
             let origin = body.position() + q * offset;
-            let share = if front { LR } else { LF } / (LF + LR);
-            let rest = HEIGHT + MASS * 9.81 * share / (2. * SPRING);
+            let rest = rest_length(front);
 
             let Some(hit) = spatial.cast_ray_predicate(
                 origin,
@@ -223,6 +237,20 @@ pub fn drive(
             body.apply_force_at_point(lift, point);
         }
     }
+}
+
+/// Shared fixed-rate plant for the simulator and offline measurements.
+pub const HZ: f64 = 250.;
+
+pub fn simulation(app: &mut App) {
+    app.add_plugins(PhysicsPlugins::default())
+        .insert_resource(Time::<Fixed>::from_hz(HZ))
+        .insert_resource(SubstepCount(2))
+        .init_resource::<crate::grip::Grip>()
+        .init_resource::<Controls>()
+        .init_resource::<Alignment>()
+        .init_resource::<Aerodynamics>()
+        .add_systems(FixedUpdate, drive);
 }
 
 #[cfg(test)]
