@@ -138,7 +138,7 @@ impl Rig {
             previous = v;
             let imu =
                 ImuPayload::from_raw(sensor_axes(specific), sensor_axes(q.inverse() * omega), 20.);
-            if step % 25 == 0 {
+            if step.is_multiple_of(25) {
                 let arm = q * Vec3::Y * 0.12;
                 pending = Some((clock.now(), receiver(p + arm, v + omega.cross(arm))));
             }
@@ -182,6 +182,10 @@ impl Rig {
 }
 
 pub struct Pilot {
+    #[cfg(feature = "mapping")]
+    pub(crate) mapping: bool,
+    #[cfg(feature = "mapping")]
+    pub(crate) mission: crate::mapping::Mission,
     #[cfg(feature = "lidar")]
     sensors: Option<crate::lidar::Sensors>,
     #[cfg(feature = "lidar")]
@@ -203,6 +207,10 @@ impl Pilot {
             sensors: None,
             #[cfg(feature = "lidar")]
             scan: None,
+            #[cfg(feature = "mapping")]
+            mapping: false,
+            #[cfg(feature = "mapping")]
+            mission: Default::default(),
             survey: survey.then(crate::optimizer::Optimizer::new),
             stopped: false,
             rig: None,
@@ -235,6 +243,16 @@ pub fn automatic_input(
         let reading = sensors
             .sample(&spatial, p.0, q.0, v.0, omega.0, vehicle.motor.speed)
             .expect("sensor sample");
+        #[cfg(feature = "mapping")]
+        if pilot.mapping {
+            let slot = pilot.ticks % 2;
+            *input = pilot.queue[slot];
+            let (command, status) = pilot.mission.step(&reading);
+            pilot.status = status;
+            pilot.queue[slot] = command;
+            pilot.scan = reading.scan;
+            return;
+        }
         pilot.scan = reading.scan;
     }
     if pilot.rig.is_none() {

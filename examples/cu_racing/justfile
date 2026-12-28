@@ -1,10 +1,10 @@
 # Run the original dry MPCC or pass simulator options.
 race *args:
-    cargo run -r -- {{args}}
+    cargo run -r --no-default-features -- {{args}}
 
 # Run the same controller with physical track borders.
 borders *args:
-    cargo run -r --features borders -- {{args}}
+    cargo run -r --no-default-features --features borders -- {{args}}
 
 # Train the MPCC response table on the dry skidpad. Pass --check to verify.
 train *args:
@@ -12,4 +12,8 @@ train *args:
 
 # Run MPCC with the simulated Hokuyo and shaft encoder in parallel.
 lidar *args:
-    cargo run -r --features lidar -- {{args}}
+    cargo run -r --no-default-features --features lidar -- {{args}}
+
+# Survey twice from the borders and start the two-second MPCC.
+survey *args:
+    cargo run -r --features mapping -- {{args}}
