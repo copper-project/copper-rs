@@ -90,7 +90,7 @@ fn main() {
         ..default()
     })
     .insert_resource(ClearColor(Color::srgb_u8(149, 198, 226)))
-    .add_systems(Startup, (track::spawn, setup, model::spawn))
+    .add_systems(Startup, (track::spawn, setup, model::spawn, lines::setup))
     .add_systems(
         PreUpdate,
         (reset, model::select_body).after(bevy::input::InputSystems),
@@ -421,7 +421,7 @@ fn telemetry(
         None => "Dry asphalt".to_owned(),
     };
     text.0 = format!(
-        "COPPER   /   1:10      {:.1} m/s    {:.0} km/h\nRoll {:+.1}°    Pitch {:+.1}°    Sideslip {:+.1}°\nMotor {:5.0} rpm    {:+5.1} A\nPower {:3.0}%   Brake {:3.0}%   Front Fx {share}\nSteer {:+5.1}°   Load L / R     Slip L / R\nFront       {:4.1} / {:4.1} N    {:+4.0} / {:+4.0} %\nRear        {:4.1} / {:4.1} N    {:+4.0} / {:+4.0} %\n{source}    Steer request {:+4.0}%\n{:?}    Downforce {:.2} N\nD  Center diff  {:?}    M Map   Backspace Rejoin\nA  Power     Z  Brake     P  Pad / track\n, .  Steer   C  View   V  Body   R  Reset\nTab  Auto / manual   L  Lines   G  New grip\n{surface}\nGreen  Racing   Yellow  Driven",
+        "COPPER   /   1:10      {:.1} m/s    {:.0} km/h\nRoll {:+.1}°    Pitch {:+.1}°    Sideslip {:+.1}°\nMotor {:5.0} rpm    {:+5.1} A\nPower {:3.0}%   Brake {:3.0}%   Front Fx {share}\nSteer {:+5.1}°   Load L / R     Slip L / R\nFront       {:4.1} / {:4.1} N    {:+4.0} / {:+4.0} %\nRear        {:4.1} / {:4.1} N    {:+4.0} / {:+4.0} %\n{source}    Steer request {:+4.0}%\n{:?}    Downforce {:.2} N\nD  Center diff  {:?}    M Map   Backspace Rejoin\nA  Power     Z  Brake     P  Pad / track\n, .  Steer   C  View   V  Body   R  Reset\nTab  Auto / manual   L  Driven trail   G  New grip\n{surface}",
         v.length(),
         v.length() * 3.6,
         roll.to_degrees(),

@@ -53,7 +53,7 @@ pub struct Mission {
     pub road: Vec<Section>,
 
     missing: usize,
-    stopped: bool,
+    pub stopped: bool,
     #[serde(skip)]
     pub matches: Vec<(Vec3, Vec3)>,
     ticks: usize,
@@ -270,14 +270,24 @@ pub(crate) trait Race:
 {
     type Calibration: Default + Send + Sync + 'static;
     const LABEL: &'static str;
-    fn command(&mut self, state: &Mission, calibration: &Self::Calibration) -> Option<Controls>;
+    fn command(
+        &mut self,
+        state: &Mission,
+        calibration: &Self::Calibration,
+        #[cfg(all(feature = "twin", not(feature = "pursuit")))] prediction: Option<&mut Vec<Vec3>>,
+    ) -> Option<Controls>;
 }
 
 #[cfg(not(feature = "pursuit"))]
 impl Race for crate::optimizer::Optimizer {
     type Calibration = crate::optimizer::Model;
     const LABEL: &'static str = "LIDAR   2 s MPCC";
-    fn command(&mut self, m: &Mission, model: &Self::Calibration) -> Option<Controls> {
+    fn command(
+        &mut self,
+        m: &Mission,
+        model: &Self::Calibration,
+        #[cfg(feature = "twin")] prediction: Option<&mut Vec<Vec3>>,
+    ) -> Option<Controls> {
         let body = m.rotation.inverse() * m.velocity;
         let mut nav = cu_racing_driver::predictor::State::default();
         nav.east = -m.position.z;
@@ -285,7 +295,13 @@ impl Race for crate::optimizer::Optimizer {
         nav.yaw = crate::optimizer::heading(m.rotation);
         nav.forward = -body.z;
         nav.left = -body.x;
-        let c = self.drive(&nav, &m.road, model)?;
+        let c = self.drive(
+            &nav,
+            &m.road,
+            model,
+            #[cfg(feature = "twin")]
+            prediction,
+        )?;
         Some(Controls {
             steer: c.angle.get::<cu29::units::si::angle::radian>() / 0.4189,
             pedal: c.pedal,
@@ -331,6 +347,9 @@ pub(crate) struct Driver<C: Race> {
     control: C,
     #[reflect(ignore)]
     calibration: C::Calibration,
+    #[cfg(all(feature = "twin", not(feature = "pursuit")))]
+    #[reflect(ignore)]
+    pub prediction: Option<Vec<Vec3>>,
 }
 
 impl<C: Race> Driver<C> {
@@ -368,6 +387,8 @@ impl<C: Race + 'static> CuTask for Driver<C> {
             mission: default(),
             control: default(),
             calibration: default(),
+            #[cfg(all(feature = "twin", not(feature = "pursuit")))]
+            prediction: None,
         })
     }
     fn process(
@@ -389,7 +410,12 @@ impl<C: Race + 'static> CuTask for Driver<C> {
             m.update(input.0.payload(), &imu, speed);
             if !m.stopped {
                 command = if !m.road.is_empty() {
-                    self.control.command(m, &self.calibration)
+                    self.control.command(
+                        m,
+                        &self.calibration,
+                        #[cfg(all(feature = "twin", not(feature = "pursuit")))]
+                        self.prediction.as_mut(),
+                    )
                 } else {
                     let grade = (m.rotation * Vec3::NEG_Z).y;
                     let pedal = if m.trace.is_empty() {

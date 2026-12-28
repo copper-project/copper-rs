@@ -30,8 +30,9 @@ The simulator models rolling acquisition, occlusion and millimeter range
 quantization. Reflectivity, bias and packet loss still need hardware validation.
 
 Use `just race` for MPCC or `just pursuit` for pure pursuit. Both run
-the same survey with physical borders. The green overlay is for visual
-comparison only. Use `just train` to regenerate the dry skidpad calibration.
+the same survey with physical borders. After survey closure the Twin shows
+the measured reference and, for MPCC, the latest two-second prediction.
+Use `just train` to regenerate the dry skidpad calibration.
 
 Open the resolved [Copper graph](../../examples/cu_racing/copperconfig.ron)
 with `just graph` or `just graph pursuit`. The `pursuit` Cargo feature selects
@@ -55,7 +56,8 @@ If navigation or prediction fails after launch, the car brakes until reset.
 | V | Cycle the shell, electronics deck and bare chassis with their aerodynamic profiles |
 | D | Toggle center differential damping between Soft (default) and Stiff (previous). The selection survives resets. |
 | M | Hold for an overhead view of the whole circuit. Driving continues. |
-| L | Toggle the green racing line and yellow driven path. These overlays use simulator pose only for display. |
+| L | Toggle the translucent driven trail. It uses simulator pose only for display. |
+| X | Hold to zoom the Twin around the estimated car position. |
 | Backspace | Take manual control and rejoin the nearest section facing forward, or reset on the skidpad |
 | P | Take manual control and switch between the circuit and the paved skidpad |
 | R | Reset pose, velocities, steering and wheel state on the same surface |
@@ -668,8 +670,9 @@ rate and lap-time spread over a published seed set.
   it checks that captures omit driver outputs, reconstructed commands
   agree each tick and both sides build the same reference.
 
-- [x] Offline racing line. From `examples/cu_racing/driver`, regenerate with
-  `cargo run -r --example racing_line > laguna-line-v1.csv`. The
+- [x] Offline line comparison. The simulator and Twin never load this output.
+  From `examples/cu_racing/driver`, run
+  `cargo run -r --example racing_line > /tmp/racing-line.csv`. The
   [optimizer](../../examples/cu_racing/driver/examples/racing_line.rs)
   updates all 720 lateral offsets together with accelerated projected
   gradient descent. It penalizes heading changes, variation in those
