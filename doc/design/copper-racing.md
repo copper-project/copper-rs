@@ -36,9 +36,9 @@ Run `cargo test -p cu-racing` for headless checks. See
 | R | Reset pose, velocities, steering and wheel state on the same surface |
 | G | Restart with the next grip seed |
 
-The interactive simulator chooses a fresh asphalt grip seed on launch.
+The interactive simulator chooses a fresh tire grip seed on launch.
 The HUD shows the seed and the largest current loss at a loaded tire.
-Use `CU_RACING_GRIP_SEED=42 cargo run -r -p cu-racing` to replay a surface
+Use `CU_RACING_GRIP_SEED=42 cargo run -r -p cu-racing` to replay a run
 or set the value to `dry` for the original uniform asphalt.
 
 The hood camera follows chassis roll, pitch and yaw directly. Its fixed 60°
@@ -754,18 +754,17 @@ rate and lap-time spread over a published seed set.
   Minimum-time planning with combined tire forces and online adaptation
   remain open.
 
-- [x] Seeded asphalt grip. The simulator samples a fixed spatial field at
-  each tire contact. One in five lattice nodes on average has 5–15% loss
-  relative to dry friction. Smooth interpolation gives an isolated patch
-  about 1.5 m width at half strength along each axis. Neighboring patches
-  can merge. These are estimates for routine variation pending surface
-  measurements. Grass is unchanged. Neither the seed nor the losses enter
-  the Copper graph. The same seed repeats on subsequent laps.
+- [x] Seeded tire adhesion. Each loaded tire sees an independent sequence
+  of 3–8 cm pulses separated by 1–4 m of absolute tread travel on pavement.
+  The provisional parabolic loss peaks at 5–15% and scales combined tire
+  force in each of 16 drivetrain substeps per 4 ms tick. At 7 m/s rolling
+  speed a pulse lasts about 4–11 ms. Wheelspin follows the torque balance.
+  Grass and airborne travel pause the sequence. R restarts the sequence
+  and G changes the seed. Following laps continue from the previous lap.
+  Neither the seed nor the losses enter Copper. This replaces the earlier
+  1.5 m spatial field. These estimates model brief tire variation only.
+  A fixed spill that several wheels encounter needs a separate road model.
   Run `cargo test -r -p cu-racing seeded_grip_laps -- --nocapture`.
-  Seeds 7, 42 and 2026 took 60.580, 60.588 and 60.584 s from rest at the
-  7 m/s target. All passed the dry lap clearance criteria with 14.0–14.6%
-  peak loss at a loaded tire. This small sample does not establish
-  recoverability on wet or contaminated pavement.
 
 - [x] The map driver waits for the first usable estimate, then latches
   half brake with centered steering on loss of a valid command. Restart

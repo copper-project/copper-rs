@@ -175,8 +175,8 @@ fn reset(
     if !window.focused {
         *input = default();
     }
-    let new_surface = keys.just_pressed(KeyCode::KeyG);
-    if new_surface {
+    let new_seed = keys.just_pressed(KeyCode::KeyG);
+    if new_seed {
         grip.0 = Some(grip.0.map_or(0, |seed| seed.wrapping_add(1)));
     }
     let toggle = keys.just_pressed(KeyCode::Tab);
@@ -204,7 +204,7 @@ fn reset(
                 CenterDiff::Stiff => CenterDiff::Soft,
             };
         }
-        let restart = new_surface || automatic || switch || keys.just_pressed(KeyCode::KeyR);
+        let restart = new_seed || automatic || switch || keys.just_pressed(KeyCode::KeyR);
         if restart || keys.just_pressed(KeyCode::Backspace) || position.y < -2.5 {
             *input = default();
             if automatic
@@ -377,7 +377,7 @@ fn telemetry(
                 .filter(|w| w.load > 0.)
                 .map(|w| w.grip_loss)
                 .fold(0_f32, f32::max);
-            format!("Seed {seed}    Grip loss {:.1}%", 100. * loss)
+            format!("Seed {seed}    Tire loss {:.1}%", 100. * loss)
         }
         None => "Dry asphalt".to_owned(),
     };

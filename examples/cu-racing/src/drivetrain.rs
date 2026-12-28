@@ -59,6 +59,7 @@ pub struct Drivetrain {
 pub struct Contact {
     pub velocity: Vec2,
     pub mu: f32,
+    pub grip_seed: Option<u32>,
     pub normal: Vec3,
     pub forward: Vec3,
     pub point: Vec3,
@@ -182,9 +183,14 @@ impl Drivetrain {
                     -cornering_gain(i < 2, wheel.load) * wheel.angle,
                 );
                 let tread_velocity = c.velocity - Vec2::X * speeds[i];
+                let loss = c.grip_seed.map_or(0., |seed| {
+                    wheel.adhesion.advance(seed, i, speeds[i].abs() * h)
+                });
+                wheel.grip_loss = wheel.grip_loss.max(loss);
                 let force = traction_vector(demand, tread_velocity, c.velocity.length())
                     * wheel.load
-                    * c.mu;
+                    * c.mu
+                    * (1. - loss);
                 sum[i] += force;
                 force.x
             });
@@ -197,6 +203,34 @@ impl Drivetrain {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tire_loss_increases_slip_under_power() {
+        let mut motor = Drivetrain {
+            speed: 7.,
+            ..Default::default()
+        };
+        let mut wheels = [Wheel {
+            load: 9.,
+            ..Default::default()
+        }; 4];
+        let mut contacts = [Contact {
+            velocity: Vec2::X * 7.,
+            mu: 1.,
+            ..Default::default()
+        }; 4];
+        contacts[0].grip_seed = Some(42);
+        // Equal front loads and road speeds isolate the differential response.
+        for _ in 0..200 {
+            motor.integrate(&mut wheels, &contacts, 0.8, 0.004);
+            if wheels[0].grip_loss > 0.04 {
+                assert!(wheels[0].slip > wheels[1].slip);
+                assert_eq!(wheels[1].grip_loss, 0.);
+                return;
+            }
+        }
+        panic!("no loaded tire transient");
+    }
 
     #[test]
     fn tire_curve_reaches_friction_limit_before_sliding() {
