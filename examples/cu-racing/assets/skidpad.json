@@ -1,0 +1,100 @@
+{
+  "axes_min_max_count": [
+    [
+      1.0,
+      16.0,
+      6
+    ],
+    [
+      -35.0,
+      35.0,
+      9
+    ],
+    [
+      -4.0,
+      4.0,
+      5
+    ],
+    [
+      -1.0,
+      1.0,
+      5
+    ],
+    [
+      -1.0,
+      1.0,
+      5
+    ]
+  ],
+  "blake3": "df93ca0318a288ed87efed446d81a58bb791f2f3c0f227692b27a384640c80ff",
+  "hz": 250.0,
+  "inputs": [
+    "speed_m_s",
+    "sideslip_deg",
+    "yaw_rate_rad_s",
+    "steer_normalized",
+    "pedal_normalized"
+  ],
+  "outputs": [
+    "forward_m",
+    "left_m",
+    "yaw_rad",
+    "body_forward_m_s",
+    "body_left_m_s",
+    "yaw_rate_rad_s",
+    "mean_forward_m_s2",
+    "mean_left_m_s2",
+    "mean_yaw_rad_s2",
+    "fl_m_s",
+    "fr_m_s",
+    "rl_m_s",
+    "rr_m_s"
+  ],
+  "parameters": {
+    "damping_ns_m": 24.0,
+    "dry_mu": 1.0489000082015991,
+    "front_to_cg_m": 0.1587499976158142,
+    "mass_kg": 3.740000009536743,
+    "rear_to_cg_m": 0.17145000398159027,
+    "rear_toe_rad": 0.04363323003053665,
+    "ride_height_m": 0.07400000095367432,
+    "spring_n_m": 640.0,
+    "track_m": 0.2540000081062317,
+    "wheel_radius_m": 0.05460000038146973
+  },
+  "plant": "Avian, dry flat asphalt, default chassis, shell and differential, settled ride height, neutral steering and current, tread speed = initial forward speed",
+  "ticks": 25,
+  "tires": {
+    "gain.lut": {
+      "blake3": "1297f31272d8033d23e89c0ce63799e2fa07505b052a7606c2c2162a7354c28b",
+      "input": "load_N",
+      "outputs": [
+        "front_gain_per_rad",
+        "rear_gain_per_rad"
+      ]
+    },
+    "traction.lut": {
+      "blake3": "1d344767c42836691e3c9eb7299c62fc3ad83bbb90be5dc2b03c2e8b66a26076",
+      "input": "combined_demand",
+      "outputs": [
+        "force_over_mu_load"
+      ]
+    }
+  },
+  "validation_rms": [
+    0.001951883228473016,
+    0.0017799549870701312,
+    0.010177502248998441,
+    0.04371158938809777,
+    0.06963265970920714,
+    0.19624450655632,
+    0.09644310964735243,
+    0.3861626843475675,
+    1.9624450971979768,
+    0.07475711893179966,
+    0.0770538404211717,
+    0.10163840573101053,
+    0.089597135748075
+  ],
+  "validation_samples": 256
+}

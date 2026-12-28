@@ -27,11 +27,22 @@ bevy = { workspace = true, features = [
   "default_font",
   "bevy_log",
 ] }
+cu-lut.workspace = true
 cu-gnss-imu.workspace = true
 cu-gnss-payloads.workspace = true
 cu-racing-driver = { path = "driver" }
 cu29.workspace = true
 cu-sensor-payloads.workspace = true
+
+[[example]]
+name = "build-lut"
+path = "src/build_lut.rs"
+
+[dev-dependencies]
+cu-lut = { workspace = true, features = ["std"] }
+clap.workspace = true
+blake3.workspace = true
+serde_json.workspace = true
 
 [build-dependencies]
 cu29-build.workspace = true

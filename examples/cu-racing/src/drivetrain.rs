@@ -5,6 +5,7 @@ use super::car::Wheel;
 use bevy::prelude::*;
 use std::f32::consts::TAU;
 
+pub(crate) const MOTOR_STEPS: usize = 16;
 pub const RADIUS: f32 = 0.1092 / 2.;
 const GEAR: f32 = (54. / 18.) * (37. / 13.);
 const KV: f32 = 3200.;
@@ -45,10 +46,13 @@ impl CenterDiff {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Drivetrain {
     pub setting: CenterDiff,
     pub current: f32,
+    // Fraction of available combined force across contacts and substeps.
+    #[cfg(test)]
+    pub utilization: f32,
     pub speed: f32,
     center: f32,
     front: f32,
@@ -74,7 +78,7 @@ fn differential(speed: f32, force: f32, damping: f32, dt: f32) -> f32 {
 // Normalize the Pacejka cornering stiffness shape sin(2 atan(Fz / peak))
 // at each axle's static load. The force calculation already multiplies by
 // Fz, so cancel that factor here. Both axles use the same estimated tire.
-fn cornering_gain(front: bool, load: f32) -> f32 {
+pub(crate) fn cornering_gain(front: bool, load: f32) -> f32 {
     const PEAK_LOAD: f32 = 9.; // N, provisional until measured
     let (gain, reference) = if front { (4.718, 9.52) } else { (5.4562, 8.82) };
     let peak_squared = PEAK_LOAD * PEAK_LOAD;
@@ -83,7 +87,7 @@ fn cornering_gain(front: bool, load: f32) -> f32 {
 
 // Combined-slip force in units of mu * normal load. Preserve the small-slip
 // stiffness (unit slope), reach the peak at 1.5, then ease into sliding.
-fn traction(demand: f32) -> f32 {
+pub(crate) fn traction(demand: f32) -> f32 {
     if demand <= 1.5 {
         demand * (1. - (4. / 27.) * demand * demand)
     } else {
@@ -96,6 +100,15 @@ fn traction(demand: f32) -> f32 {
 // direction. In a full slide, friction must oppose tread velocity relative
 // to the road, including when the wheel is locked or moving sideways.
 fn traction_vector(demand: Vec2, tread_velocity: Vec2, road_speed: f32) -> Vec2 {
+    combined_force(demand, tread_velocity, road_speed, traction)
+}
+
+pub(crate) fn combined_force(
+    demand: Vec2,
+    tread_velocity: Vec2,
+    road_speed: f32,
+    curve: impl FnOnce(f32) -> f32,
+) -> Vec2 {
     let magnitude = demand.length();
     let slip = tread_velocity.length() / road_speed.max(1.);
     let direction = if slip <= 0.35 {
@@ -109,7 +122,7 @@ fn traction_vector(demand: Vec2, tread_velocity: Vec2, road_speed: f32) -> Vec2 
             .lerp(-tread_velocity.normalize_or_zero(), fraction)
             .normalize_or_zero()
     };
-    direction * traction(magnitude)
+    direction * curve(magnitude)
 }
 
 impl Drivetrain {
@@ -117,13 +130,13 @@ impl Drivetrain {
         self.speed * GEAR * 60. / (RADIUS * TAU)
     }
 
-    fn wheel_speeds(&self) -> [f32; 4] {
+    pub(crate) fn wheel_speeds(&self) -> [f32; 4] {
         let f = self.speed + self.center;
         let r = self.speed - self.center;
         [f - self.front, f + self.front, r - self.rear, r + self.rear]
     }
 
-    fn step(&mut self, forces: [f32; 4], command: f32, dt: f32) {
+    pub(crate) fn step(&mut self, forces: [f32; 4], command: f32, dt: f32) {
         let [fl, fr, rl, rr] = forces;
         // Reaction of all four contact patches on the motor, with rolling loss.
         let free = self.speed - (fl + fr + rl + rr) * dt / SHAFT_MASS;
@@ -160,9 +173,11 @@ impl Drivetrain {
         command: f32,
         dt: f32,
     ) -> [Vec2; 4] {
-        const STEPS: usize = 16;
+        const STEPS: usize = MOTOR_STEPS;
         let h = dt / STEPS as f32;
         let mut sum = [Vec2::ZERO; 4];
+        #[cfg(test)]
+        let mut totals = [0_f32; 2];
         for _ in 0..STEPS {
             let speeds = self.wheel_speeds();
             let longitudinal = std::array::from_fn(|i| {
@@ -190,10 +205,19 @@ impl Drivetrain {
                     * wheel.load
                     * c.mu
                     * (1. - loss);
+                #[cfg(test)]
+                {
+                    totals[0] += force.length();
+                    totals[1] += wheel.load * c.mu * (1. - loss);
+                }
                 sum[i] += force;
                 force.x
             });
             self.step(longitudinal, command, h);
+        }
+        #[cfg(test)]
+        {
+            self.utilization = totals[0] / totals[1].max(f32::EPSILON);
         }
         sum.map(|force| force / STEPS as f32)
     }

@@ -39,11 +39,23 @@ fn adjust(base: Drive, [steer, pedal]: [f32; 2]) -> Drive {
 // Two 120 ms blocks per candidate. Keep the 15-rollout budget by
 // replacing four held moves with turn-in and brake-release sequences.
 // MPC uses the original constant-input grid for comparison.
-fn candidates(contouring: bool) -> impl Iterator<Item = [[f32; 2]; 2]> {
+fn candidates(
+    contouring: bool,
+    base_pedal: f32,
+    speed: f32,
+) -> impl Iterator<Item = [[f32; 2]; 2]> {
     [0_f32, -0.006, 0.006, -0.022, 0.022]
         .into_iter()
         .flat_map(move |steer| {
             [0., -0.20, 0.12].into_iter().map(move |pedal| {
+                // Keep both small steering trims at partial power. Once pursuit
+                // requests drive, also try powering through the bend and
+                // halving the steering correction in the second block.
+                if contouring && base_pedal > 0. && pedal > 0. && steer.abs() != 0.006 {
+                    // Full power above 7 m/s induced yaw reversals on exit.
+                    let power = if speed < 7. { 1. - base_pedal } else { 0.25 };
+                    return [[steer, power], [steer * 0.5, power]];
+                }
                 if contouring && steer.abs() == 0.022 {
                     if pedal == 0. {
                         return [[0.006 * steer.signum(), 0.], [steer, 0.12]];
@@ -254,7 +266,11 @@ impl MapDriver {
         let sliding = ctrl.recovery_ticks > 0;
         let knots = if sliding { 1 } else { 12 };
         let mut budget = 15 * 12;
-        for [[steer, pedal], tail] in candidates(ctrl.progress && !sliding) {
+        for [[steer, pedal], tail] in candidates(
+            ctrl.progress && !sliding,
+            base.pedal,
+            ctrl.observer.state.forward,
+        ) {
             if budget < knots {
                 break;
             }
@@ -330,17 +346,31 @@ mod tests {
 
     #[test]
     fn contouring_compares_different_continuations_from_the_same_move() {
-        assert_eq!(candidates(true).count(), 15);
-        assert!(candidates(false).all(|[first, last]| first == last));
+        assert_eq!(candidates(true, 0.3, 6.).count(), 15);
+        assert!(candidates(false, 0.3, 6.).all(|[first, last]| first == last));
         for sign in [-1., 1.] {
             let entry = [sign * 0.006, 0.];
-            assert!(candidates(true).any(|plan| plan == [entry, entry]));
-            assert!(candidates(true).any(|[first, last]| first == entry && last[1] > 0.));
+            assert!(candidates(true, 0.3, 6.).any(|plan| plan == [entry, entry]));
+            assert!(candidates(true, 0.3, 6.).any(|[first, last]| first == entry && last[1] > 0.));
             assert!(
-                candidates(true)
+                candidates(true, 0.3, 6.)
                     .any(|[first, last]| first[0] * sign > 0. && first[1] < 0. && last[1] == 0.)
             );
         }
+    }
+
+    #[test]
+    fn power_exit_preserves_partial_throttle_and_braking_options() {
+        for steer in [-0.022, 0., 0.022] {
+            assert!(
+                candidates(true, 0.25, 6.).any(|plan| plan == [[steer, 0.75], [steer * 0.5, 0.75]])
+            );
+        }
+        assert!(candidates(true, 0.25, 6.).any(|plan| plan == [[0.006, 0.12]; 2]));
+        for mut plans in [candidates(false, 0.25, 6.), candidates(true, -0.1, 6.)] {
+            assert!(plans.all(|[first, _]| first[1] <= 0.12));
+        }
+        assert!(candidates(true, 0.25, 7.).all(|[first, _]| first[1] <= 0.25));
     }
 
     #[test]
