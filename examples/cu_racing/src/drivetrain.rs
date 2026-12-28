@@ -30,7 +30,7 @@ const REAR_DAMPING: f32 = 0.8;
 
 // Effective N s/m in the axle speed difference mode, including gearing.
 // Estimated from skidpad sweeps. Bench-test the center drive under load.
-#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CenterDiff {
     #[default]
     Soft,
@@ -46,7 +46,7 @@ impl CenterDiff {
     }
 }
 
-#[derive(Default, Clone)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Drivetrain {
     pub setting: CenterDiff,
     pub current: f32,

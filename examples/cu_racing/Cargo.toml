@@ -12,10 +12,11 @@ environments = ["host"]
 ci_exclude_workspace = true
 
 [dependencies]
-cu-hokuyo = { path = "../../components/sources/cu_hokuyo", optional = true }
+cu-hokuyo = { path = "../../components/sources/cu_hokuyo" }
 avian3d = { workspace = true, features = ["3d", "parry-f32"] }
 bevy = { workspace = true, features = [
   "std",
+  "serialize",
   "multi_threaded",
   "x11",
   "wayland",
@@ -30,10 +31,10 @@ bevy = { workspace = true, features = [
 ] }
 clap.workspace = true
 cu-lut.workspace = true
-cu-gnss-imu.workspace = true
-cu-gnss-payloads.workspace = true
+serde.workspace = true
+bincode = { workspace = true, features = ["serde"] }
 cu-racing-driver = { path = "driver" }
-cu29.workspace = true
+cu29 = { workspace = true, features = ["logstream"] }
 cu-sensor-payloads.workspace = true
 
 [[example]]
@@ -51,7 +52,5 @@ cu29-build.workspace = true
 
 [features]
 default = ["twin"]
-twin = ["mapping", "cu29/logstream", "bevy/bevy_sprite_render"]
-borders = []
-lidar = ["borders", "dep:cu-hokuyo"]
-mapping = ["lidar"]
+twin = ["bevy/bevy_sprite_render"]
+pursuit = []

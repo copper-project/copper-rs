@@ -1,10 +1,10 @@
 //! Reduced planar model at 250 Hz. All scalar state uses SI units in ENU.
 //! Inputs are navigation estimates and previously issued commands only.
 use crate::track::Drive;
-use cu_gnss_imu::Navigation;
+
 use cu29::bincode::{Decode, Encode};
-use cu29::prelude::Reflect;
-use cu29::units::si::{angle::radian, length::meter, velocity::meter_per_second};
+use cu29::prelude::*;
+use cu29::units::si::angle::radian;
 
 pub const DT: f32 = 0.004;
 const FRONT: f32 = 0.15875;
@@ -48,12 +48,12 @@ pub struct State {
 }
 
 impl State {
-    pub fn observe(&mut self, n: &Navigation, previous_yaw: Option<f32>) {
-        self.east = n.east.get::<meter>();
-        self.north = n.north.get::<meter>();
-        self.forward = n.forward.get::<meter_per_second>();
-        self.left = n.left.get::<meter_per_second>();
-        self.yaw = n.yaw.get::<radian>();
+    pub fn observe(&mut self, n: &Self, previous_yaw: Option<f32>) {
+        self.east = n.east;
+        self.north = n.north;
+        self.forward = n.forward;
+        self.left = n.left;
+        self.yaw = n.yaw;
         if let Some(last) = previous_yaw {
             let delta = self.yaw - last;
             let rate = delta.sin().atan2(delta.cos()) / DT;

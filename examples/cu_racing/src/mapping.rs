@@ -1,13 +1,18 @@
 //! Local survey frame starts at the grid. No simulator pose or course input.
-use crate::{car::Controls, lidar::Reading, optimizer::Optimizer, track::Section};
+use crate::{car::Controls, track::Section};
 use bevy::prelude::*;
-use cu_gnss_imu::Navigation;
+use bincode::{Decode, Encode};
 use cu_hokuyo::Scan;
-use cu29::units::si::{angle::radian, length::meter, velocity::meter_per_second};
+use cu_racing_driver::ShaftSpeed;
+use cu_sensor_payloads::ImuPayload;
+use cu29::prelude::{
+    ComponentConfig, CuContext, CuMsg, CuResult, CuTask, Freezable, input_msg, output_msg,
+};
+use cu29::units::si::velocity::meter_per_second;
 
 const DT: f32 = 0.004;
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Mission {
     pub position: Vec3,
     pub rotation: Quat,
@@ -17,30 +22,31 @@ pub struct Mission {
     pub distance: f32,
     steer: f32,
     pub road: Vec<Section>,
-    mpcc: Option<Optimizer>,
+
     missing: usize,
     stopped: bool,
+    #[serde(skip)]
     pub matches: Vec<(Vec3, Vec3)>,
     ticks: usize,
     station: usize,
 }
 
 impl Mission {
-    pub fn step(&mut self, r: &Reading) -> (Controls, &'static str) {
+    fn update(&mut self, scan: Option<&Scan>, imu: &ImuPayload, shaft: f32) {
         self.missing += 1;
         self.ticks += 1;
-        let imu = &r.imu;
+
         // Convert forward / left / up into right / up / back.
         let w = Vec3::new(-imu.gyro_y.value, imu.gyro_z.value, -imu.gyro_x.value);
         let a = Vec3::new(-imu.accel_y.value, imu.accel_z.value, -imu.accel_x.value);
         self.rotation = (self.rotation * Quat::from_scaled_axis(w * DT)).normalize();
         self.velocity += (self.rotation * a - Vec3::Y * 9.80665) * DT;
-        let shaft = r.shaft.0.get::<meter_per_second>();
+
         let front = self.rotation * Vec3::NEG_Z;
         let speed = self.velocity.dot(front);
-        let weight = if self.mpcc.is_none() { 0.08 } else { 0.001 };
+        let weight = if self.laps < 2 { 0.08 } else { 0.001 };
         self.velocity += front * (shaft - speed).clamp(-0.5, 0.5) * weight;
-        if self.mpcc.is_none() {
+        if self.laps < 2 {
             let right = self.rotation * Vec3::X;
             let up = self.rotation * Vec3::Y;
             self.velocity -= right * (self.velocity.dot(right) + 0.15 * w.y) * 0.05;
@@ -48,10 +54,10 @@ impl Mission {
         }
         self.position += self.velocity * DT;
         self.distance += speed * DT;
-        if let Some(scan) = &r.scan
+        if let Some(scan) = scan
             && scan.ranges_mm.len() == 1081
         {
-            if self.mpcc.is_some() {
+            if self.laps == 2 {
                 if self.register(scan, w.y) {
                     self.missing = 0;
                 }
@@ -60,55 +66,6 @@ impl Mission {
             }
         }
         self.stopped |= self.missing > 50;
-        if !self.stopped {
-            if let Some(ctrl) = &mut self.mpcc {
-                let body = self.rotation.inverse() * self.velocity;
-                let nav = Navigation {
-                    east: cu29::units::si::f32::Length::new::<meter>(-self.position.z),
-                    north: cu29::units::si::f32::Length::new::<meter>(-self.position.x),
-                    yaw: cu29::units::si::f32::Angle::new::<radian>(crate::optimizer::heading(
-                        self.rotation,
-                    )),
-                    forward: cu29::units::si::f32::Velocity::new::<meter_per_second>(-body.z),
-                    left: cu29::units::si::f32::Velocity::new::<meter_per_second>(-body.x),
-                    ..default()
-                };
-                if let Some(c) = ctrl.drive(&nav) {
-                    return (
-                        Controls {
-                            steer: c.angle.get::<radian>() / 0.4189,
-                            pedal: c.pedal,
-                        },
-                        "LIDAR   2 s MPCC",
-                    );
-                }
-                self.stopped = true;
-            } else {
-                let pedal = if self.trace.is_empty() {
-                    0.
-                } else {
-                    (0.55 * (3. - shaft) + 0.04 + 0.65 * front.y).clamp(-0.45, 0.35)
-                };
-                return (
-                    Controls {
-                        steer: self.steer,
-                        pedal,
-                    },
-                    if self.laps == 0 {
-                        "SURVEY   Lap 1"
-                    } else {
-                        "SURVEY   Lap 2"
-                    },
-                );
-            }
-        }
-        (
-            Controls {
-                steer: 0.,
-                pedal: -1.,
-            },
-            "LIDAR   Stopped",
-        )
     }
 
     fn survey(&mut self, scan: &Scan) -> bool {
@@ -155,9 +112,7 @@ impl Mission {
             }
             let road = resample(&self.trace);
             self.trace.truncate(1);
-            if self.laps == 2 {
-                self.mpcc = Some(Optimizer::from_survey(road.clone()));
-            }
+
             self.road = road;
         }
         true
@@ -167,12 +122,7 @@ impl Mission {
     // along straight walls, where the laser cannot measure forward motion.
     fn register(&mut self, scan: &Scan, yaw: f32) -> bool {
         let n = self.road.len();
-        let mut nearest = crate::optimizer::Grade {
-            road: &self.road,
-            index: self.station,
-        };
-        nearest.gravity(self.position);
-        let base = nearest.index;
+        let base = crate::track::nearest_station(&self.road, self.position, self.station);
         self.station = base;
         // Walls constrain horizontal pose only. Tie vertical drift to the
         // surveyed elevation profile, without changing horizontal dynamics.
@@ -261,3 +211,152 @@ fn resample(points: &[Vec3]) -> Vec<Section> {
         })
         .collect()
 }
+
+pub(crate) trait Race:
+    bevy::reflect::TypePath + Send + Sync + Default + Encode + Decode<()>
+{
+    type Calibration: Default + Send + Sync + 'static;
+    const LABEL: &'static str;
+    fn command(&mut self, state: &Mission, calibration: &Self::Calibration) -> Option<Controls>;
+}
+
+#[cfg(not(feature = "pursuit"))]
+impl Race for crate::optimizer::Optimizer {
+    type Calibration = crate::optimizer::Model;
+    const LABEL: &'static str = "LIDAR   2 s MPCC";
+    fn command(&mut self, m: &Mission, model: &Self::Calibration) -> Option<Controls> {
+        let body = m.rotation.inverse() * m.velocity;
+        let mut nav = cu_racing_driver::predictor::State::default();
+        nav.east = -m.position.z;
+        nav.north = -m.position.x;
+        nav.yaw = crate::optimizer::heading(m.rotation);
+        nav.forward = -body.z;
+        nav.left = -body.x;
+        let c = self.drive(&nav, &m.road, model)?;
+        Some(Controls {
+            steer: c.angle.get::<cu29::units::si::angle::radian>() / 0.4189,
+            pedal: c.pedal,
+        })
+    }
+}
+
+/// Pure pursuit of the measured reference, with a conservative speed target.
+#[derive(Default, Encode, Decode, bevy::reflect::TypePath)]
+#[cfg(feature = "pursuit")]
+pub(crate) struct PurePursuit;
+#[cfg(feature = "pursuit")]
+impl Race for PurePursuit {
+    type Calibration = ();
+    const LABEL: &'static str = "LIDAR   Pure pursuit";
+    fn command(&mut self, m: &Mission, _: &()) -> Option<Controls> {
+        let speed = -(m.rotation.inverse() * m.velocity).z;
+        let lookahead = (0.65 + 0.14 * speed).clamp(0.8, 1.6);
+        let n = m.road.len();
+        let target = (1..=30)
+            .map(|i| m.road[(m.station + i) % n].center - m.position)
+            .find(|d| d.length() >= lookahead)?;
+        let local = m.rotation.inverse() * target;
+        if local.z >= 0. {
+            return None;
+        }
+        let angle =
+            (-2. * (crate::car::LF + crate::car::LR) * local.x).atan2(local.xz().length_squared());
+        let grade = (m.rotation * Vec3::NEG_Z).y;
+        Some(Controls {
+            steer: (angle / 0.4189).clamp(-1., 1.),
+            pedal: (0.55 * (4. - speed) + 0.04 + 0.65 * grade).clamp(-0.6, 0.45),
+        })
+    }
+}
+
+#[derive(cu29::prelude::Reflect)]
+#[reflect(no_field_bounds, from_reflect = false)]
+pub(crate) struct Driver<C: Race> {
+    #[reflect(ignore)]
+    pub mission: Mission,
+    #[reflect(ignore)]
+    control: C,
+    #[reflect(ignore)]
+    calibration: C::Calibration,
+}
+
+impl<C: Race> Driver<C> {
+    pub fn status(&self) -> &'static str {
+        match &self.mission {
+            m if m.stopped => "LIDAR   Stopped",
+            m if m.laps == 0 => "SURVEY   Lap 1",
+            m if m.laps == 1 => "SURVEY   Lap 2",
+            _ => C::LABEL,
+        }
+    }
+}
+impl<C: Race> Freezable for Driver<C> {
+    fn freeze<E: bincode::enc::Encoder>(
+        &self,
+        e: &mut E,
+    ) -> Result<(), bincode::error::EncodeError> {
+        bincode::serde::Compat(&self.mission).encode(e)?;
+        self.control.encode(e)
+    }
+    fn thaw<D: bincode::de::Decoder>(
+        &mut self,
+        d: &mut D,
+    ) -> Result<(), bincode::error::DecodeError> {
+        self.mission = bincode::serde::Compat::decode(d)?.0;
+        self.control = Decode::decode(&mut d.with_context(()))?;
+        Ok(())
+    }
+}
+impl<C: Race + 'static> CuTask for Driver<C> {
+    type Resources<'r> = ();
+    type Input<'m> = input_msg!('m, Scan, ImuPayload, ShaftSpeed);
+    type Output<'m> = output_msg!(Controls);
+    fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
+        Ok(Self {
+            mission: default(),
+            control: default(),
+            calibration: default(),
+        })
+    }
+    fn process(
+        &mut self,
+        _: &CuContext,
+        input: &Self::Input<'_>,
+        out: &mut Self::Output<'_>,
+    ) -> CuResult<()> {
+        let m = &mut self.mission;
+        out.tov = input.1.tov;
+        let mut command = None;
+        if let (Some(imu), Some(shaft)) = (input.1.payload(), input.2.payload()) {
+            let speed = shaft.0.get::<meter_per_second>();
+            m.update(input.0.payload(), imu, speed);
+            if !m.stopped {
+                command = if m.laps == 2 {
+                    self.control.command(m, &self.calibration)
+                } else {
+                    let grade = (m.rotation * Vec3::NEG_Z).y;
+                    let pedal = if m.trace.is_empty() {
+                        0.
+                    } else {
+                        (0.55 * (3. - speed) + 0.04 + 0.65 * grade).clamp(-0.45, 0.35)
+                    };
+                    Some(Controls {
+                        steer: m.steer,
+                        pedal,
+                    })
+                };
+            }
+        }
+        m.stopped |= command.is_none();
+        out.set_payload(command.unwrap_or(Controls {
+            steer: 0.,
+            pedal: -1.,
+        }));
+        Ok(())
+    }
+}
+
+#[cfg(not(feature = "pursuit"))]
+pub(crate) type Mpcc = Driver<crate::optimizer::Optimizer>;
+#[cfg(feature = "pursuit")]
+pub(crate) type Pursuit = Driver<PurePursuit>;

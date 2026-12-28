@@ -1,7 +1,7 @@
 //! Local Copper Twin. Only encoded sensor CopperLists cross the channel.
 //! Each reset starts a fresh session at list zero, with no late joins.
 use crate::{
-    lidar::{Data, Reading, Replay},
+    lidar::{Data, Replay, driver_state},
     mapping::Mission,
 };
 use bevy::{
@@ -22,10 +22,12 @@ pub type Publisher = TelemetryPublisher<Vec<u8>, ()>;
 pub struct Receiver {
     stream: Option<TelemetryReader<Vec<u8>, ()>>,
     replay: Option<(Replay, RobotClockMock)>,
-    pub state: Mission,
+
     points: Vec<Vec3>,
     status: &'static str,
     count: u64,
+    #[cfg(test)]
+    pub command: Option<crate::car::Controls>,
 }
 
 impl Drop for Receiver {
@@ -37,6 +39,9 @@ impl Drop for Receiver {
 }
 
 impl Receiver {
+    pub fn mission(&self) -> Option<&Mission> {
+        self.replay.as_ref().map(|(app, _)| driver_state(app).0)
+    }
     pub fn connect(&mut self) -> Publisher {
         let (tx, rx) = telemetry_channel(256.try_into().unwrap(), ());
         *self = Self::default();
@@ -58,6 +63,8 @@ impl Receiver {
             let record = decode_record(entry.frame).expect("local capture record");
             let (capture, _) = decode_capture::<Data>(record.payload).expect("sensor capture");
             let mut list = capture.copperlist;
+            #[cfg(test)]
+            assert!(list.msgs.get_driver_output().payload().is_none());
             let replayed = app.replay_capture(clock, &mut list, None);
             if list.id != self.count || replayed.is_err() {
                 eprintln!(
@@ -68,23 +75,23 @@ impl Receiver {
                 self.stream = None;
                 return;
             }
+            #[cfg(test)]
+            {
+                self.command = list.msgs.get_driver_output().payload().copied();
+            }
             self.count += 1;
-            let reading = Reading {
-                scan: list.msgs.get_laser_output().payload().cloned(),
-                imu: *list.msgs.get_imu_output().payload().unwrap(),
-                shaft: *list.msgs.get_shaft_output().payload().unwrap(),
-            };
-            self.status = self.state.step(&reading).1;
-            if let Some(scan) = reading.scan {
+            let (state, status) = driver_state(app);
+            self.status = status;
+            if let Some(scan) = list.msgs.get_laser_output().payload() {
                 self.points.clear();
-                for (i, d) in scan.ranges_mm.into_iter().enumerate() {
+                for (i, d) in scan.ranges_mm.iter().copied().enumerate() {
                     if d < 60 {
                         continue;
                     }
                     let ray = Quat::from_rotation_y(cu_hokuyo::bearing(i)) * Vec3::NEG_Z;
                     self.points.push(
-                        self.state.position
-                            + self.state.rotation
+                        state.position
+                            + state.rotation
                                 * (Vec3::new(0., 0.13, -0.12) + ray * d as f32 * 0.001),
                     );
                 }
@@ -146,7 +153,7 @@ fn draw(
     mut window: Single<&mut Window, With<Monitor>>,
 ) {
     receiver.update();
-    let m = &receiver.state;
+    let Some(m) = receiver.mission() else { return };
     window.title = format!(
         "Copper Twin   /   {}   /   {} lists   /   {} ICP pairs",
         receiver.status,

@@ -1,4 +1,5 @@
-//! Sensor simulation. Only Copper sink messages cross into navigation.
+//! Copper racing graph with simulation overrides at the physical endpoints.
+use crate::car::Controls;
 use crate::navigation::sensor_axes;
 use avian3d::prelude::{SpatialQuery, SpatialQueryFilter};
 use bevy::prelude::{Dir3, Quat, Vec3};
@@ -13,25 +14,33 @@ type Imu = cu29::simulation::CuSimSrcTask<ImuPayload>;
 #[allow(dead_code)]
 type Shaft = cu29::simulation::CuSimSrcTask<ShaftSpeed>;
 #[allow(dead_code)]
-type Measurements = cu29::simulation::CuSimSinkTask<(Scan, ImuPayload, ShaftSpeed)>;
+type Actuators = cu29::simulation::CuSimSinkTask<(Controls,)>;
 
-#[copper_runtime(config = "lidar.ron", sim_mode = true)]
-struct SensorApp {}
+#[copper_runtime(config = "copperconfig.ron", sim_mode = true)]
+struct RacingApp {}
 
 #[cfg(feature = "twin")]
-pub type Replay = default::SensorApp;
+pub type Replay = default::RacingApp;
 #[cfg(feature = "twin")]
 pub type Data = default::CuStampedDataSet;
 
-pub struct Reading {
-    pub scan: Option<Scan>,
-    pub imu: ImuPayload,
-    pub shaft: ShaftSpeed,
+type Running =
+    app::CuSimAppLifecycle<NoopSectionStorage, NoopLogger, default::RacingApp, app::Running>;
+// The root actuator sink precedes the three included sources and driver
+// in the generated task tuple. Both controllers expose the same mission.
+pub fn driver_state(app: &default::RacingApp) -> (&crate::mapping::Mission, &'static str) {
+    let driver = &app.tasks().4;
+    (&driver.mission, driver.status())
 }
 
-type Tick = dyn FnMut(Option<Reading>) -> CuResult<Option<Reading>>;
 pub struct Sensors {
-    tick: Box<Tick>,
+    app: Option<Running>,
+    clock: RobotClock,
+    mock: cu29::clock::RobotClockMock,
+    #[cfg(feature = "twin")]
+    publisher: Option<crate::twin::Publisher>,
+    #[cfg(test)]
+    pub scan: Option<Scan>,
     previous: Vec3,
     poses: [(Vec3, Quat); 7],
     elapsed: u64,
@@ -39,87 +48,38 @@ pub struct Sensors {
 
 impl Drop for Sensors {
     fn drop(&mut self) {
-        let _ = (self.tick)(None);
+        if let Some(app) = self.app.take() {
+            let _ = app.stop(&mut |_| SimOverride::ExecuteByRuntime);
+        }
     }
 }
 
 impl Sensors {
+    pub fn status(&self) -> &'static str {
+        driver_state(self.app.as_ref().unwrap().inner()).1
+    }
+    #[cfg(test)]
+    pub fn mission(&self) -> &crate::mapping::Mission {
+        driver_state(self.app.as_ref().unwrap().inner()).0
+    }
     pub fn new(
         v: Vec3,
-        #[cfg(feature = "twin")] mut publisher: Option<crate::twin::Publisher>,
+        #[cfg(feature = "twin")] publisher: Option<crate::twin::Publisher>,
     ) -> CuResult<Self> {
         let (clock, mock) = RobotClock::mock();
         let mut lifecycle = |_: default::SimStep| SimOverride::ExecuteByRuntime;
-        let app = SensorApp::builder()
+        let app = RacingApp::builder()
             .with_clock(clock.clone())
             .with_sim_callback(&mut lifecycle)
             .build()?;
-        let mut app = Some(app.start(&mut lifecycle)?);
-        let tick = Box::new(move |reading: Option<Reading>| {
-            let Some(mut r) = reading else {
-                app.take().unwrap().stop(&mut lifecycle)?;
-                return Ok(None);
-            };
-            mock.increment(CuDuration::from_millis(4));
-            let mut result = None;
-            app.as_mut()
-                .unwrap()
-                .run_one_iteration(&mut |event| match event {
-                    default::SimStep::Laser(CuTaskCallbackState::Process(_, out)) => {
-                        out.metadata.process_time.start = clock.now().into();
-                        out.metadata.process_time.end = clock.now().into();
-                        out.clear_payload();
-                        out.tov = Tov::None;
-                        if let Some(scan) = r.scan.take() {
-                            let end = CuTime::from_micros(clock.now().as_micros() / 25000 * 25000);
-                            out.tov = Tov::Range(CuTimeRange {
-                                start: end - CuDuration::from_micros(18750),
-                                end,
-                            });
-                            out.set_payload(scan);
-                        }
-                        SimOverride::ExecutedBySim
-                    }
-                    default::SimStep::Shaft(CuTaskCallbackState::Process(_, out)) => {
-                        out.metadata.process_time.start = clock.now().into();
-                        out.metadata.process_time.end = clock.now().into();
-                        out.tov = Tov::Time(clock.now());
-                        out.set_payload(r.shaft);
-                        SimOverride::ExecutedBySim
-                    }
-                    default::SimStep::Imu(CuTaskCallbackState::Process(_, out)) => {
-                        out.metadata.process_time.start = clock.now().into();
-                        out.metadata.process_time.end = clock.now().into();
-                        out.tov = Tov::Time(clock.now());
-                        out.set_payload(r.imu);
-                        SimOverride::ExecutedBySim
-                    }
-                    default::SimStep::Measurements(CuTaskCallbackState::Process(input, _)) => {
-                        result = Some(Reading {
-                            scan: input.0.payload().cloned(),
-                            imu: *input.1.payload().unwrap(),
-                            shaft: *input.2.payload().unwrap(),
-                        });
-                        SimOverride::ExecutedBySim
-                    }
-                    #[cfg(feature = "twin")]
-                    default::SimStep::CopperListCompleted(list) => {
-                        if let Some(tx) = &mut publisher {
-                            let mut bytes = [0; 8192];
-                            let n = cu29::logstream::capture::encode_capture_record_into(
-                                list, &mut bytes,
-                            )
-                            .expect("capture sensors");
-                            tx.publish(bytes[..n].to_vec());
-                        }
-                        SimOverride::ExecutedBySim
-                    }
-                    _ => SimOverride::ExecuteByRuntime,
-                })?;
-            Ok(result)
-        });
         Ok(Self {
-            tick,
+            app: Some(app.start(&mut lifecycle)?),
+            clock,
+            mock,
+            #[cfg(feature = "twin")]
+            publisher,
+            #[cfg(test)]
+            scan: None,
             previous: v,
             poses: [(Vec3::ZERO, Quat::IDENTITY); 7],
             elapsed: 0,
@@ -134,14 +94,14 @@ impl Sensors {
         v: Vec3,
         omega: Vec3,
         shaft: f32,
-    ) -> CuResult<Reading> {
+    ) -> CuResult<Controls> {
         let specific = q.inverse() * ((v - self.previous) * 250. + Vec3::Y * 9.80665);
         self.previous = v;
         self.poses.rotate_right(1);
         self.poses[0] = (p, q);
         self.elapsed += 4000;
         let lag = self.elapsed % 25000;
-        let scan = (lag < 4000).then(|| {
+        let mut scan = (lag < 4000).then(|| {
             let filter = SpatialQueryFilter::from_mask(0b10);
             let ranges_mm = (0..BEAMS)
                 .map(|i| {
@@ -161,13 +121,68 @@ impl Sensors {
                 .collect();
             Scan { ranges_mm }
         });
-        (self.tick)(Some(Reading {
-            scan,
-            imu: ImuPayload::from_raw(sensor_axes(specific), sensor_axes(q.inverse() * omega), 20.),
-            shaft: ShaftSpeed(Velocity::new::<meter_per_second>(
-                (shaft * 100.).round() / 100.,
-            )),
-        }))?
-        .ok_or_else(|| "Missing sensor packet".into())
+        #[cfg(test)]
+        {
+            self.scan = scan.clone();
+        }
+        let imu =
+            ImuPayload::from_raw(sensor_axes(specific), sensor_axes(q.inverse() * omega), 20.);
+        let shaft = ShaftSpeed(Velocity::new::<meter_per_second>(
+            (shaft * 100.).round() / 100.,
+        ));
+        let clock = &self.clock;
+        self.mock.increment(CuDuration::from_millis(4));
+        let mut result = None;
+        self.app
+            .as_mut()
+            .unwrap()
+            .run_one_iteration(&mut |event| match event {
+                default::SimStep::Laser(CuTaskCallbackState::Process(_, out)) => {
+                    out.metadata.process_time.start = clock.now().into();
+                    out.metadata.process_time.end = clock.now().into();
+                    out.clear_payload();
+                    out.tov = Tov::None;
+                    if let Some(scan) = scan.take() {
+                        let end = CuTime::from_micros(clock.now().as_micros() / 25000 * 25000);
+                        out.tov = Tov::Range(CuTimeRange {
+                            start: end - CuDuration::from_micros(18750),
+                            end,
+                        });
+                        out.set_payload(scan);
+                    }
+                    SimOverride::ExecutedBySim
+                }
+                default::SimStep::Shaft(CuTaskCallbackState::Process(_, out)) => {
+                    out.metadata.process_time.start = clock.now().into();
+                    out.metadata.process_time.end = clock.now().into();
+                    out.tov = Tov::Time(clock.now());
+                    out.set_payload(shaft);
+                    SimOverride::ExecutedBySim
+                }
+                default::SimStep::Imu(CuTaskCallbackState::Process(_, out)) => {
+                    out.metadata.process_time.start = clock.now().into();
+                    out.metadata.process_time.end = clock.now().into();
+                    out.tov = Tov::Time(clock.now());
+                    out.set_payload(imu);
+                    SimOverride::ExecutedBySim
+                }
+                default::SimStep::Actuators(CuTaskCallbackState::Process(input, _)) => {
+                    result = input.payload().copied();
+                    SimOverride::ExecutedBySim
+                }
+                #[cfg(feature = "twin")]
+                default::SimStep::CopperListCompleted(list) => {
+                    if let Some(tx) = &mut self.publisher {
+                        let mut bytes = [0; 8192];
+                        let n =
+                            cu29::logstream::capture::encode_capture_record_into(list, &mut bytes)
+                                .expect("capture sensors");
+                        tx.publish(bytes[..n].to_vec());
+                    }
+                    SimOverride::ExecutedBySim
+                }
+                _ => SimOverride::ExecuteByRuntime,
+            })?;
+        result.ok_or_else(|| "Missing drive command".into())
     }
 }
