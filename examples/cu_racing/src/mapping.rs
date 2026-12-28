@@ -2,6 +2,8 @@
 #[cfg(feature = "pursuit")]
 pub(crate) mod racing_line;
 use crate::drivetrain::{BRAKE_AMPS, CURRENT_LIMIT, GEAR, RADIUS};
+#[cfg(all(feature = "twin", not(feature = "pursuit")))]
+use crate::optimizer::PredictedPose;
 use crate::{car::Controls, track::Section};
 use bevy::prelude::*;
 use bincode::{Decode, Encode};
@@ -286,7 +288,9 @@ pub(crate) trait Race:
         &mut self,
         state: &Mission,
         calibration: &Self::Calibration,
-        #[cfg(all(feature = "twin", not(feature = "pursuit")))] prediction: Option<&mut Vec<Vec3>>,
+        #[cfg(all(feature = "twin", not(feature = "pursuit")))] prediction: Option<
+            &mut Vec<PredictedPose>,
+        >,
     ) -> Option<Controls>;
 }
 
@@ -299,7 +303,7 @@ impl Race for crate::optimizer::Optimizer {
         &mut self,
         m: &Mission,
         model: &Self::Calibration,
-        #[cfg(feature = "twin")] prediction: Option<&mut Vec<Vec3>>,
+        #[cfg(feature = "twin")] prediction: Option<&mut Vec<PredictedPose>>,
     ) -> Option<Controls> {
         let body = m.rotation.inverse() * m.velocity;
         let mut nav = cu_racing_driver::predictor::State::default();
@@ -363,7 +367,7 @@ pub(crate) struct Driver<C: Race> {
     calibration: C::Calibration,
     #[cfg(all(feature = "twin", not(feature = "pursuit")))]
     #[reflect(ignore)]
-    pub prediction: Option<Vec<Vec3>>,
+    pub prediction: Option<Vec<PredictedPose>>,
 }
 
 #[cfg(any(test, feature = "twin"))]

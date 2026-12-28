@@ -46,7 +46,7 @@ impl Receiver {
         self.replay.as_ref().map(|(app, _)| driver_state(app).0)
     }
     #[cfg(not(feature = "pursuit"))]
-    pub fn prediction(&self) -> Option<&[Vec3]> {
+    pub fn prediction(&self) -> Option<&[crate::optimizer::PredictedPose]> {
         self.stream.as_ref()?;
         let driver = &self.replay.as_ref()?.0.tasks().1;
         driver
@@ -145,7 +145,7 @@ pub fn viewer(app: &mut App) {
 fn setup(
     mut commands: Commands,
     mut configs: ResMut<GizmoConfigStore>,
-    mut fonts: ResMut<Assets<Font>>,
+    hud_font: Res<crate::HudFont>,
 ) {
     let window = commands
         .spawn((
@@ -176,12 +176,7 @@ fn setup(
             layer,
         ))
         .id();
-    let font = fonts.add(Font::from_bytes(
-        include_bytes!(
-            "../../../components/libs/cu_bevy_terminal/assets/fonts/CopperMono-SemiBold.ttf"
-        )
-        .to_vec(),
-    ));
+    let font = hud_font.0.clone();
     timing::setup(&mut commands, camera, font.clone());
     instruments::setup(&mut commands, camera, font);
     commands
@@ -200,7 +195,7 @@ fn setup(
         .with_children(|row| {
             for (label, color) in [
                 ("LiDAR", LIDAR),
-                ("Survey", LAVENDER),
+                ("Survey", SURVEY),
                 ("Reference", REFERENCE),
                 ("ICP pairs", PAIRS),
                 #[cfg(not(feature = "pursuit"))]
@@ -224,10 +219,11 @@ fn setup(
 const LIDAR: Color = Color::srgb_u8(255, 56, 56);
 const LAVENDER: Color = Color::srgb_u8(203, 166, 247);
 const REFERENCE: Color = Color::srgb_u8(137, 180, 250);
-const PAIRS: Color = Color::srgb_u8(243, 139, 168);
+const SURVEY: Color = Color::srgb_u8(140, 151, 165);
+const PAIRS: Color = Color::srgb_u8(111, 144, 188);
 const PLAN: Color = Color::srgb_u8(166, 227, 161);
 
-fn prediction_view(car: Vec3, path: &[Vec3], size: Vec2) -> (Vec3, f32) {
+fn prediction_view(car: Vec3, path: impl IntoIterator<Item = Vec3>, size: Vec2) -> (Vec3, f32) {
     let mut min = car.xz();
     let mut max = min;
     for point in path {
@@ -242,6 +238,34 @@ fn prediction_view(car: Vec3, path: &[Vec3], size: Vec2) -> (Vec3, f32) {
         Vec3::new(center.x, 0., center.y),
         (available / span).min_element(),
     )
+}
+
+const CURRENT: Color = Color::WHITE;
+const ARROW_LENGTH: f32 = 32.;
+
+fn map_heading(rotation: Quat) -> Vec2 {
+    // The nose can point away from the path tangent during sideslip.
+    let nose = rotation * Vec3::NEG_Z;
+    Vec2::new(nose.x, -nose.z).normalize_or_zero()
+}
+
+fn heading_arrow(g: &mut Gizmos<Plot>, position: Vec2, rotation: Quat, color: Color) {
+    let forward = map_heading(rotation);
+    let tip = position + forward * ARROW_LENGTH;
+    let base = tip - forward * 5.;
+    let wing = forward.perp() * 2.5;
+    // Keep the same outline and foreground order for both heading layers.
+    let mut stroke = |offset: Vec2, ink| {
+        g.linestrip_2d([position + offset, tip + offset], ink);
+        g.linestrip_2d(
+            [base + wing + offset, tip + offset, base - wing + offset],
+            ink,
+        );
+    };
+    for offset in [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
+        stroke(offset * 1.5, Color::BLACK);
+    }
+    stroke(Vec2::ZERO, color);
 }
 
 fn draw(
@@ -270,17 +294,19 @@ fn draw(
     let zoom = keys.pressed(KeyCode::KeyX);
     #[cfg(not(feature = "pursuit"))]
     let path = receiver.prediction().unwrap_or_default();
-    #[cfg(feature = "pursuit")]
-    let path = &[];
+
     let size = window.size() - Vec2::new(instruments::WIDTH, timing::HEIGHT);
     let origin = Vec2::new(-instruments::WIDTH, -timing::HEIGHT) * 0.5;
     let (focus, scale) = if zoom {
-        prediction_view(m.position, path, size)
+        #[cfg(not(feature = "pursuit"))]
+        let positions = path.iter().map(|pose| pose.position);
+        #[cfg(feature = "pursuit")]
+        let positions = [];
+        prediction_view(m.position, positions, size)
     } else {
         (Vec3::new(-43., 0., -6.), (size.x / 105.).min(size.y / 115.))
     };
     let map = |p: Vec3| origin + Vec2::new(p.x - focus.x, focus.z - p.z) * scale;
-    let white = Color::WHITE;
     let muted = Color::srgb_u8(30, 30, 46);
     let spacing = if zoom { 1. } else { 10. };
     let extent = (size.max_element() / (2. * scale * spacing)).ceil() as i32;
@@ -299,7 +325,7 @@ fn draw(
         );
     }
     g.circle_2d(map(Vec3::ZERO), 6., REFERENCE);
-    g.linestrip_2d(m.trace.iter().copied().map(map), LAVENDER);
+    g.linestrip_2d(m.trace.iter().copied().map(map), SURVEY);
     g.lineloop_2d(m.road.iter().map(|s| map(s.center)), REFERENCE);
     for sign in [-1., 1.] {
         g.lineloop_2d(
@@ -309,20 +335,36 @@ fn draw(
     }
     #[cfg(feature = "pursuit")]
     g.lineloop_2d(m.racing_line.iter().copied().map(map), PLAN);
-    #[cfg(not(feature = "pursuit"))]
-    if let Some(&end) = path.last() {
-        g.linestrip_2d(path.iter().copied().map(map), PLAN);
-        g.circle_2d(map(end), 3., PLAN);
-    }
-    let car = map(m.position);
-    g.circle_2d(car, 5., white);
-    g.line_2d(car, map(m.position + m.rotation * Vec3::NEG_Z * 2.), white);
     for &(p, q) in &m.matches {
         g.line_2d(map(p), map(q), PAIRS);
     }
     for &p in receiver.points.iter().step_by(if zoom { 1 } else { 3 }) {
         g.line_2d(map(p), map(p) + Vec2::Y * 2., LIDAR);
     }
+    #[cfg(not(feature = "pursuit"))]
+    if let Some(end) = path.last() {
+        g.linestrip_2d(path.iter().map(|pose| map(pose.position)), PLAN);
+        g.circle_2d(map(end.position), 3., PLAN);
+        if zoom {
+            // Sample every tenth control interval (about 200 ms). Keep
+            // the glyphs a fixed size even as the forecast changes scale.
+            let mut previous = map(m.position);
+            for pose in path.iter().skip(10).step_by(10) {
+                let center = map(pose.position);
+                if center.distance_squared(previous) < (ARROW_LENGTH + 6.).powi(2) {
+                    continue;
+                }
+                heading_arrow(&mut g, center, pose.rotation, PLAN);
+                previous = center;
+            }
+        }
+    }
+    let car = map(m.position);
+    for radius in [3.5, 6.5] {
+        g.circle_2d(car, radius, Color::BLACK);
+    }
+    g.circle_2d(car, 5., CURRENT);
+    heading_arrow(&mut g, car, m.rotation, CURRENT);
 }
 
 #[test]
@@ -330,14 +372,22 @@ fn zoom_frames_the_whole_bend_and_car() {
     let car = Vec3::new(3., 0., 8.);
     let path = [Vec3::new(-17., 0., -4.), Vec3::new(2., 0., -16.)];
     for size in [Vec2::new(900., 500.), Vec2::new(500., 900.)] {
-        let (focus, scale) = prediction_view(car, &path, size);
+        let (focus, scale) = prediction_view(car, path, size);
         assert_eq!(focus.xz(), Vec2::new(-7., -4.));
         for p in [car, path[0], path[1]] {
             let margin = size * 0.5 - (p - focus).xz().abs() * scale;
             assert!(margin.x >= 16. && margin.y >= 48.);
         }
-        let (local, local_scale) = prediction_view(car, &[], size);
+        let (local, local_scale) = prediction_view(car, [], size);
         assert_eq!(local.xz(), car.xz());
         assert!(local_scale.is_finite() && local_scale > scale);
     }
+}
+
+#[test]
+fn heading_uses_the_predicted_nose_and_ignores_pitch() {
+    assert_eq!(map_heading(Quat::IDENTITY), Vec2::Y);
+    let turn = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
+    let slope = Quat::from_rotation_x(0.3);
+    assert!(map_heading(turn * slope).distance(Vec2::NEG_X) < 1e-5);
 }
