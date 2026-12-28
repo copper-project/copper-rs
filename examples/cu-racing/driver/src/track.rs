@@ -150,7 +150,7 @@ impl MapDriver {
         let (dx, ddx) = component(0);
         let (dy, ddy) = component(1);
         let norm = dx * dx + dy * dy;
-        (dx * ddy - dy * ddx).abs() / (norm * norm.sqrt())
+        (dx * ddy - dy * ddx) / (norm * norm.sqrt())
     }
 
     fn position_at(&self, k: usize) -> [f32; 2] {
@@ -164,7 +164,7 @@ impl MapDriver {
         for k in 0..count {
             let curvature = self.curvature(k / STEPS, (k % STEPS) as f32 / STEPS as f32);
             self.profile
-                .push((LATERAL / curvature.max(1e-6)).min(self.cap * self.cap));
+                .push((LATERAL / curvature.abs().max(1e-6)).min(self.cap * self.cap));
             let [x, y] = self.position_at(k);
             let [u, v] = self.position_at((k + 1) % count);
             self.lengths.push((x - u).hypot(y - v));
@@ -276,7 +276,22 @@ impl MapDriver {
         if forward < 0.35 {
             return None;
         }
+        // Pursue the chassis center along its velocity direction. Project
+        // the chord in that frame with a bounded small-angle correction.
+        let beta = n.sideslip.get::<radian>();
+        if n.sideslip_valid && !beta.is_finite() {
+            return None;
+        }
+        let left = if n.sideslip_valid {
+            left - forward * beta.clamp(-0.12, 0.12)
+        } else {
+            left
+        };
         let angle = (2. * 0.3302 * left).atan2(x * x + y * y);
+        // Linear bicycle understeer gradient in rad/(m/s²). Provisional
+        // for grip driving, pending steady-circle calibration on the car.
+        let lateral = (speed * speed * self.curvature(start, t)).clamp(-4., 4.);
+        let angle = angle + 0.003 * lateral;
         let reference = self.target_speed(start, t, speed);
         Some(Drive {
             angle: Angle::new::<radian>(angle.clamp(-0.4189, 0.4189)),
@@ -389,7 +404,10 @@ mod tests {
             assert!(v2 <= driver.profile[j] + 2. * BRAKING * ds + 1e-4);
             assert!(
                 v2 <= 49.
-                    && v2 * driver.curvature(i / STEPS, (i % STEPS) as f32 / STEPS as f32)
+                    && v2
+                        * driver
+                            .curvature(i / STEPS, (i % STEPS) as f32 / STEPS as f32)
+                            .abs()
                         <= LATERAL + 1e-4
             );
         }
