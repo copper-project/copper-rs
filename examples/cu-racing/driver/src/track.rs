@@ -84,9 +84,34 @@ const STEPS: usize = 8;
 const LATERAL: f32 = 3.;
 const BRAKING: f32 = 2.;
 
+/// Offline flying-lap estimate for a closed line in ENU meters. Use the
+/// onboard spline, speed ceiling and braking model. A forward pass adds
+/// a provisional 4 m/s² acceleration bound. No standing start or delays.
+pub fn flying_lap_seconds(points: &[[f32; 2]], cap: f32) -> f64 {
+    assert!(points.len() >= 3 && cap.is_finite() && cap > 0.);
+    let mut plan = MapDriver::from_points(points.iter().map(|&p| (p, p)), cap);
+    let n = plan.profile.len();
+    for k in 0..2 * n {
+        let i = k % n;
+        let j = (i + 1) % n;
+        plan.profile[j] = plan.profile[j].min(plan.profile[i] + 8. * plan.lengths[i]);
+    }
+    // Constant acceleration per interval gives the exact time 2 ds/(v0+v1).
+    (0..n)
+        .map(|i| {
+            let speed_sum = plan.profile[i].sqrt() + plan.profile[(i + 1) % n].sqrt();
+            2. * f64::from(plan.lengths[i]) / f64::from(speed_sum)
+        })
+        .sum()
+}
+
 impl MapDriver {
     fn load(racing_line: bool, cap: f32) -> Self {
-        let road: Vec<_> = stations(racing_line)
+        Self::from_points(stations(racing_line), cap)
+    }
+
+    fn from_points(points: impl Iterator<Item = ([f32; 2], [f32; 2])>, cap: f32) -> Self {
+        let road: Vec<_> = points
             .map(|(center, [east, north])| Station {
                 center,
                 point: [east, north],
@@ -383,6 +408,22 @@ mod tests {
             assert!((before.angle - after.angle).get::<radian>().abs() < 0.001);
             assert!((before.pedal - after.pedal).abs() < 0.001);
         }
+    }
+
+    #[test]
+    fn flying_time_matches_constant_radius_and_wraps() {
+        let mut circle: Vec<_> = (0..64)
+            .map(|i| {
+                let a = i as f32 * std::f32::consts::TAU / 64.;
+                [3. * a.cos(), 3. * a.sin()]
+            })
+            .collect();
+        // Radius 3 m at 3 m/s² lateral acceleration gives 3 m/s.
+        let time = flying_lap_seconds(&circle, 7.);
+        assert!((time - std::f64::consts::TAU).abs() < 0.01);
+        circle.rotate_left(17);
+        assert!((time - flying_lap_seconds(&circle, 7.)).abs() < 0.001);
+        assert!((flying_lap_seconds(&circle, 2.) - 3. * std::f64::consts::PI).abs() < 0.001);
     }
 
     #[test]

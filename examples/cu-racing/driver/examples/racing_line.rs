@@ -151,9 +151,21 @@ fn optimize(center: &[Point]) -> Vec<Point> {
     (0..n).map(|i| position(i, offsets[i])).collect()
 }
 
+fn time(line: &[Point]) -> f64 {
+    let points: Vec<_> = line.iter().map(|p| p.map(|x| x as f32)).collect();
+    cu_racing_driver::track::flying_lap_seconds(&points, 7.)
+}
+
 fn main() {
+    let center = survey();
+    let line = optimize(&center);
+    eprintln!(
+        "Predicted flying seconds at 7 m/s ceiling, center {:.3}, racing {:.3}",
+        time(&center),
+        time(&line)
+    );
     println!("east_m,north_m");
-    for [x, y] in optimize(&survey()) {
+    for [x, y] in line {
         println!("{x:.6},{y:.6}");
     }
 }
@@ -167,6 +179,7 @@ fn reduces_bending_inside_reserved_corridor() {
             .map(|i| cost(p[i], p[(i + 1) % p.len()], p[(i + 2) % p.len()]))
             .sum::<f64>()
     };
+    assert!(time(&line) < time(&road));
     assert!(total(&line) < 0.9 * total(&road));
 
     for (p, q) in line.into_iter().zip(road) {
