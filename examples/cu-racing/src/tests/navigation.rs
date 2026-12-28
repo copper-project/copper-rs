@@ -12,7 +12,9 @@ fn estimate_slide_from_delayed_rtk_and_imu() -> CuResult<()> {
 
 #[test]
 fn contouring_lap() -> CuResult<()> {
-    run(Scenario::Mpcc).map(drop)
+    let capped = run(Scenario::Capped)?;
+    assert!(run(Scenario::Mpcc)? < capped);
+    Ok(())
 }
 
 #[test]
@@ -45,6 +47,7 @@ fn brake_on_rtk_dropout() -> CuResult<()> {
 
 #[derive(PartialEq)]
 enum Scenario {
+    Capped,
     Mpcc,
     Mpc,
     Slide,
@@ -115,7 +118,7 @@ fn run(scenario: Scenario) -> CuResult<usize> {
     let initial = world.world().get::<LinearVelocity>(id).unwrap().0;
     let mut rig = if matches!(
         scenario,
-        Scenario::Center | Scenario::Five | Scenario::Mpc | Scenario::Lap
+        Scenario::Center | Scenario::Five | Scenario::Mpc | Scenario::Lap | Scenario::Capped
     ) {
         let mut config = read_configuration("navigation.ron")?;
         let graph = config.get_graph_mut(None)?;
@@ -123,13 +126,16 @@ fn run(scenario: Scenario) -> CuResult<usize> {
         let node = graph.get_node_mut(driver).unwrap();
         node.set_param(
             "controller",
-            if scenario == Scenario::Mpc {
+            if scenario == Scenario::Capped {
+                "mpcc"
+            } else if scenario == Scenario::Mpc {
                 "mpc"
             } else {
                 "pursuit"
             }
             .to_owned(),
         );
+        node.set_param("max_speed_mps", 7f32);
         if scenario == Scenario::Five {
             node.set_param("max_speed_mps", 5f32);
         }
@@ -329,11 +335,14 @@ fn run(scenario: Scenario) -> CuResult<usize> {
                         eprintln!(
                             "cross-track RMS {rms} m, signed apex offsets (+ wide) {wide:?}, lateral localization errors {localization:?}"
                         );
+                        if scenario == Scenario::Capped {
+                            assert!(rms < 0.012 && peak <= 7.);
+                        }
                         if scenario == Scenario::Mpc {
                             assert!(rms < 0.01);
                         }
                         if matches!(scenario, Scenario::Mpcc | Scenario::TireLoss(_)) {
-                            assert!(rms < 0.012 && peak <= 7.);
+                            assert!(rms < 0.012 && peak > 9.);
                         }
                         assert!(rms < 0.025 && wide.iter().all(|d| d.abs() < 0.045));
                         assert!(localization.iter().all(|d| d.abs() < 0.02));
