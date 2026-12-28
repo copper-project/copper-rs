@@ -9,12 +9,12 @@ the next command arriving on time?
 
 ## Driving the prototype
 
-The first playable slice lives in [examples/cu-racing](../../examples/cu-racing).
+The first playable slice lives in [examples/cu_racing](../../examples/cu_racing).
 From that directory, run `cargo run -r`. From the workspace root, run
 `cargo run -r -p cu-racing`. Both start the two-second survey MPCC on dry
 asphalt with the chase camera. The car settles for one second, calibrates
 the gyro for two seconds, then drives repeated laps under Copper control.
-The [external sensor adapter](../../examples/cu-racing/src/navigation.rs)
+The [external sensor adapter](../../examples/cu_racing/src/navigation.rs)
 is shared with the headless tests. Run `cargo test -p cu-racing` for headless
 checks. See [progress](#evidence-and-milestones) for measured limits.
 
@@ -89,7 +89,7 @@ of summed positive tire forces along each wheel under power, or the
 negative forces under braking. This excludes opposing forces and measures
 neither shaft torque nor lateral grip.
 
-The default [truck shell](../../examples/cu-racing/src/shell.rs) uses
+The default [truck shell](../../examples/cu_racing/src/shell.rs) uses
 the supplied side and front photographs as textures and the three-quarter
 view as a shape reference. The wheelbase sets the scale. The opposite side,
 bed and tailgate are approximations. Confirm rights to the photo assets
@@ -219,14 +219,14 @@ in one second. Repeat this case when refining the tire and differential fits.
    then turn left at T8 and right at T8A. Use Backspace to repeat a section
    and R for the grid. Falling below the circuit returns the car to the
    nearest section. P still switches to the isolated dry skidpad.
-3. **Tune from observations.** [car.rs](../../examples/cu-racing/src/car.rs)
+3. **Tune from observations.** [car.rs](../../examples/cu_racing/src/car.rs)
    applies four spring-damper and combined-slip tire forces at Avian ray
    hits. The chassis runs at 250 Hz with two solver substeps and 16 tread
    speed updates per wheel per tick. Front steering uses Ackermann geometry.
    The HUD shows world-relative roll and pitch, body sideslip, normal loads
    in newtons and longitudinal slip percentages. Slip uses a 1 m/s speed
    floor near rest. A positive slip indicates overspeed in forward travel.
-4. **Validate before automation.** [tests.rs](../../examples/cu-racing/src/tests.rs)
+4. **Validate before automation.** [tests.rs](../../examples/cu_racing/src/tests.rs)
    checks static equilibrium, launch and braking, cornering, crest unloading,
    landing recovery, descent dimensions and the lap seam. Next, compare measured stopping
    distances and steering ramps with the Gym reference, then repeat against
@@ -253,12 +253,12 @@ headless simulation sweeps at lateral offsets of ±0.3, ±0.6 and ±0.9 m.
 The [current RoboRacer Core Kit](https://orders.ambimat.com/product/roboracer-core-kit/)
 uses a Slash 4×4 Brushless 68454-4 with one V3200 motor, VESC 6 MkVI,
 Jetson Orin Nano Super and Hokuyo lidar. The procedural
-[car model](../../examples/cu-racing/src/model.rs) approximates the chassis
+[car model](../../examples/cu_racing/src/model.rs) approximates the chassis
 from the supplied overhead photo and the [F1TENTH deck layout](https://f1tenth.readthedocs.io/en/ros1/getting_started/build_car/upper_level_chassis.html).
 It is suitable for visual inspection. Sensor poses, component clearances
 and the simplified chassis collision box need physical measurements.
 
-[drivetrain.rs](../../examples/cu-racing/src/drivetrain.rs) uses the
+[drivetrain.rs](../../examples/cu_racing/src/drivetrain.rs) uses the
 [68454-4 gearing and tire reference](https://www.rctunelab.com/vehicles/traxxas-slash-4x4-brushless)
 with 18/54 teeth, 37/13 axle reduction and 109.2 mm tire diameter.
 Motor speed follows the four-wheel average through the reduction.
@@ -323,7 +323,7 @@ Make changing one braking margin and racing the previous lap the first tutorial.
 
 ## Flagship circuit — Laguna Seca at 1:10
 
-The native demo now uses [laguna.rs](../../examples/cu-racing/src/laguna.rs)
+The native demo now uses [laguna.rs](../../examples/cu_racing/src/laguna.rs)
 for a continuous 360.17 m lap through T1–T11 including T8A. The hand-built
 Bézier plan uses the [Laguna Seca diagram](https://commons.wikimedia.org/wiki/File:Laguna_Seca.svg)
 as a visual reference. The [raceway's published dimensions](https://weathertechraceway.com/pages/track-information)
@@ -334,12 +334,12 @@ truck widths. Both edge lines and distance boards moved 35 cm outward.
 The centerline, grades and braking distances are unchanged.
 The model has no banking. Use surveyed geometry for physical trials.
 
-[track.rs](../../examples/cu-racing/src/track.rs) samples the lap at about
+[track.rs](../../examples/cu_racing/src/track.rs) samples the lap at about
 10 cm intervals. Eight strips across the asphalt keep the steeper inner
 edge of a downhill turn from changing the centerline normal. Curbs rise
 4–8 mm beside white limits. The grass extends to 2 m from the centerline
 and tapers to 1.65 m inside tight bends to prevent overlapping triangles.
-[neighborhood.rs](../../examples/cu-racing/src/neighborhood.rs) adds visual
+[neighborhood.rs](../../examples/cu_racing/src/neighborhood.rs) adds visual
 scenery outside the racing surface. Full-size houses, garden fences, trees,
 a 76 cm patio table and chairs establish the RC scale. Scenery and boards
 have no collision shapes. The streetscape is fictional.
@@ -672,10 +672,10 @@ rate and lap-time spread over a published seed set.
 ### Implemented
 
 - [x] Manual 250 Hz Avian plant and scripted dynamics regressions.
-- [x] [First steering graph](../../examples/cu-racing/copperconfig.ron).
-  Run `cargo test -p cu-racing follows_paint`. The [external fixture](../../examples/cu-racing/src/tests/vision.rs)
+- [x] [First steering graph](../../examples/cu_racing/copperconfig.ron).
+  Run `cargo test -p cu-racing follows_paint`. The [external fixture](../../examples/cu_racing/src/tests/vision.rs)
   projects two straight paint stripes into 50 Hz grayscale images with
-  20 ms delivery delay. The [driver](../../examples/cu-racing/driver/src/lib.rs)
+  20 ms delivery delay. The [driver](../../examples/cu_racing/driver/src/lib.rs)
   detects both stripes on two rows and computes a pursuit angle. From ±15 cm
   offsets the car must travel at least 3 m and finish within 5 cm of center
   in three seconds. The fixture supplies constant throttle. The camera is
@@ -687,8 +687,8 @@ rate and lap-time spread over a published seed set.
   Synthetic UBX and pulse tests cover navigation delay, holdover, expiry
   and week rollover. Hardware timing remains unmeasured.
 - [x] [RTK and IMU fusion](../../components/tasks/cu_gnss_imu/README.md)
-  and a separate [navigation graph](../../examples/cu-racing/navigation.ron).
-  Run `cargo test -p cu-racing estimate_slide`. The [fixture](../../examples/cu-racing/src/tests/navigation.rs)
+  and a separate [navigation graph](../../examples/cu_racing/navigation.ron).
+  Run `cargo test -p cu-racing estimate_slide`. The [fixture](../../examples/cu_racing/src/tests/navigation.rs)
   feeds a quantized 250 Hz IMU and 10 Hz fixes delayed by 40 ms.
   Over a scripted 5.8 s rolling circle with peak sideslip above 0.7 rad,
   regression bounds after initialization are 8 cm horizontal error,
@@ -696,7 +696,7 @@ rate and lap-time spread over a published seed set.
   sideslip within 0.06 rad above 2 m/s. No random noise or bias is injected.
   This measures localization independently of steering.
 - [x] Camera-free Laguna baseline. Run `cargo test -p cu-racing autonomous_lap`.
-  The [fixed map](../../examples/cu-racing/driver/laguna-v1.csv) samples every
+  The [fixed map](../../examples/cu_racing/driver/laguna-v1.csv) samples every
   fifth modeled station through index 3595 in east and north meters, rounded
   to four decimals. It represents an ideal survey with no registration error.
   The grid is at 35° N, 120° W, 50 m ellipsoid height, facing east. Keep
@@ -716,15 +716,15 @@ rate and lap-time spread over a published seed set.
   calibration, added after the uncalibrated run exceeded 0.12 rad yaw
   uncertainty 29 m into the lap. The slide test also waits for calibration.
 
-- [x] Offline racing line. From `examples/cu-racing/driver`, regenerate with
+- [x] Offline racing line. From `examples/cu_racing/driver`, regenerate with
   `cargo run -r --example racing_line > laguna-line-v1.csv`. The
-  [optimizer](../../examples/cu-racing/driver/examples/racing_line.rs)
+  [optimizer](../../examples/cu_racing/driver/examples/racing_line.rs)
   updates all 720 lateral offsets together with accelerated projected
   gradient descent. It penalizes heading changes, variation in those
   changes and path length. The survey center defines coordinates and the
   launch position. There is no penalty for staying off center elsewhere.
   Reserve 61 cm of lateral travel on approaches and open the inside to
-  90.5 or 94 cm at [surveyed curbs](../../examples/cu-racing/driver/src/curbs.rs).
+  90.5 or 94 cm at [surveyed curbs](../../examples/cu_racing/driver/src/curbs.rs).
   Soft clip targets allow a compromise across linked bends. A second pass
   tries smooth changes at three scales around the closed loop. It scores
   flying seconds plus 18 s/m² of squared clip error and 1 s/m² of squared
@@ -865,18 +865,18 @@ measured at most 0.54 degrees. A continuous one-way turn scores zero.
 
 ### Rebuilding the skidpad response table
 
-1. Update the shared plant in [car.rs](../../examples/cu-racing/src/car.rs)
-   and [drivetrain.rs](../../examples/cu-racing/src/drivetrain.rs) after
+1. Update the shared plant in [car.rs](../../examples/cu_racing/src/car.rs)
+   and [drivetrain.rs](../../examples/cu_racing/src/drivetrain.rs) after
    measuring the car. Adjust the grid or horizon in the
-   [generator](../../examples/cu-racing/src/build_lut.rs) if needed.
+   [generator](../../examples/cu_racing/src/build_lut.rs) if needed.
 2. From the workspace root run `cargo run -r -p cu-racing --example build-lut`.
    To compare a calibration before replacing the assets, append
    `-- --output-dir target/skidpad-trial`.
 3. Run `cargo run -r -p cu-racing --example build-lut -- --check` to
    regenerate in memory and compare all four assets byte for byte.
    Use the same host and toolchain for exact floating-point comparisons.
-4. Rebuild the simulator. Rust embeds [skidpad.lut](../../examples/cu-racing/assets/skidpad.lut)
-   and its [calibration record](../../examples/cu-racing/assets/skidpad.json)
+4. Rebuild the simulator. Rust embeds [skidpad.lut](../../examples/cu_racing/assets/skidpad.lut)
+   and its [calibration record](../../examples/cu_racing/assets/skidpad.json)
    plus the two tire curves via `include_bytes!` and `include_str!`.
    Keep all four with the corresponding
    binary for replay.
@@ -944,7 +944,7 @@ compare open-loop predictions with the uninterrupted Avian car. Pass
 campaign reads the files at runtime. The simulator embeds the same bytes
 and validates the tables at startup.
 
-The [predictor](../../examples/cu-racing/src/build_lut/predictor.rs)
+The [predictor](../../examples/cu_racing/src/build_lut/predictor.rs)
 integrates steering, motor current, shaft and differential speeds, chassis
 translation and rotation at 250 Hz with 16 motor and two body substeps.
 It computes suspension travel from the flat road plane. Each contact
@@ -985,7 +985,7 @@ its existing prediction model.
 
 ### Forecasts from navigation and command history
 
-Reproduce the [offline comparison](../../examples/cu-racing/src/tests/navigation/hybrid.rs)
+Reproduce the [offline comparison](../../examples/cu_racing/src/tests/navigation/hybrid.rs)
 from the workspace root.
 
 ```sh
@@ -1045,7 +1045,7 @@ only in the calibration example and tests.
 
 ### Variable-resolution preview
 
-Run the [preview campaign](../../examples/cu-racing/src/tests/navigation/hybrid/preview.rs)
+Run the [preview campaign](../../examples/cu_racing/src/tests/navigation/hybrid/preview.rs)
 with `cargo test -r -p cu-racing hybrid::preview -- --include-ignored --nocapture --test-threads=1`.
 Interval boundaries refer to application time. The first two 4 ms commands
 are committed. The remaining 101 steering and pedal pairs cover three seconds
@@ -1092,7 +1092,7 @@ included. Distant endpoint accuracy alone cannot establish footprint clearance.
 
 ### Closed-loop two-second optimizer
 
-Run the [optimizer](../../examples/cu-racing/src/optimizer.rs)
+Run the [optimizer](../../examples/cu_racing/src/optimizer.rs)
 with `cargo test -r -p cu-racing survey_laps -- --ignored --nocapture`.
 The normal Copper graph supplies navigation. The fixture discards the
 existing driver's commands and sends the optimizer's commands through
@@ -1178,7 +1178,7 @@ the dry target. Seeds 42 and 2026 stayed below one degree.
 ### Timing a powered slide through the exit
 
 Run `cargo test -r -p cu-racing tests::navigation::drift -- --ignored --nocapture --test-threads=1`.
-The offline [corner experiment](../../examples/cu-racing/src/tests/navigation/drift.rs)
+The offline [corner experiment](../../examples/cu_racing/src/tests/navigation/drift.rs)
 repeats the approach from the grid and substitutes commands at the same
 scoring plane 1.5 m before the apex. It keeps the actuator queue, sensor
 delays and independent tire and shell checks. After that trigger it uses
