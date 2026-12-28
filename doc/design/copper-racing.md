@@ -13,7 +13,7 @@ The first playable slice lives in [examples/cu_racing](../../examples/cu_racing)
 From that directory, run `cargo run -r`. From the workspace root, run
 `cargo run -r -p cu-racing`. Both open the 3D circuit and a top-down Copper Twin.
 The default car follows the borders for one survey lap before handing its measured
-reference to the two-second MPCC. Hold **Z** to inspect the latest returns and
+reference to the two-second MPCC. Hold **X** to inspect the latest returns and
 ICP correspondences near the car. Press **R** to start a fresh session.
 
 The [sensor graph](../../examples/cu_racing/sensors.ron) captures only the
@@ -25,13 +25,19 @@ A gap stops reconstruction until reset. There is no remote late join.
 
 The survey assumes a 2.4 m corridor, a forward start at the grid and one
 crossing of the launch line near the origin per lap. It distributes closure
-error along each lap, retaining the second smoothed centerline for racing.
+error along the survey lap and retains its smoothed centerline for localization.
 The simulator models rolling acquisition, occlusion and millimeter range
 quantization. Reflectivity, bias and packet loss still need hardware validation.
 
 Use `just race` for MPCC or `just pursuit` for pure pursuit. Both run
 the same survey with physical borders. After survey closure the Twin shows
 the measured reference and, for MPCC, the latest two-second prediction.
+Pure pursuit computes a separate closed line at survey closure. It minimizes
+changes in direction with a small path length penalty, using 96 projected
+iterations at roughly half-meter spacing. A periodic spline keeps offsets
+within 50 cm of the measured centerline. The Twin independently reconstructs
+this line and draws it in green. The tracker keeps its 4 m/s speed target.
+
 Use `just train` to regenerate the dry skidpad calibration.
 
 Open the resolved [Copper graph](../../examples/cu_racing/copperconfig.ron)
@@ -41,27 +47,49 @@ with `just graph` or `just graph pursuit`. The `pursuit` Cargo feature selects
 driver output for reconstruction. The Twin runs the selected task from
 the captured inputs and reads its local state between iterations.
 
+The Twin shows estimated speed against nominal unloaded motor speed, the
+reconstructed steering and drive requests, and attitude. Wheel geometry,
+delayed steering, estimated body velocity and IMU rates give the lateral
+slip angle at each tire. Motor eRPM measures the mean tread speed, so
+overspin is a single signed estimate across the drivetrain. Negative values
+indicate braking slip. The ratio uses a 1 m/s denominator floor near rest.
+The Twin estimates motor current from delayed commands and encoder speed.
+It estimates downforce with the nominal shell and wheel loads from IMU
+specific force and static moment balance. Body changes in the simulator
+are invisible to the Twin. Load estimates are approximate during suspension
+transients. The simulator shows surface settings and grip loss.
+
+The Twin session clock starts at the first VESC sample. Lap 1 starts when
+the survey closes. Forward crossings of the estimated grid line update the
+last and best race times. Resetting the session clears all times.
+
+After survey closure, manual driving keeps the sensor stream, localization
+and lap timer running. Twin commands and predictions show what the autonomous
+driver would do. Only manual input reaches the actuators until Auto resumes.
+
 Press **C** for overhead view or **R** to restart. The optimizer runs
 synchronously in the simulator, so slow solves can affect frame pacing.
 If navigation or prediction fails after launch, the car brakes until reset.
 
 | Input | Action |
 | --- | --- |
-| Tab | Take manual control. Press again to restart autonomous driving from the grid. |
+| Tab | Toggle manual control. After survey closure, Auto resumes in place. During an unfinished survey, returning to Auto starts a new survey at the grid. |
 | Left stick horizontal | Progressive steering with 80% cubic expo |
 | Right stick vertical | Up for power, center to coast, down to brake |
 | A / Z | Build power / braking. Tap to trim the request. |
 | , / . | Build left / right steering. Release to unwind gradually. |
-| C | Cycle hood (default), chase, overhead and inspection views. Left/right arrows orbit in inspection. |
+| C | Cycle chase (default), overhead, inspection and hood views. Left/right arrows orbit in inspection. |
+| Left drag / wheel | Orbit and zoom around the car. The hood camera pans and changes its field of view. |
+| Right click | Restore the current camera preset. |
 | V | Cycle the shell, electronics deck and bare chassis with their aerodynamic profiles |
 | D | Toggle center differential damping between Soft (default) and Stiff (previous). The selection survives resets. |
 | M | Hold for an overhead view of the whole circuit. Driving continues. |
 | L | Toggle the translucent driven trail. It uses simulator pose only for display. |
-| X | Hold to zoom the Twin around the estimated car position. |
+| X | Hold to frame the full MPCC prediction in the Twin. Without a prediction, the view follows the car. |
 | Backspace | Take manual control and rejoin the nearest section facing forward, or reset on the skidpad |
 | P | Take manual control and switch between the circuit and the paved skidpad |
 | R | Reset pose, velocities, steering and wheel state on the same surface |
-| G | Restart with the next grip seed |
+| G | Apply the next grip seed in place. Survey, lap timing and trail continue. |
 
 Use `cargo run -r -- --grip-seed 42` to replay seeded grip losses.
 The HUD shows the seed and the largest current loss at a loaded tire.
@@ -73,7 +101,7 @@ the nose direction with the motion of the track during a slide.
 
 ### Comparing the controller and keyboard
 
-Check for “Pad connected” on the HUD. Each driving axis has a 7% center
+Check for “Gamepad” on the manual HUD. Each driving axis has a 7% center
 dead zone. The right stick stays linear. Left stick steering uses
 `0.2x + 0.8x³` after the dead zone. At 25%, 50% and 100% of usable
 travel the servo targets 1.5°, 4.8° and 24° respectively. The HUD shows
@@ -666,7 +694,8 @@ rate and lap-time spread over a published seed set.
   borders. From the example directory run
   `cargo test -r --bin cu-racing survey_race -- --ignored` and
   `cargo test -r --features pursuit --bin cu-racing survey_race -- --ignored`.
-  Each test drives one survey lap and one race lap. With Twin enabled
+  Each test drives one survey lap and one race lap with a brief manual
+  takeover. With Twin enabled
   it checks that captures omit driver outputs, reconstructed commands
   agree each tick and both sides build the same reference.
 

@@ -16,6 +16,7 @@ pub type Data = default::CuStampedDataSet;
 
 type Running =
     app::CuSimAppLifecycle<NoopSectionStorage, NoopLogger, default::RacingApp, app::Running>;
+#[cfg(any(test, feature = "twin"))]
 pub fn driver_state(app: &default::RacingApp) -> (&crate::mapping::Mission, &'static str) {
     let driver = &app.tasks().1;
     (&driver.mission, driver.status())
@@ -43,12 +44,12 @@ impl Drop for Sensors {
 }
 
 impl Sensors {
+    #[cfg(test)]
     pub fn status(&self) -> &'static str {
         driver_state(self.app.as_ref().unwrap().inner()).1
     }
-    #[cfg(test)]
     pub fn mission(&self) -> &crate::mapping::Mission {
-        driver_state(self.app.as_ref().unwrap().inner()).0
+        &self.app.as_ref().unwrap().inner().tasks().1.mission
     }
     pub fn new(
         v: Vec3,

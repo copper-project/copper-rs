@@ -12,7 +12,7 @@ const KV: f32 = 3200.;
 const VOLTS: f32 = 11.1; // nominal 3S
 const KT: f32 = 60. / (TAU * KV);
 const FORCE_PER_AMP: f32 = KT * GEAR / RADIUS;
-const NO_LOAD_SPEED: f32 = VOLTS * KV * TAU * RADIUS / (60. * GEAR);
+pub(crate) const NO_LOAD_SPEED: f32 = VOLTS * KV * TAU * RADIUS / (60. * GEAR);
 
 // Estimates pending a coast-down, current log and differential bench test.
 const WHEEL_MASS: f32 = 0.075; // Iwheel / r²
@@ -126,10 +126,6 @@ pub(crate) fn combined_force(
 }
 
 impl Drivetrain {
-    pub fn rpm(&self) -> f32 {
-        self.speed * GEAR * 60. / (RADIUS * TAU)
-    }
-
     pub(crate) fn wheel_speeds(&self) -> [f32; 4] {
         let f = self.speed + self.center;
         let r = self.speed - self.center;

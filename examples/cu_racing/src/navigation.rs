@@ -13,6 +13,8 @@ pub(crate) fn sensor_axes(v: Vec3) -> [f32; 3] {
 #[derive(Default)]
 pub struct Pilot {
     pub sensors: Option<Sensors>,
+    // Keep localization, planning and replay running during a racing takeover.
+    pub manual: bool,
     // Two committed inputs plus the first actuated tick give 12 ms response.
     queue: [Controls; 2],
     ticks: usize,
@@ -22,6 +24,7 @@ impl Pilot {
     pub fn issued(&self) -> Controls {
         self.queue[self.ticks % 2]
     }
+    #[cfg(test)]
     pub fn status(&self) -> &'static str {
         self.sensors
             .as_ref()
@@ -33,9 +36,10 @@ pub fn automatic_input(
     spatial: SpatialQuery,
     vehicle: Single<&Car>,
     #[cfg(feature = "twin")] mut viewer: Option<NonSendMut<crate::twin::Receiver>>,
-    mut pilot: NonSendMut<Pilot>,
+    pilot: Option<NonSendMut<Pilot>>,
     mut input: ResMut<Controls>,
 ) {
+    let Some(mut pilot) = pilot else { return };
     let (p, q, v, omega) = *car;
     pilot.ticks += 1;
     if pilot.ticks <= 250 {
@@ -43,7 +47,9 @@ pub fn automatic_input(
         return;
     }
     let slot = pilot.ticks % 2;
-    *input = pilot.queue[slot];
+    if !pilot.manual {
+        *input = pilot.queue[slot];
+    }
     let sensors = pilot.sensors.get_or_insert_with(|| {
         Sensors::new(
             v.0,
