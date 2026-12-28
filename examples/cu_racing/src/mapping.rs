@@ -46,7 +46,7 @@ pub struct Mission {
     pub position: Vec3,
     pub rotation: Quat,
     velocity: Vec3,
-    pub laps: usize,
+    survey_bonus: f32,
     pub trace: Vec<Vec3>,
     pub distance: f32,
     steer: f32,
@@ -58,6 +58,15 @@ pub struct Mission {
     pub matches: Vec<(Vec3, Vec3)>,
     ticks: usize,
     station: usize,
+}
+
+// Keep 3 m of preview at corner entry plus 0.8 m for response delay.
+fn survey_speed(sight: f32, steer: f32) -> f32 {
+    let braking_distance = (sight - 3.8).max(0.);
+    let limit = (3.0_f32.powi(2) + 2. * 3. * braking_distance)
+        .sqrt()
+        .min(4.);
+    3. + (limit - 3.) * (1. - steer.abs() / 0.12).clamp(0., 1.)
 }
 
 impl Mission {
@@ -73,9 +82,9 @@ impl Mission {
 
         let front = self.rotation * Vec3::NEG_Z;
         let speed = self.velocity.dot(front);
-        let weight = if self.laps < 2 { 0.08 } else { 0.001 };
+        let weight = if self.road.is_empty() { 0.08 } else { 0.001 };
         self.velocity += front * (shaft - speed).clamp(-0.5, 0.5) * weight;
-        if self.laps < 2 {
+        if self.road.is_empty() {
             let right = self.rotation * Vec3::X;
             let up = self.rotation * Vec3::Y;
             self.velocity -= right * (self.velocity.dot(right) + 0.15 * w.y) * 0.05;
@@ -86,13 +95,16 @@ impl Mission {
         if let Some(scan) = scan
             && scan.ranges_mm.len() == 1081
         {
-            if self.laps == 2 {
+            if !self.road.is_empty() {
                 if self.register(scan, w.y) {
                     self.missing = 0;
                 }
             } else if self.survey(scan) {
                 self.missing = 0;
             }
+        }
+        if self.missing > 12 {
+            self.survey_bonus = 0.;
         }
         self.stopped |= self.missing > 50;
     }
@@ -116,10 +128,25 @@ impl Mission {
             }
         };
         let Some(offset) = midpoint(l, r) else {
+            self.survey_bonus = 0.;
             return false;
         };
         let ahead = midpoint(side(800) * 0.9063, side(280) * 0.9063).unwrap_or(offset);
         self.steer = (-1.25 * offset - 1.5 * (ahead - offset)).clamp(-1., 1.);
+        // Two fans at ±12° see both walls about 5.8 m away on a straight.
+        // A close wall, lost return or large steering correction removes
+        // the speed bonus. Increase it by at most 2 m/s² at 40 Hz.
+        let mut sight = side(492).min(side(588)) * 12_f32.to_radians().cos();
+        // A straight can extend beyond the scanner range. Only actual
+        // returns in the central fan shorten the preview.
+        for step in [516, 540, 564] {
+            let range = side(step);
+            if range > 0. {
+                sight = sight.min(range);
+            }
+        }
+        let target = survey_speed(sight, self.steer);
+        self.survey_bonus = (self.survey_bonus + 0.05).min(target - 3.);
         let center = self.position + self.rotation * Vec3::new(offset, 0., -0.12);
         if self.trace.last().is_none_or(|p| p.distance(center) > 0.075) {
             self.trace.push(center);
@@ -131,7 +158,6 @@ impl Mission {
             && center.z < 0.
             && self.trace[self.trace.len() - 2].z >= 0.
         {
-            self.laps += 1;
             self.distance = 0.;
             let offset = center - self.trace[0];
             self.position -= offset;
@@ -139,10 +165,8 @@ impl Mission {
             for (i, p) in self.trace.iter_mut().enumerate() {
                 *p -= offset * (i as f32 / n as f32);
             }
-            let road = resample(&self.trace);
-            self.trace.truncate(1);
-
-            self.road = road;
+            self.road = resample(&self.trace);
+            self.trace.clear();
         }
         true
     }
@@ -313,8 +337,7 @@ impl<C: Race> Driver<C> {
     pub fn status(&self) -> &'static str {
         match &self.mission {
             m if m.stopped => "LIDAR   Stopped",
-            m if m.laps == 0 => "SURVEY   Lap 1",
-            m if m.laps == 1 => "SURVEY   Lap 2",
+            m if m.road.is_empty() => "SURVEY",
             _ => C::LABEL,
         }
     }
@@ -365,14 +388,15 @@ impl<C: Race + 'static> CuTask for Driver<C> {
             );
             m.update(input.0.payload(), &imu, speed);
             if !m.stopped {
-                command = if m.laps == 2 {
+                command = if !m.road.is_empty() {
                     self.control.command(m, &self.calibration)
                 } else {
                     let grade = (m.rotation * Vec3::NEG_Z).y;
                     let pedal = if m.trace.is_empty() {
                         0.
                     } else {
-                        (0.55 * (3. - speed) + 0.04 + 0.65 * grade).clamp(-0.45, 0.35)
+                        (0.55 * (3. + m.survey_bonus - speed) + 0.04 + 0.65 * grade)
+                            .clamp(-0.45, 0.35)
                     };
                     Some(Controls {
                         steer: m.steer,
@@ -398,3 +422,34 @@ impl<C: Race + 'static> CuTask for Driver<C> {
 pub(crate) type Mpcc = Driver<crate::optimizer::Optimizer>;
 #[cfg(feature = "pursuit")]
 pub(crate) type Pursuit = Driver<PurePursuit>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn survey_only_accelerates_with_clear_preview() {
+        let mut mission = Mission::default();
+        let mut scan = Scan {
+            ranges_mm: vec![0; 1081],
+        };
+        for step in [180, 900] {
+            scan.ranges_mm[step - 4..=step + 4].fill(1200);
+        }
+        for step in [492, 588] {
+            scan.ranges_mm[step - 4..=step + 4].fill(5750);
+        }
+        for step in [540, 492, 588] {
+            for _ in 0..21 {
+                assert!(mission.survey(&scan));
+            }
+            assert_eq!(mission.survey_bonus, 1.);
+            scan.ranges_mm[step - 4..=step + 4].fill(if step == 540 { 3500 } else { 0 });
+            assert!(mission.survey(&scan));
+            assert_eq!(mission.survey_bonus, 0.);
+            scan.ranges_mm[step - 4..=step + 4].fill(if step == 540 { 0 } else { 5750 });
+        }
+        assert_eq!(survey_speed(6., 0.2), 3.);
+        assert!(survey_speed(4.3, 0.) > 3. && survey_speed(4.3, 0.) < 4.);
+    }
+}
