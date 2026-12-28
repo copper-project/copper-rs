@@ -33,7 +33,7 @@ use drivetrain::CenterDiff;
 
 #[derive(Parser)]
 struct Options {
-    /// Uniform dry asphalt or a reproducible tire grip seed.
+    /// Uniform dry asphalt or a reproducible slippery patch layout.
     #[arg(long, default_value = "dry")]
     grip_seed: grip::Grip,
     /// Run the car alone and stream to a Twin UDP address.
@@ -116,6 +116,8 @@ fn main() {
         PreUpdate,
         (reset, model::select_body, fast_forward).after(bevy::input::InputSystems),
     )
+    .add_systems(PreUpdate, track::update_patches.after(reset))
+    .add_systems(Update, track::draw_patches)
     .add_plugins(driving)
     .add_systems(Update, (camera, telemetry, model::animate, lines::display));
     #[cfg(feature = "twin")]
@@ -281,7 +283,6 @@ fn reset(
     for (mut car, mut pose, mut position, mut rotation, mut v, mut omega) in &mut cars {
         if new_seed {
             for wheel in &mut car.wheels {
-                wheel.adhesion = default();
                 wheel.grip_loss = 0.;
             }
         }
@@ -536,7 +537,7 @@ fn telemetry(
     (aero, grip, clock): (Res<Aerodynamics>, Res<grip::Grip>, Res<Time<Virtual>>),
     keys: Res<ButtonInput<KeyCode>>,
     pads: Query<&Gamepad>,
-    car: Single<&Car>,
+    car: Single<(&Car, &Position)>,
     (mut panel, mut help): HudPanel,
     mut text: Single<&mut Text, With<SimValues>>,
 ) {
@@ -561,8 +562,10 @@ fn telemetry(
     } else {
         "Gamepad"
     };
+    let (car, position) = *car;
     let surface = grip
         .0
+        .filter(|_| (position.0 - track::PAD).xz().abs().max_element() > 25.)
         .map_or_else(|| "Dry asphalt".to_owned(), |seed| format!("#{seed}"));
     let loss = car
         .wheels
