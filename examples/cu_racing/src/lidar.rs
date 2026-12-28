@@ -18,6 +18,11 @@ type Measurements = cu29::simulation::CuSimSinkTask<(Scan, ImuPayload, ShaftSpee
 #[copper_runtime(config = "lidar.ron", sim_mode = true)]
 struct SensorApp {}
 
+#[cfg(feature = "twin")]
+pub type Replay = default::SensorApp;
+#[cfg(feature = "twin")]
+pub type Data = default::CuStampedDataSet;
+
 pub struct Reading {
     pub scan: Option<Scan>,
     pub imu: ImuPayload,
@@ -39,7 +44,10 @@ impl Drop for Sensors {
 }
 
 impl Sensors {
-    pub fn new(v: Vec3) -> CuResult<Self> {
+    pub fn new(
+        v: Vec3,
+        #[cfg(feature = "twin")] mut publisher: Option<crate::twin::Publisher>,
+    ) -> CuResult<Self> {
         let (clock, mock) = RobotClock::mock();
         let mut lifecycle = |_: default::SimStep| SimOverride::ExecuteByRuntime;
         let app = SensorApp::builder()
@@ -58,6 +66,8 @@ impl Sensors {
                 .unwrap()
                 .run_one_iteration(&mut |event| match event {
                     default::SimStep::Laser(CuTaskCallbackState::Process(_, out)) => {
+                        out.metadata.process_time.start = clock.now().into();
+                        out.metadata.process_time.end = clock.now().into();
                         out.clear_payload();
                         out.tov = Tov::None;
                         if let Some(scan) = r.scan.take() {
@@ -71,11 +81,15 @@ impl Sensors {
                         SimOverride::ExecutedBySim
                     }
                     default::SimStep::Shaft(CuTaskCallbackState::Process(_, out)) => {
+                        out.metadata.process_time.start = clock.now().into();
+                        out.metadata.process_time.end = clock.now().into();
                         out.tov = Tov::Time(clock.now());
                         out.set_payload(r.shaft);
                         SimOverride::ExecutedBySim
                     }
                     default::SimStep::Imu(CuTaskCallbackState::Process(_, out)) => {
+                        out.metadata.process_time.start = clock.now().into();
+                        out.metadata.process_time.end = clock.now().into();
                         out.tov = Tov::Time(clock.now());
                         out.set_payload(r.imu);
                         SimOverride::ExecutedBySim
@@ -86,6 +100,18 @@ impl Sensors {
                             imu: *input.1.payload().unwrap(),
                             shaft: *input.2.payload().unwrap(),
                         });
+                        SimOverride::ExecutedBySim
+                    }
+                    #[cfg(feature = "twin")]
+                    default::SimStep::CopperListCompleted(list) => {
+                        if let Some(tx) = &mut publisher {
+                            let mut bytes = [0; 8192];
+                            let n = cu29::logstream::capture::encode_capture_record_into(
+                                list, &mut bytes,
+                            )
+                            .expect("capture sensors");
+                            tx.publish(bytes[..n].to_vec());
+                        }
                         SimOverride::ExecutedBySim
                     }
                     _ => SimOverride::ExecuteByRuntime,

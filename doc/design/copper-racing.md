@@ -11,16 +11,28 @@ the next command arriving on time?
 
 The first playable slice lives in [examples/cu_racing](../../examples/cu_racing).
 From that directory, run `cargo run -r`. From the workspace root, run
-`cargo run -r -p cu-racing`. Both start the two-second survey MPCC on dry
-asphalt with the chase camera. The car settles for one second, calibrates
-the gyro for two seconds, then drives repeated laps under Copper control.
-The [external sensor adapter](../../examples/cu_racing/src/navigation.rs)
-is shared with the headless tests. Run `cargo test -p cu-racing` for headless
-checks. See [progress](#evidence-and-milestones) for measured limits.
+`cargo run -r -p cu-racing`. Both open the 3D circuit and a top-down Copper Twin.
+The default car follows the borders for two laps before handing its measured
+reference to the two-second MPCC. Hold **Z** to inspect the latest returns and
+ICP correspondences near the car. Press **R** to start a fresh session.
 
-Use `cargo run -r -- --controller map` from the example directory to select
-the original map driver. With the default survey driver, the HUD shows
-`SURVEY   2 s MPCC`. The green line is a visual reference only.
+The [sensor graph](../../examples/cu_racing/sensors.ron) captures only the
+rolling Hokuyo scan, IMU and shaft speed. The local Twin uses Copper's
+bounded telemetry channel and generated LiveReplay implementation. Starting
+at CopperList zero, it runs an independent copy of the same estimator and
+controller. No survey, pose, matches or optimizer state cross the channel.
+A gap stops reconstruction until reset. There is no remote late join.
+
+The survey assumes a 2.4 m corridor, a forward start at the grid and one
+crossing of the launch line near the origin per lap. It distributes closure
+error along each lap, retaining the second smoothed centerline for racing.
+The simulator models rolling acquisition, occlusion and millimeter range
+quantization. Reflectivity, bias and packet loss still need hardware validation.
+
+Use `just race` for the original dry MPCC with GNSS and the built-in reference,
+`just borders` to add walls, `just lidar` to sample in parallel or `just train`
+to regenerate the dry skidpad calibration. Use `just race --controller map`
+for the original map driver. The green line is a visual reference only.
 Press **C** for overhead view or **R** to restart. The optimizer runs
 synchronously in the simulator, so slow solves can affect frame pacing.
 If navigation or prediction fails after launch, the car brakes until reset.
