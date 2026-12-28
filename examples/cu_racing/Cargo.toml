@@ -50,6 +50,8 @@ serde_json.workspace = true
 cu29-build.workspace = true
 
 [features]
+default = ["twin"]
+twin = ["mapping", "cu29/logstream", "bevy/bevy_sprite_render"]
 borders = []
 lidar = ["borders", "dep:cu-hokuyo"]
 mapping = ["lidar"]

@@ -10,13 +10,13 @@ const DT: f32 = 0.004;
 #[derive(Default)]
 pub struct Mission {
     pub position: Vec3,
-    rotation: Quat,
+    pub rotation: Quat,
     velocity: Vec3,
     pub laps: usize,
-    trace: Vec<Vec3>,
+    pub trace: Vec<Vec3>,
     pub distance: f32,
     steer: f32,
-    road: Vec<Section>,
+    pub road: Vec<Section>,
     mpcc: Option<Optimizer>,
     missing: usize,
     stopped: bool,

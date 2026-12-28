@@ -225,6 +225,7 @@ pub fn automatic_input(
     car: Single<(&Position, &Rotation, &LinearVelocity, &AngularVelocity), With<Car>>,
     #[cfg(feature = "lidar")] spatial: avian3d::prelude::SpatialQuery,
     #[cfg(feature = "lidar")] vehicle: Single<&Car>,
+    #[cfg(feature = "twin")] mut viewer: Option<NonSendMut<crate::twin::Receiver>>,
     mut pilot: NonSendMut<Pilot>,
     mut input: ResMut<Controls>,
 ) {
@@ -237,9 +238,14 @@ pub fn automatic_input(
     }
     #[cfg(feature = "lidar")]
     {
-        let sensors = pilot
-            .sensors
-            .get_or_insert_with(|| crate::lidar::Sensors::new(v.0).expect("sensor graph"));
+        let sensors = pilot.sensors.get_or_insert_with(|| {
+            crate::lidar::Sensors::new(
+                v.0,
+                #[cfg(feature = "twin")]
+                viewer.as_mut().map(|r| r.connect()),
+            )
+            .expect("sensor graph")
+        });
         let reading = sensors
             .sample(&spatial, p.0, q.0, v.0, omega.0, vehicle.motor.speed)
             .expect("sensor sample");
