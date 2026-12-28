@@ -93,10 +93,14 @@ pub(crate) fn runoff_offset(road: &[Section], i: usize, side: f32, outer: f32) -
     side * outer.lerp(1.65, tightness)
 }
 
-fn curb(road: &[Section], i: usize, side: f32) -> bool {
+pub(crate) fn inside_curb(road: &[Section], i: usize, side: f32) -> bool {
+    bend(road, i) * side > 0.065
+}
+
+pub(crate) fn curb(road: &[Section], i: usize, side: f32) -> bool {
     let turn = bend(road, i) * side;
     // Inside the bend, then outside for about 3 m after unwinding.
-    turn > 0.065
+    inside_curb(road, i, side)
         || (turn.abs() < 0.045 && bend(road, (i + road.len() - 32) % road.len()) * side < -0.065)
 }
 

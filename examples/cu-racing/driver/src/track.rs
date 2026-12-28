@@ -259,20 +259,44 @@ impl MapDriver {
         }
         let at = |ahead| &self.road[(nearest + ahead) % self.road.len()];
         let (sin, cos) = yaw.sin_cos();
-        // Check the oriented footprint against the actual survey segments.
-        let margin = 0.155 + 3. * sigma + 0.30 * 3. * n.yaw_sigma.get::<radian>();
-        for along in [-0.30, 0., 0.30] {
+        // Contact clearance includes paint, and only extends over surveyed
+        // drivable curbs on the corresponding side. Test both axle centers.
+        for along in [-0.30, -0.17145, 0., 0.15875, 0.30] {
             let x = east + along * cos;
             let y = north + along * sin;
             let mut distance = f32::INFINITY;
+            let mut segment = 0;
+            let mut fraction = 0.;
             for k in self.road.len() - 2..self.road.len() + 2 {
                 let [a, b] = at(k).center;
                 let [c, d] = at(k + 1).center;
                 let (u, v) = (c - a, d - b);
                 let t = (((x - a) * u + (y - b) * v) / (u * u + v * v)).clamp(0., 1.);
-                distance = distance.min((x - a - t * u).powi(2) + (y - b - t * v).powi(2));
+                let ds = (x - a - t * u).powi(2) + (y - b - t * v).powi(2);
+                if ds < distance {
+                    distance = ds;
+                    segment = k;
+                    fraction = t;
+                }
             }
-            if distance.sqrt() + margin >= 1. {
+            // The shell narrows past the axles to 132 mm at the bumpers.
+            let half_width = if along.abs() > 0.2 { 0.132 } else { 0.155 };
+            let edge = distance.sqrt()
+                + half_width
+                + 3. * (sigma + along.abs() * n.yaw_sigma.get::<radian>());
+            if edge < 1.04 {
+                continue;
+            }
+            let [a, b] = at(segment).center;
+            let [c, d] = at(segment + 1).center;
+            let s = ((nearest + segment) % self.road.len()) as f32 + fraction;
+            let side = ((c - a) * (y - b) - (d - b) * (x - a)).signum();
+            // Stay a quarter station back from either end of the strip.
+            if edge >= 1.20
+                || !crate::curbs::INSIDE
+                    .iter()
+                    .any(|&(l, r, dir)| dir as f32 == side && s >= l + 0.25 && s <= r - 0.25)
+            {
                 return None;
             }
         }
