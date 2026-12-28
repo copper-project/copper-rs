@@ -90,16 +90,25 @@ fn main() {
         ..default()
     })
     .insert_resource(ClearColor(Color::srgb_u8(149, 198, 226)))
+    .add_systems(PreStartup, load_hud_font)
     .add_systems(Startup, (track::spawn, setup, model::spawn, lines::setup))
     .add_systems(
         PreUpdate,
-        (reset, model::select_body).after(bevy::input::InputSystems),
+        (reset, model::select_body, fast_forward).after(bevy::input::InputSystems),
     )
     .add_plugins(driving)
     .add_systems(Update, (camera, telemetry, model::animate, lines::display));
     #[cfg(feature = "twin")]
     app.add_plugins(twin::viewer);
     app.run();
+}
+
+// Scale elapsed simulation time while keeping physics and sensors on 4 ms ticks.
+fn fast_forward(keys: Res<ButtonInput<KeyCode>>, mut clock: ResMut<Time<Virtual>>) {
+    let speed = if keys.pressed(KeyCode::KeyF) { 8. } else { 1. };
+    if clock.relative_speed() != speed {
+        clock.set_relative_speed(speed);
+    }
 }
 
 // Full-scale travel times for keyboard input only. The motor and servo
@@ -294,7 +303,20 @@ struct SimValues;
 #[derive(Component)]
 struct ManualHelp;
 
-fn setup(mut commands: Commands) {
+#[derive(Resource)]
+struct HudFont(Handle<Font>);
+
+fn load_hud_font(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
+    let font = fonts.add(Font::from_bytes(
+        include_bytes!(
+            "../../../components/libs/cu_bevy_terminal/assets/fonts/CopperMono-SemiBold.ttf"
+        )
+        .to_vec(),
+    ));
+    commands.insert_resource(HudFont(font));
+}
+
+fn setup(mut commands: Commands, hud_font: Res<HudFont>) {
     commands.spawn((
         DirectionalLight {
             illuminance: 16000.,
@@ -332,12 +354,12 @@ fn setup(mut commands: Commands) {
             Node {width:px(width),flex_shrink:0.,..default()},
             TextLayout::default().with_no_wrap(),
             Text::new(text.to_owned()),
-            TextFont {font_size:FontSize::Px(12.),..default()},
+            TextFont {font:hud_font.0.clone().into(),font_size:FontSize::Px(12.),..default()},
             TextColor(color),
         );
         let muted = Color::srgb(0.78,0.86,0.96);
         panel.spawn(row.clone()).with_children(|status| {
-            status.spawn(cell(110,"SIM      Tab\nView     C / M\nOrbit / zoom\nRecenter\nBody     V\nDiff     D\nSurface  G\nGrip loss\n\nTrail / pad\nReset / rejoin",muted));
+            status.spawn(cell(110,"SIM      Tab\nFast forward\nView     C / M\nOrbit / zoom\nRecenter\nBody     V\nDiff     D\nSurface  G\nGrip loss\n\nTrail / pad\nReset / rejoin",muted));
             status.spawn((SimValues,cell(106,"",Color::WHITE)));
         });
         panel.spawn((ManualHelp,row)).with_children(|help| {
@@ -393,7 +415,7 @@ fn camera(
     ),
     (scroll, conversion): (Res<AccumulatedMouseScroll>, Res<MouseScrollPixelsPerLine>),
     (mut mode, mut orbits): (Local<Option<usize>>, Local<[Orbit; 4]>),
-    time: Res<Time>,
+    time: Res<Time<Real>>,
 ) {
     let (pose, v) = *car;
     let (mut view, mut projection) = view.into_inner();
@@ -484,7 +506,7 @@ fn camera(
 
 fn telemetry(
     pilot: Option<NonSend<navigation::Pilot>>,
-    (aero, grip): (Res<Aerodynamics>, Res<grip::Grip>),
+    (aero, grip, clock): (Res<Aerodynamics>, Res<grip::Grip>, Res<Time<Virtual>>),
     keys: Res<ButtonInput<KeyCode>>,
     pads: Query<&Gamepad>,
     car: Single<&Car>,
@@ -525,7 +547,12 @@ fn telemetry(
         .map(|w| w.grip_loss)
         .fold(0_f32, f32::max);
     text.0 = format!(
-        "{mode}\nCycle / map\nDrag / wheel\nRight click\n{:?}\n{:?}\n{surface}\n{:4.1}%\n\nL / P\nR / Backspace",
+        "{mode}\n{}\nCycle / map\nDrag / wheel\nRight click\n{:?}\n{:?}\n{surface}\n{:4.1}%\n\nL / P\nR / Backspace",
+        if clock.relative_speed() > 1. {
+            "▶▶"
+        } else {
+            "Hold F"
+        },
         aero.style,
         car.motor.setting,
         loss * 100.,
