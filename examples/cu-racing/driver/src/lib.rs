@@ -1,4 +1,5 @@
 //! Onboard steering experiments and closed-course control.
+pub mod curbs;
 pub mod track;
 use cu_sensor_payloads::CuImage;
 use cu29::bincode::{Decode, Encode};
