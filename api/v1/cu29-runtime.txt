@@ -20,6 +20,7 @@ impl<S, L, A, State> cu29_runtime::app::CuAppLifecycle<S, L, A, State> where S: 
 pub fn cu29_runtime::app::CuAppLifecycle<S, L, A, State>::stop(self) -> cu29_runtime::app::TransitionResult<S, L, A, cu29_runtime::app::Stopped>
 impl<S, L, A, State> cu29_runtime::app::CuAppLifecycle<S, L, A, State>
 pub fn cu29_runtime::app::CuAppLifecycle<S, L, A, State>::inner(&self) -> &A
+pub fn cu29_runtime::app::CuAppLifecycle<S, L, A, State>::into_boxed(self) -> alloc::boxed::Box<A>
 pub fn cu29_runtime::app::CuAppLifecycle<S, L, A, State>::into_inner(self) -> A
 impl<S, L, A> cu29_runtime::app::CuAppLifecycle<S, L, A, cu29_runtime::app::Initialized> where S: cu29_unifiedlog::SectionStorage, L: cu29_unifiedlog::UnifiedLogWrite<S> + 'static, A: cu29_runtime::app::CuApplication<S, L>
 pub fn cu29_runtime::app::CuAppLifecycle<S, L, A, cu29_runtime::app::Initialized>::inner_mut(&mut self) -> &mut A
@@ -65,6 +66,7 @@ impl<S, L, A, State> cu29_runtime::app::CuSimAppLifecycle<S, L, A, State> where 
 pub fn cu29_runtime::app::CuSimAppLifecycle<S, L, A, State>::stop(self, sim_callback: &mut impl for<'z> core::ops::function::FnMut(<A as cu29_runtime::app::CuSimApplication<S, L>>::Step) -> cu29_runtime::simulation::SimOverride) -> cu29_runtime::app::SimTransitionResult<S, L, A, cu29_runtime::app::Stopped>
 impl<S, L, A, State> cu29_runtime::app::CuSimAppLifecycle<S, L, A, State>
 pub fn cu29_runtime::app::CuSimAppLifecycle<S, L, A, State>::inner(&self) -> &A
+pub fn cu29_runtime::app::CuSimAppLifecycle<S, L, A, State>::into_boxed(self) -> alloc::boxed::Box<A>
 pub fn cu29_runtime::app::CuSimAppLifecycle<S, L, A, State>::into_inner(self) -> A
 impl<S, L, A> cu29_runtime::app::CuSimAppLifecycle<S, L, A, cu29_runtime::app::Initialized> where S: cu29_unifiedlog::SectionStorage, L: cu29_unifiedlog::UnifiedLogWrite<S> + 'static, A: cu29_runtime::app::CuSimApplication<S, L>
 pub fn cu29_runtime::app::CuSimAppLifecycle<S, L, A, cu29_runtime::app::Initialized>::inner_mut(&mut self) -> &mut A

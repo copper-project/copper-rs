@@ -1141,6 +1141,7 @@ fn gen_culist_support(
 }
 
 fn gen_sim_support(
+    has_transitions: bool,
     has_deliveries: bool,
     runtime_plan: &CuExecutionLoop,
     exec_entities: &[ExecutionEntity],
@@ -1282,6 +1283,12 @@ fn gen_sim_support(
         all(feature = "telemetry", feature = "std")
     )) {
         variants.push(quote! { CopperListCompleted(&'a mut CopperList<CuStampedDataSet>) });
+    }
+    if has_transitions {
+        variants.push(quote! {
+            /// Notification of a committed mission boundary. The override is ignored.
+            MissionLifecycle { mission: &'static str, record: ::cu29::curuntime::RuntimeLifecycleRecord }
+        });
     }
     if has_deliveries {
         variants.push(quote! {

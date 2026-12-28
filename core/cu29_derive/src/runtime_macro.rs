@@ -2412,6 +2412,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
 
         let sim_support = if sim_mode {
             Some(gen_sim_support(
+                !transitions.is_empty(),
                 culist_schedule.reservation_horizon > 0,
                 &culist_plan,
                 &culist_exec_entities,
@@ -3813,6 +3814,18 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 Ok(())
             }
         };
+        let mission_event = |event:proc_macro2::TokenStream| {
+            if sim_mode && !transitions.is_empty() {
+                quote! {
+                    let record = self.record_lifecycle_event(#event)?;
+                    let _ = sim_callback(SimStep::MissionLifecycle { mission:#mission, record });
+                }
+            } else {
+                quote! { self.log_runtime_lifecycle_event(#event)?; }
+            }
+        };
+        let started = mission_event(quote!(RuntimeLifecycleEvent::MissionStarted));
+        let stopped = mission_event(quote!(RuntimeLifecycleEvent::MissionStopped {reason:self.stop_reason}));
         let stop_components_sig = if sim_mode {
             quote! { pub(super) fn stop_components(&mut self, sim_callback: &mut impl FnMut(SimStep) -> SimOverride) -> CuResult<()> }
         } else { quote! { pub(super) fn stop_components(&mut self) -> CuResult<()> } };
@@ -3851,7 +3864,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 } else { result };
                 match result {
                     Ok(()) => {
-                        self.log_runtime_lifecycle_event(RuntimeLifecycleEvent::MissionStopped { reason: self.stop_reason })?;
+                        #stopped
                         self.lifecycle_running = false;
                         self.stop_reason = cu29::curuntime::RuntimeStopReason::Requested;
                         Ok(())
@@ -3946,7 +3959,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 })();
                 match result {
                     Ok(()) => {
-                        self.log_runtime_lifecycle_event(RuntimeLifecycleEvent::MissionStarted)?;
+                        #started
                         self.lifecycle_running = true;
                         Ok(())
                     }
@@ -4718,11 +4731,17 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                     &mut self,
                     event: RuntimeLifecycleEvent,
                 ) -> CuResult<()> {
+                    self.record_lifecycle_event(event).map(drop)
+                }
+
+                fn record_lifecycle_event(&mut self,event:RuntimeLifecycleEvent) -> CuResult<RuntimeLifecycleRecord> {
                     let timestamp = self.copper_runtime.clock_ref().now();
                     let Some(sink) = self.runtime_lifecycle_sink.as_mut() else {
                         return Err(CuError::from("Runtime lifecycle stream is not initialized"));
                     };
-                    sink.log(&RuntimeLifecycleRecord { timestamp, event })
+                    let record = RuntimeLifecycleRecord { timestamp, event };
+                    sink.log(&record)?;
+                    Ok(record)
                 }
 
                 /// Select the typed reason for this construction's next successful stop.
