@@ -1,5 +1,4 @@
-//! Fixed survey in local ENU meters, sampled at approximately half-meter intervals.
-//! Used for the visual overlay and offline line comparison.
+//! Steering commands and offline lap estimates for supplied points.
 
 use super::*;
 use crate::predictor::{GRIP, drag, drive_limit, remaining};
@@ -25,35 +24,6 @@ struct SpeedPlan {
     lengths: Vec<f32>,
 }
 
-const RACING_LINE: &str = include_str!("../laguna-line-v1.csv");
-
-fn points(csv: &str) -> impl Iterator<Item = [f32; 2]> + '_ {
-    csv.lines().skip(1).map(|row| {
-        let (e, n) = row.split_once(',').expect("survey columns");
-        [e.parse().expect("east"), n.parse().expect("north")]
-    })
-}
-
-/// Survey and matched target coordinates in local ENU meters.
-pub fn stations(racing_line: bool) -> impl Iterator<Item = ([f32; 2], [f32; 2])> {
-    let survey = include_str!("../laguna-v1.csv");
-    let targets = if racing_line { RACING_LINE } else { survey };
-    points(survey).zip(points(targets))
-}
-
-/// Sample the same periodic steering curve for display at fractional survey stations.
-pub fn racing_curve(subdivisions: usize) -> impl ExactSizeIterator<Item = [f32; 2]> {
-    // The overlay needs only the target spline, without a survey or speed plan.
-    let curve = fit(points(RACING_LINE).map(|p| (p, p)));
-    (0..curve.len() * subdivisions).map(move |i| {
-        sample(
-            &curve,
-            i / subdivisions,
-            (i % subdivisions) as f32 / subdivisions as f32,
-        )
-    })
-}
-
 const STEPS: usize = 8;
 // Reserve grip for tracking error and model mismatch. The planning
 // circle is deliberately smaller than the predicted adhesion limit.
@@ -65,7 +35,7 @@ const BRAKE_SHARE: f32 = 0.38;
 /// onboard spline and tire model, without a standing start or actuator delays.
 pub fn flying_lap_seconds(points: &[[f32; 2]]) -> f64 {
     assert!(points.len() >= 3);
-    let plan = SpeedPlan::from_points(points.iter().map(|&p| (p, p)), GRIP);
+    let plan = SpeedPlan::from_points(points.iter().copied(), GRIP);
     let n = plan.profile.len();
     // Constant acceleration per interval gives the exact time 2 ds/(v0+v1).
     (0..n)
@@ -76,11 +46,11 @@ pub fn flying_lap_seconds(points: &[[f32; 2]]) -> f64 {
         .sum()
 }
 
-fn fit(points: impl Iterator<Item = ([f32; 2], [f32; 2])>) -> Vec<Station> {
+fn fit(points: impl Iterator<Item = [f32; 2]>) -> Vec<Station> {
     let mut road: Vec<_> = points
-        .map(|(_, [east, north])| Station {
-            point: [east, north],
-            control: [east, north],
+        .map(|point| Station {
+            point,
+            control: point,
         })
         .collect();
     // Periodic interpolating cubic B-spline. Solve the cyclic system
@@ -116,7 +86,7 @@ fn sample(road: &[Station], i: usize, t: f32) -> [f32; 2] {
 }
 
 impl SpeedPlan {
-    fn from_points(points: impl Iterator<Item = ([f32; 2], [f32; 2])>, grip: f32) -> Self {
+    fn from_points(points: impl Iterator<Item = [f32; 2]>, grip: f32) -> Self {
         let road = fit(points);
         let mut driver = Self {
             lengths: Vec::with_capacity(road.len() * STEPS),

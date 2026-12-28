@@ -1,5 +1,5 @@
 //! Offline closed-loop racing line search. From driver/ run
-//! cargo run -r --example racing_line > laguna-line-v1.csv
+//! cargo run -r --example racing_line > /tmp/racing-line.csv
 type Point = [f64; 2];
 
 fn delta(a: Point, b: Point) -> Point {

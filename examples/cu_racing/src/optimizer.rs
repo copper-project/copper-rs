@@ -158,6 +158,7 @@ impl Optimizer {
         nav: &cu_racing_driver::predictor::State,
         road: &[crate::track::Section],
         model: &Model,
+        #[cfg(feature = "twin")] prediction: Option<&mut Vec<Vec3>>,
     ) -> Option<Drive> {
         if self.tick == 0 {
             self.estimate.body.rotation = Quat::from_rotation_y(nav.yaw);
@@ -171,6 +172,16 @@ impl Optimizer {
             g.gravity(self.estimate.body.position);
             self.index = g.index;
             let (best, c) = solve(&self.estimate, model, g, &self.warm, self.tick / PERIOD)?;
+            // Only the replay instance requests positions. Trace the winning
+            // inputs before the warm start shifts to the next control period.
+            #[cfg(feature = "twin")]
+            if let Some(path) = prediction {
+                path.clear();
+                path.push(self.estimate.body.position);
+                if rollout(&self.estimate, model, g, &best, |p| path.push(p)).is_err() {
+                    path.clear();
+                }
+            }
             self.issued = c;
             self.warm = best;
             self.warm.copy_within(1.., 0);
@@ -195,7 +206,7 @@ fn solve(
     // Deterministic block coordinate search. Each successful trial updates
     // the incumbent. Rotate the distant block through the horizon.
     let mut evaluate = |candidate: Inputs, best: &mut Inputs| {
-        if let Ok((cost, c)) = rollout(start, m, g, &candidate)
+        if let Ok((cost, c)) = rollout(start, m, g, &candidate, |_| {})
             && cost < score
         {
             score = cost;
@@ -239,6 +250,7 @@ fn rollout(
     m: &Model,
     g: Grade,
     inputs: &Inputs,
+    mut trace: impl FnMut(Vec3),
 ) -> Result<(f32, Drive), &'static str> {
     let mut s = start.body.clone();
     let mut grade = Some(g);
@@ -290,6 +302,7 @@ fn rollout(
         let g = grade.as_mut().unwrap();
         g.gravity(s.position);
         let section = g.road[g.index];
+        trace(s.position);
         let local = s.rotation.inverse() * section.right;
         let e = (s.position - section.center).dot(section.right);
         let edge = e.abs() + 0.155 * local.x.abs() + 0.30 * local.z.abs();
@@ -312,11 +325,11 @@ fn launch_from_rest() {
     };
     let (plan, command) = solve(&ctrl.estimate, &model, grade, &ctrl.warm, 0).unwrap();
     assert_eq!(command.pedal, 1.);
-    let (cost, first) = rollout(&ctrl.estimate, &model, grade, &plan).unwrap();
+    let (cost, first) = rollout(&ctrl.estimate, &model, grade, &plan, |_| {}).unwrap();
     assert_eq!(first.angle, command.angle);
     assert_eq!(first.pedal, command.pedal);
     assert!(
-        cost < rollout(&ctrl.estimate, &model, grade, &ctrl.warm)
+        cost < rollout(&ctrl.estimate, &model, grade, &ctrl.warm, |_| {})
             .unwrap()
             .0
     );
@@ -333,5 +346,5 @@ fn invalid_forecast_is_rejected() {
         road: &survey.road,
         index: 0,
     };
-    assert!(rollout(&start, &model, grade, &ctrl.warm).is_err());
+    assert!(rollout(&start, &model, grade, &ctrl.warm, |_| {}).is_err());
 }
