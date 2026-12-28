@@ -93,14 +93,9 @@ pub fn display(
     if toggle {
         trail.hidden = !trail.hidden;
     }
-    if [
-        KeyCode::KeyR,
-        KeyCode::Backspace,
-        KeyCode::KeyP,
-        KeyCode::KeyG,
-    ]
-    .into_iter()
-    .any(|k| keys.just_pressed(k))
+    if [KeyCode::KeyR, KeyCode::Backspace, KeyCode::KeyP]
+        .into_iter()
+        .any(|k| keys.just_pressed(k))
     {
         trail.samples.clear();
     }

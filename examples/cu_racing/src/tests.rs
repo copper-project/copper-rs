@@ -559,7 +559,8 @@ fn restart_keeps_grip_until_new_seed_requested() {
         app.insert_resource(keys);
         app.update();
         assert_eq!(app.world().resource::<grip::Grip>().0, Some(seed));
-        assert!(app.world().get::<Position>(id).unwrap().0.x.abs() < 0.01);
+        let expected_x = if key == KeyCode::KeyG { 10. } else { 0. };
+        assert!((app.world().get::<Position>(id).unwrap().0.x - expected_x).abs() < 0.01);
     }
 }
 
@@ -776,6 +777,21 @@ fn automatic_start_and_manual_takeover() {
     assert!(app.world().get::<LinearVelocity>(id).unwrap().length() < 0.1);
     advance(&mut app, 375);
     assert!(app.world().get::<LinearVelocity>(id).unwrap().length() > 2.);
+    let distance = app
+        .world()
+        .non_send::<navigation::Pilot>()
+        .sensors
+        .as_ref()
+        .unwrap()
+        .mission()
+        .distance;
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::KeyG);
+    app.update();
+    let pilot = app.world().non_send::<navigation::Pilot>();
+    assert!(pilot.sensors.as_ref().unwrap().mission().distance > distance);
+    assert!(app.world().get::<LinearVelocity>(id).unwrap().length() > 2.);
     for automatic in [false, true] {
         let mut keys = ButtonInput::default();
         keys.press(KeyCode::Tab);
@@ -906,16 +922,31 @@ fn lidar_grid() {
 #[ignore = "one survey lap and a race lap"]
 fn survey_race() {
     let (mut app, id) = spawn_fixture(Some(track::spawn));
-    app.insert_non_send(crate::navigation::Pilot::default())
-        .add_systems(
-            FixedUpdate,
-            crate::navigation::automatic_input.before(drive),
-        );
+    driving(&mut app);
+    app.world_mut().spawn((
+        bevy::window::PrimaryWindow,
+        Window {
+            focused: true,
+            ..default()
+        },
+    ));
+    app.init_resource::<ButtonInput<KeyCode>>()
+        .add_systems(PreUpdate, reset);
     #[cfg(feature = "twin")]
     app.insert_non_send(crate::twin::Receiver::default());
     let mut last_z = 0.;
     let mut surveyed = false;
+    let mut finished = false;
+    let mut takeover = None;
     for i in 0..59000 {
+        // Coast briefly after the survey, then resume from the moving car.
+        let mut keys = ButtonInput::default();
+        if let Some(start) = takeover
+            && (i == start || i == start + 25)
+        {
+            keys.press(KeyCode::Tab);
+        }
+        app.insert_resource(keys);
         app.update();
         #[cfg(feature = "twin")]
         app.world_mut()
@@ -923,9 +954,17 @@ fn survey_race() {
             .update();
         let pilot = app.world().non_send::<crate::navigation::Pilot>();
         let Some(sensors) = &pilot.sensors else {
+            assert!(!surveyed, "lost the completed survey");
             continue;
         };
         let m = sensors.mission();
+        if let Some(start) = takeover {
+            assert!(!m.road.is_empty());
+            assert_eq!(pilot.manual, (start..start + 25).contains(&i));
+            if pilot.manual {
+                assert_eq!(*app.world().resource::<Controls>(), Controls::default());
+            }
+        }
         #[cfg(feature = "twin")]
         {
             let rx = app.world().non_send::<crate::twin::Receiver>();
@@ -938,6 +977,8 @@ fn survey_race() {
             assert_eq!(rx.prediction().is_some(), !m.road.is_empty() && !m.stopped);
             if i % 250 == 0 {
                 assert_eq!(twin.trace, m.trace);
+                #[cfg(feature = "pursuit")]
+                assert_eq!(twin.racing_line, m.racing_line);
                 assert!(
                     twin.road
                         .iter()
@@ -965,12 +1006,43 @@ fn survey_race() {
         if !surveyed && !m.road.is_empty() {
             eprintln!("Survey closed after {:.2} s", (i - 250) as f32 * 0.004);
             assert!(i < 30000, "survey should beat a single 3 m/s lap");
+            #[cfg(feature = "pursuit")]
+            crate::mapping::racing_line::check(&m.road, &m.racing_line);
             surveyed = true;
+            takeover = Some(i + 50);
         }
         if surveyed && m.distance > 300. && last_z > 0. && p.z <= 0. && p.x.abs() < 1. {
+            finished = true;
+        }
+        // The replayed position can cross a few sensor ticks after the chassis.
+        #[cfg(feature = "twin")]
+        let finished = finished
+            && app
+                .world()
+                .non_send::<crate::twin::Receiver>()
+                .timing
+                .last
+                .is_some();
+        if finished {
             return;
         }
         last_z = p.z;
     }
     panic!("did not complete race");
+}
+
+#[test]
+fn orbit_respects_view_distance_and_height() {
+    let chase = Vec3::new(0., 0.86, 2.57);
+    let mut orbit = Orbit::default();
+    assert!(orbit.offset(chase).distance(chase) < 1e-5);
+    assert!(orbit.offset(Vec3::Y * 9.).distance(Vec3::Y * 9.) < 1e-5);
+    orbit.yaw = std::f32::consts::FRAC_PI_2;
+    orbit.zoom = -1.;
+    let side = orbit.offset(chase);
+    assert!(side.x > 0. && side.z.abs() < 1e-5 && side.length() < chase.length());
+    orbit.zoom = 2.;
+    orbit.elevation = -1.5;
+    let far = orbit.offset(chase);
+    assert!(far.y > 0. && far.length() > chase.length());
 }

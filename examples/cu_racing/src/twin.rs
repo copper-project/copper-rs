@@ -1,5 +1,7 @@
 //! Local Copper Twin. Only encoded sensor CopperLists cross the channel.
 //! Each reset starts a fresh session at list zero, with no late joins.
+mod instruments;
+mod timing;
 use crate::{
     lidar::{Data, Replay, driver_state},
     mapping::Mission,
@@ -26,7 +28,8 @@ pub struct Receiver {
     points: Vec<Vec3>,
     status: &'static str,
     count: u64,
-    #[cfg(test)]
+    instruments: instruments::Instruments,
+    pub(crate) timing: timing::Timing,
     pub command: Option<crate::car::Controls>,
 }
 
@@ -90,18 +93,22 @@ impl Receiver {
                 self.stream = None;
                 return;
             }
-            #[cfg(test)]
-            {
-                self.command = list
-                    .msgs
-                    .get_driver_output()
-                    .payload()
-                    .copied()
-                    .map(Into::into);
-            }
+            self.command = list
+                .msgs
+                .get_driver_output()
+                .payload()
+                .copied()
+                .map(Into::into);
+            self.instruments.sample(
+                self.command,
+                list.msgs.get_vesc_rx_feedback().payload().copied(),
+            );
             self.count += 1;
             let (state, status) = driver_state(app);
             self.status = status;
+            if let cu29::prelude::Tov::Time(time) = list.msgs.get_vesc_rx_feedback().tov {
+                self.timing.sample(time.as_millis(), state);
+            }
             if let Some(scan) = list.msgs.get_laser_output().payload() {
                 self.points.clear();
                 for (i, d) in scan.ranges_mm.iter().copied().enumerate() {
@@ -129,15 +136,27 @@ pub fn viewer(app: &mut App) {
     app.init_gizmo_group::<Plot>()
         .insert_non_send(Receiver::default())
         .add_systems(Startup, setup)
-        .add_systems(Update, draw);
+        .add_systems(
+            Update,
+            (draw, (instruments::update, timing::update)).chain(),
+        );
 }
 
-fn setup(mut commands: Commands, mut configs: ResMut<GizmoConfigStore>) {
+fn setup(
+    mut commands: Commands,
+    mut configs: ResMut<GizmoConfigStore>,
+    mut fonts: ResMut<Assets<Font>>,
+) {
     let window = commands
         .spawn((
             Window {
                 title: "Copper Twin • Waiting for sensors".into(),
-                resolution: (900, 780).into(),
+                resolution: (1200, 780).into(),
+                resize_constraints: bevy::window::WindowResizeConstraints {
+                    min_width: 850.,
+                    min_height: 724.,
+                    ..default()
+                },
                 focused: false,
                 ..default()
             },
@@ -157,6 +176,14 @@ fn setup(mut commands: Commands, mut configs: ResMut<GizmoConfigStore>) {
             layer,
         ))
         .id();
+    let font = fonts.add(Font::from_bytes(
+        include_bytes!(
+            "../../../components/libs/cu_bevy_terminal/assets/fonts/CopperMono-SemiBold.ttf"
+        )
+        .to_vec(),
+    ));
+    timing::setup(&mut commands, camera, font.clone());
+    instruments::setup(&mut commands, camera, font);
     commands
         .spawn((
             UiTargetCamera(camera),
@@ -164,6 +191,7 @@ fn setup(mut commands: Commands, mut configs: ResMut<GizmoConfigStore>) {
                 position_type: PositionType::Absolute,
                 left: px(18),
                 bottom: px(12),
+                right: px(instruments::WIDTH + 12.),
                 column_gap: px(20),
                 flex_wrap: FlexWrap::Wrap,
                 ..default()
@@ -171,11 +199,14 @@ fn setup(mut commands: Commands, mut configs: ResMut<GizmoConfigStore>) {
         ))
         .with_children(|row| {
             for (label, color) in [
-                ("Scan + survey", SCAN),
+                ("LiDAR", LIDAR),
+                ("Survey", LAVENDER),
                 ("Reference", REFERENCE),
                 ("ICP pairs", PAIRS),
                 #[cfg(not(feature = "pursuit"))]
-                ("MPCC · 2 s", PLAN),
+                ("MPCC  2 s", PLAN),
+                #[cfg(feature = "pursuit")]
+                ("Pursuit line", PLAN),
                 ("Hold X to zoom", Color::WHITE),
             ] {
                 row.spawn((
@@ -190,25 +221,42 @@ fn setup(mut commands: Commands, mut configs: ResMut<GizmoConfigStore>) {
         });
 }
 
-const SCAN: Color = Color::srgb_u8(203, 166, 247);
+const LIDAR: Color = Color::srgb_u8(255, 56, 56);
+const LAVENDER: Color = Color::srgb_u8(203, 166, 247);
 const REFERENCE: Color = Color::srgb_u8(137, 180, 250);
 const PAIRS: Color = Color::srgb_u8(243, 139, 168);
-#[cfg(not(feature = "pursuit"))]
 const PLAN: Color = Color::srgb_u8(166, 227, 161);
+
+fn prediction_view(car: Vec3, path: &[Vec3], size: Vec2) -> (Vec3, f32) {
+    let mut min = car.xz();
+    let mut max = min;
+    for point in path {
+        min = min.min(point.xz());
+        max = max.max(point.xz());
+    }
+    // Leave two meters around the path and keep a stable local view at low speed.
+    let span = (max - min + Vec2::splat(4.)).max(Vec2::splat(12.));
+    let available = (size - Vec2::new(32., 96.)).max(Vec2::ONE);
+    let center = (min + max) * 0.5;
+    (
+        Vec3::new(center.x, 0., center.y),
+        (available / span).min_element(),
+    )
+}
 
 fn draw(
     mut receiver: NonSendMut<Receiver>,
-    pilot: Option<NonSend<crate::navigation::Pilot>>,
     mut g: Gizmos<Plot>,
     keys: Res<ButtonInput<KeyCode>>,
     mut window: Single<&mut Window, With<Monitor>>,
 ) {
-    // A reset replaces the pilot before the next sensor stream starts.
-    if pilot.as_ref().is_none_or(|pilot| pilot.sensors.is_none()) {
-        if receiver.replay.is_some() {
-            *receiver = Receiver::default();
-            window.title = "Copper Twin • Waiting for sensors".into();
-        }
+    if receiver
+        .stream
+        .as_ref()
+        .is_some_and(TelemetryReader::is_closed)
+    {
+        *receiver = Receiver::default();
+        window.title = "Copper Twin • Waiting for sensors".into();
         return;
     }
     receiver.update();
@@ -220,22 +268,38 @@ fn draw(
         m.matches.len()
     );
     let zoom = keys.pressed(KeyCode::KeyX);
-    let scale = (window.width() / 105.).min(window.height() / 115.) * if zoom { 14. } else { 1. };
-    let focus = if zoom {
-        m.position
+    #[cfg(not(feature = "pursuit"))]
+    let path = receiver.prediction().unwrap_or_default();
+    #[cfg(feature = "pursuit")]
+    let path = &[];
+    let size = window.size() - Vec2::new(instruments::WIDTH, timing::HEIGHT);
+    let origin = Vec2::new(-instruments::WIDTH, -timing::HEIGHT) * 0.5;
+    let (focus, scale) = if zoom {
+        prediction_view(m.position, path, size)
     } else {
-        Vec3::new(-43., 0., -6.)
+        (Vec3::new(-43., 0., -6.), (size.x / 105.).min(size.y / 115.))
     };
-    let map = |p: Vec3| Vec2::new(p.x - focus.x, focus.z - p.z) * scale;
+    let map = |p: Vec3| origin + Vec2::new(p.x - focus.x, focus.z - p.z) * scale;
     let white = Color::WHITE;
     let muted = Color::srgb_u8(30, 30, 46);
-    for i in -5..=5 {
-        let x = i as f32 * if zoom { 1. } else { 10. };
-        g.line_2d(Vec2::new(x, -50.) * scale, Vec2::new(x, 50.) * scale, muted);
-        g.line_2d(Vec2::new(-50., x) * scale, Vec2::new(50., x) * scale, muted);
+    let spacing = if zoom { 1. } else { 10. };
+    let extent = (size.max_element() / (2. * scale * spacing)).ceil() as i32;
+    let extent = extent.min(50);
+    for i in -extent..=extent {
+        let x = i as f32 * spacing;
+        g.line_2d(
+            origin + Vec2::new(x, -50.) * scale,
+            origin + Vec2::new(x, 50.) * scale,
+            muted,
+        );
+        g.line_2d(
+            origin + Vec2::new(-50., x) * scale,
+            origin + Vec2::new(50., x) * scale,
+            muted,
+        );
     }
     g.circle_2d(map(Vec3::ZERO), 6., REFERENCE);
-    g.linestrip_2d(m.trace.iter().copied().map(map), SCAN);
+    g.linestrip_2d(m.trace.iter().copied().map(map), LAVENDER);
     g.lineloop_2d(m.road.iter().map(|s| map(s.center)), REFERENCE);
     for sign in [-1., 1.] {
         g.lineloop_2d(
@@ -243,18 +307,37 @@ fn draw(
             Color::srgb_u8(88, 91, 112),
         );
     }
+    #[cfg(feature = "pursuit")]
+    g.lineloop_2d(m.racing_line.iter().copied().map(map), PLAN);
     #[cfg(not(feature = "pursuit"))]
-    if let Some(path) = receiver.prediction() {
+    if let Some(&end) = path.last() {
         g.linestrip_2d(path.iter().copied().map(map), PLAN);
-        g.circle_2d(map(*path.last().unwrap()), 3., PLAN);
+        g.circle_2d(map(end), 3., PLAN);
     }
     let car = map(m.position);
     g.circle_2d(car, 5., white);
     g.line_2d(car, map(m.position + m.rotation * Vec3::NEG_Z * 2.), white);
-    for &p in receiver.points.iter().step_by(if zoom { 1 } else { 3 }) {
-        g.line_2d(map(p), map(p) + Vec2::Y * 2., SCAN);
-    }
     for &(p, q) in &m.matches {
         g.line_2d(map(p), map(q), PAIRS);
+    }
+    for &p in receiver.points.iter().step_by(if zoom { 1 } else { 3 }) {
+        g.line_2d(map(p), map(p) + Vec2::Y * 2., LIDAR);
+    }
+}
+
+#[test]
+fn zoom_frames_the_whole_bend_and_car() {
+    let car = Vec3::new(3., 0., 8.);
+    let path = [Vec3::new(-17., 0., -4.), Vec3::new(2., 0., -16.)];
+    for size in [Vec2::new(900., 500.), Vec2::new(500., 900.)] {
+        let (focus, scale) = prediction_view(car, &path, size);
+        assert_eq!(focus.xz(), Vec2::new(-7., -4.));
+        for p in [car, path[0], path[1]] {
+            let margin = size * 0.5 - (p - focus).xz().abs() * scale;
+            assert!(margin.x >= 16. && margin.y >= 48.);
+        }
+        let (local, local_scale) = prediction_view(car, &[], size);
+        assert_eq!(local.xz(), car.xz());
+        assert!(local_scale.is_finite() && local_scale > scale);
     }
 }
