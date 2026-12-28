@@ -1,0 +1,263 @@
+//! Local survey frame starts at the grid. No simulator pose or course input.
+use crate::{car::Controls, lidar::Reading, optimizer::Optimizer, track::Section};
+use bevy::prelude::*;
+use cu_gnss_imu::Navigation;
+use cu_hokuyo::Scan;
+use cu29::units::si::{angle::radian, length::meter, velocity::meter_per_second};
+
+const DT: f32 = 0.004;
+
+#[derive(Default)]
+pub struct Mission {
+    pub position: Vec3,
+    rotation: Quat,
+    velocity: Vec3,
+    pub laps: usize,
+    trace: Vec<Vec3>,
+    pub distance: f32,
+    steer: f32,
+    road: Vec<Section>,
+    mpcc: Option<Optimizer>,
+    missing: usize,
+    stopped: bool,
+    pub matches: Vec<(Vec3, Vec3)>,
+    ticks: usize,
+    station: usize,
+}
+
+impl Mission {
+    pub fn step(&mut self, r: &Reading) -> (Controls, &'static str) {
+        self.missing += 1;
+        self.ticks += 1;
+        let imu = &r.imu;
+        // Convert forward / left / up into right / up / back.
+        let w = Vec3::new(-imu.gyro_y.value, imu.gyro_z.value, -imu.gyro_x.value);
+        let a = Vec3::new(-imu.accel_y.value, imu.accel_z.value, -imu.accel_x.value);
+        self.rotation = (self.rotation * Quat::from_scaled_axis(w * DT)).normalize();
+        self.velocity += (self.rotation * a - Vec3::Y * 9.80665) * DT;
+        let shaft = r.shaft.0.get::<meter_per_second>();
+        let front = self.rotation * Vec3::NEG_Z;
+        let speed = self.velocity.dot(front);
+        let weight = if self.mpcc.is_none() { 0.08 } else { 0.001 };
+        self.velocity += front * (shaft - speed).clamp(-0.5, 0.5) * weight;
+        if self.mpcc.is_none() {
+            let right = self.rotation * Vec3::X;
+            let up = self.rotation * Vec3::Y;
+            self.velocity -= right * (self.velocity.dot(right) + 0.15 * w.y) * 0.05;
+            self.velocity -= up * self.velocity.dot(up) * 0.05;
+        }
+        self.position += self.velocity * DT;
+        self.distance += speed * DT;
+        if let Some(scan) = &r.scan
+            && scan.ranges_mm.len() == 1081
+        {
+            if self.mpcc.is_some() {
+                if self.register(scan, w.y) {
+                    self.missing = 0;
+                }
+            } else if self.survey(scan) {
+                self.missing = 0;
+            }
+        }
+        self.stopped |= self.missing > 50;
+        if !self.stopped {
+            if let Some(ctrl) = &mut self.mpcc {
+                let body = self.rotation.inverse() * self.velocity;
+                let nav = Navigation {
+                    east: cu29::units::si::f32::Length::new::<meter>(-self.position.z),
+                    north: cu29::units::si::f32::Length::new::<meter>(-self.position.x),
+                    yaw: cu29::units::si::f32::Angle::new::<radian>(crate::optimizer::heading(
+                        self.rotation,
+                    )),
+                    forward: cu29::units::si::f32::Velocity::new::<meter_per_second>(-body.z),
+                    left: cu29::units::si::f32::Velocity::new::<meter_per_second>(-body.x),
+                    ..default()
+                };
+                if let Some(c) = ctrl.drive(&nav) {
+                    return (
+                        Controls {
+                            steer: c.angle.get::<radian>() / 0.4189,
+                            pedal: c.pedal,
+                        },
+                        "LIDAR   2 s MPCC",
+                    );
+                }
+                self.stopped = true;
+            } else {
+                let pedal = if self.trace.is_empty() {
+                    0.
+                } else {
+                    (0.55 * (3. - shaft) + 0.04 + 0.65 * front.y).clamp(-0.45, 0.35)
+                };
+                return (
+                    Controls {
+                        steer: self.steer,
+                        pedal,
+                    },
+                    if self.laps == 0 {
+                        "SURVEY   Lap 1"
+                    } else {
+                        "SURVEY   Lap 2"
+                    },
+                );
+            }
+        }
+        (
+            Controls {
+                steer: 0.,
+                pedal: -1.,
+            },
+            "LIDAR   Stopped",
+        )
+    }
+
+    fn survey(&mut self, scan: &Scan) -> bool {
+        let side = |step: usize| {
+            let mut samples: [u16; 9] = scan.ranges_mm[step - 4..=step + 4].try_into().unwrap();
+            samples.sort_unstable();
+            samples[4] as f32 * 0.001
+        };
+        let (l, r) = (side(900), side(180));
+        // A crest can lift the scan plane clear of one border. Use the
+        // near wall and nominal corridor width until both return.
+        let midpoint = |left: f32, right: f32| {
+            let ok = |x: f32| (0.06..2.2).contains(&x);
+            match (ok(left), ok(right)) {
+                (true, true) => Some((right - left) * 0.5),
+                (true, false) => Some(1.2 - left),
+                (false, true) => Some(right - 1.2),
+                _ => None,
+            }
+        };
+        let Some(offset) = midpoint(l, r) else {
+            return false;
+        };
+        let ahead = midpoint(side(800) * 0.9063, side(280) * 0.9063).unwrap_or(offset);
+        self.steer = (-1.25 * offset - 1.5 * (ahead - offset)).clamp(-1., 1.);
+        let center = self.position + self.rotation * Vec3::new(offset, 0., -0.12);
+        if self.trace.last().is_none_or(|p| p.distance(center) > 0.075) {
+            self.trace.push(center);
+        }
+        if self.distance > 30.
+            && center.x.abs() < 6.
+            && center.z.abs() < 6.
+            && (self.rotation * Vec3::NEG_Z).z < -0.9
+            && center.z < 0.
+            && self.trace[self.trace.len() - 2].z >= 0.
+        {
+            self.laps += 1;
+            self.distance = 0.;
+            let offset = center - self.trace[0];
+            self.position -= offset;
+            let n = self.trace.len() - 1;
+            for (i, p) in self.trace.iter_mut().enumerate() {
+                *p -= offset * (i as f32 / n as f32);
+            }
+            let road = resample(&self.trace);
+            self.trace.truncate(1);
+            if self.laps == 2 {
+                self.mpcc = Some(Optimizer::from_survey(road.clone()));
+            }
+            self.road = road;
+        }
+        true
+    }
+
+    // Robust point-to-line ICP. The inertial prior regularizes translation
+    // along straight walls, where the laser cannot measure forward motion.
+    fn register(&mut self, scan: &Scan, yaw: f32) -> bool {
+        let n = self.road.len();
+        let mut nearest = crate::optimizer::Grade {
+            road: &self.road,
+            index: self.station,
+        };
+        nearest.gravity(self.position);
+        let base = nearest.index;
+        self.station = base;
+        // Walls constrain horizontal pose only. Tie vertical drift to the
+        // surveyed elevation profile, without changing horizontal dynamics.
+        self.position.y = self.road[base].center.y;
+        self.velocity.y *= 0.95;
+        let mut correction = Vec3::ZERO;
+        for _ in 0..3 {
+            let mut h = Mat3::from_diagonal(Vec3::new(0.6, 0.6, 16.));
+            let mut b = Vec3::ZERO;
+            self.matches.clear();
+            for i in (0..1081).step_by(8) {
+                let d = scan.ranges_mm[i] as f32 * 0.001;
+                if !(0.06..4.5).contains(&d) {
+                    continue;
+                }
+                let age =
+                    (self.ticks * 4 % 25) as f32 * 0.001 + (1080 - i) as f32 * (0.01875 / 1080.);
+                let ray = Quat::from_rotation_y(cu_hokuyo::bearing(i)) * Vec3::NEG_Z;
+                let rel = Quat::from_rotation_y(correction.z - age * yaw)
+                    * self.rotation
+                    * (Vec3::new(0., 0.13, -0.12) + d * ray)
+                    - self.velocity * age;
+                let point = self.position + rel + Vec3::new(correction.x, 0., correction.y);
+                let mut best = 0.32f32.powi(2);
+                let mut pair = None;
+                for j in 0..101 {
+                    let section = self.road[(base + n + j - 50) % n];
+                    let normal = section.right;
+                    let wall = section.center
+                        + normal * 1.2 * (point - section.center).dot(normal).signum();
+                    let dist = point.xz().distance_squared(wall.xz());
+                    if dist < best {
+                        best = dist;
+                        pair = Some((normal, wall));
+                    }
+                }
+                if let Some((normal, wall)) = pair {
+                    let residual = (wall - point).dot(normal);
+                    let row = Vec3::new(normal.x, normal.z, rel.cross(normal).y);
+                    let weight = 0.05 / residual.abs().max(0.05);
+                    let a = row * weight;
+                    h += Mat3::from_cols(row * a.x, row * a.y, row * a.z);
+                    b += a * residual;
+                    self.matches.push((point, wall));
+                }
+            }
+            if self.matches.len() < 12 {
+                return false;
+            }
+            correction += h.inverse() * b;
+        }
+        let delta = Vec3::new(correction.x, 0., correction.y).clamp_length_max(0.12);
+        self.position += delta * 0.55;
+        self.velocity += delta * 1.2;
+        self.rotation =
+            Quat::from_rotation_y(correction.z.clamp(-0.03, 0.03) * 0.18) * self.rotation;
+        true
+    }
+}
+
+fn resample(points: &[Vec3]) -> Vec<Section> {
+    let mut arc = vec![0.];
+    for w in points.windows(2) {
+        arc.push(arc.last().unwrap() + w[0].distance(w[1]));
+    }
+    let len = *arc.last().unwrap();
+    let n = (len / 0.1).round() as usize;
+    let mut p: Vec<_> = (0..n)
+        .map(|i| {
+            let s = i as f32 * len / n as f32;
+            let j = arc.partition_point(|&a| a <= s) - 1;
+            points[j].lerp(points[j + 1], (s - arc[j]) / (arc[j + 1] - arc[j]))
+        })
+        .collect();
+    for _ in 0..3 {
+        p = (0..n)
+            .map(|i| (0..9).map(|j| p[(i + n + j - 4) % n]).sum::<Vec3>() / 9.)
+            .collect();
+    }
+    (0..n)
+        .map(|i| Section {
+            center: p[i],
+            right: (p[(i + 1) % n] - p[(i + n - 1) % n])
+                .cross(Vec3::Y)
+                .normalize(),
+        })
+        .collect()
+}
