@@ -1,4 +1,6 @@
 //! Local survey frame starts at the grid. No simulator pose or course input.
+#[cfg(feature = "pursuit")]
+pub(crate) mod racing_line;
 use crate::drivetrain::{BRAKE_AMPS, CURRENT_LIMIT, GEAR, RADIUS};
 use crate::{car::Controls, track::Section};
 use bevy::prelude::*;
@@ -45,12 +47,15 @@ const DT: f32 = 0.004;
 pub struct Mission {
     pub position: Vec3,
     pub rotation: Quat,
-    velocity: Vec3,
+    pub velocity: Vec3,
     survey_bonus: f32,
     pub trace: Vec<Vec3>,
     pub distance: f32,
     steer: f32,
     pub road: Vec<Section>,
+    #[cfg(feature = "pursuit")]
+    #[serde(skip)]
+    pub racing_line: Vec<Vec3>,
 
     missing: usize,
     pub stopped: bool,
@@ -166,6 +171,10 @@ impl Mission {
                 *p -= offset * (i as f32 / n as f32);
             }
             self.road = resample(&self.trace);
+            #[cfg(feature = "pursuit")]
+            {
+                self.racing_line = racing_line::solve(&self.road);
+            }
             self.trace.clear();
         }
         true
@@ -236,13 +245,15 @@ impl Mission {
     }
 }
 
+pub(crate) const STATION_SPACING: f32 = 0.1;
+
 fn resample(points: &[Vec3]) -> Vec<Section> {
     let mut arc = vec![0.];
     for w in points.windows(2) {
         arc.push(arc.last().unwrap() + w[0].distance(w[1]));
     }
     let len = *arc.last().unwrap();
-    let n = (len / 0.1).round() as usize;
+    let n = (len / STATION_SPACING).round() as usize;
     let mut p: Vec<_> = (0..n)
         .map(|i| {
             let s = i as f32 * len / n as f32;
@@ -269,6 +280,7 @@ pub(crate) trait Race:
     bevy::reflect::TypePath + Send + Sync + Default + Encode + Decode<()>
 {
     type Calibration: Default + Send + Sync + 'static;
+    #[cfg(any(test, feature = "twin"))]
     const LABEL: &'static str;
     fn command(
         &mut self,
@@ -281,6 +293,7 @@ pub(crate) trait Race:
 #[cfg(not(feature = "pursuit"))]
 impl Race for crate::optimizer::Optimizer {
     type Calibration = crate::optimizer::Model;
+    #[cfg(any(test, feature = "twin"))]
     const LABEL: &'static str = "LIDAR   2 s MPCC";
     fn command(
         &mut self,
@@ -309,20 +322,21 @@ impl Race for crate::optimizer::Optimizer {
     }
 }
 
-/// Pure pursuit of the measured reference, with a conservative speed target.
+/// Pure pursuit of the optimized survey line, with a conservative speed target.
 #[derive(Default, Encode, Decode, bevy::reflect::TypePath)]
 #[cfg(feature = "pursuit")]
 pub(crate) struct PurePursuit;
 #[cfg(feature = "pursuit")]
 impl Race for PurePursuit {
     type Calibration = ();
+    #[cfg(any(test, feature = "twin"))]
     const LABEL: &'static str = "LIDAR   Pure pursuit";
     fn command(&mut self, m: &Mission, _: &()) -> Option<Controls> {
         let speed = -(m.rotation.inverse() * m.velocity).z;
         let lookahead = (0.65 + 0.14 * speed).clamp(0.8, 1.6);
-        let n = m.road.len();
+        let n = m.racing_line.len();
         let target = (1..=30)
-            .map(|i| m.road[(m.station + i) % n].center - m.position)
+            .map(|i| m.racing_line[(m.station + i) % n] - m.position)
             .find(|d| d.length() >= lookahead)?;
         let local = m.rotation.inverse() * target;
         if local.z >= 0. {
@@ -352,6 +366,7 @@ pub(crate) struct Driver<C: Race> {
     pub prediction: Option<Vec<Vec3>>,
 }
 
+#[cfg(any(test, feature = "twin"))]
 impl<C: Race> Driver<C> {
     pub fn status(&self) -> &'static str {
         match &self.mission {
@@ -374,6 +389,10 @@ impl<C: Race> Freezable for Driver<C> {
         d: &mut D,
     ) -> Result<(), bincode::error::DecodeError> {
         self.mission = bincode::serde::Compat::decode(d)?.0;
+        #[cfg(feature = "pursuit")]
+        {
+            self.mission.racing_line = racing_line::solve(&self.mission.road);
+        }
         self.control = Decode::decode(&mut d.with_context(()))?;
         Ok(())
     }
