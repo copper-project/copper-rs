@@ -339,6 +339,31 @@ fn surface(
             TrimeshFlags::FIX_INTERNAL_EDGES,
         ),
     ));
+    #[cfg(feature = "borders")]
+    if half == HALF_WIDTH {
+        let walls = borders(road);
+        let mesh = Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::default(),
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, walls.vertices.clone())
+        .with_inserted_indices(Indices::U32(walls.faces.clone().into_flattened()))
+        .with_computed_normals();
+        commands.spawn((
+            RigidBody::Static,
+            CollisionLayers::new(0b10, LayerMask::ALL),
+            Collider::trimesh(walls.vertices, walls.faces),
+            Mesh3d(meshes.add(mesh)),
+            MeshMaterial3d(materials.add(StandardMaterial {
+                base_color: Color::srgba(0.35, 0.8, 1., 0.26),
+                alpha_mode: AlphaMode::Blend,
+                double_sided: true,
+                cull_mode: None,
+                ..default()
+            })),
+            bevy::light::NotShadowCaster,
+        ));
+    }
     let size = 2. * half / 12.;
     let tile = meshes.add(Cuboid::new(size, 0.003, size));
     let paint = materials.add(white);
@@ -374,4 +399,18 @@ mod tests {
             assert!(edge_height(&road, i, side) > edge_height(&road, i + 1, side));
         }
     }
+}
+
+/// Follow the outside of the curb, including the closing segment.
+#[cfg(feature = "borders")]
+fn borders(road: &[Section]) -> Strip {
+    let mut walls = Strip::default();
+    for (&a, &b) in road.iter().zip(road.iter().cycle().skip(1)) {
+        for offset in [-1., 1.] {
+            let [p, q] = [a, b].map(|s| s.point(offset * (HALF_WIDTH + 0.2)));
+            let up = Vec3::Y * 0.45;
+            walls.quad([p, p + up, q, q + up]);
+        }
+    }
+    walls
 }
