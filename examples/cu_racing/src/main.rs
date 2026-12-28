@@ -3,15 +3,15 @@ mod car;
 mod drivetrain;
 mod grip;
 mod laguna;
-#[cfg(feature = "lidar")]
 mod lidar;
 mod lines;
-#[cfg(feature = "mapping")]
 mod mapping;
 mod model;
 mod navigation;
 mod neighborhood;
+#[cfg(not(feature = "pursuit"))]
 mod optimizer;
+#[cfg(not(feature = "pursuit"))]
 #[path = "build_lut/predictor.rs"]
 mod predictor;
 mod shell;
@@ -33,39 +33,6 @@ struct Options {
     /// Uniform dry asphalt or a reproducible tire grip seed.
     #[arg(long, default_value = "dry")]
     grip_seed: grip::Grip,
-    /// Autonomous driver to use at startup and after resets.
-    #[arg(long, value_enum, default_value_t = Controller::startup())]
-    controller: Controller,
-}
-
-#[derive(Resource, Clone, Copy, PartialEq, clap::ValueEnum)]
-enum Controller {
-    Survey,
-    Map,
-    #[cfg(feature = "mapping")]
-    Mapping,
-}
-
-impl Controller {
-    fn startup() -> Self {
-        #[cfg(feature = "mapping")]
-        {
-            Self::Mapping
-        }
-        #[cfg(not(feature = "mapping"))]
-        {
-            Self::Survey
-        }
-    }
-    fn pilot(self) -> navigation::Pilot {
-        #[cfg(feature = "mapping")]
-        if self == Self::Mapping {
-            let mut p = navigation::Pilot::new(false);
-            p.mapping = true;
-            return p;
-        }
-        navigation::Pilot::new(self == Self::Survey)
-    }
 }
 
 /// The image carries both the flash-backed table and its calibration record.
@@ -93,16 +60,16 @@ impl SkidpadResponses {
 }
 
 fn driving(app: &mut App) {
-    let controller = *app.world().resource::<Controller>();
-    app.insert_non_send(controller.pilot()).add_systems(
-        FixedUpdate,
-        (
-            manual_input.run_if(|pilot: Option<NonSend<navigation::Pilot>>| pilot.is_none()),
-            navigation::automatic_input
-                .run_if(|pilot: Option<NonSend<navigation::Pilot>>| pilot.is_some()),
-        )
-            .before(drive),
-    );
+    app.insert_non_send(navigation::Pilot::default())
+        .add_systems(
+            FixedUpdate,
+            (
+                manual_input.run_if(|pilot: Option<NonSend<navigation::Pilot>>| pilot.is_none()),
+                navigation::automatic_input
+                    .run_if(|pilot: Option<NonSend<navigation::Pilot>>| pilot.is_some()),
+            )
+                .before(drive),
+        );
 }
 
 fn main() {
@@ -117,7 +84,6 @@ fn main() {
     }))
     .add_plugins(simulation)
     .insert_resource(SkidpadResponses::embedded())
-    .insert_resource(options.controller)
     .insert_resource(options.grip_seed)
     .insert_resource(GlobalAmbientLight {
         brightness: 650.,
@@ -132,9 +98,7 @@ fn main() {
     .add_plugins(driving)
     .add_systems(Update, (camera, telemetry, model::animate, lines::display));
     #[cfg(feature = "twin")]
-    if options.controller == Controller::Mapping {
-        app.add_plugins(twin::viewer);
-    }
+    app.add_plugins(twin::viewer);
     app.run();
 }
 
@@ -224,12 +188,7 @@ fn manual_input(
 type DrivingWindow<'w, 's> = Single<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>;
 
 fn reset(
-    (window, mut commands, pilot, controller): (
-        DrivingWindow,
-        Commands,
-        Option<NonSend<navigation::Pilot>>,
-        Res<Controller>,
-    ),
+    (window, mut commands, pilot): (DrivingWindow, Commands, Option<NonSend<navigation::Pilot>>),
     mut on_pad: Local<bool>,
     mut grip: ResMut<grip::Grip>,
     course: Option<Res<laguna::Course>>,
@@ -282,9 +241,8 @@ fn reset(
             if automatic
                 || (pilot.is_some() && !toggle && !switch && !keys.just_pressed(KeyCode::Backspace))
             {
-                let selected = *controller;
                 commands.queue(move |world: &mut World| {
-                    world.insert_non_send(selected.pilot());
+                    world.insert_non_send(navigation::Pilot::default());
                 });
             }
             let setting = car.motor.setting;
@@ -356,7 +314,7 @@ fn camera(
     car: Single<(&Transform, &LinearVelocity), With<Car>>,
     view: Single<(&mut Transform, &mut Projection), DrivingView>,
     keys: Res<ButtonInput<KeyCode>>,
-    controller: Res<Controller>,
+
     mut mode: Local<Option<u8>>,
     mut orbit: Local<f32>,
     time: Res<Time>,
@@ -364,7 +322,7 @@ fn camera(
     let (pose, v) = *car;
     let (mut view, mut projection) = view.into_inner();
     let initial = mode.is_none();
-    let mode = mode.get_or_insert_with(|| u8::from(*controller != Controller::Map));
+    let mode = mode.get_or_insert(1);
     if keys.just_pressed(KeyCode::KeyC) {
         *mode = (*mode + 1) % 4;
     }
@@ -444,7 +402,7 @@ fn telemetry(
         String::from("--")
     };
     let source = if let Some(pilot) = pilot {
-        pilot.status
+        pilot.status()
     } else if pads.is_empty() {
         "Keyboard"
     } else {

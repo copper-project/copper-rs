@@ -10,8 +10,7 @@ use bevy::prelude::{Quat, Vec3, Vec3Swizzles};
 use cu_racing_driver::track::Drive;
 use cu29::units::si::angle::radian;
 use cu29::units::si::f32::Angle;
-#[cfg(test)]
-use std::time::Instant;
+
 pub(crate) struct Model {
     tires: Tires<'static>,
     aero: Aerodynamics,
@@ -27,7 +26,7 @@ impl Default for Model {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Estimate {
     pub(crate) body: State,
     pub(crate) pending: [Drive; 2],
@@ -70,10 +69,6 @@ impl Estimate {
         let up = s.rotation * Vec3::Y;
         s.velocity = planar + up * ((s.velocity.y - planar.y) / up.y);
     }
-    #[cfg(test)]
-    pub(crate) fn issue<const STEPS: usize>(&mut self, c: Drive, m: &Model) {
-        self.try_issue::<STEPS>(c, m).unwrap();
-    }
     fn try_issue<const STEPS: usize>(&mut self, c: Drive, m: &Model) -> Result<(), &'static str> {
         let [applied, next] = self.pending;
         self.pending = [next, c];
@@ -97,21 +92,12 @@ pub(crate) struct Grade<'a> {
 impl Grade<'_> {
     pub(crate) fn gravity(&mut self, p: Vec3) -> Vec3 {
         let n = self.road.len();
-        let distance = |i: usize| (self.road[i].center - p).xz().length_squared();
-        loop {
-            let i = self.index;
-            let a = (i + n - 1) % n;
-            let b = (i + 1) % n;
-            if distance(a) < distance(i) {
-                self.index = a;
-            } else if distance(b) < distance(i) {
-                self.index = b;
-            } else {
-                let tangent = (self.road[b].center - self.road[a].center).normalize();
-                let h = tangent.with_y(0.).normalize();
-                return (-h * tangent.y - Vec3::Y * tangent.xz().length()) * 9.81;
-            }
-        }
+        self.index = crate::track::nearest_station(self.road, p, self.index);
+        let a = (self.index + n - 1) % n;
+        let b = (self.index + 1) % n;
+        let tangent = (self.road[b].center - self.road[a].center).normalize();
+        let h = tangent.with_y(0.).normalize();
+        (-h * tangent.y - Vec3::Y * tangent.xz().length()) * 9.81
     }
 }
 
@@ -144,96 +130,54 @@ const N: usize = HORIZON.div_ceil(PERIOD);
 const PERIOD: usize = 5;
 type Inputs = [[f32; 2]; N];
 
+#[derive(bincode::Encode, bincode::Decode, bevy::reflect::TypePath)]
 pub(crate) struct Optimizer {
-    model: Model,
+    #[bincode(with_serde)]
     estimate: Estimate,
-    survey: Vec<crate::track::Section>,
     index: usize,
     warm: Inputs,
     issued: Drive,
     tick: usize,
-    #[cfg(test)]
-    times: Vec<f64>,
-    #[cfg(test)]
-    slip: f32,
 }
 
-impl Optimizer {
-    pub(crate) fn new() -> Self {
-        Self::from_survey(crate::laguna::course().road)
-    }
-
-    pub(crate) fn from_survey(survey: Vec<crate::track::Section>) -> Self {
+impl Default for Optimizer {
+    fn default() -> Self {
         Self {
-            model: Model::default(),
             estimate: Estimate::default(),
-            survey,
             index: 0,
             warm: [[0., 0.]; N],
             issued: Drive::default(),
             tick: 0,
-            #[cfg(test)]
-            times: Vec::new(),
-            #[cfg(test)]
-            slip: 0.,
         }
     }
+}
 
-    pub(crate) fn started(&self) -> bool {
-        self.tick > 0
-    }
-
-    pub(crate) fn drive(&mut self, packet: &cu_gnss_imu::Navigation) -> Option<Drive> {
-        let mut nav = cu_racing_driver::predictor::State::default();
-        nav.observe(packet, None);
+impl Optimizer {
+    pub(crate) fn drive(
+        &mut self,
+        nav: &cu_racing_driver::predictor::State,
+        road: &[crate::track::Section],
+        model: &Model,
+    ) -> Option<Drive> {
         if self.tick == 0 {
             self.estimate.body.rotation = Quat::from_rotation_y(nav.yaw);
         }
-        self.estimate.observe(&nav);
-        #[cfg(test)]
-        if nav.forward.hypot(nav.left) >= 1. {
-            self.slip = self.slip.max(nav.left.atan2(nav.forward).abs());
-        }
+        self.estimate.observe(nav);
         if self.tick.is_multiple_of(PERIOD) {
-            #[cfg(test)]
-            let now = Instant::now();
             let mut g = Grade {
-                road: &self.survey,
+                road,
                 index: self.index,
             };
             g.gravity(self.estimate.body.position);
             self.index = g.index;
-            let (best, c) = solve(
-                &self.estimate,
-                &self.model,
-                g,
-                &self.warm,
-                self.tick / PERIOD,
-            )?;
+            let (best, c) = solve(&self.estimate, model, g, &self.warm, self.tick / PERIOD)?;
             self.issued = c;
             self.warm = best;
             self.warm.copy_within(1.., 0);
-            #[cfg(test)]
-            self.times.push(now.elapsed().as_secs_f64() * 1000.);
         }
         self.tick += 1;
-        self.estimate
-            .try_issue::<FULL>(self.issued, &self.model)
-            .ok()?;
+        self.estimate.try_issue::<FULL>(self.issued, model).ok()?;
         Some(self.issued)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn report(mut self) {
-        self.times.sort_unstable_by(f64::total_cmp);
-        let n = self.times.len();
-        let late = self.times.iter().filter(|&&ms| ms > 4.).count();
-        eprintln!("{late}/{n} solves over 4 ms");
-        let ms = [50, 99, 100].map(|p| self.times[(n * p).div_ceil(100) - 1]);
-        eprintln!(
-            "peak estimated slip {:.2} deg, solve ms p50/p99/max {ms:.3?}",
-            self.slip.to_degrees()
-        );
     }
 }
 
@@ -359,18 +303,20 @@ fn rollout(
 
 #[test]
 fn launch_from_rest() {
-    let ctrl = Optimizer::new();
+    let ctrl = Optimizer::default();
+    let model = Model::default();
+    let survey = crate::laguna::course();
     let grade = Grade {
-        road: &ctrl.survey,
+        road: &survey.road,
         index: 0,
     };
-    let (plan, command) = solve(&ctrl.estimate, &ctrl.model, grade, &ctrl.warm, 0).unwrap();
+    let (plan, command) = solve(&ctrl.estimate, &model, grade, &ctrl.warm, 0).unwrap();
     assert_eq!(command.pedal, 1.);
-    let (cost, first) = rollout(&ctrl.estimate, &ctrl.model, grade, &plan).unwrap();
+    let (cost, first) = rollout(&ctrl.estimate, &model, grade, &plan).unwrap();
     assert_eq!(first.angle, command.angle);
     assert_eq!(first.pedal, command.pedal);
     assert!(
-        cost < rollout(&ctrl.estimate, &ctrl.model, grade, &ctrl.warm)
+        cost < rollout(&ctrl.estimate, &model, grade, &ctrl.warm)
             .unwrap()
             .0
     );
@@ -378,12 +324,14 @@ fn launch_from_rest() {
 
 #[test]
 fn invalid_forecast_is_rejected() {
-    let ctrl = Optimizer::new();
+    let ctrl = Optimizer::default();
+    let model = Model::default();
+    let survey = crate::laguna::course();
     let mut start = ctrl.estimate;
     start.body.rotation = Quat::from_rotation_x(std::f32::consts::PI);
     let grade = Grade {
-        road: &ctrl.survey,
+        road: &survey.road,
         index: 0,
     };
-    assert!(rollout(&start, &ctrl.model, grade, &ctrl.warm).is_err());
+    assert!(rollout(&start, &model, grade, &ctrl.warm).is_err());
 }

@@ -3,7 +3,7 @@ use super::*;
 use car::{Aerodynamics, Alignment, DAMPING, INERTIA, MASS, MU, SPRING};
 use tires::Tires;
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
     pub position: Vec3,
     pub rotation: Quat,
