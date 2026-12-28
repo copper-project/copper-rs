@@ -31,6 +31,7 @@ pub mod localization;
 pub mod measurements;
 #[cfg(feature = "pursuit")]
 pub mod racing_line;
+pub(crate) mod skidpad;
 pub mod survey;
 pub mod track_builder;
 pub use actuation::ERPM_PER_MPS;

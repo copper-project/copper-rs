@@ -1,5 +1,5 @@
 (
-    missions: [(id: "survey"), (id: "race")],
+    missions: [(id: "survey"), (id: "race"), (id: "skidpad")],
     transitions: [
         (
             from: "survey",
@@ -58,6 +58,13 @@
             type: "crate::mapping::survey::SurveyControl",
             streaming: (replay: reconstruct),
         ),
+        (
+            id: "operator",
+            type: "crate::mapping::skidpad::OperatorSource",
+            run_in_sim: true,
+            missions: ["skidpad"],
+        ),
+        (id: "pad", type: "crate::mapping::skidpad::Skidpad", missions: ["skidpad"]),
         (
             id: "brake",
             type: "crate::mapping::actuation::BrakeLatch",
@@ -133,6 +140,26 @@
             dst: "survey",
             msg: "crate::mapping::measurements::Measurements",
             missions: ["survey"],
+        ),
+        (
+            src: "measurements",
+            dst: "pad",
+            msg: "crate::mapping::measurements::Measurements",
+            missions: ["skidpad"],
+        ),
+        (src: "laser", dst: "pad", msg: "cu_hokuyo::Scan", missions: ["skidpad"]),
+        (
+            src: "operator",
+            dst: "pad",
+            msg: "crate::mapping::skidpad::Operator",
+            missions: ["skidpad"],
+        ),
+        (src: "pad", dst: "brake", msg: "crate::car::Controls", missions: ["skidpad"]),
+        (
+            src: "pad",
+            dst: "__nc__",
+            msg: "crate::mapping::skidpad::Estimate",
+            missions: ["skidpad"],
         ),
         (src: "survey", dst: "brake", msg: "crate::car::Controls", missions: ["survey"]),
         (src: "race", dst: "brake", msg: "crate::car::Controls", missions: ["race"]),

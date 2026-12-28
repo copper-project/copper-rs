@@ -10,6 +10,10 @@ pub(crate) fn sensor_axes(v: Vec3) -> [f32; 3] {
     [-v.z, -v.x, v.y].map(|x| (x * 1000.).round() / 1000.)
 }
 
+pub(crate) fn specific_force(q: bevy::math::Quat, v: Vec3, previous: Vec3) -> Vec3 {
+    q.inverse() * ((v - previous) * 250. + Vec3::Y * 9.80665)
+}
+
 #[derive(Default)]
 pub struct Pilot {
     pub sensors: Option<Sensors>,
