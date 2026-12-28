@@ -859,6 +859,24 @@ release test on the development host measured 74 µs median and 79 µs p95
 for 100 replanning ticks with a fixed grid observation. This synchronous
 prototype still needs target hardware deadline testing.
 
+The live navigation graph selects `mpcc`. This reduced contouring variant
+uses the optimized spline as a soft reference and the survey for containment.
+Each candidate advances its own arc coordinate by predicted displacement
+along the tangent. This eliminates an independent virtual speed input.
+Penalize lag, cross-track error, slip and profile overspeed. Reward physical
+progress and reject predicted footprints outside the surveyed corridor at
+20 ms knots. Reject terminal speeds more than 0.65 m/s above the backward
+braking profile. A separate pedal ceiling reserves 0.10 m/s of motor
+response headroom at 250 Hz.
+
+Dry MPCC took 58.612 s with 7.41 mm RMS, 6.963 m/s peak or less and
+10.77 cm body margin. The same host timing probe measured 90 µs median
+and 95 µs p95. The seeded tests require peak speed at most 7 m/s and RMS
+below 12 mm. A speed target alone allowed overshoot on descents.
+This is still a local search around pursuit with one constant move per
+rollout. Longer multi-move horizons, continuous swept clearance, braking
+continuation and demonstrated apex tradeoffs remain open.
+
 ### Driving milestones
 
 1. **Baseline robustness.** Exercise bias,

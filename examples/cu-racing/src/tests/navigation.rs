@@ -11,6 +11,11 @@ fn estimate_slide_from_delayed_rtk_and_imu() -> CuResult<()> {
 }
 
 #[test]
+fn contouring_lap() -> CuResult<()> {
+    run(Scenario::Mpcc).map(drop)
+}
+
+#[test]
 fn predictive_lap() -> CuResult<()> {
     run(Scenario::Mpc).map(drop)
 }
@@ -40,6 +45,7 @@ fn brake_on_rtk_dropout() -> CuResult<()> {
 
 #[derive(PartialEq)]
 enum Scenario {
+    Mpcc,
     Mpc,
     Slide,
     Lap,
@@ -107,25 +113,28 @@ fn run(scenario: Scenario) -> CuResult<usize> {
     let mut body_margin = f32::INFINITY;
     let mut max_error = 0f32;
     let initial = world.world().get::<LinearVelocity>(id).unwrap().0;
-    let mut rig = if matches!(scenario, Scenario::Center | Scenario::Five | Scenario::Mpc) {
+    let mut rig = if matches!(
+        scenario,
+        Scenario::Center | Scenario::Five | Scenario::Mpc | Scenario::Lap
+    ) {
         let mut config = read_configuration("navigation.ron")?;
         let graph = config.get_graph_mut(None)?;
         let driver = graph.get_node_id_by_name("driver").unwrap();
-        if scenario == Scenario::Mpc {
-            graph
-                .get_node_mut(driver)
-                .unwrap()
-                .set_param("controller", "mpc".to_owned());
-        } else if scenario == Scenario::Five {
-            graph
-                .get_node_mut(driver)
-                .unwrap()
-                .set_param("max_speed_mps", 5f32);
-        } else {
-            graph
-                .get_node_mut(driver)
-                .unwrap()
-                .set_param("path", "center".to_owned());
+        let node = graph.get_node_mut(driver).unwrap();
+        node.set_param(
+            "controller",
+            if scenario == Scenario::Mpc {
+                "mpc"
+            } else {
+                "pursuit"
+            }
+            .to_owned(),
+        );
+        if scenario == Scenario::Five {
+            node.set_param("max_speed_mps", 5f32);
+        }
+        if scenario == Scenario::Center {
+            node.set_param("path", "center".to_owned());
         }
         Rig::build(initial, Some(config))?
     } else {
@@ -196,7 +205,10 @@ fn run(scenario: Scenario) -> CuResult<usize> {
             } else {
                 assert!(observed.is_some(), "lost localization at {tick}");
             }
-            if matches!(scenario, Scenario::Lap | Scenario::TireLoss(_)) {
+            if matches!(
+                scenario,
+                Scenario::Lap | Scenario::Mpcc | Scenario::TireLoss(_)
+            ) {
                 let nose = q * Vec3::NEG_Z;
                 let body = q.inverse() * v;
                 trace.push(Frame {
@@ -319,6 +331,9 @@ fn run(scenario: Scenario) -> CuResult<usize> {
                         );
                         if scenario == Scenario::Mpc {
                             assert!(rms < 0.01);
+                        }
+                        if matches!(scenario, Scenario::Mpcc | Scenario::TireLoss(_)) {
+                            assert!(rms < 0.012 && peak <= 7.);
                         }
                         assert!(rms < 0.025 && wide.iter().all(|d| d.abs() < 0.045));
                         assert!(localization.iter().all(|d| d.abs() < 0.02));

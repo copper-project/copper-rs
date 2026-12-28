@@ -4,11 +4,28 @@ use crate::predictor::Forecast;
 
 #[derive(Default, Reflect, Encode, Decode)]
 pub(super) struct Controller {
+    progress: bool,
     observer: Forecast,
     yaw: Option<f32>,
     last: Option<CuTime>,
     phase: u8,
     correction: [f32; 2],
+}
+
+impl Controller {
+    pub(super) fn contouring() -> Self {
+        Self {
+            progress: true,
+            ..Default::default()
+        }
+    }
+}
+
+// Local arc length coordinate. The station wraps only for table access.
+#[derive(Clone, Copy)]
+struct Cursor {
+    index: usize,
+    offset: f32,
 }
 
 fn adjust(base: Drive, [steer, pedal]: [f32; 2]) -> Drive {
@@ -35,19 +52,22 @@ impl MapDriver {
         controller.observer.state.observe(n, controller.yaw);
         controller.yaw = Some(controller.observer.state.yaw);
         if controller.phase == 0 {
-            let best = self.solve(base)?;
+            let best = self.solve(base, n)?;
             self.controller.as_mut()?.correction = best;
         }
         let controller = self.controller.as_mut()?;
         controller.phase = (controller.phase + 1) % 5;
-        let output = adjust(base, controller.correction);
+        let mut output = adjust(base, controller.correction);
+        if controller.progress {
+            // Keep motor lag headroom even between replans.
+            let ceiling = (self.cap - controller.observer.state.forward - 0.10).max(-0.5);
+            output.pedal = output.pedal.min(ceiling);
+        }
         controller.observer.issue(output);
         Some(output)
     }
 
-    // Time-indexed tracking references along the periodic spline. Seed
-    // near the closest target knot, then walk by predicted distance.
-    fn horizon(&self, observer: &Forecast) -> [([f32; 2], [f32; 2], f32); 12] {
+    fn project(&self, observer: &Forecast) -> Cursor {
         let s = &observer.state;
         let distance = |[x, y]: [f32; 2]| (x - s.east).powi(2) + (y - s.north).powi(2);
         let n = self.profile.len();
@@ -59,7 +79,7 @@ impl MapDriver {
             .unwrap()
             .0;
         let origin = nearest * STEPS + n;
-        let mut i = (origin - STEPS..=origin + STEPS)
+        let i = (origin - STEPS..=origin + STEPS)
             .min_by(|a, b| {
                 distance(self.position_at(*a)).total_cmp(&distance(self.position_at(*b)))
             })
@@ -67,27 +87,42 @@ impl MapDriver {
             % n;
         let [x, y] = self.position_at(i);
         let [a, b] = self.position_at((i + 1) % n);
-        let mut ds = ((s.east - x) * (a - x) + (s.north - y) * (b - y)) / self.lengths[i];
-        std::array::from_fn(|_| {
-            ds += s.forward.max(0.) * 0.020;
-            for _ in 0..10 {
-                if ds < self.lengths[i] {
-                    break;
-                }
-                ds -= self.lengths[i];
-                i = (i + 1) % n;
-            }
-            let [x, y] = self.position_at(i);
-            let [a, b] = self.position_at((i + 1) % n);
-            let dx = (a - x) / self.lengths[i];
-            let dy = (b - y) / self.lengths[i];
-            ([x + ds * dx, y + ds * dy], [dx, dy], self.profile[i].sqrt())
-        })
+        let ds = ((s.east - x) * (a - x) + (s.north - y) * (b - y)) / self.lengths[i];
+        Cursor {
+            index: i,
+            offset: ds,
+        }
     }
 
-    fn solve(&self, base: Drive) -> Option<[f32; 2]> {
+    fn advance(&self, cursor: &mut Cursor, distance: f32) -> ([f32; 2], [f32; 2], f32) {
+        cursor.offset += distance;
+        let n = self.profile.len();
+        for _ in 0..10 {
+            let i = cursor.index % n;
+            if cursor.offset < self.lengths[i] {
+                break;
+            }
+            cursor.offset -= self.lengths[i];
+            cursor.index += 1;
+        }
+        let i = cursor.index % n;
+        let [x, y] = self.position_at(i);
+        let [a, b] = self.position_at((i + 1) % n);
+        let dx = (a - x) / self.lengths[i];
+        let dy = (b - y) / self.lengths[i];
+        (
+            [x + cursor.offset * dx, y + cursor.offset * dy],
+            [dx, dy],
+            self.profile[i].sqrt(),
+        )
+    }
+
+    fn solve(&self, base: Drive, n: &Navigation) -> Option<[f32; 2]> {
         let ctrl = self.controller.as_ref()?;
-        let refs = self.horizon(&ctrl.observer);
+        let start = self.project(&ctrl.observer);
+        let fixed_step = ctrl.observer.state.forward.max(0.) * 0.020;
+        let sigma = n.horizontal_sigma.get::<meter>();
+        let yaw_sigma = n.yaw_sigma.get::<radian>();
         let mut best = f32::INFINITY;
         let mut solution = None;
         // Move blocking over 240 ms. Evaluate joint steering/pedal
@@ -100,14 +135,43 @@ impl MapDriver {
                     + 0.01 * pedal * pedal
                     + 0.2 * (steer - ctrl.correction[0]).powi(2)
                     + 0.005 * (pedal - ctrl.correction[1]).powi(2);
-                for ([x, y], [dx, dy], speed) in refs {
+                let mut cursor = start;
+                let (_, mut tangent, _) = self.advance(&mut cursor, 0.);
+                for knot in 0..12 {
+                    let before = [rollout.state.east, rollout.state.north];
                     for _ in 0..5 {
                         rollout.issue(drive);
                     }
                     let s = &rollout.state;
+                    // Eliminate free progress rate by tying it to each
+                    // candidate's actual tangential motion. No progress at rest.
+                    let ds = if ctrl.progress {
+                        (s.east - before[0]) * tangent[0] + (s.north - before[1]) * tangent[1]
+                    } else {
+                        fixed_step
+                    };
+                    let ([x, y], [dx, dy], speed) = self.advance(&mut cursor, ds.max(0.));
+                    tangent = [dx, dy];
                     let contour = (s.north - y) * dx - (s.east - x) * dy;
                     let error = s.forward - speed;
-                    cost += contour * contour + 0.002 * error * error + 0.01 * s.slip().powi(2);
+                    if ctrl.progress {
+                        let station = (cursor.index + STEPS / 2) / STEPS;
+                        if self
+                            .clearance(station, [s.east, s.north, s.yaw], sigma, yaw_sigma)
+                            .is_none()
+                            || (knot == 11 && error > 0.65)
+                        {
+                            cost = f32::INFINITY;
+                            break;
+                        }
+                        let lag = (s.east - x) * dx + (s.north - y) * dy;
+                        cost += 0.25 * contour * contour + 2. * lag * lag - 0.16 * ds
+                            + 0.05 * (s.forward - self.cap + 0.19).max(0.).powi(2)
+                            + 0.004 * error.max(0.).powi(2)
+                            + 0.01 * s.slip().powi(2);
+                    } else {
+                        cost += contour * contour + 0.002 * error * error + 0.01 * s.slip().powi(2);
+                    }
                 }
                 if cost < best {
                     best = cost;
@@ -127,7 +191,7 @@ mod tests {
     #[test]
     fn resume_mid_plan_and_reject_a_missing_tick() {
         let mut driver = MapDriver::load(true, 7.);
-        driver.controller = Some(Default::default());
+        driver.controller = Some(Controller::contouring());
         let nav = Navigation {
             forward: Velocity::new::<meter_per_second>(6.),
             ..Default::default()
