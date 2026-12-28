@@ -67,8 +67,11 @@ impl State {
         let speed = u.max(1.);
         let af = self.steer - ((v + FRONT * r) / speed).atan();
         let ar = -((v - REAR * r) / speed).atan();
-        let fy = front * available * (4.72 * af).tanh();
-        let ry = (1. - front) * available * (5.46 * ar).tanh();
+        // Static front and rear fractions are LR/wheelbase and LF/wheelbase.
+        // Approximate constant small-slip cornering stiffness near static
+        // load. Transfer changes peak force and the slip at saturation.
+        let fy = front * available * (4.72 * af * 0.5192 / front).tanh();
+        let ry = (1. - front) * available * (5.46 * ar * 0.4808 / (1. - front)).tanh();
         let (sin, cos) = self.steer.sin_cos();
         let lateral = fy * cos + front * self.motor * sin;
         let dynamic_v = v + DT * (lateral + ry - u * r);

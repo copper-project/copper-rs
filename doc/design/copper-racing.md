@@ -785,9 +785,10 @@ rate and lap-time spread over a published seed set.
   Run `cargo test -r -p cu-racing seeded_grip_laps -- --nocapture`.
 
 - [x] The map driver waits for the first usable estimate, then latches
-  half brake with centered steering on loss of a valid command. Restart
+  centered steering and braking on loss of a valid command. Uncapped MPCC
+  requests full brake. Capped comparisons use half brake. Restart
   on the grid to clear the latch. Run `cargo test -p cu-racing brake_on_rtk_dropout`.
-  Withhold fixes for 400 ms on the opening straight above 4 m/s. Require
+  Withhold fixes for 400 ms on the opening straight above 8 m/s. Require
   braking when fix age exceeds 180 ms and speed below 0.1 m/s two seconds
   after dropout begins, even after navigation recovers. This test covers
   one straight. A centered stop can leave the road in a bend. The task
@@ -889,6 +890,28 @@ The first uncapped dry run with the same line and 3 m/s² lateral and
 within 10.60 mm RMS. This isolates the effect of the speed ceiling.
 A comparison test keeps the 7 m/s reference lap.
 
+The next iteration opens the full pedal range, raises the lateral and
+braking budgets to 4.2 and 3.0 m/s², and retunes the same 15 moves for
+finer steering, stronger braking and tighter contour tracking. The model
+now keeps small-slip axle stiffness approximately constant under load
+transfer, while changing the peak force with load. The line is unchanged.
+Explicitly capped comparisons retain the original acceleration budgets
+and half pedal range.
+
+| Standing lap | Time (s) | Peak (m/s) | RMS (mm) |
+| --- | ---: | ---: | ---: |
+| Capped MPCC | 58.636 | 6.92 | 3.56 |
+| Uncapped dry | 44.832 | 12.84 | 9.38 |
+| Uncapped seeds 7, 42, 2026 | 44.840 | 12.84 | 9.06–10.02 |
+
+Minimum body margin exceeded 10 cm. A dry 4.4/3.0 m/s² trial ran 44.140 s
+but exceeded the 12 mm RMS and 45 mm apex tolerances and failed the
+half-second forecast check. A 5.0/4.0 trial latched a stop at gate 397.
+These are controller and prediction limits. Tire saturation across a lap
+remains unproven. The opening straight dropout at 10.55 m/s crossed the
+body boundary at gate 248 with half brake. Full braking passed that test.
+No real-car measurements are included.
+
 ### Controlled slide experiment
 
 Run `cargo test -r -p cu-racing controlled_slide -- --nocapture` for the
@@ -902,11 +925,12 @@ Across both directions on dry tires and seeds 42 and 2026, peak slip was
 and traveled 2.64–2.65 m during recovery. Exit slip stayed below 0.4 degrees,
 yaw rate below 0.063 rad/s and exit speed above 6.86 m/s.
 
-The open-loop replay from release missed by at most 1.95 cm and 0.37 degrees
+Before the axle stiffness revision, open-loop replay from release missed by at most 1.95 cm and 0.37 degrees
 of sideslip. Starting the same exercise at the beginning of the hold and
 forecasting through exit (660 ms total) missed by up to 42.3 cm and
 8.9 degrees. The two windows differ in both duration and initial state.
-Keep slides off the live course until the predictor covers rotation and
+The revised model reduced the worst hold-to-exit miss to 24.8 cm and
+5.6 degrees. Keep slides off the live course until the predictor covers rotation and
 recovery across entry speeds, grip, latency and load, with a validated
 exit corridor and a timed advantage over grip driving.
 
