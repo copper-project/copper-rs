@@ -1,0 +1,22 @@
+(
+    resources: [
+        (
+            id: "jetson",
+            provider: "cu_linux_resources::LinuxResources",
+            config: {
+                "serial0_dev": "/dev/ttyACM0",
+                "serial0_baudrate": 115200,
+                "serial0_nonblocking": true,
+            },
+        ),
+    ],
+    bridges: [
+        (
+            id: "vesc",
+            type: "Vesc",
+            run_in_sim: false,
+            resources: {"serial": "jetson.serial0"},
+            channels: [Rx(id: "feedback"), Tx(id: "drive")],
+        ),
+    ],
+)

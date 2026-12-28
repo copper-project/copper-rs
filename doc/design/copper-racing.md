@@ -299,9 +299,10 @@ PPM port. It also reports [IMU data](https://f1tenth.readthedocs.io/en/main/gett
 and [motor ERPM for odometry](https://f1tenth.readthedocs.io/en/main/getting_started/driving/drive_calib_odom.html).
 No separate Jetson encoder pins are needed for this estimate.
 
-For deployment, bind a single bidirectional VESC bridge to a nonblocking
-[serial resource](../../components/libs/cu_serial). The bridge still needs
-a VESC protocol implementation. Calibrate steering center, limits, ERPM
+The [VESC bridge](../../components/bridges/cu_vesc) owns a nonblocking
+[serial resource](../../components/libs/cu_serial). The simulator overrides its
+channels directly. Use the [read-only bench](../../examples/cu_racing/docs/README.md)
+for USB bring-up. Calibrate steering center, limits, ERPM
 conversion and motor braking. The simulator's normalized pedal represents
 drive or braking effort. Sending it as a velocity setpoint would change
 the plant the controller predicts.
@@ -443,7 +444,7 @@ drive and brake delays and grip. Validate on separate recorded maneuvers.
 
 The car starts at the grid with a local origin and forward heading.
 During survey it integrates the IMU at 250 Hz and corrects forward speed
-from the simulated shaft encoder. Side ranges and a second pair of
+from the simulated VESC motor ERPM. Side ranges and a second pair of
 forward-looking rays guide it between the walls. When only one side is
 visible it assumes half the corridor width. This relies on a known width
 and a single crossing of the starting line near the origin per lap.
@@ -468,7 +469,7 @@ or a simulator flag from the plant into the graph. A surveyed map is allowed.
 The car must estimate its own location on it.
 
 ```text
-Hokuyo + IMU + shaft speed → survey and localization → MPCC or pursuit → actuators
+Hokuyo + VESC feedback → survey and localization → MPCC or pursuit → VESC drive
 ```
 
 The harness generates instrument readings with sample times and finite
@@ -994,7 +995,7 @@ hardware split. Evaluate [cu-pid](../../components/tasks/cu_pid) for low-level
 speed tracking, [cu-bmi088](../../components/sources/cu_bmi088) for inertial data,
 [cu-aligner](../../components/tasks/cu_aligner) for sensor alignment and
 [cu-crsf](../../components/bridges/cu_crsf) for operator input. Confirm device
-compatibility and rates before choosing hardware. A VESC interface, vehicle
+compatibility and rates before choosing hardware. A vehicle
 model, racing controller and supervisor are candidate new components.
 
 Once the baseline is measurable, explore bounded trajectory refinement using

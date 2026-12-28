@@ -1,14 +1,43 @@
 //! Local survey frame starts at the grid. No simulator pose or course input.
+use crate::drivetrain::{BRAKE_AMPS, CURRENT_LIMIT, GEAR, RADIUS};
 use crate::{car::Controls, track::Section};
 use bevy::prelude::*;
 use bincode::{Decode, Encode};
 use cu_hokuyo::Scan;
-use cu_racing_driver::ShaftSpeed;
 use cu_sensor_payloads::ImuPayload;
+use cu_vesc::{Drive, Feedback};
 use cu29::prelude::{
     ComponentConfig, CuContext, CuMsg, CuResult, CuTask, Freezable, input_msg, output_msg,
 };
-use cu29::units::si::velocity::meter_per_second;
+
+// Simulated four-pole motor, two electrical revolutions per shaft turn.
+pub const ERPM_PER_MPS: f32 = 2. * 60. * GEAR / (std::f32::consts::TAU * RADIUS);
+impl From<Controls> for Drive {
+    fn from(c: Controls) -> Self {
+        let amps = if c.pedal < 0. {
+            BRAKE_AMPS
+        } else {
+            CURRENT_LIMIT
+        };
+        Self {
+            servo: (500. - 400. * c.steer.clamp(-1., 1.)).round() as u16,
+            milliamps: (1000. * amps * c.pedal.clamp(-1., 1.)).round() as i32,
+        }
+    }
+}
+impl From<Drive> for Controls {
+    fn from(d: Drive) -> Self {
+        let amps = if d.milliamps < 0 {
+            BRAKE_AMPS
+        } else {
+            CURRENT_LIMIT
+        };
+        Self {
+            steer: (500. - d.servo as f32) / 400.,
+            pedal: d.milliamps as f32 / (1000. * amps),
+        }
+    }
+}
 
 const DT: f32 = 0.004;
 
@@ -309,8 +338,8 @@ impl<C: Race> Freezable for Driver<C> {
 }
 impl<C: Race + 'static> CuTask for Driver<C> {
     type Resources<'r> = ();
-    type Input<'m> = input_msg!('m, Scan, ImuPayload, ShaftSpeed);
-    type Output<'m> = output_msg!(Controls);
+    type Input<'m> = input_msg!('m, Scan, Feedback);
+    type Output<'m> = output_msg!(Drive);
     fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
         Ok(Self {
             mission: default(),
@@ -327,9 +356,14 @@ impl<C: Race + 'static> CuTask for Driver<C> {
         let m = &mut self.mission;
         out.tov = input.1.tov;
         let mut command = None;
-        if let (Some(imu), Some(shaft)) = (input.1.payload(), input.2.payload()) {
-            let speed = shaft.0.get::<meter_per_second>();
-            m.update(input.0.payload(), imu, speed);
+        if let Some(f) = input.1.payload().filter(|f| f.fault == 0) {
+            let speed = (f.erpm as f32 / ERPM_PER_MPS * 100.).round() / 100.;
+            let imu = ImuPayload::from_raw(
+                f.accel_g.map(|a| a * 9.80665),
+                f.gyro_dps.map(f32::to_radians),
+                20.,
+            );
+            m.update(input.0.payload(), &imu, speed);
             if !m.stopped {
                 command = if m.laps == 2 {
                     self.control.command(m, &self.calibration)
@@ -348,10 +382,14 @@ impl<C: Race + 'static> CuTask for Driver<C> {
             }
         }
         m.stopped |= command.is_none();
-        out.set_payload(command.unwrap_or(Controls {
-            steer: 0.,
-            pedal: -1.,
-        }));
+        out.set_payload(
+            command
+                .unwrap_or(Controls {
+                    steer: 0.,
+                    pedal: -1.,
+                })
+                .into(),
+        );
         Ok(())
     }
 }
