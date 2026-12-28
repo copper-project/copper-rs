@@ -23,12 +23,15 @@ pub struct TrackBuilder {
     // Reserve the shared owner at construction, before the control loop.
     #[reflect(ignore)]
     pending: Option<Road>,
+    #[reflect(ignore)]
+    completed: Option<CompletedTrack>,
 }
 impl Default for TrackBuilder {
     fn default() -> Self {
         Self {
             trace: Vec::new(),
             pending: Some(Arc::default()),
+            completed: None,
         }
     }
 }
@@ -37,7 +40,7 @@ freeze_state!(TrackBuilder);
 impl CuTask for TrackBuilder {
     type Resources<'r> = ();
     type Input<'m> = input_msg!('m, VehicleState, Observation);
-    type Output<'m> = (CuMsg<bool>, CuMsg<CompletedTrack>);
+    type Output<'m> = CuMsg<bool>;
     fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
         Ok(Self::default())
     }
@@ -47,29 +50,23 @@ impl CuTask for TrackBuilder {
         (pose, corridor): &Self::Input<'_>,
         out: &mut Self::Output<'_>,
     ) -> CuResult<()> {
-        let (mapped, event) = out;
-        event.tov = pose.tov;
-        event.clear_payload();
         if self.pending.is_some()
             && let (Some(state), Some(Observation::Visible(c))) =
                 (pose.payload(), corridor.payload())
         {
-            self.observe(state, c, event)?;
+            self.observe(state, c)?;
         }
-        // This signal is delivered on the following tick to disable survey work.
-        mapped.tov = pose.tov;
-        mapped.set_payload(self.pending.is_none());
+        out.tov = pose.tov;
+        out.set_payload(self.ready());
 
         Ok(())
     }
 }
 impl TrackBuilder {
-    fn observe(
-        &mut self,
-        state: &VehicleState,
-        c: &Corridor,
-        event: &mut CuMsg<CompletedTrack>,
-    ) -> CuResult<()> {
+    pub fn ready(&self) -> bool {
+        self.completed.is_some()
+    }
+    fn observe(&mut self, state: &VehicleState, c: &Corridor) -> CuResult<()> {
         let offset = c.offset.value;
         let center = state.position + state.rotation * Vec3::new(offset, 0., -0.12);
         if self.trace.last().is_none_or(|p| p.distance(center) > 0.075) {
@@ -94,9 +91,41 @@ impl TrackBuilder {
 
             let mut road = self.pending.take().ok_or("Track already published")?;
             *Arc::get_mut(&mut road).ok_or("Survey road already shared")? = resample(&self.trace);
-            event.set_payload(CompletedTrack { road, start });
+            self.completed = Some(CompletedTrack { road, start });
             self.trace.clear();
         }
+        Ok(())
+    }
+}
+
+/// Deliver the corrected pose and shared centerline once, on the first race sample.
+#[derive(Default, Reflect, serde::Serialize, serde::Deserialize)]
+pub struct RaceMap {
+    #[reflect(ignore)]
+    track: Option<CompletedTrack>,
+}
+freeze_state!(RaceMap);
+
+pub fn finish_survey(old: &mut TrackBuilder, next: &mut RaceMap) -> CuResult<()> {
+    next.track = Some(old.completed.take().ok_or("Survey has not closed")?);
+    Ok(())
+}
+
+impl CuTask for RaceMap {
+    type Resources<'r> = ();
+    type Input<'m> = input_msg!(super::measurements::Measurements);
+    type Output<'m> = output_msg!(CompletedTrack);
+    fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
+        Ok(Self::default())
+    }
+    fn process(
+        &mut self,
+        _: &CuContext,
+        input: &Self::Input<'_>,
+        out: &mut Self::Output<'_>,
+    ) -> CuResult<()> {
+        out.tov = input.tov;
+        *out.payload_mut() = self.track.take();
         Ok(())
     }
 }
@@ -136,7 +165,7 @@ pub(super) fn resample(points: &[Vec3]) -> Vec<Section> {
 fn closing_the_loop_corrects_drift_and_publishes_once() {
     let mut builder = TrackBuilder::default();
     let ctx = CuContext::new_with_clock();
-    let mut out = (CuMsg::new(None), CuMsg::new(None));
+    let mut out = CuMsg::new(None);
     let walls = CuMsg::new(Some(Observation::Visible(Corridor::default())));
     let mut state = VehicleState::default();
     for i in 0..=360 {
@@ -151,19 +180,23 @@ fn closing_the_loop_corrects_drift_and_publishes_once() {
         builder
             .process(&ctx, &(&CuMsg::new(Some(state.clone())), &walls), &mut out)
             .unwrap();
-        assert_eq!(out.1.payload().is_some(), i == 360);
-        assert_eq!(out.0.payload(), Some(&(i == 360)));
+        assert_eq!(builder.ready(), i == 360);
+        assert_eq!(out.payload(), Some(&(i == 360)));
     }
-    let track = out.1.payload().unwrap();
+    let mut map = RaceMap::default();
+    let addr = Arc::as_ptr(&builder.completed.as_ref().unwrap().road);
+    finish_survey(&mut builder, &mut map).unwrap();
+    assert!(finish_survey(&mut builder, &mut map).is_err());
+    let mut event = CuMsg::new(None);
+    map.process(&ctx, &CuMsg::new(None), &mut event).unwrap();
+    let track = event.payload().unwrap();
+    assert_eq!(Arc::as_ptr(&track.road), addr);
     assert_eq!(track.start.distance.value, 0.);
     assert!(track.start.position.x.abs() < 1e-5);
     assert_eq!(track.road.len(), 314);
     for w in track.road.windows(2) {
         assert!((w[0].center.distance(w[1].center) - STATION_SPACING).abs() < 0.002);
     }
-    builder
-        .process(&ctx, &(&CuMsg::new(None), &walls), &mut out)
-        .unwrap();
-    assert!(out.1.payload().is_none());
-    assert_eq!(out.0.payload(), Some(&true));
+    map.process(&ctx, &CuMsg::new(None), &mut event).unwrap();
+    assert!(event.payload().is_none());
 }

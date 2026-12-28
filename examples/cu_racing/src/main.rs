@@ -36,6 +36,14 @@ struct Options {
     /// Uniform dry asphalt or a reproducible tire grip seed.
     #[arg(long, default_value = "dry")]
     grip_seed: grip::Grip,
+    /// Run the car alone and stream to a Twin UDP address.
+    #[cfg(feature = "twin")]
+    #[arg(long, conflicts_with = "listen")]
+    send_to: Option<std::net::SocketAddr>,
+    /// Run the ground station alone on this UDP bind address.
+    #[cfg(feature = "twin")]
+    #[arg(long)]
+    listen: Option<std::net::SocketAddr>,
 }
 
 /// The image carries both the flash-backed table and its calibration record.
@@ -75,6 +83,18 @@ fn driving(app: &mut App) {
 fn main() {
     let options = Options::parse();
     let mut app = App::new();
+    #[cfg(feature = "twin")]
+    if let Some(addr) = options.listen {
+        app.add_plugins(DefaultPlugins.set(WindowPlugin {
+            primary_window: None,
+            ..default()
+        }))
+        .add_systems(PreStartup, load_hud_font)
+        .insert_non_send(twin::Receiver::bind(addr))
+        .add_plugins(twin::viewer);
+        app.run();
+        return;
+    }
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
             title: "Copper Racing  /  1:10".into(),
@@ -99,7 +119,14 @@ fn main() {
     .add_plugins(driving)
     .add_systems(Update, (camera, telemetry, model::animate, lines::display));
     #[cfg(feature = "twin")]
-    app.add_plugins(twin::viewer);
+    if let Some(peer) = options.send_to {
+        app.insert_resource(twin::Destination(peer));
+    } else {
+        let rx = twin::Receiver::bind("127.0.0.1:0".parse().unwrap());
+        app.insert_resource(rx.destination())
+            .insert_non_send(rx)
+            .add_plugins(twin::viewer);
+    }
     app.run();
 }
 
@@ -162,11 +189,10 @@ fn manual_input(
     pilot: Option<NonSend<navigation::Pilot>>,
     pads: Query<&Gamepad>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
-    mut using_pad: Local<bool>,
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time<Fixed>>,
     mut input: ResMut<Controls>,
-    mut target: Local<Controls>,
+    (mut using_pad, mut target): (Local<bool>, Local<Controls>),
 ) {
     if pilot.is_some_and(|p| !p.manual) {
         return;
@@ -500,16 +526,18 @@ fn camera(
     *view = Transform::from_translation(target + offset).looking_at(target, up);
 }
 
+type HudPanel<'w, 's> = (
+    Single<'w, 's, &'static mut Visibility, With<SimPanel>>,
+    Single<'w, 's, &'static mut Node, With<ManualHelp>>,
+);
+
 fn telemetry(
     pilot: Option<NonSend<navigation::Pilot>>,
     (aero, grip, clock): (Res<Aerodynamics>, Res<grip::Grip>, Res<Time<Virtual>>),
     keys: Res<ButtonInput<KeyCode>>,
     pads: Query<&Gamepad>,
     car: Single<&Car>,
-    (mut panel, mut help): (
-        Single<&mut Visibility, With<SimPanel>>,
-        Single<&mut Node, With<ManualHelp>>,
-    ),
+    (mut panel, mut help): HudPanel,
     mut text: Single<&mut Text, With<SimValues>>,
 ) {
     if keys.pressed(KeyCode::KeyM) {

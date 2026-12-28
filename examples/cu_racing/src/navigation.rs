@@ -35,7 +35,7 @@ pub fn automatic_input(
     car: Single<(&Position, &Rotation, &LinearVelocity, &AngularVelocity), With<Car>>,
     spatial: SpatialQuery,
     vehicle: Single<&Car>,
-    #[cfg(feature = "twin")] mut viewer: Option<NonSendMut<crate::twin::Receiver>>,
+    #[cfg(feature = "twin")] destination: Option<bevy::prelude::Res<crate::twin::Destination>>,
     pilot: Option<NonSendMut<Pilot>>,
     mut input: ResMut<Controls>,
 ) {
@@ -54,7 +54,11 @@ pub fn automatic_input(
         Sensors::new(
             v.0,
             #[cfg(feature = "twin")]
-            viewer.as_mut().map(|r| r.connect()),
+            destination.and_then(|peer| {
+                crate::twin::Publisher::new(peer.0)
+                    .inspect_err(|error| eprintln!("Twin telemetry unavailable: {error}"))
+                    .ok()
+            }),
         )
         .expect("start racing graph")
     });

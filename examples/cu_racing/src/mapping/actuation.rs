@@ -1,4 +1,3 @@
-use super::localization::VehicleState;
 use crate::car::Controls;
 use crate::drivetrain::{BRAKE_AMPS, CURRENT_LIMIT, GEAR, RADIUS};
 use cu_vesc::Drive;
@@ -34,15 +33,20 @@ impl From<Drive> for Controls {
 }
 
 #[derive(Default, Reflect, serde::Serialize, serde::Deserialize)]
-pub struct MissionSupervisor {
+pub struct BrakeLatch {
     pub stopped: bool,
-    racing: bool,
 }
-freeze_state!(MissionSupervisor);
+freeze_state!(
+    BrakeLatch,
+    fn migrate(&mut self, next: &mut Self) -> CuResult<()> {
+        next.stopped = self.stopped;
+        Ok(())
+    }
+);
 
-impl CuTask for MissionSupervisor {
+impl CuTask for BrakeLatch {
     type Resources<'r> = ();
-    type Input<'m> = input_msg!('m, Controls, Controls, VehicleState);
+    type Input<'m> = input_msg!(Controls);
     type Output<'m> = output_msg!(Controls);
     fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
         Ok(Self::default())
@@ -50,11 +54,9 @@ impl CuTask for MissionSupervisor {
     fn process(
         &mut self,
         _: &CuContext,
-        (survey, race, pose): &Self::Input<'_>,
+        command: &Self::Input<'_>,
         out: &mut Self::Output<'_>,
     ) -> CuResult<()> {
-        self.racing |= pose.payload().is_some();
-        let command = if self.racing { race } else { survey };
         out.tov = command.tov;
         self.stopped |= command.payload().is_none();
         if self.stopped {
@@ -79,7 +81,7 @@ impl CuTask for DriveAdapter {
     type Input<'m> = input_msg!(Controls);
     type Output<'m> = output_msg!(Drive);
     fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
-        Ok(Self::default())
+        Ok(Self)
     }
     fn process(
         &mut self,
@@ -95,32 +97,20 @@ impl CuTask for DriveAdapter {
 }
 
 #[test]
-fn race_failure_latches_full_braking_even_with_survey_available() {
+fn missing_command_latches_full_braking_across_migration() {
     let ctx = CuContext::new_with_clock();
-    let mut supervisor = MissionSupervisor::default();
+    let mut survey = BrakeLatch::default();
     let mut out = CuMsg::new(None);
-    let survey = CuMsg::new(Some(Controls {
+    let command = CuMsg::new(Some(Controls {
         steer: 0.5,
         pedal: 0.2,
     }));
-    let race = CuMsg::new(Some(Controls {
-        steer: -0.1,
-        pedal: 0.4,
-    }));
-    let pose = CuMsg::new(Some(VehicleState::default()));
-    supervisor
-        .process(&ctx, &(&survey, &race, &CuMsg::new(None)), &mut out)
-        .unwrap();
-    assert_eq!(out.payload(), survey.payload());
-    supervisor
-        .process(&ctx, &(&survey, &race, &pose), &mut out)
-        .unwrap();
-    assert_eq!(out.payload(), race.payload());
-    for command in [&CuMsg::new(None), &race] {
-        supervisor
-            .process(&ctx, &(&survey, command, &pose), &mut out)
-            .unwrap();
-        let drive = Drive::from(*out.payload().unwrap());
-        assert_eq!((drive.servo, drive.milliamps), (500, -64000));
-    }
+    survey.process(&ctx, &command, &mut out).unwrap();
+    assert_eq!(out.payload(), command.payload());
+    survey.process(&ctx, &CuMsg::new(None), &mut out).unwrap();
+    let mut race = BrakeLatch::default();
+    survey.migrate(&mut race).unwrap();
+    race.process(&ctx, &command, &mut out).unwrap();
+    let drive = Drive::from(*out.payload().unwrap());
+    assert_eq!((drive.servo, drive.milliamps), (500, -64000));
 }

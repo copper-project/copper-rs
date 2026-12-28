@@ -67,7 +67,7 @@ freeze_state!(SurveyOdometry);
 
 impl CuTask for SurveyOdometry {
     type Resources<'r> = ();
-    type Input<'m> = input_msg!('m, Measurements, Observation, bool);
+    type Input<'m> = input_msg!('m, Measurements, Observation);
     type Output<'m> = output_msg!(VehicleState);
     fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
         Ok(Self::default())
@@ -75,14 +75,12 @@ impl CuTask for SurveyOdometry {
     fn process(
         &mut self,
         _: &CuContext,
-        (measurements, corridor, mapped): &Self::Input<'_>,
+        (measurements, corridor): &Self::Input<'_>,
         out: &mut Self::Output<'_>,
     ) -> CuResult<()> {
         out.tov = measurements.tov;
         out.clear_payload();
-        if mapped.payload() != Some(&true)
-            && let Some(f) = measurements.payload()
-        {
+        if let Some(f) = measurements.payload() {
             self.state.predict(f, true);
             if matches!(corridor.payload(), Some(Observation::Visible(_))) {
                 self.state.missing = 0;
@@ -119,10 +117,11 @@ impl CuTask for Localization {
         out.tov = measurements.tov;
         out.clear_payload();
         if let Some(track) = track_event.payload() {
-            // Survey already integrated this tick's IMU sample.
+            // The survey integrated the crossing sample. Predict from it with this new sample.
             self.road = Some(track.road.clone());
             self.state = track.start.clone();
-        } else if let (Some(road), Some(f)) = (&self.road, measurements.payload()) {
+        }
+        if let (Some(road), Some(f)) = (&self.road, measurements.payload()) {
             let yaw = self.state.predict(f, false);
             if let Some(scan) = scan.payload().filter(|s| s.ranges_mm.len() == BEAMS)
                 && self.state.register(scan, yaw, road, &mut self.matches)

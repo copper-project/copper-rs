@@ -263,7 +263,7 @@ pub(super) fn update(
     mut bars: Query<(&Gauge, &mut Node)>,
     mut parts: Query<(&MovingPart, &mut UiTransform, Option<&mut BackgroundColor>)>,
 ) {
-    let data = receiver.stream.as_ref().and_then(|_| {
+    let data = receiver.link.as_ref().and_then(|_| {
         Some((
             receiver.mission()?,
             receiver.command?,
