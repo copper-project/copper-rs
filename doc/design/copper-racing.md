@@ -831,6 +831,21 @@ its prediction errors externally at multiple horizons. Then compare
 constrained steering and pedal optimization against this baseline before
 letting MPCC trade the line against progress.
 
+### Predictive control experiments
+
+The independent bicycle model consumes estimated ENU pose, body velocity
+and issued commands at 250 Hz. It estimates yaw rate from wrapped heading
+differences and carries motor and steering state through the command delay.
+Load transfer and tire saturation are approximate. It has no wheel speed,
+surface, curb, grade or grip seed input.
+
+The navigation lap tests start forecasts every 100 ms and replay issued
+commands open loop, scoring against independent chassis motion. On dry
+and three tire seeds at 7 m/s, position RMS was about 3 mm at 100 ms,
+15 mm at 250 ms and 73 mm at 500 ms. The worst half-second miss approached
+25 cm. Use a short initial horizon and retain the measured footprint guard.
+These are grip-lap measurements. Slide prediction needs separate evidence.
+
 ### Driving milestones
 
 1. **Baseline robustness.** Exercise bias,

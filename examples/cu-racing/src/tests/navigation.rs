@@ -84,6 +84,7 @@ fn run(scenario: Scenario) -> CuResult<usize> {
         world.insert_resource(crate::grip::Grip(Some(seed)));
         eprintln!("grip seed {seed}");
     }
+    let mut trace = Vec::new();
     let mut worst_loss = 0_f32;
     let mut queue = [Controls::default(); 3];
     let mut gate = 1;
@@ -183,6 +184,21 @@ fn run(scenario: Scenario) -> CuResult<usize> {
                 }
             } else {
                 assert!(observed.is_some(), "lost localization at {tick}");
+            }
+            if matches!(scenario, Scenario::Lap | Scenario::TireLoss(_)) {
+                let nose = q * Vec3::NEG_Z;
+                let body = q.inverse() * v;
+                trace.push(Frame {
+                    nav: observed.clone().unwrap(),
+                    command: c,
+                    truth: [
+                        -p.z,
+                        -p.x,
+                        (-nose.x).atan2(-nose.z),
+                        -body.z,
+                        (-body.x).atan2((-body.z).max(0.5)),
+                    ],
+                });
             }
             queue[tick % 3] = Controls {
                 steer: c.angle.get::<radian>() / 0.4189,
@@ -306,6 +322,9 @@ fn run(scenario: Scenario) -> CuResult<usize> {
                         assert!(body_margin > 0.08 && tire_margin > 0.08);
                         assert!(tread.iter().filter(|x| **x > 0.).count() >= 8);
                     }
+                    if !trace.is_empty() {
+                        score_predictions(&trace);
+                    }
                     return Ok(tick);
                 }
             }
@@ -348,4 +367,67 @@ fn run(scenario: Scenario) -> CuResult<usize> {
     }
 
     Ok(0)
+}
+
+struct Frame {
+    nav: cu_gnss_imu::Navigation,
+    command: cu_racing_driver::track::Drive,
+    truth: [f32; 5],
+}
+
+// Condition each open-loop rollout on the recorded inputs. No subsequent
+// fixes or plant measurements enter the model during the forecast.
+fn score_predictions(trace: &[Frame]) {
+    use cu_racing_driver::predictor::Forecast;
+    let mut observer = Forecast::default();
+    let mut sum = [[0f32; 4]; 3];
+    let mut worst = [0f32; 3];
+    let mut samples = 0;
+    let mut yaw = None;
+    for (i, frame) in trace.iter().enumerate() {
+        observer.state.observe(&frame.nav, yaw);
+        yaw = Some(observer.state.yaw);
+        if i % 25 == 0 && i + 125 < trace.len() {
+            samples += 1;
+            let mut forecast = observer.clone();
+            let mut previous = [0.; 5];
+            for j in 1..=125 {
+                forecast.issue(trace[i + j - 1].command);
+                let s = &forecast.state;
+                let target = trace[i + j].truth;
+                let angle = |x: f32| x.sin().atan2(x.cos());
+                let errors = [
+                    s.east - target[0],
+                    s.north - target[1],
+                    angle(s.yaw - target[2]),
+                    s.forward - target[3],
+                    angle(s.slip() - target[4]),
+                ];
+                if let Some(k) = [25, 63, 125].iter().position(|&t| t == j) {
+                    // Interpolate residuals at 250 ms, halfway between ticks.
+                    let [x, y, h, u, b] = if j == 63 {
+                        std::array::from_fn(|a| 0.5 * (previous[a] + errors[a]))
+                    } else {
+                        errors
+                    };
+                    let position = x.hypot(y);
+                    worst[k] = worst[k].max(position);
+                    for (acc, e) in sum[k].iter_mut().zip([position, h, u, b]) {
+                        *acc += e * e;
+                    }
+                }
+                previous = errors;
+            }
+        }
+        observer.issue(frame.command);
+    }
+    assert!(samples > 400);
+    for (k, ms) in [100, 250, 500].into_iter().enumerate() {
+        let rms = sum[k].map(|s| (s / samples as f32).sqrt());
+        eprintln!(
+            "forecast {ms} ms RMS [m, rad, m/s, slip rad] {rms:?}, worst position {} m",
+            worst[k]
+        );
+        assert!(rms[0] < [0.008, 0.03, 0.11][k] && rms[1] < 0.12 && rms[2] < 0.32 && rms[3] < 0.05);
+    }
 }
