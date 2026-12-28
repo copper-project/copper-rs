@@ -446,14 +446,16 @@ impl<T: CuMsgPayload + 'static> CuStampedData<T, CuMsgMetadata> {
 pub trait Freezable {
     /// Move live state to a freshly constructed component before its first start.
     ///
-    /// Called only for explicit mission migrations, after a successful stop.
-    /// Leave both instances safe to drop even on failure. The default keeps
-    /// the destination's initial state. Snapshot restore never calls this hook.
+    /// Explicit migrations normally replace both stop and start. Transfer all
+    /// live ownership and leave the source safe to drop. On error the source
+    /// must remain stoppable. Set continuous to false for stop/migrate/start.
+    /// Snapshot restore never calls this hook. Unimplemented transfers fail
+    /// closed so a driver cannot silently skip initialization.
     fn migrate(&mut self, _next: &mut Self) -> CuResult<()>
     where
         Self: Sized,
     {
-        Ok(())
+        Err("Component does not implement Freezable::migrate".into())
     }
 
     /// This method is called by the framework when it wants to save the task state.

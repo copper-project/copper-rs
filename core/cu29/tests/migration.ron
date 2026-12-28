@@ -1,7 +1,11 @@
 (
     missions: [(id: "first"), (id: "second")],
     transitions: [
-        (from: "first", to: "second", migrate: ["bus", (from: "source", to: "other")]),
+        (
+            from: "first",
+            to: "second",
+            migrate: ["bus", (from: "source", to: "other", continuous: false)],
+        ),
         (
             from: "second",
             to: "first",

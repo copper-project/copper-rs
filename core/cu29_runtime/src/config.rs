@@ -2578,7 +2578,13 @@ pub struct MissionTransition {
 #[serde(untagged, deny_unknown_fields)]
 pub enum Migration {
     Same(String),
+    Component {
+        id: String,
+        continuous: bool,
+    },
     Map {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        continuous: Option<bool>,
         from: String,
         to: String,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -2587,10 +2593,20 @@ pub enum Migration {
 }
 
 impl Migration {
+    pub fn continuous(&self) -> bool {
+        match self {
+            Self::Same(_) => true,
+            Self::Component { continuous, .. } => *continuous,
+            Self::Map {
+                continuous, with, ..
+            } => continuous.unwrap_or(with.is_none()),
+        }
+    }
+
     pub fn endpoints(&self) -> (&str, &str, Option<&str>) {
         match self {
-            Self::Same(id) => (id, id, None),
-            Self::Map { from, to, with } => (from, to, with.as_deref()),
+            Self::Same(id) | Self::Component { id, .. } => (id, id, None),
+            Self::Map { from, to, with, .. } => (from, to, with.as_deref()),
         }
     }
 }
@@ -2612,6 +2628,11 @@ impl CuConfig {
             let mut targets = BTreeMap::new();
             for (order, transfer) in migrate.iter().enumerate() {
                 let (src, dst, with) = transfer.endpoints();
+                if with.is_some() && transfer.continuous() {
+                    return Err(format!(
+                        "Typed handoff '{src}' -> '{dst}' cannot skip stop and start"
+                    ));
+                }
                 if sources.insert(src, ()).is_some() || targets.insert(dst, ()).is_some() {
                     return Err(format!(
                         "Repeated migration endpoint '{src}' -> '{dst}' in '{from}' -> '{to}'"

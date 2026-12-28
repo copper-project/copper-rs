@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 static START_VALUE: AtomicU32 = AtomicU32::new(0);
 static FAIL: AtomicBool = AtomicBool::new(false);
+static OPENS: AtomicU32 = AtomicU32::new(0);
+static CLOSES: AtomicU32 = AtomicU32::new(0);
 static BUS_MOVED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Reflect)]
@@ -85,6 +87,15 @@ impl CuBridge for Bus {
     ) -> CuResult<Self> {
         Ok(Self { buffer: vec![42] })
     }
+    fn start(&mut self, _: &CuContext) -> CuResult<()> {
+        OPENS.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+    fn stop(&mut self, _: &CuContext) -> CuResult<()> {
+        assert_eq!(self.buffer, [42]);
+        CLOSES.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
     fn send<'a, T: CuMsgPayload + 'a>(
         &mut self,
         _: &CuContext,
@@ -113,6 +124,8 @@ fn moves_state_before_start_and_releases_failed_transitions() -> CuResult<()> {
     assert_eq!(START_VALUE.load(Ordering::SeqCst), 1);
     runner.transition_to(AppMission::Second)?;
     assert_eq!(START_VALUE.load(Ordering::SeqCst), 2);
+    assert_eq!(OPENS.load(Ordering::SeqCst), 1);
+    assert_eq!(CLOSES.load(Ordering::SeqCst), 0);
     runner.transition_to(AppMission::First)?;
     assert_eq!(START_VALUE.load(Ordering::SeqCst), 12);
     FAIL.store(true, Ordering::SeqCst);
@@ -121,7 +134,9 @@ fn moves_state_before_start_and_releases_failed_transitions() -> CuResult<()> {
     runner.start(AppMission::First)?;
     runner.transition_to(AppMission::First)?;
     assert_eq!(START_VALUE.load(Ordering::SeqCst), 1);
-    runner.stop()
+    runner.stop()?;
+    assert_eq!(OPENS.load(Ordering::SeqCst), CLOSES.load(Ordering::SeqCst));
+    Ok(())
 }
 
 #[test]
