@@ -1,0 +1,232 @@
+//! Survey dead reckoning and scan-to-map localization share the same IMU integration.
+use super::{
+    Road, corridor::Observation, measurements::Measurements, track_builder::CompletedTrack,
+};
+use bevy::math::{Mat3, Quat, Vec3, Vec3Swizzles};
+use bincode::{Decode, Encode};
+use cu_hokuyo::{BEAMS, Scan};
+use cu29::prelude::*;
+use cu29::units::si::{f32::Length, length::meter};
+
+const DT: f32 = 0.004;
+
+#[derive(Default, Debug, Clone, Encode, Decode, serde::Serialize, serde::Deserialize, Reflect)]
+pub struct VehicleState {
+    // Bevy survey frame, in meters and meters per second. Forward is -Z.
+    #[bincode(with_serde)]
+    pub position: Vec3,
+    #[bincode(with_serde)]
+    pub rotation: Quat,
+    #[bincode(with_serde)]
+    pub velocity: Vec3,
+    pub distance: Length,
+    pub station: usize,
+    pub(super) missing: usize,
+    ticks: usize,
+}
+impl VehicleState {
+    pub(super) fn lost(&self) -> bool {
+        // More than 200 ms without a usable corridor or scan match.
+        self.missing > 50
+    }
+
+    fn predict(&mut self, f: &Measurements, survey: bool) -> f32 {
+        let imu = &f.imu;
+        let shaft = f.speed.value;
+        self.missing += 1;
+        self.ticks += 1;
+
+        // Convert forward / left / up into right / up / back.
+        let w = Vec3::new(-imu.gyro_y.value, imu.gyro_z.value, -imu.gyro_x.value);
+        let a = Vec3::new(-imu.accel_y.value, imu.accel_z.value, -imu.accel_x.value);
+        self.rotation = (self.rotation * Quat::from_scaled_axis(w * DT)).normalize();
+        self.velocity += (self.rotation * a - Vec3::Y * 9.80665) * DT;
+
+        let front = self.rotation * Vec3::NEG_Z;
+        let speed = self.velocity.dot(front);
+        let weight = if survey { 0.08 } else { 0.001 };
+        self.velocity += front * (shaft - speed).clamp(-0.5, 0.5) * weight;
+        if survey {
+            let right = self.rotation * Vec3::X;
+            let up = self.rotation * Vec3::Y;
+            self.velocity -= right * (self.velocity.dot(right) + 0.15 * w.y) * 0.05;
+            self.velocity -= up * self.velocity.dot(up) * 0.05;
+        }
+        self.position += self.velocity * DT;
+        self.distance += Length::new::<meter>(speed * DT);
+
+        w.y
+    }
+}
+
+#[derive(Default, Reflect, serde::Serialize, serde::Deserialize)]
+pub struct SurveyOdometry {
+    pub state: VehicleState,
+}
+freeze_state!(SurveyOdometry);
+
+impl CuTask for SurveyOdometry {
+    type Resources<'r> = ();
+    type Input<'m> = input_msg!('m, Measurements, Observation, bool);
+    type Output<'m> = output_msg!(VehicleState);
+    fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
+        Ok(Self::default())
+    }
+    fn process(
+        &mut self,
+        _: &CuContext,
+        (measurements, corridor, mapped): &Self::Input<'_>,
+        out: &mut Self::Output<'_>,
+    ) -> CuResult<()> {
+        out.tov = measurements.tov;
+        out.clear_payload();
+        if mapped.payload() != Some(&true)
+            && let Some(f) = measurements.payload()
+        {
+            self.state.predict(f, true);
+            if matches!(corridor.payload(), Some(Observation::Visible(_))) {
+                self.state.missing = 0;
+            }
+            out.set_payload(self.state.clone());
+        }
+
+        Ok(())
+    }
+}
+#[derive(Default, Reflect, serde::Serialize, serde::Deserialize)]
+pub struct Localization {
+    pub state: VehicleState,
+    #[reflect(ignore)]
+    pub road: Option<Road>,
+    #[serde(skip)]
+    pub matches: Vec<(Vec3, Vec3)>,
+}
+freeze_state!(Localization);
+
+impl CuTask for Localization {
+    type Resources<'r> = ();
+    type Input<'m> = input_msg!('m, Measurements, Scan, CompletedTrack);
+    type Output<'m> = output_msg!(VehicleState);
+    fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
+        Ok(Self::default())
+    }
+    fn process(
+        &mut self,
+        _: &CuContext,
+        (measurements, scan, track_event): &Self::Input<'_>,
+        out: &mut Self::Output<'_>,
+    ) -> CuResult<()> {
+        out.tov = measurements.tov;
+        out.clear_payload();
+        if let Some(track) = track_event.payload() {
+            // Survey already integrated this tick's IMU sample.
+            self.road = Some(track.road.clone());
+            self.state = track.start.clone();
+        } else if let (Some(road), Some(f)) = (&self.road, measurements.payload()) {
+            let yaw = self.state.predict(f, false);
+            if let Some(scan) = scan.payload().filter(|s| s.ranges_mm.len() == BEAMS)
+                && self.state.register(scan, yaw, road, &mut self.matches)
+            {
+                self.state.missing = 0;
+            }
+        } else {
+            return Ok(());
+        }
+        out.set_payload(self.state.clone());
+
+        Ok(())
+    }
+}
+impl VehicleState {
+    // Robust point-to-line ICP. The inertial prior regularizes translation
+    // along straight walls, where the laser cannot measure forward motion.
+    fn register(
+        &mut self,
+        scan: &Scan,
+        yaw: f32,
+        road: &[crate::track::Section],
+        matches: &mut Vec<(Vec3, Vec3)>,
+    ) -> bool {
+        let n = road.len();
+        let base = crate::track::nearest_station(road, self.position, self.station);
+        self.station = base;
+        // Walls constrain horizontal pose only. Tie vertical drift to the
+        // surveyed elevation profile, without changing horizontal dynamics.
+        self.position.y = road[base].center.y;
+        self.velocity.y *= 0.95;
+        let mut correction = Vec3::ZERO;
+        for _ in 0..3 {
+            let mut h = Mat3::from_diagonal(Vec3::new(0.6, 0.6, 16.));
+            let mut b = Vec3::ZERO;
+            matches.clear();
+            for i in (0..BEAMS).step_by(8) {
+                let d = scan.ranges_mm[i] as f32 * 0.001;
+                if !(0.06..4.5).contains(&d) {
+                    continue;
+                }
+                let age =
+                    (self.ticks * 4 % 25) as f32 * 0.001 + (1080 - i) as f32 * (0.01875 / 1080.);
+                let ray = Quat::from_rotation_y(cu_hokuyo::bearing(i)) * Vec3::NEG_Z;
+                let rel = Quat::from_rotation_y(correction.z - age * yaw)
+                    * self.rotation
+                    * (Vec3::new(0., 0.13, -0.12) + d * ray)
+                    - self.velocity * age;
+                let point = self.position + rel + Vec3::new(correction.x, 0., correction.y);
+                let mut best = 0.32f32.powi(2);
+                let mut pair = None;
+                for j in 0..101 {
+                    let section = road[(base + n + j - 50) % n];
+                    let normal = section.right;
+                    let wall = section.center
+                        + normal * 1.2 * (point - section.center).dot(normal).signum();
+                    let dist = point.xz().distance_squared(wall.xz());
+                    if dist < best {
+                        best = dist;
+                        pair = Some((normal, wall));
+                    }
+                }
+                if let Some((normal, wall)) = pair {
+                    let residual = (wall - point).dot(normal);
+                    let row = Vec3::new(normal.x, normal.z, rel.cross(normal).y);
+                    let weight = 0.05 / residual.abs().max(0.05);
+                    let a = row * weight;
+                    h += Mat3::from_cols(row * a.x, row * a.y, row * a.z);
+                    b += a * residual;
+                    matches.push((point, wall));
+                }
+            }
+            if matches.len() < 12 {
+                return false;
+            }
+            correction += h.inverse() * b;
+        }
+        let delta = Vec3::new(correction.x, 0., correction.y).clamp_length_max(0.12);
+        self.position += delta * 0.55;
+        self.velocity += delta * 1.2;
+        self.rotation =
+            Quat::from_rotation_y(correction.z.clamp(-0.03, 0.03) * 0.18) * self.rotation;
+        true
+    }
+}
+
+#[test]
+fn gravity_cancellation_and_body_frame_motion() {
+    let mut state = VehicleState::default();
+    let mut f = Measurements::default();
+    f.imu.accel_z.value = 9.80665;
+    for _ in 0..250 {
+        state.predict(&f, true);
+    }
+    assert_eq!(state.position, Vec3::ZERO);
+    state.velocity = Vec3::NEG_Z;
+    f.speed.value = 1.;
+    for _ in 0..250 {
+        state.predict(&f, true);
+    }
+    assert!((state.position.z + 1.).abs() < 1e-5);
+    f.imu.gyro_z.value = std::f32::consts::FRAC_PI_2;
+    for _ in 0..250 {
+        state.predict(&f, false);
+    }
+    assert!((state.rotation * Vec3::NEG_Z - Vec3::NEG_X).length() < 1e-5);
+}

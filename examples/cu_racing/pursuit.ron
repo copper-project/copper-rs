@@ -1,1 +1,19 @@
-(tasks: [(id: "driver", type: "crate::mapping::Pursuit", streaming: (replay: reconstruct))])
+(
+    tasks: [
+        (
+            id: "line",
+            type: "crate::mapping::control::LineOptimizer",
+            streaming: (replay: reconstruct),
+        ),
+        (
+            id: "race",
+            type: "crate::mapping::control::PurePursuit",
+            streaming: (replay: reconstruct),
+        ),
+    ],
+    cnx: [
+        (src: "track", dst: "line", msg: "crate::mapping::track_builder::CompletedTrack"),
+        (src: "localize", dst: "race", msg: "crate::mapping::localization::VehicleState"),
+        (src: "line", dst: "race", msg: "crate::mapping::control::RacingLine"),
+    ],
+)

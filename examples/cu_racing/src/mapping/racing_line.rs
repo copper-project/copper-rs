@@ -120,7 +120,7 @@ fn smooths_a_winding_loop_without_track_landmarks() {
             Vec3::new(37. + r * t.cos(), 0., -5. + r * t.sin())
         })
         .collect();
-    let road = super::resample(&points);
+    let road = super::track_builder::resample(&points);
     let line = solve(&road);
     check(&road, &line);
     assert_eq!(line, solve(&road));
