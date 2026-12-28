@@ -56,28 +56,29 @@ impl Freezable for MapDriver {
     }
 }
 
+const RACING_LINE: &str = include_str!("../laguna-line-v1.csv");
+
+fn points(csv: &str) -> impl Iterator<Item = [f32; 2]> + '_ {
+    csv.lines().skip(1).map(|row| {
+        let (e, n) = row.split_once(',').expect("survey columns");
+        [e.parse().expect("east"), n.parse().expect("north")]
+    })
+}
+
 /// Survey and matched target coordinates in local ENU meters.
 pub fn stations(racing_line: bool) -> impl Iterator<Item = ([f32; 2], [f32; 2])> {
-    fn points(csv: &str) -> impl Iterator<Item = [f32; 2]> + '_ {
-        csv.lines().skip(1).map(|row| {
-            let (e, n) = row.split_once(',').expect("survey columns");
-            [e.parse().expect("east"), n.parse().expect("north")]
-        })
-    }
     let survey = include_str!("../laguna-v1.csv");
-    let targets = if racing_line {
-        include_str!("../laguna-line-v1.csv")
-    } else {
-        survey
-    };
+    let targets = if racing_line { RACING_LINE } else { survey };
     points(survey).zip(points(targets))
 }
 
 /// Sample the same periodic steering curve for display at fractional survey stations.
-pub fn racing_curve(subdivisions: usize) -> impl Iterator<Item = [f32; 2]> {
-    let driver = MapDriver::load(true);
-    (0..driver.road.len() * subdivisions).map(move |i| {
-        driver.sample(
+pub fn racing_curve(subdivisions: usize) -> impl ExactSizeIterator<Item = [f32; 2]> {
+    // The overlay needs only the target spline, without a survey or speed plan.
+    let curve = fit(points(RACING_LINE).map(|p| (p, p)));
+    (0..curve.len() * subdivisions).map(move |i| {
+        sample(
+            &curve,
             i / subdivisions,
             (i % subdivisions) as f32 / subdivisions as f32,
         )
@@ -106,19 +107,53 @@ pub fn flying_lap_seconds(points: &[[f32; 2]]) -> f64 {
         .sum()
 }
 
+fn fit(points: impl Iterator<Item = ([f32; 2], [f32; 2])>) -> Vec<Station> {
+    let mut road: Vec<_> = points
+        .map(|(center, [east, north])| Station {
+            center,
+            point: [east, north],
+            control: [east, north],
+        })
+        .collect();
+    // Periodic interpolating cubic B-spline. Solve the cyclic system
+    // C[i-1] + 4 C[i] + C[i+1] = 6 P[i] at startup. Diagonal dominance
+    // contracts the maximum error by at least half on each sweep.
+
+    let n = road.len();
+    for _ in 0..24 {
+        for i in 0..n {
+            let a = &road[(i + n - 1) % n];
+            let b = &road[i];
+            let c = &road[(i + 1) % n];
+            let control = std::array::from_fn(|axis| {
+                (6. * b.point[axis] - a.control[axis] - c.control[axis]) * 0.25
+            });
+            road[i].control = control;
+        }
+    }
+    road
+}
+
+fn sample(road: &[Station], i: usize, t: f32) -> [f32; 2] {
+    let n = road.len();
+    let [a, b, c, d] = [i + n - 1, i, i + 1, i + 2].map(|j| road[j % n].control);
+    let u = 1. - t;
+    let w = [
+        u * u * u,
+        4. - 6. * t * t + 3. * t * t * t,
+        4. - 6. * u * u + 3. * u * u * u,
+        t * t * t,
+    ];
+    std::array::from_fn(|k| (a[k] * w[0] + b[k] * w[1] + c[k] * w[2] + d[k] * w[3]) / 6.)
+}
+
 impl MapDriver {
     fn load(racing_line: bool) -> Self {
         Self::from_points(stations(racing_line), GRIP)
     }
 
     fn from_points(points: impl Iterator<Item = ([f32; 2], [f32; 2])>, grip: f32) -> Self {
-        let road: Vec<_> = points
-            .map(|(center, [east, north])| Station {
-                center,
-                point: [east, north],
-                control: [east, north],
-            })
-            .collect();
+        let road = fit(points);
         let mut driver = Self {
             controller: None,
             lengths: Vec::with_capacity(road.len() * STEPS),
@@ -126,41 +161,9 @@ impl MapDriver {
             road,
             mode: Mode::Waiting,
         };
-        driver.fit();
         driver.plan(grip);
         driver
     }
-    // Periodic interpolating cubic B-spline. Solve the cyclic system
-    // C[i-1] + 4 C[i] + C[i+1] = 6 P[i] at startup. Diagonal dominance
-    // contracts the maximum error by at least half on each sweep.
-    fn fit(&mut self) {
-        let n = self.road.len();
-        for _ in 0..24 {
-            for i in 0..n {
-                let a = &self.road[(i + n - 1) % n];
-                let b = &self.road[i];
-                let c = &self.road[(i + 1) % n];
-                let control = std::array::from_fn(|axis| {
-                    (6. * b.point[axis] - a.control[axis] - c.control[axis]) * 0.25
-                });
-                self.road[i].control = control;
-            }
-        }
-    }
-
-    fn sample(&self, i: usize, t: f32) -> [f32; 2] {
-        let n = self.road.len();
-        let [a, b, c, d] = [i + n - 1, i, i + 1, i + 2].map(|j| self.road[j % n].control);
-        let u = 1. - t;
-        let w = [
-            u * u * u,
-            4. - 6. * t * t + 3. * t * t * t,
-            4. - 6. * u * u + 3. * u * u * u,
-            t * t * t,
-        ];
-        std::array::from_fn(|k| (a[k] * w[0] + b[k] * w[1] + c[k] * w[2] + d[k] * w[3]) / 6.)
-    }
-
     // First and second derivatives of the same cubic as the steering target.
     fn curvature(&self, i: usize, t: f32) -> f32 {
         let n = self.road.len();
@@ -180,7 +183,7 @@ impl MapDriver {
     }
 
     fn position_at(&self, k: usize) -> [f32; 2] {
-        self.sample(k / STEPS, (k % STEPS) as f32 / STEPS as f32)
+        sample(&self.road, k / STEPS, (k % STEPS) as f32 / STEPS as f32)
     }
 
     fn plan(&mut self, grip: f32) {
@@ -358,7 +361,7 @@ impl MapDriver {
             (2., 0.40)
         };
         let ahead = t + lookahead + preview * (speed - 4.8).max(0.);
-        let [x, y] = self.sample(start + ahead as usize, ahead.fract());
+        let [x, y] = sample(&self.road, start + ahead as usize, ahead.fract());
         let (x, y) = (x - east, y - north);
         let forward = x * cos + y * sin;
         let left = y * cos - x * sin;
@@ -459,8 +462,8 @@ mod tests {
         for (i, a) in driver.road.iter().enumerate() {
             let b = &driver.road[(i + 1) % driver.road.len()];
             for axis in 0..2 {
-                assert!((driver.sample(i, 0.)[axis] - a.point[axis]).abs() < 0.00003);
-                assert!((driver.sample(i, 1.)[axis] - b.point[axis]).abs() < 0.00003);
+                assert!((sample(&driver.road, i, 0.)[axis] - a.point[axis]).abs() < 0.00003);
+                assert!((sample(&driver.road, i, 1.)[axis] - b.point[axis]).abs() < 0.00003);
             }
             let dx = b.center[0] - a.center[0];
             let dy = b.center[1] - a.center[1];
