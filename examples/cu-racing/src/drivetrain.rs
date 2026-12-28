@@ -131,11 +131,10 @@ impl Drivetrain {
             let limit = BRAKE_AMPS.min(BRAKE_WATTS / (FORCE_PER_AMP * free.abs().max(0.1)));
             command * free.signum() * limit / CURRENT_LIMIT
         } else {
-            // Reference constant-power region, back EMF and simulation speed limit.
+            // Constant-power region and back EMF at the motor no-load speed.
             command
                 * (7.319 / self.speed.max(7.319))
                 * ((NO_LOAD_SPEED - self.speed) / 3.).clamp(0., 1.)
-                * (20. - self.speed).clamp(0., 1.)
         };
         self.current += (CURRENT_LIMIT * target - self.current) * dt / (RESPONSE + dt);
         let mut impulse = self.current * FORCE_PER_AMP * dt;
@@ -203,6 +202,18 @@ impl Drivetrain {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn motor_pulls_past_twenty_until_back_emf_wins() {
+        let mut motor = Drivetrain {
+            speed: 20.,
+            ..Default::default()
+        };
+        for _ in 0..4000 {
+            motor.step([0.; 4], 1., 0.00025);
+        }
+        assert!(motor.speed > 20. && motor.speed <= NO_LOAD_SPEED);
+    }
 
     #[test]
     fn tire_loss_increases_slip_under_power() {
