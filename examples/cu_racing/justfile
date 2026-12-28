@@ -9,3 +9,7 @@ borders *args:
 # Train the MPCC response table on the dry skidpad. Pass --check to verify.
 train *args:
     cargo run -r --example build-lut -- {{args}}
+
+# Run MPCC with the simulated Hokuyo and shaft encoder in parallel.
+lidar *args:
+    cargo run -r --features lidar -- {{args}}

@@ -893,3 +893,33 @@ fn test_launch_options() {
     assert!(replay.controller == Controller::Map);
     assert!(Options::try_parse_from(["cu-racing", "--grip-seed", "-1"]).is_err());
 }
+
+#[cfg(feature = "lidar")]
+#[test]
+fn lidar_grid() {
+    let (mut app, _) = spawn_fixture(Some(track::spawn));
+    app.insert_non_send(crate::navigation::Pilot::new(true))
+        .add_systems(
+            FixedUpdate,
+            crate::navigation::automatic_input.before(drive),
+        );
+    advance(&mut app, 251);
+    let mut scans = 0;
+    for _ in 0..250 {
+        app.update();
+        if let Some(scan) = &app.world().non_send::<crate::navigation::Pilot>().scan {
+            if scans == 0 {
+                for i in [180, 900] {
+                    assert!(
+                        (1170..1230).contains(&scan.ranges_mm[i]),
+                        "{i} {}",
+                        scan.ranges_mm[i]
+                    );
+                }
+            }
+            assert_eq!(scan.ranges_mm.len(), 1081);
+            scans += 1;
+        }
+    }
+    assert_eq!(scans, 40);
+}

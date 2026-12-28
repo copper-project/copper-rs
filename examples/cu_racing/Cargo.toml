@@ -12,6 +12,7 @@ environments = ["host"]
 ci_exclude_workspace = true
 
 [dependencies]
+cu-hokuyo = { path = "../../components/sources/cu_hokuyo", optional = true }
 avian3d = { workspace = true, features = ["3d", "parry-f32"] }
 bevy = { workspace = true, features = [
   "std",
@@ -50,3 +51,4 @@ cu29-build.workspace = true
 
 [features]
 borders = []
+lidar = ["borders", "dep:cu-hokuyo"]

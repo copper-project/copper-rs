@@ -47,7 +47,7 @@ type Actuators = cu29::simulation::CuSimSinkTask<(cu_racing_driver::track::Drive
 #[copper_runtime(config = "navigation.ron", sim_mode = true)]
 struct NavigationApp {}
 
-fn sensor_axes(v: Vec3) -> [f32; 3] {
+pub(crate) fn sensor_axes(v: Vec3) -> [f32; 3] {
     [-v.z, -v.x, v.y].map(|x| (x * 1000.).round() / 1000.)
 }
 
@@ -182,6 +182,10 @@ impl Rig {
 }
 
 pub struct Pilot {
+    #[cfg(feature = "lidar")]
+    sensors: Option<crate::lidar::Sensors>,
+    #[cfg(feature = "lidar")]
+    pub(crate) scan: Option<cu_hokuyo::Scan>,
     rig: Option<Rig>,
     survey: Option<crate::optimizer::Optimizer>,
     stopped: bool,
@@ -195,6 +199,10 @@ pub struct Pilot {
 impl Pilot {
     pub(crate) fn new(survey: bool) -> Self {
         Self {
+            #[cfg(feature = "lidar")]
+            sensors: None,
+            #[cfg(feature = "lidar")]
+            scan: None,
             survey: survey.then(crate::optimizer::Optimizer::new),
             stopped: false,
             rig: None,
@@ -207,6 +215,8 @@ impl Pilot {
 
 pub fn automatic_input(
     car: Single<(&Position, &Rotation, &LinearVelocity, &AngularVelocity), With<Car>>,
+    #[cfg(feature = "lidar")] spatial: avian3d::prelude::SpatialQuery,
+    #[cfg(feature = "lidar")] vehicle: Single<&Car>,
     mut pilot: NonSendMut<Pilot>,
     mut input: ResMut<Controls>,
 ) {
@@ -216,6 +226,16 @@ pub fn automatic_input(
     if pilot.ticks <= 250 {
         *input = Controls::default();
         return;
+    }
+    #[cfg(feature = "lidar")]
+    {
+        let sensors = pilot
+            .sensors
+            .get_or_insert_with(|| crate::lidar::Sensors::new(v.0).expect("sensor graph"));
+        let reading = sensors
+            .sample(&spatial, p.0, q.0, v.0, omega.0, vehicle.motor.speed)
+            .expect("sensor sample");
+        pilot.scan = reading.scan;
     }
     if pilot.rig.is_none() {
         pilot.rig = Some(Rig::new(v.0).expect("start Copper navigation"));
