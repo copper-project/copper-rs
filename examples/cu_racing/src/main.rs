@@ -15,6 +15,7 @@ mod optimizer;
 #[path = "build_lut/predictor.rs"]
 mod predictor;
 mod shell;
+mod skidpad;
 #[cfg(test)]
 mod tests;
 mod tires;
@@ -36,6 +37,9 @@ struct Options {
     /// Uniform dry asphalt or a reproducible slippery patch layout.
     #[arg(long, default_value = "dry")]
     grip_seed: grip::Grip,
+    /// Extract a skidpad recording as CSV.
+    #[arg(long)]
+    skidpad_report: Option<std::path::PathBuf>,
     /// Run the car alone and stream to a Twin UDP address.
     #[cfg(feature = "twin")]
     #[arg(long, conflicts_with = "listen")]
@@ -82,6 +86,13 @@ fn driving(app: &mut App) {
 
 fn main() {
     let options = Options::parse();
+    if let Some(path) = options.skidpad_report {
+        if let Err(error) = skidpad::report(&path, std::io::stdout().lock()) {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let mut app = App::new();
     #[cfg(feature = "twin")]
     if let Some(addr) = options.listen {
@@ -118,7 +129,7 @@ fn main() {
     )
     .add_systems(PreUpdate, track::update_patches.after(reset))
     .add_systems(Update, track::draw_patches)
-    .add_plugins(driving)
+    .add_plugins((driving, skidpad::experiment))
     .add_systems(Update, (camera, telemetry, model::animate, lines::display));
     #[cfg(feature = "twin")]
     if let Some(peer) = options.send_to {
@@ -295,6 +306,13 @@ fn reset(
         let restart = start_auto || switch || keys.just_pressed(KeyCode::KeyR);
         if restart || rejoin || position.y < -2.5 {
             *input = default();
+            if *on_pad {
+                commands.queue(skidpad::start);
+            } else {
+                commands.queue(|world: &mut World| {
+                    world.remove_non_send::<skidpad::Run>();
+                });
+            }
             if automatic {
                 commands.queue(|world: &mut World| {
                     world.insert_non_send(navigation::Pilot::default());

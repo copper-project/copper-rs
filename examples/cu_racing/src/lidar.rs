@@ -2,16 +2,20 @@
 use crate::car::Controls;
 #[cfg(any(test, feature = "twin"))]
 use crate::mapping::localization::VehicleState;
-use crate::navigation::sensor_axes;
+use crate::navigation::{sensor_axes, specific_force};
 #[cfg(any(test, feature = "twin"))]
 use crate::track::Section;
-use avian3d::prelude::{SpatialQuery, SpatialQueryFilter};
+use avian3d::prelude::{LayerMask, SpatialQuery, SpatialQueryFilter};
 use bevy::prelude::{Dir3, Quat, Vec3};
 use cu_hokuyo::{BEAMS, Scan, bearing};
 use cu29::prelude::*;
 
 #[copper_runtime(config = "copperconfig.ron", sim_mode = true, ignore_resources = true)]
 struct RacingApp {}
+
+pub(crate) use skidpad::{
+    CuStampedDataSet as SkidpadData, RacingApp as SkidpadApp, SimStep as SkidpadStep,
+};
 
 type Lifecycle<A, State> = app::CuSimAppLifecycle<NoopSectionStorage, NoopLogger, A, State>;
 type Running<A> = Lifecycle<A, app::Running>;
@@ -174,6 +178,52 @@ pub fn prediction(app: &Replay) -> Option<&[crate::optimizer::PredictedPose]> {
         .filter(|p| !app.tasks().3.stopped && !p.is_empty())
 }
 
+pub(crate) const LASER_OFFSET: Vec3 = Vec3::new(0., 0.13, -0.12);
+
+#[derive(Default)]
+pub(crate) struct SimLaser {
+    poses: [(Vec3, Quat); 7],
+    elapsed: u64,
+}
+
+impl SimLaser {
+    pub(crate) fn lag(&self) -> u64 {
+        self.elapsed % 25000
+    }
+
+    pub(crate) fn sample(
+        &mut self,
+        spatial: &SpatialQuery,
+        p: Vec3,
+        q: Quat,
+        mask: LayerMask,
+    ) -> Option<Scan> {
+        self.poses.rotate_right(1);
+        self.poses[0] = (p, q);
+        self.elapsed += 4000;
+        let lag = self.lag();
+        (lag < 4000).then(|| {
+            let filter = SpatialQueryFilter::from_mask(mask);
+            let ranges_mm = (0..BEAMS)
+                .map(|i| {
+                    // Interpolate chassis pose at emission during the 270° sweep.
+                    let age = (lag as f32 + (1080 - i) as f32 * (18750. / 1080.)) / 4000.;
+                    let k = age as usize;
+                    let (a, b) = (self.poses[k], self.poses[k + 1]);
+                    let rot = a.1.slerp(b.1, age.fract());
+                    let origin = a.0.lerp(b.0, age.fract()) + rot * LASER_OFFSET;
+                    let dir = rot * Quat::from_rotation_y(bearing(i)) * Vec3::NEG_Z;
+                    spatial
+                        .cast_ray(origin, Dir3::new_unchecked(dir), 10., true, &filter)
+                        .filter(|hit| hit.distance >= 0.06)
+                        .map_or(0, |hit| (hit.distance * 1000.).round() as u16)
+                })
+                .collect();
+            Scan { ranges_mm }
+        })
+    }
+}
+
 pub struct Sensors {
     app: Option<Driver>,
     clock: RobotClock,
@@ -182,8 +232,7 @@ pub struct Sensors {
     #[cfg(test)]
     pub scan: Option<Scan>,
     previous: Vec3,
-    poses: [(Vec3, Quat); 7],
-    elapsed: u64,
+    laser: SimLaser,
 }
 
 impl Drop for Sensors {
@@ -230,8 +279,7 @@ impl Sensors {
             #[cfg(test)]
             scan: None,
             previous: v,
-            poses: [(Vec3::ZERO, Quat::IDENTITY); 7],
-            elapsed: 0,
+            laser: SimLaser::default(),
         })
     }
 
@@ -244,32 +292,9 @@ impl Sensors {
         omega: Vec3,
         shaft: f32,
     ) -> CuResult<Controls> {
-        let specific = q.inverse() * ((v - self.previous) * 250. + Vec3::Y * 9.80665);
+        let specific = specific_force(q, v, self.previous);
         self.previous = v;
-        self.poses.rotate_right(1);
-        self.poses[0] = (p, q);
-        self.elapsed += 4000;
-        let lag = self.elapsed % 25000;
-        let scan = (lag < 4000).then(|| {
-            let filter = SpatialQueryFilter::from_mask(0b10);
-            let ranges_mm = (0..BEAMS)
-                .map(|i| {
-                    // 270 degrees of a 2400 rpm revolution. Interpolate the
-                    // chassis at emission, including roll, pitch and suspension.
-                    let age = (lag as f32 + (1080 - i) as f32 * (18750. / 1080.)) / 4000.;
-                    let k = age as usize;
-                    let (a, b) = (self.poses[k], self.poses[k + 1]);
-                    let rot = a.1.slerp(b.1, age.fract());
-                    let origin = a.0.lerp(b.0, age.fract()) + rot * Vec3::new(0., 0.13, -0.12);
-                    let dir = rot * Quat::from_rotation_y(bearing(i)) * Vec3::NEG_Z;
-                    spatial
-                        .cast_ray(origin, Dir3::new_unchecked(dir), 10., true, &filter)
-                        .filter(|hit| hit.distance >= 0.06)
-                        .map_or(0, |hit| (hit.distance * 1000.).round() as u16)
-                })
-                .collect();
-            Scan { ranges_mm }
-        });
+        let scan = self.laser.sample(spatial, p, q, LayerMask(0b10));
         #[cfg(test)]
         {
             self.scan = scan.clone();

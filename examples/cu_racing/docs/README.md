@@ -33,6 +33,34 @@ and reconstructs every downstream task.
 - **Actuation** latches braking on a missing controller command. The drive
   adapter converts normalized controls to VESC units.
 
+## GPS-free skidpad
+
+Press **P** in the simulator to start the `skidpad` mission. When the panel
+shows **Tracking**, press **I** to drive a 3 m radius circle and brake near the
+start. Press **I** during a lap to take over or **R** to restart and open a new
+recording. Press **C** to cycle to the overhead view. The traces show IMU dead
+reckoning, the LiDAR-corrected estimate, and the simulator reference.
+
+Each run writes a Copper log in `logs/`. After leaving the pad or closing the
+simulator, extract the recording:
+
+```sh
+just race --skidpad-report "logs/skidpad-<timestamp>.copper" > skidpad.csv
+```
+
+Use the base name, without a slab suffix, and replace `<timestamp>` with the
+recording's timestamp. The CSV contains the maneuver phase, tracking status,
+pose, circle radius, speed, sideslip, yaw rate, lateral acceleration, and
+command at each sample. Filter to tracked `Circle` rows for characterization.
+The simulator reference is display-only.
+
+For a physical pad, measure the six panel centerlines and mark the known
+starting pose using the coordinates in `src/mapping/skidpad.rs` (forward is −Z).
+The mission uses timestamped IMU and LiDAR messages and an operator command.
+The current entry point supplies those messages from the simulator. A
+hardware entry point must bind the VESC, Hokuyo and operator inputs and
+calibrate their timing, mounts, and actuation.
+
 ## Run the car and Twin separately
 
 From this directory, start the viewer on the laptop first. Choose a trusted
