@@ -934,6 +934,8 @@ fn survey_race() {
             assert_eq!(twin.position, m.position, "tick {i}");
             assert_eq!(twin.road.is_empty(), m.road.is_empty());
             assert_eq!(twin.matches, m.matches);
+            #[cfg(not(feature = "pursuit"))]
+            assert_eq!(rx.prediction().is_some(), !m.road.is_empty() && !m.stopped);
             if i % 250 == 0 {
                 assert_eq!(twin.trace, m.trace);
                 assert!(

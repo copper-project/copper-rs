@@ -42,11 +42,26 @@ impl Receiver {
     pub fn mission(&self) -> Option<&Mission> {
         self.replay.as_ref().map(|(app, _)| driver_state(app).0)
     }
+    #[cfg(not(feature = "pursuit"))]
+    pub fn prediction(&self) -> Option<&[Vec3]> {
+        self.stream.as_ref()?;
+        let driver = &self.replay.as_ref()?.0.tasks().1;
+        driver
+            .prediction
+            .as_deref()
+            .filter(|p| !driver.mission.stopped && !p.is_empty())
+    }
+
     pub fn connect(&mut self) -> Publisher {
         let (tx, rx) = telemetry_channel(256.try_into().unwrap(), ());
         *self = Self::default();
         self.stream = Some(rx);
         self.replay = Some(Replay::build_twin().expect("build Copper Twin"));
+        #[cfg(not(feature = "pursuit"))]
+        {
+            let (app, _) = self.replay.as_mut().unwrap();
+            app.copper_runtime_mut().tasks.1.prediction = Some(Vec::new());
+        }
         tx
     }
 
@@ -135,28 +150,67 @@ fn setup(mut commands: Commands, mut configs: ResMut<GizmoConfigStore>) {
         .spawn((
             Camera2d,
             Camera {
-                clear_color: ClearColorConfig::Custom(Color::srgb_u8(9, 18, 30)),
+                clear_color: ClearColorConfig::Custom(Color::BLACK),
                 ..default()
             },
             RenderTarget::Window(WindowRef::Entity(window)),
             layer,
         ))
         .id();
-    commands.spawn((
-        UiTargetCamera(camera),
-        Text::new("GOLD   Scan and survey      /      CYAN   Reference      /      PINK   ICP pairs      /      Hold Z to zoom"),
-        TextFont{font_size:FontSize::Px(15.),..default()},
-        Node{position_type:PositionType::Absolute,left:px(18),bottom:px(12),..default()},
-        Monitor,
-    ));
+    commands
+        .spawn((
+            UiTargetCamera(camera),
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(18),
+                bottom: px(12),
+                column_gap: px(20),
+                flex_wrap: FlexWrap::Wrap,
+                ..default()
+            },
+        ))
+        .with_children(|row| {
+            for (label, color) in [
+                ("Scan + survey", SCAN),
+                ("Reference", REFERENCE),
+                ("ICP pairs", PAIRS),
+                #[cfg(not(feature = "pursuit"))]
+                ("MPCC · 2 s", PLAN),
+                ("Hold X to zoom", Color::WHITE),
+            ] {
+                row.spawn((
+                    Text::new(label),
+                    TextColor(color),
+                    TextFont {
+                        font_size: FontSize::Px(15.),
+                        ..default()
+                    },
+                ));
+            }
+        });
 }
+
+const SCAN: Color = Color::srgb_u8(203, 166, 247);
+const REFERENCE: Color = Color::srgb_u8(137, 180, 250);
+const PAIRS: Color = Color::srgb_u8(243, 139, 168);
+#[cfg(not(feature = "pursuit"))]
+const PLAN: Color = Color::srgb_u8(166, 227, 161);
 
 fn draw(
     mut receiver: NonSendMut<Receiver>,
+    pilot: Option<NonSend<crate::navigation::Pilot>>,
     mut g: Gizmos<Plot>,
     keys: Res<ButtonInput<KeyCode>>,
     mut window: Single<&mut Window, With<Monitor>>,
 ) {
+    // A reset replaces the pilot before the next sensor stream starts.
+    if pilot.as_ref().is_none_or(|pilot| pilot.sensors.is_none()) {
+        if receiver.replay.is_some() {
+            *receiver = Receiver::default();
+            window.title = "Copper Twin • Waiting for sensors".into();
+        }
+        return;
+    }
     receiver.update();
     let Some(m) = receiver.mission() else { return };
     window.title = format!(
@@ -165,7 +219,7 @@ fn draw(
         receiver.count,
         m.matches.len()
     );
-    let zoom = keys.pressed(KeyCode::KeyZ);
+    let zoom = keys.pressed(KeyCode::KeyX);
     let scale = (window.width() / 105.).min(window.height() / 115.) * if zoom { 14. } else { 1. };
     let focus = if zoom {
         m.position
@@ -173,31 +227,34 @@ fn draw(
         Vec3::new(-43., 0., -6.)
     };
     let map = |p: Vec3| Vec2::new(p.x - focus.x, focus.z - p.z) * scale;
-    let cyan = Color::srgb_u8(45, 215, 246);
-    let gold = Color::srgb_u8(255, 189, 77);
     let white = Color::WHITE;
-    let muted = Color::srgb_u8(30, 49, 65);
+    let muted = Color::srgb_u8(30, 30, 46);
     for i in -5..=5 {
         let x = i as f32 * if zoom { 1. } else { 10. };
         g.line_2d(Vec2::new(x, -50.) * scale, Vec2::new(x, 50.) * scale, muted);
         g.line_2d(Vec2::new(-50., x) * scale, Vec2::new(50., x) * scale, muted);
     }
-    g.circle_2d(map(Vec3::ZERO), 6., cyan);
-    g.linestrip_2d(m.trace.iter().copied().map(map), gold);
-    g.lineloop_2d(m.road.iter().map(|s| map(s.center)), cyan);
+    g.circle_2d(map(Vec3::ZERO), 6., REFERENCE);
+    g.linestrip_2d(m.trace.iter().copied().map(map), SCAN);
+    g.lineloop_2d(m.road.iter().map(|s| map(s.center)), REFERENCE);
     for sign in [-1., 1.] {
         g.lineloop_2d(
             m.road.iter().step_by(4).map(|s| map(s.point(sign * 1.2))),
-            Color::srgb_u8(68, 104, 128),
+            Color::srgb_u8(88, 91, 112),
         );
+    }
+    #[cfg(not(feature = "pursuit"))]
+    if let Some(path) = receiver.prediction() {
+        g.linestrip_2d(path.iter().copied().map(map), PLAN);
+        g.circle_2d(map(*path.last().unwrap()), 3., PLAN);
     }
     let car = map(m.position);
     g.circle_2d(car, 5., white);
     g.line_2d(car, map(m.position + m.rotation * Vec3::NEG_Z * 2.), white);
     for &p in receiver.points.iter().step_by(if zoom { 1 } else { 3 }) {
-        g.line_2d(map(p), map(p) + Vec2::Y * 2., gold);
+        g.line_2d(map(p), map(p) + Vec2::Y * 2., SCAN);
     }
     for &(p, q) in &m.matches {
-        g.line_2d(map(p), map(q), Color::srgb(1., 0.2, 0.4));
+        g.line_2d(map(p), map(q), PAIRS);
     }
 }
