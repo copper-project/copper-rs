@@ -877,6 +877,27 @@ This is still a local search around pursuit with one constant move per
 rollout. Longer multi-move horizons, continuous swept clearance, braking
 continuation and demonstrated apex tradeoffs remain open.
 
+### Controlled slide experiment
+
+Run `cargo test -r -p cu-racing controlled_slide -- --nocapture` for the
+isolated flat pad. After calibration the bench drives from fused navigation
+with the normal three-tick queue. It replaces the map command outside the
+graph. It approaches at 6.5 m/s, turns in for 300 ms, feeds back sideslip
+for 260 ms and countersteers under partial power for 400 ms.
+
+Across both directions on dry tires and seeds 42 and 2026, peak slip was
+22.9–23.4 degrees. The car spent the entire hold between 8 and 30 degrees
+and traveled 2.64–2.65 m during recovery. Exit slip stayed below 0.4 degrees,
+yaw rate below 0.063 rad/s and exit speed above 6.86 m/s.
+
+The open-loop replay from release missed by at most 1.95 cm and 0.37 degrees
+of sideslip. Starting the same exercise at the beginning of the hold and
+forecasting through exit (660 ms total) missed by up to 42.3 cm and
+8.9 degrees. The two windows differ in both duration and initial state.
+Keep slides off the live course until the predictor covers rotation and
+recovery across entry speeds, grip, latency and load, with a validated
+exit corridor and a timed advantage over grip driving.
+
 ### Driving milestones
 
 1. **Baseline robustness.** Exercise bias,
