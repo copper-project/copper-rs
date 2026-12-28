@@ -16,12 +16,21 @@ The default car follows the borders for one survey lap before handing its measur
 reference to the two-second MPCC. Hold **X** to inspect the latest returns and
 ICP correspondences near the car. Press **R** to start a fresh session.
 
-The [sensor graph](../../examples/cu_racing/sensors.ron) captures only the
-rolling Hokuyo scan, IMU and shaft speed. The local Twin uses Copper's
-bounded telemetry channel and generated LiveReplay implementation. Starting
-at CopperList zero, it runs an independent copy of the same estimator and
-controller. No survey, pose, matches or optimizer state cross the channel.
-A gap stops reconstruction until reset. There is no remote late join.
+The [sensor graph](../../examples/cu_racing/sensors.ron) captures the rolling
+Hokuyo scan and VESC feedback. Copper streams them over UDP with forward
+error correction, including on loopback. The Twin can also run on a
+[separate laptop](../../examples/cu_racing/docs/README.md#run-the-car-and-twin-separately).
+It uses generated `LiveReplay` to reconstruct the map, pose and controller
+state from the first survey sample. Joining late or losing a record beyond
+the repair window requires a fresh survey.
+
+Survey and race are separate [missions](mission-migration.md). At lap closure
+the car transfers the brake latch and moves the completed map and pose into
+the prepared race graph. The next 4 ms sample starts a new CopperList sequence
+at zero. Each mission has its own stream session under the same run ID.
+The Twin displays the mission from the session manifest and the start and
+stop times from runtime lifecycle records. On race start it transfers its
+own reconstructed map.
 
 The survey assumes a 2.4 m corridor, a forward start at the grid and one
 crossing of the launch line near the origin per lap. It distributes closure

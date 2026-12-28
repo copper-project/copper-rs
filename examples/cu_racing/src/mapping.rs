@@ -1,11 +1,12 @@
 //! The survey builds a single immutable track in the start frame.
-//! The handoff carries the corrected pose so racing starts on the closing tick.
+//! The handoff carries the corrected pose so racing starts on the next sensor sample.
 use crate::track::Section;
 use std::sync::Arc;
 
 macro_rules! freeze_state {
-    ($task:ty) => {
+    ($task:ty $(, $migration:item)?) => {
         impl cu29::prelude::Freezable for $task {
+            $($migration)?
             fn freeze<E: bincode::enc::Encoder>(
                 &self,
                 e: &mut E,

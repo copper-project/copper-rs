@@ -24,14 +24,43 @@ and reconstructs every downstream task.
 - **Survey** runs dead reckoning at 250 Hz. At 40 Hz, corridor detection measures
   the wall offsets and preview distance. Survey control steers between the walls
   while the track builder accumulates the centerline.
-- **Lap closure** publishes the corrected vehicle state and immutable track once.
-  Racing starts on that tick. The two `delivery: next` connections disable survey
-  perception and odometry on the following tick.
-- **Racing** corrects inertial motion by matching scans to the track.
-  [MPCC](../mpcc.ron) solves every fifth tick and predicts motion between solves.
+- **Lap closure** finishes the last survey command. Copper moves the corrected
+  pose and immutable centerline from `track` to `map` and transfers the brake
+  latch without stopping it. The race graph is prepared before driving begins.
+- **Racing** processes the next 4 ms sample and corrects inertial motion by
+  matching scans to the track. [MPCC](../mpcc.ron) solves every fifth tick.
   [Pure pursuit](../pursuit.ron) computes a racing line once and follows it every tick.
-- **Actuation** selects the active controller and latches braking if its command
-  disappears. The drive adapter converts normalized controls to VESC units.
+- **Actuation** latches braking on a missing controller command. The drive
+  adapter converts normalized controls to VESC units.
+
+## Run the car and Twin separately
+
+From this directory, start the viewer on the laptop first. Choose a trusted
+network and allow inbound UDP on the selected port.
+
+```sh
+just race --listen 0.0.0.0:7447
+```
+
+On the simulator host, replace the example address with the laptop's IP.
+
+```sh
+just race --send-to 192.0.2.10:7447
+```
+
+Use `just pursuit` on both machines to switch controllers. Build both sides
+from the same commit. For a single machine, `just race` opens both windows
+using the same UDP transport on an ephemeral loopback port.
+
+The sender uses Copper's paced sliding-window FEC for sensor captures and
+RaptorQ for session manifests and runtime lifecycle events. Each mission
+starts its own list sequence at zero. Twin checks the manifest, replays
+the survey and transfers its own reconstructed track on the race start event.
+The mission banner and event times come from received telemetry.
+
+The stream is one-way and unauthenticated. There are no keyframes. After a
+late join or an unrecoverable gap, restart the survey to rebuild the map.
+The sender still simulates the physical sensors and drive.
 
 ## First connection
 

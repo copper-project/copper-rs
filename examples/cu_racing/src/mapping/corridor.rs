@@ -25,7 +25,7 @@ pub struct CorridorDetection;
 impl Freezable for CorridorDetection {}
 impl CuTask for CorridorDetection {
     type Resources<'r> = ();
-    type Input<'m> = input_msg!('m, Scan, bool);
+    type Input<'m> = input_msg!(Scan);
     type Output<'m> = output_msg!(Observation);
     fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
         Ok(Self)
@@ -33,13 +33,11 @@ impl CuTask for CorridorDetection {
     fn process(
         &mut self,
         _: &CuContext,
-        (input, mapped): &Self::Input<'_>,
+        input: &Self::Input<'_>,
         out: &mut Self::Output<'_>,
     ) -> CuResult<()> {
         out.tov = input.tov;
-        *out.payload_mut() = if mapped.payload() == Some(&true) {
-            None
-        } else {
+        *out.payload_mut() = {
             input
                 .payload()
                 .filter(|scan| scan.ranges_mm.len() == BEAMS)

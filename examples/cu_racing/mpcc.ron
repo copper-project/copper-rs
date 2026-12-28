@@ -1,7 +1,24 @@
 (
-    tasks: [(id: "race", type: "crate::mapping::control::Mpcc", streaming: (replay: reconstruct))],
+    tasks: [
+        (
+            id: "race",
+            missions: ["race"],
+            type: "crate::mapping::control::Mpcc",
+            streaming: (replay: reconstruct),
+        ),
+    ],
     cnx: [
-        (src: "localize", dst: "race", msg: "crate::mapping::localization::VehicleState"),
-        (src: "track", dst: "race", msg: "crate::mapping::track_builder::CompletedTrack"),
+        (
+            missions: ["race"],
+            src: "localize",
+            dst: "race",
+            msg: "crate::mapping::localization::VehicleState",
+        ),
+        (
+            missions: ["race"],
+            src: "map",
+            dst: "race",
+            msg: "crate::mapping::track_builder::CompletedTrack",
+        ),
     ],
 )

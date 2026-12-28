@@ -907,7 +907,10 @@ fn lidar_grid() {
             crate::navigation::automatic_input.before(drive),
         );
     #[cfg(feature = "twin")]
-    app.insert_non_send(crate::twin::Receiver::default());
+    {
+        let rx = crate::twin::Receiver::bind("127.0.0.1:0".parse().unwrap());
+        app.insert_resource(rx.destination()).insert_non_send(rx);
+    }
     advance(&mut app, 251);
     let mut scans = 0;
     for _ in 0..250 {
@@ -960,7 +963,10 @@ fn survey_race() {
     app.init_resource::<ButtonInput<KeyCode>>()
         .add_systems(PreUpdate, reset);
     #[cfg(feature = "twin")]
-    app.insert_non_send(crate::twin::Receiver::default());
+    {
+        let rx = crate::twin::Receiver::bind("127.0.0.1:0".parse().unwrap());
+        app.insert_resource(rx.destination()).insert_non_send(rx);
+    }
     let mut last_z = 0.;
     let mut surveyed = false;
     let mut finished = false;
@@ -1035,6 +1041,10 @@ fn survey_race() {
             m.matches.len()
         );
         if !surveyed && !m.road.is_empty() {
+            #[cfg(feature = "twin")]
+            app.world()
+                .non_send::<crate::twin::Receiver>()
+                .assert_transition();
             eprintln!("Survey closed after {:.2} s", (i - 250) as f32 * 0.004);
             assert!(i < 30000, "survey should beat a single 3 m/s lap");
             #[cfg(feature = "pursuit")]

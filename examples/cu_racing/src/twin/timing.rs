@@ -2,7 +2,7 @@
 use super::{LAVENDER, MissionView, Receiver, instruments};
 use bevy::prelude::*;
 
-pub(super) const HEIGHT: f32 = 60.;
+pub(super) const HEIGHT: f32 = 94.;
 
 #[derive(Default)]
 pub(crate) struct Timing {
@@ -54,6 +54,8 @@ fn time(ms: Option<u64>) -> String {
 
 #[derive(Component)]
 pub(super) enum Clock {
+    Mission,
+    Events,
     Lap,
     Last,
     Best,
@@ -68,7 +70,7 @@ pub(super) fn setup(commands: &mut Commands, camera: Entity, font: Handle<Font>)
                 left: px(0),
                 right: px(instruments::WIDTH),
                 top: px(0),
-                height: px(HEIGHT),
+                height: px(60.),
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::SpaceAround,
                 border: UiRect::bottom(px(1)),
@@ -79,6 +81,7 @@ pub(super) fn setup(commands: &mut Commands, camera: Entity, font: Handle<Font>)
         ))
         .with_children(|row| {
             for (clock, color) in [
+                (Clock::Mission, super::PLAN),
                 (Clock::Lap, Color::WHITE),
                 (Clock::Last, Color::srgb_u8(186, 194, 222)),
                 (Clock::Best, LAVENDER),
@@ -95,13 +98,52 @@ pub(super) fn setup(commands: &mut Commands, camera: Entity, font: Handle<Font>)
                 ));
             }
         });
+    commands
+        .spawn((
+            UiTargetCamera(camera),
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0),
+                right: px(instruments::WIDTH),
+                top: px(60),
+                height: px(34),
+                align_items: AlignItems::Center,
+                padding: UiRect::horizontal(px(16)),
+                ..default()
+            },
+            BackgroundColor(Color::srgb_u8(24, 24, 37)),
+        ))
+        .with_child((
+            Clock::Events,
+            Text::default(),
+            TextColor(Color::srgb_u8(186, 194, 222)),
+            TextFont {
+                font: font.into(),
+                font_size: FontSize::Px(14.),
+                ..default()
+            },
+        ));
 }
 
 pub(super) fn update(receiver: NonSend<Receiver>, mut clocks: Query<(&Clock, &mut Text)>) {
     let t = &receiver.timing;
     for (clock, mut label) in &mut clocks {
         label.0 = match clock {
-            Clock::Lap if t.lap == 0 => "SURVEY\n--:--.---".into(),
+            Clock::Mission => format!("MISSION\n{}", receiver.mission_name()),
+            Clock::Events if receiver.interrupted => {
+                "UDP / FEC    Replay interrupted    Restart the sender".into()
+            }
+            Clock::Events if receiver.events.is_empty() => {
+                "UDP / FEC    Waiting for a survey session".into()
+            }
+            Clock::Events => receiver
+                .events
+                .iter()
+                .skip(receiver.events.len().saturating_sub(3))
+                .map(|(event, ms)| format!("{}  {event}", time(Some(*ms))))
+                .collect::<Vec<_>>()
+                .join("    /    "),
+            Clock::Lap if t.lap == 0 => "LAP\n--:--.---".into(),
             Clock::Lap => format!(
                 "LAP {:02}\n{}",
                 t.lap,

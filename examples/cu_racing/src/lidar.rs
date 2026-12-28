@@ -13,13 +13,94 @@ use cu29::prelude::*;
 #[copper_runtime(config = "copperconfig.ron", sim_mode = true, ignore_resources = true)]
 struct RacingApp {}
 
-#[cfg(feature = "twin")]
-pub type Replay = default::RacingApp;
-#[cfg(feature = "twin")]
-pub type Data = default::CuStampedDataSet;
+type Lifecycle<A, State> = app::CuSimAppLifecycle<NoopSectionStorage, NoopLogger, A, State>;
+type Running<A> = Lifecycle<A, app::Running>;
+type Ready = Lifecycle<race::RacingApp, app::Initialized>;
 
-type Running =
-    app::CuSimAppLifecycle<NoopSectionStorage, NoopLogger, default::RacingApp, app::Running>;
+pub enum Session<S, R> {
+    Survey(S, Ready),
+    Race(R),
+}
+type Driver = Session<Running<survey::RacingApp>, Running<race::RacingApp>>;
+#[cfg(feature = "twin")]
+pub type Replay = Session<Box<survey::RacingApp>, Box<race::RacingApp>>;
+
+#[cfg(feature = "twin")]
+pub type SurveyData = survey::CuStampedDataSet;
+#[cfg(feature = "twin")]
+pub type RaceData = race::CuStampedDataSet;
+
+#[cfg(feature = "twin")]
+type Publisher = Option<crate::twin::Publisher>;
+#[cfg(not(feature = "twin"))]
+type Publisher = ();
+
+#[cfg(feature = "twin")]
+pub const SURVEY: u32 = <survey::RacingApp as cu29::logstream::twin::LiveReplay>::MISSION_INDEX;
+#[cfg(feature = "twin")]
+pub const RACE: u32 = <race::RacingApp as cu29::logstream::twin::LiveReplay>::MISSION_INDEX;
+macro_rules! lifecycle {
+    ($mission:ident,$tx:expr) => {
+        &mut |step| {
+            #[cfg(feature = "twin")]
+            if let $mission::SimStep::MissionLifecycle { mission, record } = step
+                && let Some(tx) = $tx
+            {
+                tx.lifecycle(mission, &record);
+            }
+            #[cfg(not(feature = "twin"))]
+            let _ = (step, &$tx);
+            SimOverride::ExecuteByRuntime
+        }
+    };
+}
+
+fn prepare(clock: RobotClock, tx: &mut Publisher) -> CuResult<Driver> {
+    let next = race::RacingApp::builder()
+        .with_clock(clock.clone())
+        .with_sim_callback(lifecycle!(race, tx))
+        .build()?;
+    let survey = survey::RacingApp::builder()
+        .with_clock(clock)
+        .with_sim_callback(lifecycle!(survey, tx))
+        .build()?;
+    Ok(Session::Survey(survey.start(lifecycle!(survey, tx))?, next))
+}
+
+fn start_race(
+    mut old: Box<survey::RacingApp>,
+    mut next: Ready,
+    tx: &mut Publisher,
+) -> CuResult<Running<race::RacingApp>> {
+    next.inner_mut()
+        .migrate_from_survey(&mut old, lifecycle!(survey, tx))?;
+    drop(old);
+    Ok(next.start(lifecycle!(race, tx))?)
+}
+
+#[cfg(feature = "twin")]
+impl Replay {
+    pub fn new() -> CuResult<(Self, cu29::clock::RobotClockMock)> {
+        let (clock, mock) = RobotClock::mock();
+        let Session::Survey(app, next) = prepare(clock, &mut None)? else {
+            unreachable!()
+        };
+        #[cfg(not(feature = "pursuit"))]
+        let next = {
+            let mut next = next;
+            next.inner_mut().copper_runtime_mut().tasks.6.prediction = Some(Vec::new());
+            next
+        };
+        Ok((Self::Survey(app.into_boxed(), next), mock))
+    }
+
+    pub fn into_race(self) -> CuResult<Self> {
+        let Self::Survey(old, next) = self else {
+            return Err("Duplicate race start".into());
+        };
+        Ok(Self::Race(start_race(old, next, &mut None)?.into_boxed()))
+    }
+}
 
 // Only the viewer and tests need a combined view. The graph owns all buffers.
 #[cfg(any(test, feature = "twin"))]
@@ -38,69 +119,66 @@ pub struct MissionView<'a> {
 }
 
 #[cfg(any(test, feature = "twin"))]
-pub fn driver_state(app: &default::RacingApp) -> (MissionView<'_>, &'static str) {
-    // RON declaration order, followed by the sensor and selected controller includes.
-    let (_, _, odometry, builder, localize, _, supervisor, ..) = app.tasks();
-    let stopped = supervisor.stopped;
-    let road = localize.road.as_deref().map_or(&[][..], Vec::as_slice);
-    let state: &VehicleState = if road.is_empty() {
-        &odometry.state
-    } else {
-        &localize.state
-    };
-    #[cfg(feature = "pursuit")]
-    let (label, line) = (
-        "LIDAR   Pure pursuit",
-        app.tasks()
-            .10
-            .line
-            .as_deref()
-            .map_or(&[][..], Vec::as_slice),
-    );
-    #[cfg(not(feature = "pursuit"))]
-    let label = "LIDAR   2 s MPCC";
-    (
-        MissionView {
-            position: state.position,
-            rotation: state.rotation,
-            velocity: state.velocity,
-            distance: state.distance.value,
-            road,
-            trace: &builder.trace,
-            matches: &localize.matches,
-            stopped,
-            #[cfg(feature = "pursuit")]
-            racing_line: line,
-        },
-        if stopped {
+impl<S: std::ops::Deref<Target = survey::RacingApp>, R: std::ops::Deref<Target = race::RacingApp>>
+    Session<S, R>
+{
+    pub fn view(&self) -> (MissionView<'_>, &'static str) {
+        let mut view = MissionView::default();
+        let state: &VehicleState;
+        let label;
+        match self {
+            Self::Survey(app, _) => {
+                let (_, _, odom, builder, _, brake, ..) = app.tasks();
+                state = &odom.state;
+                view.trace = &builder.trace;
+                view.stopped = brake.stopped;
+                label = "SURVEY";
+            }
+            Self::Race(app) => {
+                let (_, _, localize, brake, ..) = app.tasks();
+                state = &localize.state;
+                view.road = localize.road.as_deref().map_or(&[], Vec::as_slice);
+                view.matches = &localize.matches;
+                view.stopped = brake.stopped;
+                #[cfg(feature = "pursuit")]
+                {
+                    view.racing_line = app.tasks().7.line.as_deref().map_or(&[], Vec::as_slice);
+                    label = "LIDAR   Pure pursuit";
+                }
+                #[cfg(not(feature = "pursuit"))]
+                {
+                    label = "LIDAR   2 s MPCC";
+                }
+            }
+        }
+        view.position = state.position;
+        view.rotation = state.rotation;
+        view.velocity = state.velocity;
+        view.distance = state.distance.value;
+        let status = if view.stopped {
             "LIDAR   Stopped"
-        } else if road.is_empty() {
-            "SURVEY"
         } else {
             label
-        },
-    )
+        };
+        (view, status)
+    }
 }
 
 #[cfg(all(feature = "twin", not(feature = "pursuit")))]
 pub fn prediction(app: &Replay) -> Option<&[crate::optimizer::PredictedPose]> {
+    let Session::Race(app) = app else { return None };
     app.tasks()
-        .9
+        .6
         .prediction
         .as_deref()
-        .filter(|p| !app.tasks().6.stopped && !p.is_empty())
-}
-#[cfg(all(feature = "twin", not(feature = "pursuit")))]
-pub fn enable_prediction(app: &mut Replay) {
-    app.copper_runtime_mut().tasks.9.prediction = Some(Vec::new());
+        .filter(|p| !app.tasks().3.stopped && !p.is_empty())
 }
 
 pub struct Sensors {
-    app: Option<Running>,
+    app: Option<Driver>,
     clock: RobotClock,
     mock: cu29::clock::RobotClockMock,
-    #[cfg(feature = "twin")]
-    publisher: Option<crate::twin::Publisher>,
+    publisher: Publisher,
     #[cfg(test)]
     pub scan: Option<Scan>,
     previous: Vec3,
@@ -111,7 +189,14 @@ pub struct Sensors {
 impl Drop for Sensors {
     fn drop(&mut self) {
         if let Some(app) = self.app.take() {
-            let _ = app.stop(&mut |_| SimOverride::ExecuteByRuntime);
+            match app {
+                Session::Survey(app, _) => {
+                    let _ = app.stop(lifecycle!(survey, &mut self.publisher));
+                }
+                Session::Race(app) => {
+                    let _ = app.stop(lifecycle!(race, &mut self.publisher));
+                }
+            }
         }
     }
 }
@@ -119,30 +204,28 @@ impl Drop for Sensors {
 impl Sensors {
     #[cfg(test)]
     pub fn status(&self) -> &'static str {
-        driver_state(self.app.as_ref().unwrap().inner()).1
+        self.app.as_ref().unwrap().view().1
     }
     pub fn has_track(&self) -> bool {
-        self.app.as_ref().unwrap().inner().tasks().4.road.is_some()
+        matches!(self.app, Some(Session::Race(_)))
     }
     #[cfg(test)]
     pub fn mission(&self) -> MissionView<'_> {
-        driver_state(self.app.as_ref().unwrap().inner()).0
+        self.app.as_ref().unwrap().view().0
     }
     pub fn new(
         v: Vec3,
         #[cfg(feature = "twin")] publisher: Option<crate::twin::Publisher>,
     ) -> CuResult<Self> {
         let (clock, mock) = RobotClock::mock();
-        let mut lifecycle = |_: default::SimStep| SimOverride::ExecuteByRuntime;
-        let app = RacingApp::builder()
-            .with_clock(clock.clone())
-            .with_sim_callback(&mut lifecycle)
-            .build()?;
+        #[cfg(not(feature = "twin"))]
+        let publisher = ();
+        let mut publisher = publisher;
+        let app = prepare(clock.clone(), &mut publisher)?;
         Ok(Self {
-            app: Some(app.start(&mut lifecycle)?),
+            app: Some(app),
             clock,
             mock,
-            #[cfg(feature = "twin")]
             publisher,
             #[cfg(test)]
             scan: None,
@@ -201,57 +284,72 @@ impl Sensors {
         self.tick(scan, feedback).map(Controls::from)
     }
 
-    fn tick(
+    pub(crate) fn tick(
         &mut self,
         mut scan: Option<Scan>,
         feedback: cu_vesc::Feedback,
     ) -> CuResult<cu_vesc::Drive> {
+        if matches!(&self.app,Some(Session::Survey(app,_)) if app.tasks().3.ready()) {
+            let Some(Session::Survey(old, next)) = self.app.take() else {
+                unreachable!()
+            };
+            #[cfg(test)]
+            let switch = std::time::Instant::now();
+            let race = start_race(old.into_boxed(), next, &mut self.publisher)?;
+            self.app = Some(Session::Race(race));
+            #[cfg(test)]
+            eprintln!(
+                "Prepared mission switch including UDP lifecycle output took {:?}",
+                switch.elapsed()
+            );
+        }
         let clock = &self.clock;
         self.mock.increment(CuDuration::from_millis(4));
         let mut result = None;
-        self.app
-            .as_mut()
-            .unwrap()
-            .run_one_iteration(&mut |event| match event {
-                default::SimStep::Laser(CuTaskCallbackState::Process(_, out)) => {
-                    out.metadata.process_time.start = clock.now().into();
-                    out.metadata.process_time.end = clock.now().into();
-                    out.clear_payload();
-                    out.tov = Tov::None;
-                    if let Some(scan) = scan.take() {
-                        let end = CuTime::from_micros(clock.now().as_micros() / 25000 * 25000);
-                        out.tov = Tov::Range(CuTimeRange {
-                            start: end - CuDuration::from_micros(18750),
-                            end,
-                        });
-                        out.set_payload(scan);
+        macro_rules! run {
+            ($app:ident,$mission:ident) => {
+                $app.run_one_iteration(&mut |event| match event {
+                    $mission::SimStep::Laser(CuTaskCallbackState::Process(_, out)) => {
+                        out.metadata.process_time.start = clock.now().into();
+                        out.metadata.process_time.end = clock.now().into();
+                        out.clear_payload();
+                        out.tov = Tov::None;
+                        if let Some(scan) = scan.take() {
+                            let end = CuTime::from_micros(clock.now().as_micros() / 25000 * 25000);
+                            out.tov = Tov::Range(CuTimeRange {
+                                start: end - CuDuration::from_micros(18750),
+                                end,
+                            });
+                            out.set_payload(scan);
+                        }
+                        SimOverride::ExecutedBySim
                     }
-                    SimOverride::ExecutedBySim
-                }
-                default::SimStep::VescRxFeedback { msg: out, .. } => {
-                    out.metadata.process_time.start = clock.now().into();
-                    out.metadata.process_time.end = clock.now().into();
-                    out.tov = Tov::Time(clock.now());
-                    out.set_payload(feedback);
-                    SimOverride::ExecutedBySim
-                }
-                default::SimStep::VescTxDrive { msg, .. } => {
-                    result = msg.payload().copied();
-                    SimOverride::ExecutedBySim
-                }
-                #[cfg(feature = "twin")]
-                default::SimStep::CopperListCompleted(list) => {
-                    if let Some(tx) = &mut self.publisher {
-                        let mut bytes = [0; 8192];
-                        let n =
-                            cu29::logstream::capture::encode_capture_record_into(list, &mut bytes)
-                                .expect("capture sensors");
-                        tx.publish(bytes[..n].to_vec());
+                    $mission::SimStep::VescRxFeedback { msg: out, .. } => {
+                        out.metadata.process_time.start = clock.now().into();
+                        out.metadata.process_time.end = clock.now().into();
+                        out.tov = Tov::Time(clock.now());
+                        out.set_payload(feedback);
+                        SimOverride::ExecutedBySim
                     }
-                    SimOverride::ExecutedBySim
-                }
-                _ => SimOverride::ExecuteByRuntime,
-            })?;
+                    $mission::SimStep::VescTxDrive { msg, .. } => {
+                        result = msg.payload().copied();
+                        SimOverride::ExecutedBySim
+                    }
+                    #[cfg(feature = "twin")]
+                    $mission::SimStep::CopperListCompleted(list) => {
+                        if let Some(tx) = &mut self.publisher {
+                            tx.capture(clock.now(), list);
+                        }
+                        SimOverride::ExecutedBySim
+                    }
+                    _ => SimOverride::ExecuteByRuntime,
+                })
+            };
+        }
+        match self.app.as_mut().ok_or("Driver is idle")? {
+            Session::Survey(app, _) => run!(app, survey),
+            Session::Race(app) => run!(app, race),
+        }?;
         result.ok_or_else(|| "Missing VESC actuation".into())
     }
 }
