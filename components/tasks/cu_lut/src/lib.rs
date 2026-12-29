@@ -46,7 +46,8 @@ fn layout<const D: usize, const C: usize>(
     Ok((strides, size))
 }
 
-/// Validated view into a raw table. Parsing checks every sample once at startup.
+/// A lookup table with `D` inputs and `C` outputs borrowed from encoded bytes.
+/// Parsing checks every sample once at startup.
 pub struct Lut<'a, const D: usize, const C: usize> {
     axes: [Axis; D],
     strides: [usize; D],

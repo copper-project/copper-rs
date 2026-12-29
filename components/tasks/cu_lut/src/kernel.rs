@@ -1,11 +1,11 @@
 //! Static reduction over a located grid cell.
 
-/// Blend all neighboring nodes in logical axis order.
+/// Interpolate between neighboring samples in proportion to the distance along each axis.
 pub struct Linear;
-/// Read one node. Exact midpoints select the lower index.
+/// Return the value at the closest grid point. Exact midpoints select the lower index.
 pub struct Nearest;
 
-/// Compile-time interpolation policy.
+/// A rule for computing outputs from nearby samples and the query position.
 pub trait Policy<Q, T, const D: usize> {
     #[doc(hidden)]
     fn reduce<const C: usize>(
@@ -63,6 +63,7 @@ impl<Q: crate::Float, const D: usize> Policy<Q, Q, D> for Linear {
     }
 }
 
+/// Chooses whether to blend or select the nearest sample along one axis.
 trait AxisPolicy {
     const BLEND: bool;
 }

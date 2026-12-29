@@ -1,6 +1,7 @@
 use crate::{Field, Float, Grid, Linear, Nearest, Policy};
 
-/// One search result shared across fields bound to the same grid.
+/// The grid region containing a query and its fractional position along each axis.
+/// Reuse it to sample several fields without searching the grid again.
 pub struct Cell<'a, Q, const D: usize> {
     grid: &'a Grid<'a, Q, D>,
     base: usize,
@@ -65,7 +66,7 @@ impl<Q: Float, const D: usize> Cell<'_, Q, D> {
     }
 }
 
-/// Keep channel count inferred when only the method is supplied by the caller.
+/// A field that can interpolate its outputs at a position already located on the grid.
 pub trait Blend<Q, const D: usize> {
     #[doc(hidden)]
     fn blend<M: Policy<Q, Q, D>>(

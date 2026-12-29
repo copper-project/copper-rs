@@ -1,6 +1,8 @@
 use crate::{Float, Grid, Linear, Lut, Nearest, Policy, Spacing, uniform};
 
-/// Nodes borrowed from the caller. Linear interpolation requires floating point values.
+/// A function sampled on a grid with `D` inputs and `C` outputs.
+/// The field borrows one array of outputs per grid point.
+/// Linear interpolation requires floating point values.
 ///
 /// ```compile_fail
 /// use cu_lut::{Grid,uniform};
@@ -41,13 +43,14 @@ impl<Q: Float, const D: usize, const C: usize> Field<'_, Q, Q, D, C> {
     }
 }
 
-/// A single channel curve backed by native floats.
+/// A function of one input with one output, sampled at regular intervals.
+/// The first and last values correspond to the two ends of the input range.
 pub struct Curve<'a> {
     axis: Spacing<'a, f32>,
     values: &'a [f32],
 }
 impl<'a> Lut<'a, 1, 1> {
-    /// Validate a literal curve in a const or static initializer.
+    /// Build a curve from evenly spaced samples over the inclusive input range.
     pub const fn curve(range: core::ops::RangeInclusive<f32>, values: &'a [f32]) -> Curve<'a> {
         let min = *range.start();
         let max = *range.end();

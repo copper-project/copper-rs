@@ -61,6 +61,10 @@ The policy type adds no runtime dispatch.
 
 ## Native tables
 
+A `Curve` maps one input to one output. The three values below are samples
+at evenly spaced inputs 0, 1, and 2. At 1.5, linear interpolation gives 20,
+halfway between 10 and 30.
+
 ```rust
 use cu_lut::{Curve, Grid, Lut, uniform};
 
