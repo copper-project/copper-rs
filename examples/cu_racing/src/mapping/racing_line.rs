@@ -72,6 +72,30 @@ struct LapSegment {
     speed_squared: f32,
 }
 
+// A segment's friction and pedal limit depends only on the incoming squared
+// speed. Most of the lap sees exactly the same input across local trials.
+#[derive(Clone, Copy, Default)]
+struct SpeedProfile {
+    squared: f32,
+    braking: SpeedLimit,
+    drive: SpeedLimit,
+}
+
+#[derive(Clone, Copy)]
+struct SpeedLimit {
+    input: f32,
+    limit: f32,
+}
+
+impl Default for SpeedLimit {
+    fn default() -> Self {
+        Self {
+            input: f32::NAN,
+            limit: 0.,
+        }
+    }
+}
+
 struct LapModel {
     speeds: [f32; 2],
     acceleration: [[f32; 2]; 16],
@@ -147,47 +171,77 @@ impl LapModel {
 
     fn lap_time(&self, line: &[Vec3]) -> f32 {
         let segments = self.segments(line);
-        self.time_from_segments(&segments, &mut vec![0.; segments.len()])
+        self.time_from_segments(
+            &segments,
+            &mut vec![SpeedProfile::default(); segments.len()],
+        )
     }
 
-    fn time_from_segments(&self, segments: &[LapSegment], speed: &mut [f32]) -> f32 {
+    fn limit(&self, segment: &LapSegment, v2: f32, drive: bool, cache: &mut SpeedLimit) -> f32 {
+        if cache.input != v2 {
+            let lateral = v2 * segment.curvature / ADHESION;
+            let available = (1. - lateral * lateral).max(0.).sqrt();
+            let accel = self.longitudinal(v2.sqrt(), drive) * available + segment.grade;
+            let signed = if drive { accel } else { -accel };
+            cache.input = v2;
+            cache.limit = (v2 + 2. * signed * segment.length).max(0.1);
+        }
+        cache.limit
+    }
+
+    fn time_from_segments(&self, segments: &[LapSegment], speed: &mut [SpeedProfile]) -> f32 {
         let n = segments.len();
-        for (speed, segment) in speed.iter_mut().zip(segments) {
-            *speed = segment.speed_squared;
+        // On the second lap, once a speed is unchanged the rest of the
+        // sweep would repeat the first lap with identical inputs.
+        let mut next = segments[0].speed_squared;
+        for wrap in [false, true] {
+            for (segment, state) in segments.iter().zip(speed.iter_mut()).rev() {
+                let cap = if wrap {
+                    state.squared
+                } else {
+                    segment.speed_squared
+                };
+                next = cap.min(self.limit(segment, next, false, &mut state.braking));
+                if wrap && next == cap {
+                    break;
+                }
+                state.squared = next;
+            }
         }
-        let available = |v2: f32, curvature: f32| {
-            let lateral_share = v2 * curvature / ADHESION;
-            (1. - lateral_share * lateral_share).max(0.).sqrt()
-        };
-        // Propagate both constraints around the closed loop in squared speed.
-        for k in (0..2 * n).rev() {
-            let i = k % n;
-            let next = speed[(i + 1) % n];
-            let LapSegment {
-                curvature,
-                length,
-                grade,
-                ..
-            } = segments[i];
-            let decel = -self.longitudinal(next.sqrt(), false) * available(next, curvature) - grade;
-            speed[i] = speed[i].min((next + 2. * decel * length).max(0.1));
+        let mut v2 = speed[0].squared;
+        for wrap in [false, true] {
+            for (i, segment) in segments.iter().enumerate() {
+                let limit = self.limit(segment, v2, true, &mut speed[i].drive);
+                let dest = &mut speed[if i + 1 == n { 0 } else { i + 1 }].squared;
+                v2 = dest.min(limit);
+                if wrap && v2 == *dest {
+                    break;
+                }
+                *dest = v2;
+            }
         }
-        for k in 0..2 * n {
-            let i = k % n;
-            let next = (i + 1) % n;
-            let v2 = speed[i];
-            let LapSegment {
-                curvature,
-                length,
-                grade,
-                ..
-            } = segments[i];
-            let accel = self.longitudinal(v2.sqrt(), true) * available(v2, curvature) + grade;
-            speed[next] = speed[next].min((v2 + 2. * accel * length).max(0.1));
+
+        // Vectorize the independent square roots and divisions, preserving
+        // scalar summation order so close trials keep the same winner.
+        let mut seconds = 0.;
+        let mut i = 0;
+        let mut previous = speed[0].squared.sqrt();
+        while i + 4 < n {
+            let ends = Vec4::from_array(std::array::from_fn(|j| speed[i + j + 1].squared)).sqrt();
+            let starts = Vec4::new(previous, ends.x, ends.y, ends.z);
+            let lengths = Vec4::from_array(std::array::from_fn(|j| segments[i + j].length));
+            for time in (2. * lengths / (starts + ends)).to_array() {
+                seconds += time;
+            }
+            previous = ends.w;
+            i += 4;
         }
-        (0..n)
-            .map(|i| 2. * segments[i].length / (speed[i].sqrt() + speed[(i + 1) % n].sqrt()))
-            .sum()
+        for j in i..n {
+            let end = speed[(j + 1) % n].squared.sqrt();
+            seconds += 2. * segments[j].length / (previous + end);
+            previous = end;
+        }
+        seconds
     }
 }
 
@@ -205,7 +259,7 @@ pub(super) struct Search {
     stations: Vec<usize>,
     segments: Vec<LapSegment>,
     trial_segments: Vec<LapSegment>,
-    speed: Vec<f32>,
+    speed: Vec<SpeedProfile>,
     baseline: f32,
     best: f32,
     phase: usize,
@@ -217,7 +271,7 @@ impl Search {
         let model = LapModel::calibrated();
         let segments = model.segments(&base.points);
         let n = road.len();
-        let mut speed = vec![0.; n];
+        let mut speed = vec![SpeedProfile::default(); n];
         let best = model.time_from_segments(&segments, &mut speed);
         let bounds = road
             .iter()
@@ -350,8 +404,10 @@ impl Search {
                 const STEP: usize = 4;
                 self.trial_segments.copy_from_slice(&self.segments);
                 let affected = radius + STEP;
-                for j in 0..(2 * affected + 1).min(n) {
-                    let i = (middle + n + j - affected) % n;
+                let changed =
+                    (0..(2 * affected + 1).min(n)).map(|j| (middle + n + j - affected) % n);
+                for i in changed.clone() {
+                    self.speed[i] = SpeedProfile::default();
                     self.trial_segments[i] = self.model.segment(&self.trial, i, STEP);
                 }
                 let seconds = self
@@ -361,6 +417,11 @@ impl Search {
                     self.best = seconds;
                     std::mem::swap(&mut self.line, &mut self.trial);
                     std::mem::swap(&mut self.segments, &mut self.trial_segments);
+                } else {
+                    // The next trial starts from the incumbent geometry.
+                    for i in changed {
+                        self.speed[i] = SpeedProfile::default();
+                    }
                 }
             }
         }
@@ -678,4 +739,92 @@ fn fastest_line_clips_an_isolated_apex_between_wide_entry_and_exit() {
             && exit.iter().any(|offset| *offset < -0.25),
         "entry {entry:.2?}, apex {apex:.2?}, exit {exit:.2?}"
     );
+}
+
+#[test]
+fn refinement_matches_full_scalar_sweeps() {
+    // Exercise all SIMD tails and perturbations across the lap seam.
+    for n in 191..195 {
+        let road = Road::new(
+            (0..n)
+                .map(|i| {
+                    let t = i as f32 * std::f32::consts::TAU / n as f32;
+                    let radial = Vec3::new(t.cos(), 0., t.sin());
+                    Section::new(radial * (3. + 0.3 * (4. * t).cos()), -radial)
+                })
+                .collect(),
+        );
+        let mut search = Search::new(road.clone(), &seed(&road));
+        while !search.finished() {
+            search.refine();
+            let model = &search.model;
+            let segments = model.segments(&search.line);
+            let mut speed: Vec<_> = segments.iter().map(|s| s.speed_squared).collect();
+            for k in (0..2 * n).rev() {
+                let i = k % n;
+                let next = speed[(i + 1) % n];
+                speed[i] = speed[i].min(model.limit(
+                    &segments[i],
+                    next,
+                    false,
+                    &mut SpeedLimit::default(),
+                ));
+            }
+            for k in 0..2 * n {
+                let i = k % n;
+                let next = (i + 1) % n;
+                speed[next] = speed[next].min(model.limit(
+                    &segments[i],
+                    speed[i],
+                    true,
+                    &mut SpeedLimit::default(),
+                ));
+            }
+            let seconds: f32 = (0..n)
+                .map(|i| 2. * segments[i].length / (speed[i].sqrt() + speed[(i + 1) % n].sqrt()))
+                .sum();
+            assert_eq!(search.best, seconds);
+        }
+    }
+}
+
+#[test]
+#[ignore = "release benchmark of the survey-to-race optimizer"]
+fn benchmark_refinement() {
+    use std::time::Instant;
+
+    let road = Road::new(crate::laguna::course().road);
+    for _ in 0..3 {
+        let start = Instant::now();
+        let mut current = seed(&road);
+        let mut search = Search::new(road.clone(), &current);
+        let setup = start.elapsed();
+        let start = Instant::now();
+        let mut first = None;
+        let mut updates = 0;
+        while !search.finished() {
+            search.refine();
+            if let Some((line, _)) = search.next_reference(&current) {
+                first.get_or_insert_with(|| start.elapsed());
+                current = line;
+                updates += 1;
+            }
+        }
+        let elapsed = start.elapsed();
+        let mut hash = blake3::Hasher::new();
+        for p in &search.line {
+            for x in p.to_array() {
+                hash.update(&x.to_le_bytes());
+            }
+        }
+        eprintln!(
+            "Laguna {} stations, setup {setup:.2?}, first update {:.2?}, {} passes {elapsed:.2?}, {updates} updates, predicted {:.6} -> {:.6} s, line {}",
+            road.len(),
+            first.unwrap(),
+            search.phase,
+            search.baseline,
+            search.best,
+            hash.finalize()
+        );
+    }
 }
