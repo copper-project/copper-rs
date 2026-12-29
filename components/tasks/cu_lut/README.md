@@ -46,3 +46,15 @@ queries. For many lookups within a solver, construct
 the destination retains its previous contents. Multilinear interpolation
 reads up to 2^D nodes for D axes. The immutable table is part of the
 application version. Replay with the same bytes.
+
+## Choose a query at compile time
+
+```rust
+use cu_lut::{Linear, Nearest};
+
+lut.interpolate::<Linear>(&point, &mut output);  // same as sample
+lut.interpolate::<Nearest>(&point, &mut output); // same as nearest
+```
+
+Nearest reads one node and breaks midpoint ties toward the lower index.
+The policy type adds no runtime dispatch.
