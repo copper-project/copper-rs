@@ -57,19 +57,8 @@ replaces the recording.
 
 ## Simulation lap records
 
-| Track | Controller | Best verified flying lap | Conditions |
-|---|---|---:|---|
-| Laguna Seca | MPCC with fourth-power lateral cost | 32.699 s | Dry asphalt, surveyed racing line, zero rail contacts across both race laps |
-
-The Laguna benchmark times the interval between the first two race crossings,
-using simulator position and interpolating between 250 Hz ticks. Twin's
-**Best** shows the fastest lap in the current timing session.
-
-To reproduce the Laguna benchmark from this directory:
-
-```sh
-cargo test --release -p cu-racing --bin cu-racing tests::laguna_lap_times -- --ignored --exact --nocapture
-```
+The [Laguna lap-time history](laguna-lap-times.md) records benchmark results,
+controller changes and the commands for repeating comparisons.
 
 ## GPS-free skidpad
 
