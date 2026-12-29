@@ -35,7 +35,7 @@ Keep the encoding private.
 ## Small tables
 
 ```rust
-static CURVE: Lut<1> = Lut::curve(0.0..=2.0, &[0.0, 10.0, 30.0]);
+static CURVE: Curve = Lut::curve(0.0..=2.0, &[0.0, 10.0, 30.0]);
 let mut y = [0.0];
 assert!(CURVE.interpolate::<Linear>(&[1.5], &mut y));
 assert_eq!(y, [20.0]);

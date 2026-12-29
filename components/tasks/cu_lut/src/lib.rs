@@ -5,7 +5,11 @@ use core::marker::PhantomData;
 use cu29::prelude::*;
 use cu29::reflect::ReflectTypePath;
 
+mod field;
+mod grid;
 mod kernel;
+pub use field::{Curve, Field};
+pub use grid::{Float, Grid, Spacing, uniform};
 pub use kernel::{Linear, Nearest, Policy};
 
 const MAGIC: &[u8; 6] = b"CULUT\x01";
@@ -40,7 +44,8 @@ fn layout<const D: usize, const C: usize>(
     Ok((strides, size))
 }
 
-/// Validated view into a raw table. Parsing checks every sample once at startup.
+/// A lookup table with `D` inputs and `C` outputs borrowed from encoded bytes.
+/// Parsing checks every sample once at startup.
 pub struct Lut<'a, const D: usize, const C: usize> {
     axes: [Axis; D],
     strides: [usize; D],
@@ -104,7 +109,11 @@ impl<'a, const D: usize, const C: usize> Lut<'a, D, C> {
     }
 
     /// Specialize the query at compile time. A miss leaves output untouched.
-    pub fn interpolate<M: Policy<D>>(&self, point: &[f32; D], output: &mut [f32; C]) -> bool {
+    pub fn interpolate<M: Policy<f32, f32, D>>(
+        &self,
+        point: &[f32; D],
+        output: &mut [f32; C],
+    ) -> bool {
         let mut base = 0;
         let mut fractions = [0.; D];
         for i in 0..D {
