@@ -1,0 +1,18 @@
+(
+    missions: [(id: "preview"), (id: "record")],
+    transitions: [
+        (
+            from: "preview",
+            to: "record",
+            migrate: [
+                // Call Freezable::migrate on the old counter with the new counter.
+                // Skip the old counter's stop and the new counter's start.
+                "counter",
+            ],
+        ),
+        // No reverse transition. Returning to preview starts a fresh counter.
+    ],
+    tasks: [(id: "counter", type: "FrameCounter")],
+    cnx: [(src: "counter", dst: "__nc__", msg: "u64")],
+    logging: (enable_task_logging: false),
+)
