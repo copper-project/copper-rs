@@ -1,5 +1,4 @@
-//! Closed, forward-running Laguna Seca centerline. See the design notes for
-//! layout references, scale checks and the limits of the elevation model.
+//! Closed, forward-running Laguna Seca centerline.
 use crate::track::{Course, Section};
 use bevy::prelude::*;
 
