@@ -445,7 +445,7 @@ fn reference(road: &[Section], line: Vec<Vec3>, gates: Vec<Option<usize>>) -> Re
 }
 
 #[cfg(test)]
-fn solve(road: &[Section]) -> Reference {
+pub(crate) fn solve(road: &[Section]) -> Reference {
     let base = seed(road);
     if road.len() < 20 {
         return base;

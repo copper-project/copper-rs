@@ -863,6 +863,9 @@ its existing prediction model.
 The [historical prediction results](https://github.com/copper-project/copper-rs/blob/ade3c47c71775cbf6eeb4954d99d1259d2f7bd98/doc/design/copper-racing.md#forecasts-from-navigation-and-command-history)
 cover the old navigation fixture and variable-resolution preview.
 
+See the [Laguna lap-time history](../../examples/cu_racing/docs/laguna-lap-times.md)
+for the timing milestones and current comparison procedure.
+
 ### Closed-loop two-second optimizer
 
 The [optimizer](../../examples/cu_racing/src/optimizer.rs) receives

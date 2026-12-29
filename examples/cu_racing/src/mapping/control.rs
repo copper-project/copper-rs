@@ -53,6 +53,10 @@ impl CuAnytimeTask for LineOptimizer {
     ) -> CuResult<AnytimeStatus<Quality>> {
         out.tov = input.tov;
         if let Some(LineSearchRequest::Start(track)) = input.payload() {
+            #[cfg(test)]
+            if std::env::var_os("COPPER_LAGUNA_FIXED_LINE").is_some() {
+                return Ok(AnytimeStatus::Converged(quality_from_f32(0.)));
+            }
             self.published = track.line.clone().map(|line| (line, quality_from_f32(0.)));
             self.search = track
                 .line
