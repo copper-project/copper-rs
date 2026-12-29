@@ -5,6 +5,9 @@ use core::marker::PhantomData;
 use cu29::prelude::*;
 use cu29::reflect::ReflectTypePath;
 
+mod kernel;
+pub use kernel::{Linear, Nearest, Policy};
+
 const MAGIC: &[u8; 6] = b"CULUT\x01";
 
 /// Inclusive, uniformly spaced axis. At least two points are required.
@@ -41,7 +44,7 @@ fn layout<const D: usize, const C: usize>(
 pub struct Lut<'a, const D: usize, const C: usize> {
     axes: [Axis; D],
     strides: [usize; D],
-    data: &'a [u8],
+    data: &'a [[[u8; 4]; C]],
 }
 
 fn word(bytes: &[u8]) -> [u8; 4] {
@@ -79,8 +82,8 @@ impl<'a, const D: usize, const C: usize> Lut<'a, D, C> {
         }
         Ok(Self {
             axes,
-            strides,
-            data,
+            strides: strides.map(|s| s / (4 * C)),
+            data: data.as_chunks::<4>().0.as_chunks::<C>().0,
         })
     }
 
@@ -92,6 +95,16 @@ impl<'a, const D: usize, const C: usize> Lut<'a, D, C> {
     /// Interpolate into caller storage. Invalid or out-of-domain inputs return
     /// false and leave the output untouched. No extrapolation or clamping.
     pub fn sample(&self, point: &[f32; D], output: &mut [f32; C]) -> bool {
+        self.interpolate::<Linear>(point, output)
+    }
+
+    /// Select the nearest node, breaking midpoint ties toward the lower index.
+    pub fn nearest(&self, point: &[f32; D], output: &mut [f32; C]) -> bool {
+        self.interpolate::<Nearest>(point, output)
+    }
+
+    /// Specialize the query at compile time. A miss leaves output untouched.
+    pub fn interpolate<M: Policy<D>>(&self, point: &[f32; D], output: &mut [f32; C]) -> bool {
         let mut base = 0;
         let mut fractions = [0.; D];
         for i in 0..D {
@@ -104,23 +117,13 @@ impl<'a, const D: usize, const C: usize> Lut<'a, D, C> {
             fractions[i] = pos - lower as f32;
             base += lower * self.strides[i];
         }
-        output.fill(0.);
-        for corner in 0..1usize << D {
-            let mut weight = 1.;
-            let mut offset = base;
-            for (i, &t) in fractions.iter().enumerate() {
-                if corner & (1 << i) == 0 {
-                    weight *= 1. - t;
-                } else {
-                    weight *= t;
-                    offset += self.strides[i];
-                }
-            }
-            for value in output.iter_mut() {
-                *value += weight * f32::from_le_bytes(word(&self.data[offset..]));
-                offset += 4;
-            }
-        }
+        M::reduce(
+            base,
+            &self.strides,
+            &fractions,
+            |offset, c| f32::from_le_bytes(self.data[offset][c]),
+            output,
+        );
         true
     }
 }
@@ -299,5 +302,38 @@ mod tests {
             assert_eq!(output.payload(), expected.as_ref());
             assert_eq!(output.tov, msg.tov);
         }
+    }
+}
+
+#[cfg(all(test, feature = "std"))]
+mod policy_tests {
+    use super::*;
+    fn check<const D: usize>() {
+        let axes = [Axis {
+            min: 0.,
+            max: 1.,
+            count: 2,
+        }; D];
+        let f = |p: [f32; D]| [p.iter().map(|x| 1. + x).product::<f32>()];
+        let bytes = encode(axes, f).unwrap();
+        let lut = Lut::from_bytes(&bytes).unwrap();
+        let mut out = [0.];
+        let p = core::array::from_fn(|i| if i % 2 == 0 { 0.25 } else { 0.75 });
+        assert!(lut.interpolate::<Linear>(&p, &mut out));
+        assert_eq!(out, f(p));
+        for (x, expected) in [(0., 0.), (0.5, 0.), (0.51, 1.), (1., 1.)] {
+            assert!(lut.nearest(&[x; D], &mut out));
+            assert_eq!(out, f([expected; D]));
+        }
+        assert!(!lut.interpolate::<Nearest>(&[f32::NAN; D], &mut out));
+        assert_eq!(out, f([1.; D]));
+    }
+    #[test]
+    fn specialize_one_through_five_axes() {
+        check::<1>();
+        check::<2>();
+        check::<3>();
+        check::<4>();
+        check::<5>();
     }
 }
