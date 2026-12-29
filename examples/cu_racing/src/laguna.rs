@@ -141,7 +141,14 @@ pub fn course() -> Course {
         .enumerate()
         .map(|(i, &center)| {
             let along = centers[(i + 1) % COUNT] - centers[(i + COUNT - 1) % COUNT];
-            Section::new(center, along.cross(Vec3::Y).normalize())
+            let mut section = Section::new(center, along.cross(Vec3::Y).normalize());
+            // Allow a short cut across the right curb from Turn 8 to 8A.
+            // Taper the rail back to its usual position over two meters.
+            let s = i as f32 * STEP;
+            let distance = (s - s.clamp(turns[7], turns[8])).abs();
+            let t = (1. - distance / 2.).max(0.);
+            section.limits[1] += 0.10 * t * t * (3. - 2. * t);
+            section
         })
         .collect();
     Course {
@@ -153,6 +160,23 @@ pub fn course() -> Course {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn corkscrew_clearance_is_local_to_the_right_rail() {
+        let Course { road, turns } = course();
+        let normal = crate::track::NOMINAL_LIMIT;
+        for (i, section) in road.iter().enumerate() {
+            let [left, right] = section.limits;
+            assert_eq!(left, normal);
+            if (turns[7]..=turns[8]).contains(&i) {
+                assert_eq!(right, normal + 0.10);
+            } else if i.abs_diff(i.clamp(turns[7], turns[8])) as f32 * STEP >= 2. {
+                assert_eq!(right, normal);
+            }
+            let next = road[(i + 1) % COUNT];
+            assert!((next.wall(1) - section.wall(1)).dot(next.center - section.center) > 0.);
+        }
+    }
 
     #[test]
     fn closed_lap_with_corkscrew_and_no_folded_shoulders() {
