@@ -6,6 +6,7 @@ remaining work is labeled separately from implemented behavior.
 
 | Area | Read for |
 | --- | --- |
+| [Mission migration](mission-migration.md) | Transfer live task and bridge state between named graphs |
 | [cu-lut](cu-lut.md) | Proposed typed lookup tables, shared grid searches, interpolation and storage layouts |
 | [Multi-Copper buses](multi-buses.md) | Instance counts and typed publish/subscribe groups |
 | [Distributed replay](swarm-improvement.md) | Proposed TimeTraveler navigation, independent recovery and shared Rerun views |

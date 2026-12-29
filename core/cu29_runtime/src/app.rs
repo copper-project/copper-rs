@@ -531,6 +531,11 @@ impl<S, L, A, State> CuAppLifecycle<S, L, A, State> {
     pub fn into_inner(self) -> A {
         *self.app
     }
+
+    /// Take ownership without moving a potentially large runtime onto the stack.
+    pub fn into_boxed(self) -> Box<A> {
+        self.app
+    }
 }
 
 impl<S, L, A> CuAppLifecycle<S, L, A, Initialized>
@@ -799,6 +804,11 @@ impl<S, L, A, State> CuSimAppLifecycle<S, L, A, State> {
     pub fn into_inner(self) -> A {
         *self.app
     }
+
+    /// Take ownership without moving a potentially large runtime onto the stack.
+    pub fn into_boxed(self) -> Box<A> {
+        self.app
+    }
 }
 
 #[cfg(feature = "std")]
@@ -808,6 +818,11 @@ where
     L: UnifiedLogWrite<S> + 'static,
     A: CuSimApplication<S, L>,
 {
+    /// Configure a simulation before its first start, including mission handoffs.
+    pub fn inner_mut(&mut self) -> &mut A {
+        &mut self.app
+    }
+
     /// Wraps a freshly built simulation application in the `Initialized` state.
     pub fn new(app: A) -> Self {
         CuSimAppLifecycle {

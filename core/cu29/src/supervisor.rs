@@ -45,20 +45,23 @@ pub trait ConfiguredMission: Sized {
     type Active<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static>: ActiveMission;
     fn activate<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static>(
         self,
+        previous: Option<Self::Active<S, L>>,
         settings: &mut MissionSettings<'_>,
         logger: Arc<Mutex<L>>,
     ) -> CuResult<Self::Active<S, L>>;
     fn activate_default(
         self,
+        previous: Option<Self::Active<NoopSectionStorage, NoopLogger>>,
         settings: &mut MissionSettings<'_>,
         logger: Arc<Mutex<NoopLogger>>,
     ) -> CuResult<Self::Active<NoopSectionStorage, NoopLogger>> {
-        self.activate(settings, logger)
+        self.activate(previous, settings, logger)
     }
 }
 
 type ActivateMission<M, S, L> = fn(
     M,
+    Option<<M as ConfiguredMission>::Active<S, L>>,
     &mut MissionSettings<'_>,
     Arc<Mutex<L>>,
 ) -> CuResult<<M as ConfiguredMission>::Active<S, L>>;
@@ -282,12 +285,7 @@ impl<M: ConfiguredMission, S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 
         if self.active.is_some() {
             return Err("a mission is already running".into());
         }
-        self.active = Some((self.builder.activate)(
-            mission,
-            &mut self.builder.settings,
-            self.builder.logger.clone(),
-        )?);
-        Ok(())
+        self.transition_to(mission)
     }
 
     /// Drive the running graph until the predicate succeeds or Copper requests shutdown.
@@ -323,10 +321,18 @@ impl<M: ConfiguredMission, S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 
             .ok_or_else(|| CuError::from("no active mission"))
     }
 
-    /// Release the old app before constructing the target. A failed switch leaves the supervisor idle.
+    /// Stop the current mission and start the target, or start directly when idle.
+    /// Declared migrations run after stop and before the target starts. Otherwise
+    /// the old app is released before building the target. Failure leaves the
+    /// supervisor idle, including when a transfer has already moved ownership.
     pub fn transition_to(&mut self, mission: M) -> CuResult<()> {
-        self.stop()?;
-        self.start(mission)
+        self.active = Some((self.builder.activate)(
+            mission,
+            self.active.take(),
+            &mut self.builder.settings,
+            self.builder.logger.clone(),
+        )?);
+        Ok(())
     }
 
     /// Stop and release the current app. The supervisor can start another mission.
@@ -380,9 +386,13 @@ mod tests {
         type Active<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static> = Self;
         fn activate<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static>(
             self,
+            previous: Option<Self>,
             _: &mut MissionSettings<'_>,
             _: Arc<Mutex<L>>,
         ) -> CuResult<Self> {
+            if let Some(old) = previous {
+                old.stop()?;
+            }
             match self {
                 Self::Unreachable => panic!("target constructed before successful stop"),
                 Self::StartFails => Err("start failed".into()),

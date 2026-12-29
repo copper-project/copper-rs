@@ -388,6 +388,11 @@ pub struct Node {
     /// Missions for which this task is run.
     missions: Option<Vec<String>>,
 
+    // Outgoing transfers on this particular mission's instance. Keep these off
+    // the shared task declaration when serializing the graph back to RON.
+    #[serde(skip)]
+    transfers: Vec<(String, usize, Migration)>,
+
     /// Run this task in the background:
     /// ie. Will be set to run on a background thread and until it is finished `CuTask::process` will return None.
     ///
@@ -445,6 +450,7 @@ impl Node {
             config: None,
             resources: None,
             missions: None,
+            transfers: Vec::new(),
             background: None,
             background_process_empty: None,
             anytime: None,
@@ -2557,6 +2563,146 @@ pub struct MissionsConfig {
     pub id: String,
 }
 
+/// A directed, statically wired state transfer between two mission graphs.
+#[doc(hidden)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct MissionTransition {
+    pub from: String,
+    pub to: String,
+    pub migrate: Vec<Migration>,
+}
+
+#[doc(hidden)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum Migration {
+    Same(String),
+    Component {
+        id: String,
+        continuous: bool,
+    },
+    Map {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        continuous: Option<bool>,
+        from: String,
+        to: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        with: Option<String>,
+    },
+}
+
+impl Migration {
+    pub fn continuous(&self) -> bool {
+        match self {
+            Self::Same(_) => true,
+            Self::Component { continuous, .. } => *continuous,
+            Self::Map {
+                continuous, with, ..
+            } => continuous.unwrap_or(with.is_none()),
+        }
+    }
+
+    pub fn endpoints(&self) -> (&str, &str, Option<&str>) {
+        match self {
+            Self::Same(id) | Self::Component { id, .. } => (id, id, None),
+            Self::Map { from, to, with, .. } => (from, to, with.as_deref()),
+        }
+    }
+}
+
+impl CuConfig {
+    fn bind_transitions(&mut self, transitions: &[MissionTransition]) -> Result<(), String> {
+        if !transitions.is_empty() && matches!(self.graphs, Simple(_)) {
+            return Err("Transitions require named missions".into());
+        }
+        let mut pairs = BTreeMap::new();
+        for transition in transitions {
+            let MissionTransition { from, to, migrate } = transition;
+            if pairs.insert((from, to), ()).is_some() || migrate.is_empty() {
+                return Err(format!(
+                    "Duplicate or empty mission transition '{from}' -> '{to}'"
+                ));
+            }
+            let mut sources = BTreeMap::new();
+            let mut targets = BTreeMap::new();
+            for (order, transfer) in migrate.iter().enumerate() {
+                let (src, dst, with) = transfer.endpoints();
+                if with.is_some() && transfer.continuous() {
+                    return Err(format!(
+                        "Typed handoff '{src}' -> '{dst}' cannot skip stop and start"
+                    ));
+                }
+                if sources.insert(src, ()).is_some() || targets.insert(dst, ()).is_some() {
+                    return Err(format!(
+                        "Repeated migration endpoint '{src}' -> '{dst}' in '{from}' -> '{to}'"
+                    ));
+                }
+                let endpoint = |mission: &str, id: &str| {
+                    let graph = self
+                        .graphs
+                        .get_graph(Some(mission))
+                        .map_err(|e| e.to_string())?;
+                    let index = graph.get_node_id_by_name(id).ok_or_else(|| {
+                        format!("Missing migration component '{id}' in mission '{mission}'")
+                    })?;
+                    let node = graph.get_node(index).unwrap();
+                    if node.kind == Some(TaskKind::Stateless) || node.is_background() {
+                        return Err(format!(
+                            "Cannot migrate stateless or background task '{id}' in '{mission}'"
+                        ));
+                    }
+                    Ok((index, node))
+                };
+                let (index, old) = endpoint(from, src)?;
+                let (_, new) = endpoint(to, dst)?;
+                if with.is_none()
+                    && (old.get_flavor() != new.get_flavor() || old.type_ != new.type_)
+                {
+                    return Err(format!(
+                        "Migration '{src}' -> '{dst}' requires matching components or an explicit 'with' function"
+                    ));
+                }
+                self.graphs
+                    .get_graph_mut(Some(from))
+                    .map_err(|e| e.to_string())?
+                    .get_node_mut(index)
+                    .unwrap()
+                    .transfers
+                    .push((to.clone(), order, transfer.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    /// Reconstruct the ordered transfer lists for serialization and code generation.
+    #[doc(hidden)]
+    pub fn mission_transitions(&self) -> Vec<MissionTransition> {
+        let Missions(graphs) = &self.graphs else {
+            return Vec::new();
+        };
+        let mut pairs = BTreeMap::new();
+        for (from, graph) in graphs {
+            for node in graph.0.node_weights() {
+                for (to, order, migration) in &node.transfers {
+                    pairs
+                        .entry((from, to))
+                        .or_insert_with(BTreeMap::new)
+                        .insert(*order, migration.clone());
+                }
+            }
+        }
+        pairs
+            .into_iter()
+            .map(|((from, to), entries)| MissionTransition {
+                from: from.clone(),
+                to: to.clone(),
+                migrate: entries.into_values().collect(),
+            })
+            .collect()
+    }
+}
+
 /// A compile-time predicate controlling whether a configuration fragment is included.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub enum ConfigPredicate {
@@ -2815,6 +2961,8 @@ struct CuConfigRepresentation {
     logging: Option<LoggingConfig>,
     runtime: Option<RuntimeConfig>,
     missions: Option<Vec<MissionsConfig>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    transitions: Vec<MissionTransition>,
     includes: Option<Vec<IncludesConfig>>,
 }
 
@@ -2972,6 +3120,9 @@ where
         cuconfig.graphs = Simple(graph);
     }
 
+    cuconfig
+        .bind_transitions(&representation.transitions)
+        .map_err(E::from)?;
     cuconfig.monitors = representation.monitors.clone().unwrap_or_default();
     cuconfig.constants = representation.constants.clone().unwrap_or_default();
     cuconfig.logging = representation.logging.clone();
@@ -3088,6 +3239,7 @@ impl Serialize for CuConfig {
                     .collect();
 
                 CuConfigRepresentation {
+                    transitions: self.mission_transitions(),
                     constants: (!self.constants.is_empty()).then_some(self.constants.clone()),
                     tasks: Some(tasks),
                     bridges: bridges.clone(),
@@ -3199,6 +3351,7 @@ impl Serialize for CuConfig {
                     .collect();
 
                 CuConfigRepresentation {
+                    transitions: self.mission_transitions(),
                     constants: (!self.constants.is_empty()).then_some(self.constants.clone()),
                     tasks: Some(tasks),
                     resources: resources.clone(),
@@ -4503,6 +4656,9 @@ fn process_includes(
                 result.log_streaming = included_representation.log_streaming;
             }
 
+            result
+                .transitions
+                .extend(included_representation.transitions);
             if let Some(included_missions) = included_representation.missions {
                 if result.missions.is_none() {
                     result.missions = Some(included_missions);
