@@ -90,16 +90,12 @@ impl Decode<()> for LidarCuMsgPayload {
 }
 
 // In each round of firing, the firing sequence is from Channel 1 to Channel 32.
-// Assuming that the start time of Block 6 is t6, the laser firing time of Channel i is
-// t6 + [1.512µs * (i-1) + 0.28µs ], i∈{1, 2, ..., 32}.
+// Assuming that the start time of a block is t, the laser firing time of Channel i is
+// t + [1.512µs * (i-1) + 0.28µs ], i∈{1, 2, ..., 32}.
 // in copper resolution as 1ns
-// t6 + 1512ns * (i-1) + 280ns
-fn channel_time(t6: CuTime, i: u64) -> CuTime {
-    if i == 0 {
-        t6 - CuDuration(1512) + CuDuration(280)
-    } else {
-        t6 + CuDuration(1512 * (i - 1) + 280)
-    }
+// t + 1512ns * (i-1) + 280ns
+fn channel_time(block_start: CuTime, i: u64) -> CuTime {
+    block_start + CuDuration(1512 * (i - 1) + 280)
 }
 
 impl CuSrcTask for Xt32 {
@@ -149,16 +145,15 @@ impl CuSrcTask for Xt32 {
         };
         let lidar_packet = parser::parse_packet(&buf[..size])
             .map_err(|e| CuError::new_with_cause("Failed to parse Hesai UDP packet", e))?;
-        // this is the reference point for the block timings
-        let t6 = lidar_packet
+        let block_ts = lidar_packet
             .block_ts(&self.reftime)
-            .map_err(|e| CuError::new_with_cause("Failed to get block timings", e))?[5]; // 0 == channel 1, 5 == channel 6
+            .map_err(|e| CuError::new_with_cause("Failed to get block timings", e))?;
 
         let mut min_tov = CuTime::MAX;
         let mut max_tov = CuTime::MIN;
 
         // let is_dual = lidar_packet.header.is_dual_return(); TODO: add dual return support
-        for block in lidar_packet.blocks.iter() {
+        for (block, block_start) in lidar_packet.blocks.iter().zip(block_ts) {
             let azimuth = block.azimuth();
             block.channels.iter().enumerate().for_each(|(i, c)| {
                 let elevation = self.channel_elevations[i];
@@ -166,7 +161,7 @@ impl CuSrcTask for Xt32 {
                 let r = c.reflectivity();
 
                 let (x, y, z) = spherical_to_cartesian(azimuth, elevation, d);
-                let t = channel_time(t6, i as u64);
+                let t = channel_time(block_start, i as u64 + 1);
                 // TODO: we can precompute that from the packet itself in one shot.
                 if t < min_tov {
                     min_tov = t;
@@ -209,21 +204,66 @@ mod tests {
 
         xt32.reftime = (datetime, ctx.now());
 
-        // 1076 is the expected payload size for Hesai XT32
-        const PACKET_SIZE: usize = size_of::<Packet>();
-        while streamer
-            .send_next::<PACKET_SIZE>()
-            .expect("Failed to send next packet")
-        {
-            let err = xt32.process(&ctx, &mut new_msg);
-            if let Err(e) = err {
-                println!("Error: {e:?}");
-                continue;
-            }
-            if let Some(payload) = new_msg.payload() {
-                println!("Lidar Payload: {payload:?}");
-            }
-            break;
+        // The Hesai XT32 sends the 1076 byte packet followed by a 4 byte UDP sequence number.
+        const PACKET_SIZE: usize = size_of::<Packet>() + 4;
+        assert!(
+            streamer
+                .send_next::<PACKET_SIZE>()
+                .expect("Failed to send next packet")
+        );
+        xt32.process(&ctx, &mut new_msg)
+            .expect("Failed to process a packet from the capture");
+        if let Some(payload) = new_msg.payload() {
+            println!("Lidar Payload: {payload:?}");
         }
+    }
+
+    #[test]
+    fn test_process_point_times() {
+        let ctx = CuContext::new_with_clock();
+        let mut config = ComponentConfig::new();
+        config.set("socket_addr", "127.0.0.1:0".to_string());
+        let mut xt32 = Xt32::new(Some(&config), ()).unwrap();
+        let xt32_addr = xt32.socket.local_addr().unwrap().as_socket().unwrap();
+
+        let data = crate::parser::tests::xt32_payload();
+        assert_eq!(data.len(), size_of::<Packet>() + 4);
+        let packet = parser::parse_packet(data).unwrap();
+        // UTC time in the tail of that packet.
+        let packet_utc = "2024-09-17T15:47:12.684855Z".parse::<Timestamp>().unwrap();
+        xt32.reftime = (packet_utc, CuTime::from_secs(1));
+        let block_ts = packet.block_ts(&xt32.reftime).unwrap();
+
+        let sender = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        sender.send_to(data, xt32_addr).unwrap();
+
+        let mut new_msg = CuMsg::<LidarCuMsgPayload>::new(None);
+        for _ in 0..1000 {
+            xt32.process(&ctx, &mut new_msg).unwrap();
+            if new_msg.payload().is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let payload = new_msg.payload().expect("No packet received");
+
+        assert_eq!(payload.len(), 8 * 32);
+        for (block, block_t) in block_ts.iter().enumerate() {
+            for channel in 1..=32u64 {
+                let expected = *block_t + CuDuration::from_nanos(1_512 * (channel - 1) + 280);
+                let index = block * 32 + channel as usize - 1;
+                assert_eq!(
+                    payload.tov[index], expected,
+                    "block {block} channel {channel}"
+                );
+            }
+        }
+        assert_eq!(
+            new_msg.tov,
+            Tov::Range(CuTimeRange {
+                start: payload.tov[0],
+                end: payload.tov[payload.len() - 1],
+            })
+        );
     }
 }
