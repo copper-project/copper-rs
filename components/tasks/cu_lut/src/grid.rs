@@ -43,7 +43,7 @@ macro_rules! float {
 float!(f32, 1 << 24);
 float!(f64, u32::MAX);
 
-/// An axis descriptor, checked by [Grid::new].
+/// The positions along one input axis where the function was sampled.
 #[derive(Clone, Copy)]
 pub enum Spacing<Q> {
     Uniform { min: Q, max: Q, count: u32 },
@@ -81,7 +81,8 @@ impl<Q: Float> Spacing<Q> {
     }
 }
 
-/// Checked axes shared by fields with different node types.
+/// The input coordinates of a lookup table, one axis per input.
+/// Multiple fields can share these coordinates and store different outputs.
 pub struct Grid<Q, const D: usize> {
     pub(crate) axes: [Spacing<Q>; D],
     pub(crate) strides: [usize; D],
