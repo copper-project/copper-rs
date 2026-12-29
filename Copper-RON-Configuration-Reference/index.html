@@ -897,6 +897,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../Mission-Transitions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mission transitions and state migration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../Task-Lifecycle/" class="md-nav__link">
         
   
@@ -2031,6 +2059,7 @@ for higher-rate loops.</p>
 <pre><code class="language-ron">missions: [ (id: &quot;A&quot;), (id: &quot;B&quot;) ]
 </code></pre>
 <p>Tasks, resources, bridges and connections can specify a <code>missions</code> array to belong only to selected missions. See <code>examples/cu_missions/copperconfig.ron</code> for a complete example.</p>
+<p>Use <a href="../Mission-Transitions/">mission transitions</a> to carry selected component state across a switch. The optional top-level <code>transitions</code> list declares directed pairs and their ordered <code>migrate</code> entries.</p>
 <h2 id="modular-configuration">Modular Configuration<a class="headerlink" href="#modular-configuration" title="Permanent link">&para;</a></h2>
 <p>Copper supports composition of configurations using the <code>includes</code> section. Each include specifies a path and optional parameter substitutions:</p>
 <pre><code class="language-ron">includes: [
