@@ -173,3 +173,36 @@ Rows follow channels and columns follow logical input axes, in physical
 units. Each corner contributes to the value and all partials in one pass.
 At interior knots use the right segment, and at the upper bound use the
 left. Misses leave both outputs untouched. Ordinary `sample` skips derivatives.
+
+## Smooth 1D curves
+
+Enable `smooth`. With `std`, fit one cubic per interval and channel on
+the host. `Cubic` uses local quadratic slopes. `MonotoneCubic` uses PCHIP
+to preserve plateaus and avoid overshoot on monotone segments.
+
+```rust
+use cu_lut::{CubicCurve, MonotoneCubic};
+
+let x = [0_f64, 0.1, 1.0];
+let fit = CubicCurve::fit::<MonotoneCubic>(&x, &[[0.], [1.], [1.]])?;
+let rows = fit.coefficients();
+let curve = CubicCurve::from_coefficients(&x, rows)?;
+assert!(curve.sample_with_jacobian(&[0.5], &mut [0.], &mut [[0.]]));
+```
+
+For firmware, export the knots and rows together as Rust arrays. Use
+`default-features = false` with `features = ["smooth"]`. A static
+initializer checks the data at compile time. Both fits use the same evaluator.
+
+```rust
+use cu_lut::CubicCurve;
+
+// Generated from x = [0, 2], y = [1, 5].
+static GAIN: CubicCurve<f32, 1> = CubicCurve::<f32, 1>::from_static(
+    &[0., 2.],
+    &[[[1., 4., 0., 0.]], [[5., 4., 0., 0.]]],
+);
+let mut y = [0.];
+assert!(GAIN.sample(&[1.5], &mut y));
+assert_eq!(y, [4.]);
+```
