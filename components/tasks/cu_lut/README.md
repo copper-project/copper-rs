@@ -58,3 +58,19 @@ lut.interpolate::<Nearest>(&point, &mut output); // same as nearest
 
 Nearest reads one node and breaks midpoint ties toward the lower index.
 The policy type adds no runtime dispatch.
+
+## Native tables
+
+```rust
+use cu_lut::{Curve, Grid, Lut, uniform};
+
+static CURVE: Curve = Lut::curve(0.0..=2.0, &[0., 10., 30.]);
+let grid = Grid::new([uniform(0_f64, 1., 2)])?;
+let ids = grid.bind(&[[16_777_217_u32], [1]])?;
+let mut id = [0];
+assert!(ids.nearest(&[0.5], &mut id));
+assert_eq!(id, [16_777_217]);
+```
+
+Use `at` with integer indices or `nearest` with coordinates for any
+`Copy` value. Linear queries use matching `f32` or `f64` coordinates and values.
