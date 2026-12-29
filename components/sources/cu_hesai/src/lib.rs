@@ -20,8 +20,11 @@ use std::ops::{Deref, DerefMut};
 /// By default, Hesai broadcasts on this address.
 const DEFAULT_ADDR: &str = "0.0.0.0:2368";
 
-/// Convert spherical coordinates to cartesian coordinates.
-/// With the physics-style spherical coordinate convention / right-handed coordinate system.
+/// Convert a Hesai return (azimuth, elevation, distance) to cartesian coordinates.
+///
+/// Follows the Hesai sensor frame used by HesaiLidar_SDK_2.0: azimuth is measured
+/// from +y and increases clockwise seen from above (0° = +y, 90° = +x), and
+/// elevation is measured up from the xy plane towards +z.
 fn spherical_to_cartesian(
     azimuth: Angle,
     elevation: Angle,
@@ -31,8 +34,8 @@ fn spherical_to_cartesian(
     let azimuth_rad = azimuth.get::<radian>();
     let elevation_rad = elevation.get::<radian>();
 
-    let x = Length::new::<meter>(distance_m * elevation_rad.cos() * azimuth_rad.cos());
-    let y = Length::new::<meter>(distance_m * elevation_rad.cos() * azimuth_rad.sin());
+    let x = Length::new::<meter>(distance_m * elevation_rad.cos() * azimuth_rad.sin());
+    let y = Length::new::<meter>(distance_m * elevation_rad.cos() * azimuth_rad.cos());
     let z = Length::new::<meter>(distance_m * elevation_rad.sin());
     (x, y, z)
 }
@@ -192,6 +195,55 @@ mod tests {
     use crate::parser::Packet;
     use cu_udp_inject::PcapStreamer;
     use cu29::cutask::CuMsg;
+    use cu29::units::si::angle::degree;
+
+    fn xyz_m(azimuth_deg: f32, elevation_deg: f32, distance_m: f32) -> (f32, f32, f32) {
+        let (x, y, z) = spherical_to_cartesian(
+            Angle::new::<degree>(azimuth_deg),
+            Angle::new::<degree>(elevation_deg),
+            Length::new::<meter>(distance_m),
+        );
+        (x.get::<meter>(), y.get::<meter>(), z.get::<meter>())
+    }
+
+    fn assert_close(actual: (f32, f32, f32), expected: (f32, f32, f32)) {
+        let eps = 1e-5;
+        assert!(
+            (actual.0 - expected.0).abs() < eps
+                && (actual.1 - expected.1).abs() < eps
+                && (actual.2 - expected.2).abs() < eps,
+            "expected {expected:?}, got {actual:?}"
+        );
+    }
+
+    #[test]
+    fn azimuth_follows_hesai_axes() {
+        // Azimuth starts on +y and turns clockwise seen from above (towards +x).
+        assert_close(xyz_m(0.0, 0.0, 1.0), (0.0, 1.0, 0.0));
+        assert_close(xyz_m(90.0, 0.0, 1.0), (1.0, 0.0, 0.0));
+        assert_close(xyz_m(180.0, 0.0, 1.0), (0.0, -1.0, 0.0));
+        assert_close(xyz_m(270.0, 0.0, 1.0), (-1.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn increasing_azimuth_turns_clockwise_seen_from_above() {
+        // Seen from above (looking down -z), clockwise motion has a negative
+        // z component in the cross product of consecutive points.
+        for step in 0..36 {
+            let a = step as f32 * 10.0;
+            let (x0, y0, _) = xyz_m(a, 0.0, 1.0);
+            let (x1, y1, _) = xyz_m(a + 1.0, 0.0, 1.0);
+            let cross_z = x0 * y1 - y0 * x1;
+            assert!(cross_z < 0.0, "azimuth {a} deg turned counter-clockwise");
+        }
+    }
+
+    #[test]
+    fn elevation_and_range_are_preserved() {
+        let (x, y, z) = xyz_m(37.0, 12.5, 8.0);
+        assert!((z - 8.0 * 12.5f32.to_radians().sin()).abs() < 1e-5);
+        assert!(((x * x + y * y + z * z).sqrt() - 8.0).abs() < 1e-5);
+    }
 
     #[test]
     fn test_xt32() {
