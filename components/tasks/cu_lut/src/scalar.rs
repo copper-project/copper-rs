@@ -1,0 +1,49 @@
+mod sealed {
+    pub trait Sealed {}
+}
+
+/// Fixed-width primitive supported by the asset generator and reader.
+pub trait Scalar: sealed::Sealed + Copy + 'static {
+    #[doc(hidden)]
+    const TAG: u8;
+    #[doc(hidden)]
+    fn read(bytes: &[u8], index: usize) -> Self;
+    #[doc(hidden)]
+    fn finite(self) -> bool {
+        true
+    }
+    #[cfg(feature = "std")]
+    #[doc(hidden)]
+    fn write(self, out: &mut Vec<u8>);
+}
+
+macro_rules! scalar {
+    ($t:ty, $tag:literal $(, $check:ident)?) => {
+        impl sealed::Sealed for $t {}
+        impl Scalar for $t {
+            const TAG: u8 = $tag;
+
+            #[inline]
+            fn read(bytes: &[u8], index: usize) -> Self {
+                Self::from_le_bytes(bytes.as_chunks::<{ size_of::<$t>() }>().0[index])
+            }
+
+            $(fn finite(self) -> bool { self.$check() })?
+
+            #[cfg(feature = "std")]
+            fn write(self, out: &mut Vec<u8>) {
+                out.extend_from_slice(&self.to_le_bytes());
+            }
+        }
+    };
+}
+scalar!(f32, 1, is_finite);
+scalar!(f64, 2, is_finite);
+scalar!(u8, 3);
+scalar!(u16, 4);
+scalar!(u32, 5);
+scalar!(u64, 6);
+scalar!(i8, 7);
+scalar!(i16, 8);
+scalar!(i32, 9);
+scalar!(i64, 10);

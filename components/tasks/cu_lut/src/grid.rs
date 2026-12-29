@@ -3,7 +3,7 @@ use core::ops::{Add, AddAssign, Div, Mul, MulAssign, Sub};
 
 /// Floating point coordinates and weights.
 pub trait Float:
-    Copy
+    crate::Scalar
     + PartialOrd
     + Add<Output = Self>
     + Sub<Output = Self>
@@ -18,7 +18,6 @@ pub trait Float:
     const MAX_COUNT: u32;
     fn from_index(i: usize) -> Self;
     fn index(self) -> usize;
-    fn finite(self) -> bool;
 }
 
 macro_rules! float {
@@ -33,9 +32,6 @@ macro_rules! float {
             }
             fn index(self) -> usize {
                 self as usize
-            }
-            fn finite(self) -> bool {
-                self.is_finite()
             }
         }
     };
@@ -70,6 +66,20 @@ impl<Q: Float> Spacing<'_, Q> {
         match self {
             Self::Knots(k) => k.len(),
             Self::Uniform { count, .. } => count as usize,
+        }
+    }
+    #[cfg(feature = "std")]
+    pub(crate) fn coordinate(self, i: usize) -> Q {
+        match self {
+            Self::Knots(k) => k[i],
+            Self::Uniform { min, max, count } => {
+                let last = count as usize - 1;
+                if i == last {
+                    max
+                } else {
+                    min + (max - min) * (Q::from_index(i) / Q::from_index(last))
+                }
+            }
         }
     }
     fn validate(self) -> bool {
