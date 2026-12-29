@@ -145,6 +145,21 @@ const N: usize = HORIZON.div_ceil(PERIOD);
 const PERIOD: usize = 5;
 type Inputs = [[f32; 2]; N];
 
+const BLOCK: usize = 20;
+
+fn block_offset<const POINTS: usize>(iteration: usize) -> usize {
+    // Leave the last input alone. It is repeated when shifting the warm start.
+    let starts = POINTS - BLOCK;
+    // A stride of 13 would visit only ten starts at a three-second horizon.
+    // Stagger successive passes to visit each start once per cycle.
+    let phase = if starts.is_multiple_of(13) {
+        iteration % starts / (starts / 13)
+    } else {
+        0
+    };
+    (iteration * 13 + phase) % starts
+}
+
 #[derive(bincode::Encode, bincode::Decode, bevy::reflect::TypePath)]
 pub(crate) struct Optimizer {
     #[bincode(with_serde)]
@@ -231,7 +246,6 @@ fn solve(
     let mut best = *warm;
     let mut score = f32::INFINITY;
     let mut first = Drive::default();
-    let offset = iteration * 13 % 80;
     let recovering = start.body.velocity.xz().length_squared() < 0.90_f32.powi(2);
     // At a crawl, find a short, feasible move through the opening. The
     // ordinary horizon can reject every move based on a turn still far ahead.
@@ -286,9 +300,10 @@ fn solve(
             evaluate(candidate, &mut best);
         }
     } else {
+        let offset = block_offset::<N>(iteration);
         for (axis, change) in [(1, 0.6), (1, -0.6), (0, 0.04), (0, -0.04)] {
             let mut candidate = best;
-            for u in &mut candidate[offset..offset + 20] {
+            for u in &mut candidate[offset..offset + BLOCK] {
                 u[axis] = (u[axis] + change).clamp(-1., 1.);
             }
             if candidate != best {
@@ -483,6 +498,24 @@ fn racing_line_is_the_bottom_of_an_asymmetric_valley() {
     for edge in [-1.045, 1.045] {
         assert!((valley_cost(limits, preferred, edge, Vec3::X) - 1.).abs() < 1e-5);
     }
+}
+
+#[test]
+fn rotating_block_visits_each_start_once_per_cycle() {
+    fn check<const POINTS: usize>() {
+        let mut seen = [false; POINTS];
+        for iteration in 0..POINTS - BLOCK {
+            let start = block_offset::<POINTS>(iteration);
+            assert_eq!(start, block_offset::<POINTS>(iteration + POINTS - BLOCK));
+            assert!(start + BLOCK < POINTS);
+            assert!(!seen[start]);
+            seen[start] = true;
+        }
+    }
+    check::<50>();
+    check::<75>();
+    check::<100>();
+    check::<150>();
 }
 
 #[test]
