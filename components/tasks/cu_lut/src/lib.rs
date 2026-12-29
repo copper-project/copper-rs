@@ -1,5 +1,4 @@
 //! Uniform multidimensional tables backed by unaligned, immutable firmware bytes.
-//! The last axis varies fastest. Each node stores C consecutive little-endian f32s.
 #![cfg_attr(not(feature = "std"), no_std)]
 
 use core::marker::PhantomData;
@@ -50,13 +49,13 @@ fn word(bytes: &[u8]) -> [u8; 4] {
 }
 
 impl<'a, const D: usize, const C: usize> Lut<'a, D, C> {
-    /// Read the version, shape and axes without alignment requirements or heap storage.
+    /// Validate an encoded table and borrow its samples without allocating.
     pub fn from_bytes(bytes: &'a [u8]) -> Result<Self, &'static str> {
         if bytes.get(..6) != Some(MAGIC)
             || bytes[6..].get(..2) != Some(&[D as u8, C as u8])
             || D > 8
         {
-            return Err("Unexpected LUT version or shape");
+            return Err("Invalid LUT header or shape");
         }
         let header = bytes.get(8..8 + 12 * D).ok_or("Missing LUT axes")?;
         let axes = core::array::from_fn(|i| {

@@ -46,14 +46,3 @@ queries. For many lookups within a solver, construct
 the destination retains its previous contents. Multilinear interpolation
 reads up to 2^D nodes for D axes. The immutable table is part of the
 application version. Replay with the same bytes.
-
-## Binary format v1
-
-All multibyte fields are little endian. The header is ASCII `CULUT`, a
-one-byte version (1), then one byte each for axis and channel counts.
-For each axis store minimum and maximum as two finite f32 values followed
-by the point count as u32. Bounds are inclusive. Each count must be at
-least two. The last axis varies fastest. Store each node as consecutive
-finite f32 channels with no trailing data. The task also requires array
-sizes supported by Copper's message traits. Keep channel order, units and
-calibration provenance with the generating application.
