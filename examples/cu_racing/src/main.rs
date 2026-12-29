@@ -2,7 +2,6 @@
 mod car;
 mod drivetrain;
 mod grip;
-mod gymkhana;
 mod laguna;
 mod lidar;
 mod lines;
@@ -118,19 +117,13 @@ fn main() {
                 .expect("open logs/racer.copper");
         app.insert_resource(navigation::RaceRecording(logger));
     }
-    app.add_plugins(
-        DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: match options.track {
-                    track::Track::Laguna => "Copper Racing  /  1:10",
-                    track::Track::Gymkhana => "Copper Racing  /  Gymkhana",
-                }
-                .into(),
-                ..default()
-            }),
+    app.add_plugins(DefaultPlugins.set(WindowPlugin {
+        primary_window: Some(Window {
+            title: "Copper Racing  /  1:10".into(),
             ..default()
         }),
-    )
+        ..default()
+    }))
     .add_plugins(simulation)
     .insert_resource(SkidpadResponses::embedded())
     .insert_resource(options.track)
@@ -486,38 +479,16 @@ fn camera(
 ) {
     let (pose, v) = *car;
     let (mut view, mut projection) = view.into_inner();
-    let mode = mode.get_or_insert(if *track == track::Track::Gymkhana {
-        4
-    } else {
-        1
-    });
+    let mode = mode.get_or_insert(1);
     if keys.just_pressed(KeyCode::KeyC) {
         *mode = (*mode + 1) % 4;
     }
     let Projection::Perspective(lens) = &mut *projection else {
         return;
     };
-    if *track == track::Track::Gymkhana && keys.pressed(KeyCode::KeyH) {
-        let can = gymkhana::ORIGIN + gymkhana::CAN;
-        lens.fov = PerspectiveProjection::default().fov;
-        lens.near = PerspectiveProjection::default().near;
-        *view = Transform::from_translation(can + Vec3::new(2.6, 0.85, -1.85))
-            .looking_at(can + Vec3::Y * 0.12, Vec3::Y);
-        return;
-    }
-    if *track == track::Track::Gymkhana && keys.pressed(KeyCode::KeyJ) {
-        let exit = gymkhana::CARTON_EXIT;
-        let target = gymkhana::ORIGIN + Vec3::new(exit.x - 0.55, 0.28, exit.y);
-        lens.fov = PerspectiveProjection::default().fov;
-        lens.near = PerspectiveProjection::default().near;
-        *view = Transform::from_translation(target + Vec3::new(3.1, 1.4, 2.2))
-            .looking_at(target, Vec3::Y);
-        return;
-    }
-    if *mode == 4 || keys.pressed(KeyCode::KeyM) {
+    if keys.pressed(KeyCode::KeyM) {
         let (center, span) = match *track {
             track::Track::Laguna => (Vec3::new(-43., 0., -8.), 54.),
-            track::Track::Gymkhana => (gymkhana::ORIGIN + Vec3::new(3., 0., -9.1), 10.8),
         };
         lens.fov = PerspectiveProjection::default().fov;
         let height = span / ((lens.fov * 0.5).tan() * lens.aspect_ratio.min(1.));

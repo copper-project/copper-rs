@@ -16,16 +16,12 @@ No Jetson GPIO encoder is assumed. Shaft speed includes wheel slip. Steering is 
 
 ## Simulation graph
 
-Run `just race --track gymkhana` for an open garage floor with shoebox gates,
-a soda-can turnaround, a binder jump, and an appliance carton with a narrow
-cutout just before a 90° right.
-Gymkhana opens in the overview and starts the survey automatically. Press
-**C** for chase view, hold **M** for the overview or
-**H** for the turnaround camera or **J** for the carton exit. Press **R** to
-reset to the grid.
+Run `just race` to survey and race Laguna Seca. Use `just race --help` to list
+the available courses for `--track`. Press **C** to cycle cameras, hold **M**
+for the overview, and press **R** to reset to the grid.
 Press **Tab** after the survey to switch to manual driving with **A/Z** and **,/.**.
-Twin shows the left and right limits from the survey. The shoebox banks and the
-carton replace rail sections at their openings.
+
+Twin shows the left and right limits from the survey.
 The active racing line is pink in Twin. The car starts racing on a seed line
 as soon as the survey closes. A background anytime task refines it in batches
 using calibrated acceleration and braking, corner grip, and grade. Each

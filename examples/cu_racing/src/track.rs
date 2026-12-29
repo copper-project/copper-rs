@@ -17,16 +17,13 @@ pub(crate) const NOMINAL_LIMIT: f32 = HALF_WIDTH + 0.2;
 pub enum Track {
     #[default]
     Laguna,
-    Gymkhana,
 }
 
 impl Track {
     pub fn start(self) -> Vec3 {
-        let origin = match self {
-            Self::Laguna => Vec3::ZERO,
-            Self::Gymkhana => crate::gymkhana::ORIGIN,
-        };
-        origin + crate::car::START
+        match self {
+            Self::Laguna => crate::car::START,
+        }
     }
 }
 
@@ -163,13 +160,13 @@ fn edge_height(road: &[Section], i: usize, side: f32) -> f32 {
 }
 
 #[derive(Default)]
-pub(crate) struct Strip {
-    pub(crate) vertices: Vec<Vec3>,
-    pub(crate) faces: Vec<[u32; 3]>,
+struct Strip {
+    vertices: Vec<Vec3>,
+    faces: Vec<[u32; 3]>,
 }
 
 impl Strip {
-    pub(crate) fn quad(&mut self, points: [Vec3; 4]) {
+    fn quad(&mut self, points: [Vec3; 4]) {
         let a = self.vertices.len() as u32;
         self.vertices.extend(points);
         self.faces
@@ -238,28 +235,13 @@ pub fn spawn(
     track: Option<Res<Track>>,
 ) {
     let track = track.as_deref().copied().unwrap_or_default();
-    if track == Track::Gymkhana {
-        let course = crate::gymkhana::course();
-        crate::gymkhana::spawn(&mut commands, &mut meshes, &mut materials);
-        spawn_borders(
-            &mut commands,
-            &mut meshes,
-            &mut materials,
-            borders(&course.road, crate::gymkhana::border),
-            Color::srgba(0.67, 0.62, 0.95, 0.24),
-        );
-        skidpad(
-            &mut commands,
-            &mut meshes,
-            &mut materials,
-            Color::srgb_u8(62, 68, 77),
-            Color::srgb_u8(244, 240, 219),
-        );
-        commands.insert_resource(course);
-        return;
-    }
-    let course = crate::laguna::course();
-    crate::neighborhood::spawn(&mut commands, &mut meshes, &mut materials, &course);
+    let course = match track {
+        Track::Laguna => {
+            let course = crate::laguna::course();
+            crate::neighborhood::spawn(&mut commands, &mut meshes, &mut materials, &course);
+            course
+        }
+    };
     surface(
         commands.reborrow(),
         &mut meshes,
@@ -273,9 +255,7 @@ pub fn spawn(
         &mut commands,
         &mut meshes,
         &mut materials,
-        borders(&course.road, |section, side| {
-            Some(section.wall(usize::from(side > 0.)))
-        }),
+        borders(&course.road),
         Color::srgba(0.35, 0.8, 1., 0.26),
     );
     commands.insert_resource(course);
@@ -630,14 +610,13 @@ pub fn draw_patches(
     ));
 }
 
-fn borders(road: &[Section], edge: impl Fn(Section, f32) -> Option<Vec3>) -> Strip {
+fn borders(road: &[Section]) -> Strip {
     let mut walls = Strip::default();
     let up = Vec3::Y * 0.45;
     for (&a, &b) in road.iter().zip(road.iter().cycle().skip(1)) {
-        for side in [-1., 1.] {
-            if let [Some(p), Some(q)] = [a, b].map(|section| edge(section, side)) {
-                walls.quad([p, p + up, q, q + up]);
-            }
+        for side in 0..2 {
+            let [p, q] = [a, b].map(|section| section.wall(side));
+            walls.quad([p, p + up, q, q + up]);
         }
     }
     walls
