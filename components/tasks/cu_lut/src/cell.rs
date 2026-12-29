@@ -60,6 +60,35 @@ impl<Q: Float, const D: usize> Cell<'_, Q, D> {
     ) -> Result<(), &'static str> {
         self.apply::<Linear, _, C>(field, out)
     }
+    /// Reuse the located cell to compute values and physical partial derivatives.
+    /// Rows are output channels, columns are axes in logical order.
+    pub fn sample_with_jacobian<const C: usize>(
+        &self,
+        field: &Field<'_, Q, Q, D, C>,
+        out: &mut [Q; C],
+        jacobian: &mut [[Q; D]; C],
+    ) -> Result<(), &'static str> {
+        if !core::ptr::eq(self.grid, field.grid) {
+            return Err("Field belongs to a different grid");
+        }
+        // Recover knot indices only for derivatives. Value-only cells keep
+        // their original size and require no extra axis metadata.
+        let widths = core::array::from_fn(|i| {
+            let axis = self.grid.axes[i];
+            axis.width((self.base / self.grid.strides[i]) % axis.count())
+        });
+        crate::jacobian::reduce(
+            self.base,
+            &self.grid.strides,
+            &self.fractions,
+            &widths,
+            |n, c| field.nodes[n][c],
+            out,
+            jacobian,
+        );
+        Ok(())
+    }
+
     /// The output slice must have exactly as many elements as the field has channels.
     pub fn interpolate<M: Policy<Q, Q, D>>(
         &self,

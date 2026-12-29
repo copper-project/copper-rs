@@ -5,6 +5,7 @@ mod cell;
 mod field;
 mod grid;
 mod image;
+mod jacobian;
 mod kernel;
 mod layout;
 mod scalar;

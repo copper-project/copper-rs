@@ -82,6 +82,12 @@ impl<Q: Float> Spacing<'_, Q> {
             }
         }
     }
+    pub(crate) fn width(self, lower: usize) -> Q {
+        match self {
+            Self::Knots(k) => k[lower + 1] - k[lower],
+            Self::Uniform { min, max, count } => (max - min) / Q::from_index(count as usize - 1),
+        }
+    }
     fn validate(self) -> bool {
         match self {
             Self::Knots(k) => {

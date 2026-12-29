@@ -144,6 +144,42 @@ impl<'a, Q: Float, T: Scalar, const D: usize, const C: usize> Image<'a, Q, T, D,
     }
 }
 impl<Q: Float, const D: usize, const C: usize> Image<'_, Q, Q, D, C> {
+    /// Evaluate a typed image and its physical derivatives in logical axis order.
+    /// Invalid points leave both destinations untouched.
+    pub fn sample_with_jacobian(
+        &self,
+        point: &[Q; D],
+        out: &mut [Q; C],
+        jacobian: &mut [[Q; D]; C],
+    ) -> bool {
+        let mut base = self.base;
+        let mut fractions = [Q::ZERO; D];
+        let mut widths = [Q::ZERO; D];
+        for i in 0..D {
+            let axis = self.axes[i];
+            let Some((lower, t)) = axis.locate(point[i]) else {
+                return false;
+            };
+            base += lower * self.strides[i];
+            fractions[i] = t;
+            widths[i] = if axis.knots.is_empty() {
+                (axis.max - axis.min) / Q::from_index(axis.count as usize - 1)
+            } else {
+                Q::read(axis.knots, lower + 1) - Q::read(axis.knots, lower)
+            };
+        }
+        crate::jacobian::reduce(
+            base,
+            &self.strides,
+            &fractions,
+            &widths,
+            |n, c| self.read(n, c),
+            out,
+            jacobian,
+        );
+        true
+    }
+
     #[inline]
     pub fn sample(&self, point: &[Q; D], out: &mut [Q; C]) -> bool {
         self.interpolate::<Linear>(point, out)
@@ -171,9 +207,20 @@ impl<'a, const D: usize, const C: usize> Image<'a, f32, f32, D, C> {
 impl<'a, const D: usize, const C: usize> Lut<'a, D, C> {
     /// Borrow a single channel from a uniform racing table.
     pub fn channel<const I: usize>(&self) -> Image<'a, f32, f32, D, 1> {
-        const {
-            assert!(I < C);
-        }
+        self.image().channel::<I>()
+    }
+
+    /// Evaluate the table and its physical derivatives in logical axis order.
+    pub fn sample_with_jacobian(
+        &self,
+        point: &[f32; D],
+        out: &mut [f32; C],
+        jacobian: &mut [[f32; D]; C],
+    ) -> bool {
+        self.image().sample_with_jacobian(point, out, jacobian)
+    }
+
+    fn image(&self) -> Image<'a, f32, f32, D, C> {
         Image {
             axes: self.axes.map(|a| AxisView {
                 min: a.min,
@@ -182,7 +229,7 @@ impl<'a, const D: usize, const C: usize> Lut<'a, D, C> {
                 knots: &[],
             }),
             strides: self.strides.map(|s| s * C),
-            base: I,
+            base: 0,
             channel_stride: 1,
             data: self.data.as_flattened().as_flattened(),
             element: PhantomData,

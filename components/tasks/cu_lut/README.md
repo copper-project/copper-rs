@@ -157,3 +157,19 @@ assert!(lift.sample(&[mach], &mut cl));
 
 Layout changes physical storage only. Supply fixed indices in logical
 order, skipping the varying axis. The line borrows the original bytes.
+
+## Linearize an MPC model
+
+```rust
+let cell = grid.locate(&[mach, alpha, elevator]).ok_or("Outside envelope")?;
+let mut force = [0.; 3];
+let mut df = [[0.; 3]; 3];
+cell.sample_with_jacobian(&forces, &mut force, &mut df)?;
+let lift_slope = df[2][1]; // d(force[2]) / d(alpha)
+```
+
+Or call `forces.sample_with_jacobian(&point, &mut force, &mut df)` directly.
+Rows follow channels and columns follow logical input axes, in physical
+units. Each corner contributes to the value and all partials in one pass.
+At interior knots use the right segment, and at the upper bound use the
+left. Misses leave both outputs untouched. Ordinary `sample` skips derivatives.

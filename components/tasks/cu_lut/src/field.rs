@@ -38,6 +38,21 @@ impl<Q: Float, T: Copy, const D: usize, const C: usize> Field<'_, Q, T, D, C> {
     }
 }
 impl<Q: Float, const D: usize, const C: usize> Field<'_, Q, Q, D, C> {
+    /// Compute outputs and their slopes with one grid search.
+    /// `jacobian[channel][axis]` tells how fast one output changes as that input varies.
+    /// Use the cell on the right at interior knots and the left at the upper bound.
+    /// An invalid point leaves both destinations untouched.
+    pub fn sample_with_jacobian(
+        &self,
+        point: &[Q; D],
+        out: &mut [Q; C],
+        jacobian: &mut [[Q; D]; C],
+    ) -> bool {
+        self.grid
+            .locate(point)
+            .is_some_and(|cell| cell.sample_with_jacobian(self, out, jacobian).is_ok())
+    }
+
     pub fn sample(&self, point: &[Q; D], out: &mut [Q; C]) -> bool {
         self.interpolate::<Linear>(point, out)
     }
@@ -79,6 +94,28 @@ impl Curve<'_> {
         M::reduce(lower, &[1], &[t], |n, _| self.values[n], out);
         true
     }
+    /// Evaluate the curve and the slope of its selected segment.
+    pub fn sample_with_jacobian(
+        &self,
+        point: &[f32; 1],
+        out: &mut [f32; 1],
+        jacobian: &mut [[f32; 1]; 1],
+    ) -> bool {
+        let Some((lower, t)) = self.axis.locate(point[0]) else {
+            return false;
+        };
+        crate::jacobian::reduce(
+            lower,
+            &[1],
+            &[t],
+            &[self.axis.width(lower)],
+            |n, _| self.values[n],
+            out,
+            jacobian,
+        );
+        true
+    }
+
     pub fn sample(&self, point: &[f32; 1], out: &mut [f32; 1]) -> bool {
         self.interpolate::<Linear>(point, out)
     }
@@ -98,6 +135,9 @@ mod tests {
         assert_eq!(y, [20.]);
         assert!(CURVE.nearest(&[1.5], &mut y));
         assert_eq!(y, [10.]);
+        let mut slope = [[0.]];
+        assert!(CURVE.sample_with_jacobian(&[1.], &mut y, &mut slope));
+        assert_eq!(slope, [[20.]]);
     }
     #[test]
     fn typed_grid() {
