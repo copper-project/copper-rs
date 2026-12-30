@@ -1,6 +1,7 @@
 //! Close the measured centerline and publish it once.
 use crate::track::NOMINAL_LIMIT;
 use crate::{
+    control::race::LineSearchRequest,
     mapping::Road,
     mapping::localization::VehicleState,
     perception::corridor::{Corridor, Observation},
@@ -130,6 +131,9 @@ impl TrackBuilder {
 /// Deliver the corrected pose and shared centerline once, on the first race sample.
 #[derive(Default, Reflect, serde::Serialize, serde::Deserialize)]
 pub struct RaceMap {
+    #[cfg(test)]
+    #[serde(skip)]
+    pub(crate) fixed_line: bool,
     #[reflect(ignore)]
     track: Option<CompletedTrack>,
 }
@@ -137,6 +141,12 @@ crate::state::freeze_state!(RaceMap);
 
 pub fn finish_survey(old: &mut TrackBuilder, next: &mut RaceMap) -> CuResult<()> {
     let mut track = old.completed.take().ok_or("Survey has not closed")?;
+    #[cfg(test)]
+    if next.fixed_line {
+        track.line = Some(Arc::new(crate::racing_line::solve(&track.road)));
+        next.track = Some(track);
+        return Ok(());
+    }
     track.line = Some(Arc::new(crate::racing_line::seed(&track.road)));
     next.track = Some(track);
     Ok(())
@@ -145,18 +155,35 @@ pub fn finish_survey(old: &mut TrackBuilder, next: &mut RaceMap) -> CuResult<()>
 impl CuTask for RaceMap {
     type Resources<'r> = ();
     type Input<'m> = input_msg!(crate::perception::measurements::Measurements);
-    type Output<'m> = output_msg!(CompletedTrack);
+    type Output<'m> = output_msg!('m, CompletedTrack, LineSearchRequest);
     fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
         Ok(Self::default())
     }
     fn process(
         &mut self,
-        _: &CuContext,
+        ctx: &CuContext,
         input: &Self::Input<'_>,
         out: &mut Self::Output<'_>,
     ) -> CuResult<()> {
-        out.tov = input.tov;
-        *out.payload_mut() = self.track.take();
+        let (map, search) = out;
+        map.tov = input.tov;
+        search.tov = input.tov;
+        let track = self.track.take();
+        #[cfg(test)]
+        if self.fixed_line {
+            *map.payload_mut() = track;
+            search.clear_payload();
+            return Ok(());
+        }
+        let ticks = ctx.cl_id();
+        *search.payload_mut() = if let Some(track) = &track {
+            Some(LineSearchRequest::Start(track.clone()))
+        } else if ticks < 3000 && ticks.is_multiple_of(50) {
+            Some(LineSearchRequest::Continue)
+        } else {
+            None
+        };
+        *map.payload_mut() = track;
         Ok(())
     }
 }
@@ -245,9 +272,13 @@ fn closing_the_loop_corrects_drift_and_publishes_once() {
     let addr = Arc::as_ptr(&builder.completed.as_ref().unwrap().road);
     finish_survey(&mut builder, &mut map).unwrap();
     assert!(finish_survey(&mut builder, &mut map).is_err());
-    let mut event = CuMsg::new(None);
+    let mut event = (CuMsg::new(None), CuMsg::new(None));
     map.process(&ctx, &CuMsg::new(None), &mut event).unwrap();
-    let track = event.payload().unwrap();
+    let track = event.0.payload().unwrap();
+    assert!(matches!(
+        event.1.payload(),
+        Some(LineSearchRequest::Start(_))
+    ));
     assert_eq!(Arc::as_ptr(&track.road), addr);
     assert_eq!(track.start.distance.value, 0.);
     assert!(track.start.position.x.abs() < 1e-5);
@@ -256,7 +287,7 @@ fn closing_the_loop_corrects_drift_and_publishes_once() {
         assert!((w[0].center.distance(w[1].center) - STATION_SPACING).abs() < 0.002);
     }
     map.process(&ctx, &CuMsg::new(None), &mut event).unwrap();
-    assert!(event.payload().is_none());
+    assert!(event.0.payload().is_none());
 }
 
 #[test]

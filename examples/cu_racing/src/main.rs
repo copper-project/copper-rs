@@ -1,5 +1,4 @@
 //! Autonomous and manual driving sandbox for the Copper Racing reference car.
-#[cfg(test)]
 use cu_racing::calibration;
 use cu_racing::{car, drivetrain, grip, shell};
 mod control;
@@ -37,7 +36,6 @@ struct Options {
     skidpad_report: Option<std::path::PathBuf>,
 }
 
-#[cfg(test)]
 cu_lut::embed!(Responses: calibration::Skidpad<'static> = "assets/skidpad.lut");
 
 fn driving(app: &mut App) {

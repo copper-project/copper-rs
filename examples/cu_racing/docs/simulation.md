@@ -14,7 +14,10 @@ to the [race mission](../race.ron). Racing starts on the next 4 ms tick.
 Scan matching corrects drift against the surveyed track. A missing control
 command latches the brakes.
 
-The controller follows a fixed geometric line fitted to the surveyed corridor.
+The controller starts on a geometric line. A background task refines it
+using measured acceleration, braking, grip and grade. The controller accepts
+updates during the first race lap.
+
 Pure pursuit steers toward a point ahead every 4 ms.
 Use `just graph` to inspect the missions.
 
