@@ -21,6 +21,24 @@ Use `just graph` to inspect the missions.
 Each launch replaces `logs/racer.copper`. Close the simulator or press
 **Ctrl+C** to finish recording. Keep the numbered slabs with the base file.
 
+## Skidpad
+
+Press **P** to switch to the pad. Once **Tracking** appears, press **I**
+to drive a 3 m radius circle and brake near the start. Press **I** again
+to take over. Cycle cameras with **C** to compare the IMU trace, the
+LiDAR-corrected estimate and the simulated path from overhead.
+
+Each restart replaces `logs/skidpad.copper`. Leave the pad before exporting.
+
+```sh
+just race --skidpad-report logs/skidpad.copper > skidpad.csv
+```
+
+Filter the CSV to tracked `Circle` samples to compare speed, sideslip and
+lateral acceleration. To regenerate the dry calibration tables from the
+vehicle model, run `just train`. Use `just train --check` to verify them
+without writing.
+
 
 ## Headless checks
 

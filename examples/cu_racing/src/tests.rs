@@ -7,5 +7,7 @@ mod fixtures;
 use fixtures::*;
 mod manual;
 
+mod calibration;
 mod missions;
 mod sensors;
+mod skidpad;

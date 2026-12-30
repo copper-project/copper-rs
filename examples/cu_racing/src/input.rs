@@ -1,7 +1,7 @@
 //! Simulator driving controls, mode changes and resets.
 use crate::car::{Car, Controls, START};
 use crate::drivetrain::CenterDiff;
-use crate::{grip, navigation, track};
+use crate::{grip, navigation, skidpad, track};
 use avian3d::prelude::{AngularVelocity, LinearVelocity, Position, Rotation};
 use bevy::prelude::*;
 
@@ -169,6 +169,13 @@ pub(crate) fn reset(
         let restart = start_auto || switch || keys.just_pressed(KeyCode::KeyR);
         if restart || rejoin || position.y < -2.5 {
             *input = default();
+            if *on_pad {
+                commands.queue(skidpad::start);
+            } else {
+                commands.queue(|world: &mut World| {
+                    world.remove_non_send::<skidpad::Run>();
+                });
+            }
             if automatic {
                 commands.queue(|world: &mut World| {
                     world.insert_non_send(navigation::Pilot::default());
