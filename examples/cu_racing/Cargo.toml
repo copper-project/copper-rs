@@ -44,7 +44,10 @@ name = "build-lut"
 path = "src/build_lut.rs"
 
 [dev-dependencies]
+cu-linux-resources.workspace = true
+serialport.workspace = true
 tempfile.workspace = true
+cu-serial.workspace = true
 cu-lut = { workspace = true, features = ["std"] }
 blake3.workspace = true
 serde_json.workspace = true
@@ -56,3 +59,7 @@ cu29-build.workspace = true
 default = ["twin"]
 twin = ["bevy/bevy_sprite_render", "dep:cu29-logstream-udp"]
 pursuit = []
+
+[[example]]
+name = "vesc"
+path = "src/vesc.rs"

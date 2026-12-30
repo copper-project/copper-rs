@@ -1,0 +1,6 @@
+(
+    includes: [(path: "vesc.ron")],
+    runtime: (rate_target_hz: 250),
+    tasks: [(id: "monitor", type: "Monitor")],
+    cnx: [(src: "vesc/feedback", dst: "monitor", msg: "cu_vesc::Feedback")],
+)
