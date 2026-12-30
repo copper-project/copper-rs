@@ -7,3 +7,4 @@ mod fixtures;
 use fixtures::*;
 mod manual;
 mod sensors;
+mod survey;

@@ -1,7 +1,7 @@
 //! Simulator driving controls, mode changes and resets.
 use crate::car::{Car, Controls, START};
 use crate::drivetrain::CenterDiff;
-use crate::{grip, track};
+use crate::{grip, navigation, track};
 use avian3d::prelude::{AngularVelocity, LinearVelocity, Position, Rotation};
 use bevy::prelude::*;
 
@@ -61,6 +61,7 @@ fn stick_axis(value: f32) -> f32 {
 }
 
 pub(crate) fn manual_input(
+    pilot: Option<NonSend<navigation::Pilot>>,
     pads: Query<&Gamepad>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -68,6 +69,9 @@ pub(crate) fn manual_input(
     mut input: ResMut<Controls>,
     (mut using_pad, mut target): (Local<bool>, Local<Controls>),
 ) {
+    if pilot.is_some() {
+        return;
+    }
     if std::mem::take(&mut *using_pad) {
         // Never feed a previous stick position into the keyboard release ramp.
         *input = default();
@@ -99,7 +103,7 @@ pub(crate) type DrivingWindow<'w, 's> =
     Single<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>;
 
 pub(crate) fn reset(
-    window: DrivingWindow,
+    (window, mut commands, pilot): (DrivingWindow, Commands, Option<NonSend<navigation::Pilot>>),
     mut on_pad: Local<bool>,
     mut grip: ResMut<grip::Grip>,
     course: Option<Res<track::Course>>,
@@ -123,8 +127,19 @@ pub(crate) fn reset(
     }
     let switch = keys.just_pressed(KeyCode::KeyP);
     let rejoin = keys.just_pressed(KeyCode::Backspace);
-    if switch {
+    let toggle = keys.just_pressed(KeyCode::Tab) && !switch && !rejoin;
+    let start_auto = toggle && pilot.is_none();
+    if start_auto {
+        *on_pad = false;
+    } else if switch {
         *on_pad = !*on_pad;
+    }
+    let automatic = start_auto || (pilot.is_some() && !toggle && !switch && !rejoin);
+    if toggle && pilot.is_some() {
+        *input = default();
+        commands.queue(|world: &mut World| {
+            world.remove_non_send::<navigation::Pilot>();
+        });
     }
     let start = if *on_pad { START + track::PAD } else { START };
     for (mut car, mut pose, mut position, mut rotation, mut v, mut omega) in &mut cars {
@@ -139,9 +154,18 @@ pub(crate) fn reset(
                 CenterDiff::Stiff => CenterDiff::Soft,
             };
         }
-        let restart = switch || keys.just_pressed(KeyCode::KeyR);
+        let restart = start_auto || switch || keys.just_pressed(KeyCode::KeyR);
         if restart || rejoin || position.y < -2.5 {
             *input = default();
+            if automatic {
+                commands.queue(|world: &mut World| {
+                    world.insert_non_send(navigation::Pilot::default());
+                });
+            } else if pilot.is_some() {
+                commands.queue(|world: &mut World| {
+                    world.remove_non_send::<navigation::Pilot>();
+                });
+            }
             let setting = car.motor.setting;
             *car = default();
             car.motor.setting = setting;

@@ -1,7 +1,7 @@
 //! Simulator camera, lighting and driving display.
 use crate::car::{Aerodynamics, Car};
 use crate::input::DrivingWindow;
-use crate::{HudFont, grip, track};
+use crate::{HudFont, grip, navigation, track};
 use avian3d::prelude::{LinearVelocity, Position};
 use bevy::input::mouse::{
     AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollPixelsPerLine,
@@ -17,6 +17,8 @@ pub(crate) fn simulator_view(app: &mut App) {
 struct SimPanel;
 #[derive(Component)]
 struct SimValues;
+#[derive(Component)]
+struct ManualHelp;
 
 fn setup(mut commands: Commands, hud_font: Res<HudFont>) {
     commands.spawn((
@@ -76,13 +78,13 @@ fn setup(mut commands: Commands, hud_font: Res<HudFont>) {
         let muted = Color::srgb(0.78, 0.86, 0.96);
         panel.spawn(row.clone()).with_children(|status| {
             let labels = concat!(
-                "SIM\nFast forward\nView     C / M\nOrbit / zoom\nRecenter\n",
+                "SIM      Tab\nFast forward\nView     C / M\nOrbit / zoom\nRecenter\n",
                 "Body     V\nDiff     D\nSurface  G\nGrip loss\n\nTrail / pad\nReset / rejoin"
             );
             status.spawn(cell(110, labels, muted));
             status.spawn((SimValues, cell(106, "", Color::WHITE)));
         });
-        panel.spawn(row).with_children(|help| {
+        panel.spawn((ManualHelp, row)).with_children(|help| {
             help.spawn(cell(110, "Power / brake\nSteer", muted));
             help.spawn(cell(106, "A / Z\n, / .", Color::WHITE));
         });
@@ -227,12 +229,18 @@ fn camera(
     *view = Transform::from_translation(target + offset).looking_at(target, up);
 }
 
+type HudPanel<'w, 's> = (
+    Single<'w, 's, &'static mut Visibility, With<SimPanel>>,
+    Single<'w, 's, &'static mut Node, With<ManualHelp>>,
+);
+
 fn telemetry(
+    pilot: Option<NonSend<navigation::Pilot>>,
     (aero, grip, clock): (Res<Aerodynamics>, Res<grip::Grip>, Res<Time<Virtual>>),
     keys: Res<ButtonInput<KeyCode>>,
     pads: Query<&Gamepad>,
     car: Single<(&Car, &Position)>,
-    mut panel: Single<&mut Visibility, With<SimPanel>>,
+    (mut panel, mut help): HudPanel,
     mut text: Single<&mut Text, With<SimValues>>,
 ) {
     if keys.pressed(KeyCode::KeyM) {
@@ -240,7 +248,18 @@ fn telemetry(
         return;
     }
     panel.set_if_neq(Visibility::Inherited);
-    let mode = if pads.is_empty() {
+    let automatic = pilot.is_some();
+    let display = if automatic {
+        Display::None
+    } else {
+        Display::Flex
+    };
+    if help.display != display {
+        help.display = display;
+    }
+    let mode = if automatic {
+        "Auto"
+    } else if pads.is_empty() {
         "Keyboard"
     } else {
         "Gamepad"
