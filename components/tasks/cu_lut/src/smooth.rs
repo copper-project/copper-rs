@@ -1,6 +1,57 @@
 //! Fit piecewise cubic curves on the host and borrow their coefficients on a target.
 
-use crate::Float;
+use crate::{Channels, Float, Jacobian, Row};
+use core::marker::PhantomData;
+use cu29::units::Quantity;
+
+/// A cubic curve with typed knots, outputs and slopes. Fitting runs on the host.
+pub struct PhysicalCurve<'a, X, O, const C: usize, Q: Float = f32> {
+    curve: CubicCurve<'a, Q, C>,
+    marker: PhantomData<fn(X) -> O>,
+}
+
+impl<'a, X: Quantity<Scalar = Q>, O: Row<Q, C>, const C: usize, Q: Float>
+    PhysicalCurve<'a, X, O, C, Q>
+{
+    /// Fit the coherent samples using the chosen interpolation method.
+    #[cfg(feature = "std")]
+    pub fn fit<M: CubicFit>(knots: &'a [X], nodes: &[O]) -> Result<Self, &'static str> {
+        let values: Vec<_> = nodes.iter().map(Row::coherent).collect();
+        Ok(Self {
+            curve: CubicCurve::fit::<M>(X::coherent_slice(knots), &values)?,
+            marker: PhantomData,
+        })
+    }
+    /// Borrow host-generated coherent coefficients on the target.
+    pub fn from_coefficients(
+        knots: &'a [X],
+        rows: &'a [[[Q; 4]; C]],
+    ) -> Result<Self, &'static str> {
+        Ok(Self {
+            curve: CubicCurve::from_coefficients(X::coherent_slice(knots), rows)?,
+            marker: PhantomData,
+        })
+    }
+    pub fn coefficients(&self) -> &[[[Q; 4]; C]] {
+        self.curve.coefficients()
+    }
+    pub fn sample(&self, point: &[X; 1], out: &mut O) -> bool {
+        self.curve
+            .evaluate(point[0].coherent(), &mut crate::typed::Output(out), None)
+    }
+    pub fn sample_with_jacobian(
+        &self,
+        point: &[X; 1],
+        out: &mut O,
+        jac: &mut Jacobian<[X; 1], O, 1, C, Q>,
+    ) -> bool {
+        self.curve.evaluate(
+            point[0].coherent(),
+            &mut crate::typed::Output(out),
+            Some(&mut jac.values),
+        )
+    }
+}
 use crate::Grid;
 use crate::knots;
 
@@ -88,7 +139,12 @@ impl<'a, Q: Float, const C: usize> CubicCurve<'a, Q, C> {
     }
 
     #[inline(always)]
-    fn evaluate(&self, x: Q, out: &mut [Q; C], mut jacobian: Option<&mut [[Q; 1]; C]>) -> bool {
+    fn evaluate(
+        &self,
+        x: Q,
+        out: &mut impl Channels<Q, C>,
+        mut jacobian: Option<&mut [[Q; 1]; C]>,
+    ) -> bool {
         let Some((i, t)) = knots(self.x).locate(x) else {
             return false;
         };
@@ -98,12 +154,13 @@ impl<'a, Q: Float, const C: usize> CubicCurve<'a, Q, C> {
         } else {
             (i, t)
         };
-        for (channel, &[a, b, c, d]) in self.coefficients()[row].iter().enumerate() {
-            out[channel] = ((d * t + c) * t + b) * t + a;
+        out.each(|channel, value| {
+            let [a, b, c, d] = self.coefficients()[row][channel];
+            *value = ((d * t + c) * t + b) * t + a;
             if let Some(j) = &mut jacobian {
                 j[channel][0] = (((d + d + d) * t + (c + c)) * t + b) / (self.x[i + 1] - self.x[i]);
             }
-        }
+        });
         true
     }
 

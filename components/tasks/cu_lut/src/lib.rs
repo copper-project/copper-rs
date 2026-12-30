@@ -12,10 +12,10 @@ mod layout;
 mod scalar;
 #[cfg(feature = "smooth")]
 mod smooth;
-#[cfg(feature = "smooth")]
-pub use smooth::CubicCurve;
 #[cfg(all(feature = "smooth", feature = "std"))]
 pub use smooth::{Cubic, CubicFit, MonotoneCubic};
+#[cfg(feature = "smooth")]
+pub use smooth::{CubicCurve, PhysicalCurve};
 mod task;
 mod typed;
 #[doc(hidden)]
