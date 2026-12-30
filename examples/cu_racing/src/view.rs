@@ -80,7 +80,7 @@ fn telemetry(
             "Differential (D)    {:?}\n",
             "Surface (G)         {}\n",
             "Grip loss           {:.1}%\n\n",
-            "Fast forward (hold F)\nMap (hold M)\n",
+            "Map (hold M)\n",
             "Orbit (drag)    Zoom (wheel)\nRecenter (right click)\n\n",
             "Trail (L)       Skidpad (P)\nRejoin (Backspace)\n",
             "Throttle (A)    Brake (Z)\nLeft (,)        Right (.)"

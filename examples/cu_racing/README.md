@@ -11,7 +11,7 @@ just race
 The simulator runs on the left. The **Copper Twin** console on the right
 shows the 1:10 track, lap times and a ten-second speed trace. Speed is the
 model’s speed in m/s. **CL/s** counts completed CopperLists per real second
-at the viewer, including during fast-forward and pauses.
+at the viewer, including during fast-forward.
 The car finds the track edges with LiDAR and estimates motion from the IMU
 and motor speed. Hold **F** to fast-forward through the survey.
 
@@ -22,7 +22,7 @@ Hold **I** for wheel loads, slip angles and motor readings during a race.
 
 | Simulator keys | Action |
 | --- | --- |
-| **Space** | Pause or resume |
+| Hold **F** or the **Fast forward** button | Run at 8× speed |
 | **H** | Show or hide the native simulator controls |
 | **Tab** after the survey | Take the wheel or hand back control |
 | **A** / **Z** | Accelerate / brake |
@@ -38,7 +38,7 @@ repeatable slippery patches, or `just graph` to inspect the Copper missions.
 Run `just web` for the same Rust/Bevy simulator and telemetry panel.
 The browser reads the graph and simulated car directly. Native Twin
 reconstructs the car’s instruments from UDP replay.
-Use **Space** to pause, **C** to change cameras and **R** to restart.
+Hold **F** or the **Fast forward** button for 8× speed. Use **C** to change cameras and **R** to restart.
 The build needs Rust's `wasm32-unknown-unknown` target, wasm-bindgen CLI
 0.2.130 and Python 3. Open the demo in a WebGPU browser on localhost or HTTPS.
 `just web-dist` builds the static site in `target/web/racing`.

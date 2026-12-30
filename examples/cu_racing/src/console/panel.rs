@@ -177,7 +177,7 @@ pub(super) fn update(
         text.0 = match reading {
             Reading::InstrumentHint if mode.can_open() => "Instruments (hold I)".into(),
             Reading::InstrumentHint => String::new(),
-            Reading::Status if time.is_paused() => "PAUSED".into(),
+            Reading::Status if time.relative_speed() > 1. => format!("{} 8×", feed.status()),
             Reading::Status => feed.status().into(),
             Reading::Lap if timing.lap == 0 => "SURVEY".into(),
             Reading::Lap => format!("LAP {:02}", timing.lap),
@@ -270,7 +270,7 @@ pub(super) struct Rate {
 }
 
 impl Rate {
-    // Use real elapsed seconds. The virtual clock can pause or run at 8x.
+    // Use real elapsed seconds. The virtual clock can run at 8x.
     fn sample(&mut self, now: f64, completed: u64) -> Option<f64> {
         let (start, first) = *self.baseline.get_or_insert((now, completed));
         if completed < first {
@@ -297,7 +297,7 @@ pub(super) fn rate(
 }
 
 #[test]
-fn rate_measures_completed_lists_across_pause_and_reset() {
+fn rate_measures_completed_lists_across_idle_and_reset() {
     let mut rate = Rate::default();
     assert_eq!(rate.sample(0., 100), None);
     assert_eq!(rate.sample(0.5, 220), None);

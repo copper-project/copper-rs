@@ -7,7 +7,9 @@ use std::time::Duration;
 fn fast_forward_runs_more_fixed_ticks_at_the_same_step_size() {
     let (mut app, _) = fixture();
     app.init_resource::<ButtonInput<KeyCode>>()
-        .add_systems(PreUpdate, fast_forward);
+        .init_resource::<ButtonInput<MouseButton>>()
+        .init_resource::<Touches>()
+        .add_systems(PreUpdate, crate::toolbar::buttons);
     let step = Duration::from_secs_f64(1. / HZ);
     for multiplier in [1, 8, 8, 1] {
         let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
@@ -27,6 +29,45 @@ fn fast_forward_runs_more_fixed_ticks_at_the_same_step_size() {
         assert_eq!(fixed.delta(), step);
         assert_eq!(fixed.elapsed() - before, step * multiplier);
         assert_eq!(app.world().resource::<Time<Real>>().delta(), step);
+    }
+}
+
+#[test]
+fn fast_forward_button_releases_without_cancelling_the_keyboard() {
+    let (mut app, _) = fixture();
+    app.init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<ButtonInput<MouseButton>>()
+        .init_resource::<Touches>()
+        .add_systems(PreUpdate, crate::toolbar::buttons);
+    app.world_mut().spawn((
+        crate::toolbar::Shortcut(KeyCode::KeyF),
+        bevy::ui::RelativeCursorPosition {
+            cursor_over: true,
+            ..default()
+        },
+        BackgroundColor::default(),
+    ));
+    for (mouse, key, speed) in [
+        (true, false, 8.),
+        (false, false, 1.),
+        (true, true, 8.),
+        (false, true, 8.),
+        (false, false, 1.),
+    ] {
+        let mut buttons = ButtonInput::default();
+        if mouse {
+            buttons.press(MouseButton::Left);
+        }
+        let mut keys = ButtonInput::default();
+        if key {
+            keys.press(KeyCode::KeyF);
+        }
+        app.insert_resource(buttons).insert_resource(keys);
+        app.update();
+        assert_eq!(
+            app.world().resource::<Time<Virtual>>().relative_speed(),
+            speed
+        );
     }
 }
 

@@ -36,7 +36,7 @@ mod view;
 use bevy::prelude::*;
 use car::{drive, simulation};
 use clap::Parser;
-use input::{fast_forward, manual_input, reset};
+use input::{manual_input, reset};
 
 #[derive(Parser)]
 struct Options {
@@ -123,7 +123,7 @@ fn main() {
     .add_systems(Startup, (track::spawn, model::spawn, lines::setup))
     .add_systems(
         PreUpdate,
-        (reset, model::select_body, fast_forward).after(toolbar::Controls),
+        (reset, model::select_body).after(toolbar::Controls),
     )
     .add_systems(PreUpdate, track::update_patches.after(reset))
     .add_systems(Update, track::draw_patches)

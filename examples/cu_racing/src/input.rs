@@ -6,14 +6,6 @@ use crate::{grip, navigation, skidpad, track};
 use avian3d::prelude::{AngularVelocity, LinearVelocity, Position, Rotation};
 use bevy::prelude::*;
 
-// Scale elapsed simulation time while keeping physics and sensors on 4 ms ticks.
-pub(crate) fn fast_forward(keys: Res<ButtonInput<KeyCode>>, mut clock: ResMut<Time<Virtual>>) {
-    let speed = if keys.pressed(KeyCode::KeyF) { 8. } else { 1. };
-    if clock.relative_speed() != speed {
-        clock.set_relative_speed(speed);
-    }
-}
-
 // Full-scale travel times for keyboard input only. The motor and servo
 // dynamics remain identical for direct commands in headless simulations.
 const INPUT_RISE: f32 = 0.6;
