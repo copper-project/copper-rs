@@ -1,6 +1,6 @@
 [package]
 name = "cu-racing"
-description = "Vehicle dynamics for a 1:10 racing simulator"
+description = "Autonomous and manual 1:10 racing simulator"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -33,10 +33,12 @@ serde = { workspace = true, features = ["rc"] }
 bincode = { workspace = true, features = ["serde"] }
 cu29.workspace = true
 
-[dev-dependencies]
 cu-vesc = { path = "../../components/bridges/cu_vesc" }
 cu-hokuyo = { path = "../../components/sources/cu_hokuyo" }
 cu-sensor-payloads.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [build-dependencies]
 cu29-build.workspace = true

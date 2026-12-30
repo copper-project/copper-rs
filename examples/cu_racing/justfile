@@ -1,3 +1,3 @@
-# Drive Laguna manually, optionally with a repeatable grip seed.
+# Survey Laguna, optionally with a repeatable grip seed.
 race *args:
     cargo run -r -- {{args}}

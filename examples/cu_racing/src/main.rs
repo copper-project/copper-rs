@@ -1,19 +1,17 @@
-//! Manual driving sandbox for the Copper Racing reference car.
+//! Autonomous and manual driving sandbox for the Copper Racing reference car.
 use cu_racing::{car, drivetrain, grip, shell};
-#[cfg(test)]
 mod control;
 mod input;
 mod laguna;
-#[cfg(test)]
 mod lidar;
 mod lines;
+mod mapping;
+mod missions;
 mod model;
+mod navigation;
 mod neighborhood;
-#[cfg(test)]
 mod perception;
-#[cfg(test)]
 mod sensors;
-#[cfg(test)]
 mod state;
 #[cfg(test)]
 mod tests;
@@ -32,9 +30,27 @@ struct Options {
     grip_seed: grip::Grip,
 }
 
+fn driving(app: &mut App) {
+    app.insert_non_send(navigation::Pilot::default())
+        .add_systems(
+            FixedUpdate,
+            (manual_input, navigation::automatic_input)
+                .chain()
+                .before(drive),
+        );
+}
+
 fn main() {
     let options = Options::parse();
     let mut app = App::new();
+    #[cfg(not(test))]
+    {
+        std::fs::create_dir_all("logs").expect("create racing log directory");
+        let logger =
+            cu29::supervisor::open_log(std::path::Path::new("logs/racer.copper"), Some(16 << 20))
+                .expect("open logs/racer.copper");
+        app.insert_resource(navigation::RaceRecording(logger));
+    }
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
             title: "Copper Racing  /  1:10".into(),
@@ -57,8 +73,7 @@ fn main() {
     )
     .add_systems(PreUpdate, track::update_patches.after(reset))
     .add_systems(Update, track::draw_patches)
-    .add_systems(FixedUpdate, manual_input.before(drive))
-    .add_plugins(view::simulator_view)
+    .add_plugins((driving, view::simulator_view))
     .add_systems(Update, (model::animate, lines::display));
     app.run();
 }

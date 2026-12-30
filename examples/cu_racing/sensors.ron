@@ -1,0 +1,1 @@
+(includes: [(path: "vesc.ron")], tasks: [(id: "laser", type: "cu_hokuyo::Hokuyo")])

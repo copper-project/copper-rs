@@ -1,6 +1,6 @@
 # Copper Racing
 
-Drive a simulated 1:10 car around Laguna Seca. Run from `examples/cu_racing`.
+Survey Laguna Seca with a simulated 1:10 car. Run from `examples/cu_racing`.
 
 ```sh
 just race
@@ -8,6 +8,7 @@ just race
 
 | Simulator keys | Action |
 | --- | --- |
+| **Tab** | Toggle manual driving or restart the survey |
 | **A** / **Z** | Accelerate / brake |
 | **,** / **.** | Steer left / right |
 | **C** / hold **M** | Cycle cameras / see the whole track |
@@ -33,10 +34,15 @@ area and aerodynamic center.
 ## Simulated sensors and actuators
 
 Run the headless tests to inspect the sensor and actuator interfaces.
-The manual simulator still drives the plant directly.
+The Copper survey mission starts after one second of settling. Odometry
+integrates VESC feedback at 250 Hz. LiDAR detects both walls and guides
+the car while the track builder records the centerline. At lap closure
+the survey corrects accumulated drift and brakes. Restart with **R**.
+Each launch replaces the Copper recording in `logs/racer.copper`.
 
 ```sh
 cargo test -r --bin cu-racing
+cargo test -r --bin cu-racing tests::survey::complete_lap -- --ignored --exact
 ```
 
 The rolling scan covers 270° in 18.75 ms and arrives at 40 Hz. Each beam

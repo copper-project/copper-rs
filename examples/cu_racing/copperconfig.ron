@@ -1,0 +1,72 @@
+(
+    missions: [(id: "survey")],
+    includes: [(path: "sensors.ron")],
+    logging: (section_size_mib: 1, enable_keyframe_logging: false),
+    tasks: [
+        (id: "measurements", type: "crate::perception::measurements::DecodeFeedback"),
+        (
+            id: "corridor",
+            missions: ["survey"],
+            type: "crate::perception::corridor::CorridorDetection",
+        ),
+        (
+            id: "odometry",
+            missions: ["survey"],
+            type: "crate::mapping::localization::SurveyOdometry",
+        ),
+        (id: "track", missions: ["survey"], type: "crate::mapping::track_builder::TrackBuilder"),
+        (id: "survey", missions: ["survey"], type: "crate::control::survey::SurveyControl"),
+        (id: "brake", type: "crate::control::actuation::BrakeLatch"),
+        (id: "drive", type: "crate::control::actuation::DriveAdapter"),
+    ],
+    cnx: [
+        (src: "vesc/feedback", dst: "measurements", msg: "cu_vesc::Feedback"),
+        (src: "laser", dst: "corridor", msg: "cu_hokuyo::Scan", missions: ["survey"]),
+        (
+            src: "measurements",
+            dst: "odometry",
+            msg: "crate::perception::measurements::Measurements",
+            missions: ["survey"],
+        ),
+        (
+            src: "corridor",
+            dst: "odometry",
+            msg: "crate::perception::corridor::Observation",
+            missions: ["survey"],
+        ),
+        (
+            src: "odometry",
+            dst: "track",
+            msg: "crate::mapping::localization::VehicleState",
+            missions: ["survey"],
+        ),
+        (
+            src: "corridor",
+            dst: "track",
+            msg: "crate::perception::corridor::Observation",
+            missions: ["survey"],
+        ),
+        (
+            src: "odometry",
+            dst: "survey",
+            msg: "crate::mapping::localization::VehicleState",
+            missions: ["survey"],
+        ),
+        (
+            src: "corridor",
+            dst: "survey",
+            msg: "crate::perception::corridor::Observation",
+            missions: ["survey"],
+        ),
+        (
+            src: "measurements",
+            dst: "survey",
+            msg: "crate::perception::measurements::Measurements",
+            missions: ["survey"],
+        ),
+        (src: "track", dst: "survey", msg: "bool"),
+        (src: "survey", dst: "brake", msg: "crate::car::Controls", missions: ["survey"]),
+        (src: "brake", dst: "drive", msg: "crate::car::Controls"),
+        (src: "drive", dst: "vesc/drive", msg: "cu_vesc::Drive"),
+    ],
+)
