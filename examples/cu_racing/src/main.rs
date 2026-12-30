@@ -1,10 +1,20 @@
 //! Manual driving sandbox for the Copper Racing reference car.
 use cu_racing::{car, drivetrain, grip, shell};
+#[cfg(test)]
+mod control;
 mod input;
 mod laguna;
+#[cfg(test)]
+mod lidar;
 mod lines;
 mod model;
 mod neighborhood;
+#[cfg(test)]
+mod perception;
+#[cfg(test)]
+mod sensors;
+#[cfg(test)]
+mod state;
 #[cfg(test)]
 mod tests;
 mod track;

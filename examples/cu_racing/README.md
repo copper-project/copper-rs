@@ -29,3 +29,18 @@ cargo test -r -p cu-racing --lib
 The [reference parameters](../../doc/design/f1tenth-gym.json) document the
 baseline vehicle. The shell silhouettes in `assets/` determine its planform
 area and aerodynamic center.
+
+## Simulated sensors and actuators
+
+Run the headless tests to inspect the sensor and actuator interfaces.
+The manual simulator still drives the plant directly.
+
+```sh
+cargo test -r --bin cu-racing
+```
+
+The rolling scan covers 270° in 18.75 ms and arrives at 40 Hz. Each beam
+uses the interpolated sensor pose at emission time. VESC feedback converts
+shaft speed, specific force and angular velocity to ERPM, g and degrees/s.
+The drive adapter clamps the commands and converts them to servo position
+and milliamps. A missing command latches full braking.
