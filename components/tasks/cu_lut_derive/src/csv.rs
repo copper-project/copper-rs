@@ -9,7 +9,81 @@ use syn::{
     parse_macro_input,
 };
 
+use cu29_units::constant::{self, Quantity, Unit};
+
+#[derive(Clone, Copy)]
+struct Source {
+    quantity: Quantity,
+    unit: Unit,
+}
+
+impl Parse for Source {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        let name = input.parse::<Ident>()?;
+        let definition = constant::DEFINITIONS
+            .iter()
+            .find(|d| name == d.quantity.type_name())
+            .ok_or_else(|| syn::Error::new(name.span(), "expected a supported Copper quantity"))?;
+        let unit = if input.peek(syn::token::Paren) {
+            let args;
+            syn::parenthesized!(args in input);
+            let unit = args.parse::<Ident>()?;
+            if !args.is_empty() {
+                return Err(args.error("expected one unit"));
+            }
+            Unit::from_name(&unit.to_string())
+                .filter(|u| definition.compatible_units.contains(&u.name()))
+                .ok_or_else(|| {
+                    syn::Error::new(
+                        unit.span(),
+                        format!(
+                            "expected {name} in {}",
+                            definition.compatible_units.join(", ")
+                        ),
+                    )
+                })?
+        } else if name == "Ratio" {
+            Unit::ratio
+        } else {
+            return Err(syn::Error::new(
+                name.span(),
+                format!(
+                    "specify the CSV unit, e.g. {name}({})",
+                    definition.coherent_unit
+                ),
+            ));
+        };
+        Ok(Self {
+            quantity: definition.quantity,
+            unit,
+        })
+    }
+}
+
+fn schema(input: ParseStream, max: usize) -> syn::Result<Vec<Source>> {
+    let list;
+    if input.peek(syn::token::Bracket) {
+        bracketed!(list in input);
+        let source = list.parse::<Source>()?;
+        list.parse::<Token![;]>()?;
+        let count = list.parse::<LitInt>()?.base10_parse()?;
+        if !list.is_empty() || !(1..=max).contains(&count) {
+            return Err(list.error(format!("expected 1–{max} columns")));
+        }
+        Ok(vec![source; count])
+    } else {
+        syn::parenthesized!(list in input);
+        let row = list.parse_terminated(Source::parse, Token![,])?;
+        if !(1..=max.min(16)).contains(&row.len()) {
+            return Err(list.error(format!("expected 1–{} tuple fields", max.min(16))));
+        }
+        Ok(row.into_iter().collect())
+    }
+}
+
 struct Spec {
+    axes: Vec<Source>,
+    channels: Vec<Source>,
     file: LitStr,
     coordinate: String,
     value: String,
@@ -35,12 +109,10 @@ impl Parse for Spec {
     fn parse(input: ParseStream) -> syn::Result<Self> {
         let file = input.parse()?;
         let coordinate = input.parse::<Ident>()?.to_string();
-        let d = input.parse::<LitInt>()?.base10_parse()?;
         let value = input.parse::<Ident>()?.to_string();
-        let c = input.parse::<LitInt>()?.base10_parse()?;
-        if !(1..=8).contains(&d) || !(1..=255).contains(&c) {
-            return Err(input.error("expected 1–8 inputs and 1–255 outputs"));
-        }
+        let axes = schema(input, 8)?;
+        let channels = schema(input, 255)?;
+        let (d, c) = (axes.len(), channels.len());
         let mode = input.parse::<Ident>()?;
         if mode != "matrix" && mode != "inputs" {
             return Err(syn::Error::new(mode.span(), "expected inputs or matrix"));
@@ -58,6 +130,8 @@ impl Parse for Spec {
             }
         }
         Ok(Self {
+            axes,
+            channels,
             file,
             coordinate,
             value,
@@ -90,13 +164,26 @@ struct Sample {
     record: usize,
 }
 
-fn number(text: &str, kind: &str, record: usize, name: &str) -> Result<f64, String> {
+fn number(
+    text: &str,
+    source: Source,
+    kind: &str,
+    record: usize,
+    name: &str,
+) -> Result<f64, String> {
     let value = match kind {
-        "f32" => text.parse::<f32>().map(f64::from),
-        "f64" => text.parse::<f64>(),
+        "f32" => text
+            .parse::<f32>()
+            .ok()
+            .and_then(|x| constant::normalize_f32(source.quantity, source.unit, x))
+            .map(f64::from),
+        "f64" => text
+            .parse::<f64>()
+            .ok()
+            .and_then(|x| constant::normalize_f64(source.quantity, source.unit, x)),
         _ => return Err(format!("expected f32 or f64, got {kind}")),
     };
-    value.ok().filter(|v| v.is_finite()).ok_or_else(|| {
+    value.filter(|v| v.is_finite()).ok_or_else(|| {
         format!("record {record}, column {name:?}: expected a finite {kind}, got {text:?}")
     })
 }
@@ -130,17 +217,29 @@ impl Spec {
             let xs = header
                 .iter()
                 .skip(1)
-                .map(|x| number(x, &self.coordinate, 1, &self.inputs[1]))
+                .map(|x| number(x, self.axes[1], &self.coordinate, 1, &self.inputs[1]))
                 .collect::<Result<Vec<_>, _>>()?;
             for (i, row) in reader.records().enumerate() {
                 let row = row.map_err(|e| e.to_string())?;
-                let y = number(&row[0], &self.coordinate, i + 2, &self.inputs[0])?;
+                let y = number(
+                    &row[0],
+                    self.axes[0],
+                    &self.coordinate,
+                    i + 2,
+                    &self.inputs[0],
+                )?;
                 for (j, &x) in xs.iter().enumerate() {
                     let mut values = Vec::new();
                     write_float(
                         &mut values,
                         &self.value,
-                        number(&row[j + 1], &self.value, i + 2, &header[j + 1])?,
+                        number(
+                            &row[j + 1],
+                            self.channels[0],
+                            &self.value,
+                            i + 2,
+                            &header[j + 1],
+                        )?,
                     );
                     samples.push(Sample {
                         point: vec![y, x],
@@ -170,14 +269,15 @@ impl Spec {
                 let row = row.map_err(|e| e.to_string())?;
                 let point = inputs
                     .iter()
-                    .map(|&j| number(&row[j], &self.coordinate, i + 2, &header[j]))
+                    .zip(&self.axes)
+                    .map(|(&j, &unit)| number(&row[j], unit, &self.coordinate, i + 2, &header[j]))
                     .collect::<Result<_, _>>()?;
                 let mut values = Vec::new();
-                for &j in &outputs {
+                for (&j, &unit) in outputs.iter().zip(&self.channels) {
                     write_float(
                         &mut values,
                         &self.value,
-                        number(&row[j], &self.value, i + 2, &header[j])?,
+                        number(&row[j], unit, &self.value, i + 2, &header[j])?,
                     );
                 }
                 samples.push(Sample {
@@ -221,7 +321,13 @@ impl Spec {
         // CULUT v2, explicit knots, interleaved channels, last axis fastest.
         let tag = |kind: &str| if kind == "f32" { 1 } else { 2 };
         let d = self.inputs.len() as u8;
-        let mut bytes = b"CULUT\x02".to_vec();
+        let mut bytes = b"CULUT\x03".to_vec();
+        bytes.extend([d, self.outputs.len() as u8]);
+        for col in self.axes.iter().chain(&self.channels) {
+            bytes.extend(col.quantity.id().to_le_bytes());
+            bytes.extend(0_u32.to_le_bytes());
+        }
+        bytes.extend(b"CULUT\x02");
         bytes.extend([
             d,
             self.outputs.len() as u8,
@@ -275,8 +381,26 @@ impl Spec {
 mod tests {
     use super::*;
 
+    #[test]
+    fn validates_units_before_reading_data() {
+        for bad in [
+            "Angle",
+            "Angle(newton)",
+            "Mass(degree)",
+            "Ratio(unknown)",
+            "f32",
+        ] {
+            assert!(syn::parse_str::<Source>(bad).is_err(), "{bad}");
+        }
+        let percent = syn::parse_str::<Source>("Ratio(percent)").unwrap();
+        assert_eq!(number("25", percent, "f32", 2, "duty").unwrap(), 0.25);
+        let force = syn::parse_str::<Source>("Force(kilonewton)").unwrap();
+        assert_eq!(number("2", force, "f64", 2, "thrust").unwrap(), 2000.);
+        assert!(number("1e38", force, "f32", 2, "thrust").is_err());
+    }
+
     fn compile(text: &str) -> Result<Vec<u8>, String> {
-        syn::parse_str::<Spec>(r#""map.csv" f32 2 f32 1 inputs ["x","y"] ["z"]"#)
+        syn::parse_str::<Spec>(r#""map.csv" f32 f32 [Ratio;2] [Ratio;1] inputs ["x","y"] ["z"]"#)
             .unwrap()
             .compile(text.as_bytes())
     }
@@ -287,8 +411,10 @@ mod tests {
             "\u{feff}z,y, x ,note\r\n4,20,1,ok\r\n1,10,0,\"a,b\"\r\n2,20,0,ok\r\n3e0,10,1,ok",
         )
         .unwrap();
-        let matrix =
-            syn::parse_str::<Spec>(r#""map.csv" f32 2 f32 1 matrix ["x","y"] ["z"]"#).unwrap();
+        let matrix = syn::parse_str::<Spec>(
+            r#""map.csv" f32 f32 [Ratio;2] [Ratio;1] matrix ["x","y"] ["z"]"#,
+        )
+        .unwrap();
         assert_eq!(matrix.compile(b"x/y:z,20,10\n1,4,3\n0,2,1").unwrap(), table);
         assert!(
             matrix

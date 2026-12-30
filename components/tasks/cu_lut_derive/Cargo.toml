@@ -15,8 +15,9 @@ repository.workspace = true
 proc-macro = true
 
 [features]
-csv = ["dep:csv", "dep:syn"]
+csv = ["dep:cu29-units", "dep:csv", "dep:syn"]
 
 [dependencies]
+cu29-units = { workspace = true, optional = true }
 csv = { version = "1.4", optional = true }
 syn = { workspace = true, optional = true }

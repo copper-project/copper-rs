@@ -8,10 +8,16 @@
 ///
 /// # What the table author and application developer should agree on
 ///
-/// Agree on **names, units, axis ranges and precision** before exporting. For
-/// example, `alpha_deg` means the caller supplies degrees. The macro matches column
-/// names after trimming whitespace and performs no unit conversion. Keep the CSV
-/// with the application source so a replay can use the same table.
+/// The signature declares the quantity and source unit for every column.
+/// `Angle(degree)` accepts degrees in the CSV. The host converts them to
+/// radians before building the grid. The caller passes a Copper `Angle`.
+/// `Ratio` denotes a fraction and `Ratio(percent)` accepts percentages.
+/// Headers are exact labels after trimming. No unit is inferred from a label.
+/// Keep the CSV with the application source for replay.
+///
+/// Use tuples of up to 8 axes or 16 mixed channels, or an array of one
+/// quantity for up to 255 channels. Use the unit names supported by Copper
+/// configuration constants. A missing or incompatible unit fails the build.
 ///
 /// ## One row per input combination (1–8 inputs, 1–255 outputs)
 ///
@@ -53,16 +59,18 @@
 ///
 /// ```rust
 /// cu_lut::csv! {
-///     pub Aero: [f32; 3] => [f32; 2] {
+///     pub Aero: (Angle(degree), Ratio, Angle(degree)) => [Ratio; 2] {
 ///         file: "tests/data/aero.csv",
 ///         inputs: ["alpha_deg", "mach", "flap_deg"],
 ///         outputs: ["CL", "CD"],
 ///     }
 /// }
 /// type AeroTask = cu_lut::CuLut<Aero>;
-/// let mut result = [0.; 2];
-/// assert!(Aero::TABLE.sample(&[5., 0.5, 10.], &mut result));
-/// assert_eq!(result, [0.72, 0.07]);
+/// use cu29::units::si::{angle::degree, f32::{Angle, Ratio}, ratio::ratio};
+/// let point = (Angle::new::<degree>(5.), Ratio::new::<ratio>(0.5), Angle::new::<degree>(10.));
+/// let mut result = [Ratio::default(); 2];
+/// assert!(Aero::TABLE.sample(&point, &mut result));
+/// assert_eq!(result.map(|x| x.raw()), [0.72, 0.07]);
 /// ```
 ///
 /// Rows and columns may be reordered. The two lists in Rust determine array
@@ -83,15 +91,16 @@
 ///
 /// ```rust
 /// cu_lut::csv! {
-///     Lift: [f64; 2] => [f32; 1] {
+///     Lift<f64, f32>: (Angle(degree), Ratio) => [Ratio; 1] {
 ///         file: "tests/data/lift.csv",
 ///         matrix: ["alpha_deg", "mach"],
 ///         outputs: ["CL"],
 ///     }
 /// }
-/// let mut result = [0.];
-/// assert!(Lift::TABLE.nearest(&[5., 0.2], &mut result));
-/// assert_eq!(result, [0.50]);
+/// use cu29::units::si::{angle::degree, f64::{Angle, Ratio}, ratio::ratio};
+/// let mut result = [cu29::units::si::f32::Ratio::default()];
+/// assert!(Lift::TABLE.nearest(&(Angle::new::<degree>(5.),Ratio::new::<ratio>(0.2)), &mut result));
+/// assert_eq!(result[0].raw(), 0.50);
 /// ```
 ///
 /// ## Export checklist for both forms
@@ -104,19 +113,38 @@
 ///   Every record must have the same field count. Empty lines are skipped.
 /// - Fill every selected cell with a finite number. Blanks, NaN and infinity
 ///   are errors. Diagnostic record numbers count the header as record 1.
-/// - Choose `f32` or `f64` separately for inputs and outputs.
+/// - Both widths default to `f32`. Use `Aero<f64>` for double precision
+///   or `Aero<f64, f32>` to specify input and output widths separately.
 ///   Use matching types for linear interpolation and mixed types with nearest
 ///   or exact lookup. Coordinates are compared at the declared input precision.
 ///   If two nearby values round to the same coordinate, increase the input
 ///   precision or revise the export.
 #[macro_export]
 macro_rules! csv {
-    ($vis:vis $name:ident: [$q:ident; $d:literal] => [$t:ident; $c:literal] {
-        file: $path:literal, $mode:ident: $inputs:tt, outputs: $outputs:tt $(,)?
+    ($vis:vis $name:ident: $($body:tt)*) => {
+        $crate::csv!($vis $name<f32, f32>: $($body)*);
+    };
+    ($vis:vis $name:ident<$q:ident>: $($body:tt)*) => {
+        $crate::csv!($vis $name<$q, $q>: $($body)*);
+    };
+    ($vis:vis $name:ident<$q:ident, $t:ident>: $input:tt => $output:tt {
+        file: $path:literal, $mode:ident: [$($axis:literal),+ $(,)?], outputs: [$($channel:literal),+ $(,)?] $(,)?
     } $(,)?) => {
-        // Track edits even though the proc macro reads the file itself.
         const _: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/", $path));
-        $crate::embed!(@bytes $vis $name: [$q; $d] => [$t; $c] =
-            $crate::__encode_csv!($path $q $d $t $c $mode $inputs $outputs));
+        $crate::embed!(@typed $vis $name: $crate::Table<'static,
+            $crate::csv!(@row $q $input), $crate::csv!(@row $t $output),
+            {[$($axis),+].len()}, {[$($channel),+].len()}, $q, $t
+        > = $crate::__encode_csv!($path $q $t $input $output $mode [$($axis),+] [$($channel),+]));
+        impl $name {
+            /// Axis and channel labels in logical order.
+            pub const INPUTS: &'static [&'static str] = &[$($axis),+];
+            pub const OUTPUTS: &'static [&'static str] = &[$($channel),+];
+        }
+    };
+    (@row $width:ident ($($quantity:ident $(($unit:ident))?),+ $(,)?)) => {
+        ($($crate::__si::$width::$quantity,)+)
+    };
+    (@row $width:ident [$quantity:ident $(($unit:ident))?; $n:literal]) => {
+        [$crate::__si::$width::$quantity; $n]
     };
 }

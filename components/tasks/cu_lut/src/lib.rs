@@ -7,6 +7,9 @@ mod csv;
 #[cfg(feature = "csv")]
 #[doc(hidden)]
 pub use cu_lut_derive::encode_csv as __encode_csv;
+#[cfg(feature = "csv")]
+#[doc(hidden)]
+pub use cu29::units::si as __si;
 mod field;
 mod grid;
 mod image;

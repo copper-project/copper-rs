@@ -376,6 +376,18 @@ pub mod constant {
                         $(Self::$unit_mod => stringify!($unit_mod),)+
                     }
                 }
+
+                pub const fn type_name(self) -> &'static str {
+                    match self {
+                        $(Self::$unit_mod => stringify!($quantity),)+
+                    }
+                }
+
+                pub const fn id(self) -> u32 {
+                    match self {
+                        $(Self::$unit_mod => cu29_value_types::Quantity::$quantity.id(),)+
+                    }
+                }
             }
 
             /// Unit names accepted by the top-level `constants:` configuration.
