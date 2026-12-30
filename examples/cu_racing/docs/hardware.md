@@ -3,15 +3,35 @@
 The [Linux bench](../bench.ron) reads motor and IMU telemetry over USB.
 It has no drive producer. The racing simulator opens no USB device.
 
+## What to buy
+
+For telemetry alone, use the [USB bench shopping list](../../../components/bridges/cu_vesc/README.md).
+For the full car, the [Ambimat RoboRacer Core Kit](https://orders.ambimat.com/product/roboracer-core-kit/)
+pairs the TRAMPA VESC 6 MkVI with a Traxxas Slash 4×4 Brushless (68454-4)
+and Velineon V3200 motor (3,200 rpm/V). International orders require a
+locally sourced 3S battery and charger.
+
+## Which port?
+
+Connect the MkVI USB socket to the Linux host. In [vesc.ron](../vesc.ron),
+`jetson.serial0` names the first Linux serial resource. It selects neither
+a Jetson GPIO UART nor a VESC UART header. The bench opens `serial0_dev`
+in nonblocking mode at 115200 baud. This setting does not configure the
+controller's UARTs.
+
+[Linux assigns the USB device number at connection time](https://f1tenth.readthedocs.io/en/main/getting_started/firmware/drive_workspace.html).
+The default `/dev/ttyACM0` may belong to another device.
+
 ## First connection
 
 1. Secure the car on a stand with every wheel clear. Keep people and cables
    away from moving parts. Check the controller revision, connectors and
    power requirements against the [board manual](https://trampa.co.uk/wp-content/uploads/2023/12/VESC-6-Mk6.pdf)
    and [RoboRacer setup guide](https://f1tenth.readthedocs.io/en/main/getting_started/firmware/firmware_vesc.html).
-2. Close VESC Tool and any ROS serial driver. Find the controller with
-   `ls -l /dev/serial/by-id/`. Set `serial0_dev` in [vesc.ron](../vesc.ron)
-   to its persistent path. The default is `/dev/ttyACM0`.
+2. Close VESC Tool and any ROS serial driver. Compare `ls -l /dev/serial/by-id/`
+   before and after connecting USB. Set `serial0_dev` to the controller's
+   persistent path. If none appears, identify the new `/dev/ttyACM*` device
+   and verify its identity and read/write permissions before proceeding.
 3. Run `just vesc` from `examples/cu_racing`. Press **Ctrl+C** to stop.
 
 Every half second the monitor reports electrical RPM, bus voltage, fault
