@@ -26,6 +26,7 @@ mod state;
 mod toolbar;
 #[allow(dead_code)]
 mod track;
+mod view;
 
 cu_lut::embed!(Responses: calibration::Skidpad<'static> = "../assets/skidpad.lut");
 
@@ -69,24 +70,10 @@ fn main() {
         }),
         ..default()
     }))
-    .add_plugins((car::simulation, camera::driving_view, console::viewer))
-    .add_systems(PreStartup, font::load_hud_font)
-    .insert_resource(GlobalAmbientLight {
-        brightness: 650.,
-        ..default()
-    })
-    .insert_resource(ClearColor(Color::srgb_u8(149, 198, 226)))
-    .add_systems(Startup, (track::spawn, model::spawn))
+    .add_plugins((car::simulation, view::simulator_view, console::viewer))
     .add_systems(PostStartup, restart)
     .add_systems(PreUpdate, inputs.after(toolbar::Controls))
     .add_systems(FixedUpdate, navigation::automatic_input.before(car::drive))
-    .add_systems(
-        Update,
-        (
-            model::animate,
-            model::select_body,
-            browser_feed::sample.before(console::DisplaySet),
-        ),
-    );
+    .add_systems(Update, browser_feed::sample.before(console::DisplaySet));
     app.run();
 }

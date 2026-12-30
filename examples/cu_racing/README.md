@@ -17,13 +17,13 @@ and motor speed. Hold **F** to fast-forward through the survey.
 
 At the next grid crossing, the car starts racing. Twin draws the racing
 line in pink and the controller’s two-second prediction in green.
-Hold **X** to zoom in on the car, LiDAR returns and predicted path.
+The map follows the car and shows nearby LiDAR returns. Hold **X** for the full circuit.
 Hold **I** for wheel loads, slip angles and motor readings during a race.
 
 | Simulator keys | Action |
 | --- | --- |
 | Hold **F** or the **Fast forward** button | Run at 8× speed |
-| **H** | Show or hide the native simulator controls |
+| **H** | Show or hide the simulator controls |
 | **Tab** after the survey | Take the wheel or hand back control |
 | **A** / **Z** | Accelerate / brake |
 | **,** / **.** | Steer left / right |

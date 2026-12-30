@@ -29,7 +29,6 @@ fn setup(mut commands: Commands, font: Res<HudFont>) {
                 (KeyCode::KeyF, "Fast forward (hold F)"),
                 (KeyCode::KeyC, "Camera (C)"),
                 (KeyCode::KeyR, "Reset (R)"),
-                #[cfg(not(target_arch = "wasm32"))]
                 (KeyCode::KeyH, "Controls (H)"),
             ] {
                 row.spawn((

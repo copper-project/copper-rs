@@ -1,13 +1,20 @@
 //! Simulator camera, lighting and driving display.
 use crate::car::{Aerodynamics, Car};
-use crate::{HudFont, grip, navigation, track};
+use crate::{font::HudFont, grip, model, navigation, toolbar, track};
 use avian3d::prelude::Position;
 use bevy::prelude::*;
 
 pub(crate) fn simulator_view(app: &mut App) {
     app.add_plugins(crate::camera::driving_view)
-        .add_systems(Startup, setup)
-        .add_systems(Update, telemetry);
+        .insert_resource(GlobalAmbientLight {
+            brightness: 650.,
+            ..default()
+        })
+        .insert_resource(ClearColor(Color::srgb_u8(149, 198, 226)))
+        .add_systems(PreStartup, crate::font::load_hud_font)
+        .add_systems(Startup, (track::spawn, model::spawn, setup))
+        .add_systems(PreUpdate, model::select_body.after(toolbar::Controls))
+        .add_systems(Update, (model::animate, telemetry));
 }
 
 #[derive(Component)]
@@ -73,22 +80,30 @@ fn telemetry(
         .filter(|w| w.load > 0.)
         .map(|w| w.grip_loss)
         .fold(0_f32, f32::max);
+    let (driving, differential, surface_label, manual) = if cfg!(target_arch = "wasm32") {
+        ("Driving", "Differential", "Surface", "")
+    } else {
+        (
+            "Driving (Tab)",
+            "Differential (D)",
+            "Surface (G)",
+            concat!(
+                "\n\nTrail (L)       Skidpad (P)\nRejoin (Backspace)\n",
+                "Throttle (A)    Brake (Z)\nLeft (,)        Right (.)"
+            ),
+        )
+    };
     text.0 = format!(
-        concat!(
-            "Driving (Tab)       {}\n",
-            "Body (V)            {:?}\n",
-            "Differential (D)    {:?}\n",
-            "Surface (G)         {}\n",
-            "Grip loss           {:.1}%\n\n",
-            "Map (hold M)\n",
-            "Orbit (drag)    Zoom (wheel)\nRecenter (right click)\n\n",
-            "Trail (L)       Skidpad (P)\nRejoin (Backspace)\n",
-            "Throttle (A)    Brake (Z)\nLeft (,)        Right (.)"
-        ),
-        mode,
+        "{driving:<20}{mode}\n\
+         Body (V)            {:?}\n\
+         {differential:<20}{:?}\n\
+         {surface_label:<20}{surface}\n\
+         Grip loss           {:.1}%\n\n\
+         Map (hold M)\n\
+         Orbit (drag)    Zoom (wheel)\n\
+         Recenter (right click){manual}",
         aero.style,
         car.motor.setting,
-        surface,
         loss * 100.,
     );
 }

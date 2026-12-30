@@ -82,7 +82,7 @@ pub(super) fn setup(commands: &mut Commands, camera: Entity, font: Handle<Font>)
             header.spawn(label(MARGIN, 44., 14., "Laguna Seca · 1:10 scale", MUTED));
             header.spawn((Reading::Status, label(-MARGIN, 44., 14., "", GREEN)));
             header.spawn((Reading::InstrumentHint, label(MARGIN, 73., 13., "", MUTED)));
-            header.spawn(label(-MARGIN, 73., 13., "Zoom (hold X)", MUTED));
+            header.spawn(label(-MARGIN, 73., 13., "Overview (hold X)", MUTED));
             header.spawn(rule(HEADER - 1.));
         });
 

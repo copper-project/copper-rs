@@ -217,7 +217,7 @@ fn draw(
     let (Some(m), Some(size)) = (mission, camera.logical_viewport_size()) else {
         return;
     };
-    let zoom = keys.pressed(KeyCode::KeyX);
+    let zoom = !keys.pressed(KeyCode::KeyX);
     #[cfg(not(feature = "pursuit"))]
     let path = {
         m.predict_into(&mut prediction);
