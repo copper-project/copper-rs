@@ -5,11 +5,13 @@ use core::marker::PhantomData;
 use cu29::prelude::*;
 use cu29::reflect::ReflectTypePath;
 
+mod cell;
 mod field;
+pub use cell::{Blend, Cell};
 mod grid;
 mod kernel;
 pub use field::{Curve, Field};
-pub use grid::{Float, Grid, Spacing, uniform};
+pub use grid::{Float, Grid, Spacing, knots, uniform};
 pub use kernel::{Linear, Nearest, Policy};
 
 const MAGIC: &[u8; 6] = b"CULUT\x01";

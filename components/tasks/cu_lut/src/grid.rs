@@ -45,23 +45,40 @@ float!(f64, u32::MAX);
 
 /// The positions along one input axis where the function was sampled.
 #[derive(Clone, Copy)]
-pub enum Spacing<Q> {
-    Uniform { min: Q, max: Q, count: u32 },
+pub enum Spacing<'a, Q> {
+    /// Explicit sample positions, which may be unevenly spaced.
+    Knots(&'a [Q]),
+    Uniform {
+        min: Q,
+        max: Q,
+        count: u32,
+    },
 }
 
 /// Inclusive equally spaced coordinates.
-pub const fn uniform<Q>(min: Q, max: Q, count: u32) -> Spacing<Q> {
+pub const fn uniform<'a, Q>(min: Q, max: Q, count: u32) -> Spacing<'a, Q> {
     Spacing::Uniform { min, max, count }
 }
 
-impl<Q: Float> Spacing<Q> {
+/// Borrow strictly increasing breakpoints, checked at grid construction.
+pub const fn knots<Q>(points: &[Q]) -> Spacing<'_, Q> {
+    Spacing::Knots(points)
+}
+
+impl<Q: Float> Spacing<'_, Q> {
     pub(crate) fn count(self) -> usize {
         match self {
+            Self::Knots(k) => k.len(),
             Self::Uniform { count, .. } => count as usize,
         }
     }
     fn validate(self) -> bool {
         match self {
+            Self::Knots(k) => {
+                k.len() >= 2
+                    && k.len() <= u32::MAX as usize
+                    && k.windows(2).all(|w| w[0] < w[1] && (w[1] - w[0]).finite())
+            }
             Self::Uniform { min, max, count } => {
                 (2..=Q::MAX_COUNT).contains(&count) && min < max && (max - min).finite()
             }
@@ -69,6 +86,13 @@ impl<Q: Float> Spacing<Q> {
     }
     pub(crate) fn locate(self, x: Q) -> Option<(usize, Q)> {
         match self {
+            Self::Knots(k) => {
+                if !(k[0]..=k[k.len() - 1]).contains(&x) {
+                    return None;
+                }
+                let lower = (k.partition_point(|&v| v <= x) - 1).min(k.len() - 2);
+                Some((lower, (x - k[lower]) / (k[lower + 1] - k[lower])))
+            }
             Self::Uniform { min, max, count } => {
                 if !(min..=max).contains(&x) {
                     return None;
@@ -83,14 +107,14 @@ impl<Q: Float> Spacing<Q> {
 
 /// The input coordinates of a lookup table, one axis per input.
 /// Multiple fields can share these coordinates and store different outputs.
-pub struct Grid<Q, const D: usize> {
-    pub(crate) axes: [Spacing<Q>; D],
+pub struct Grid<'k, Q, const D: usize> {
+    pub(crate) axes: [Spacing<'k, Q>; D],
     pub(crate) strides: [usize; D],
     size: usize,
 }
 
-impl<Q: Float, const D: usize> Grid<Q, D> {
-    pub fn new(axes: [Spacing<Q>; D]) -> Result<Self, &'static str> {
+impl<'k, Q: Float, const D: usize> Grid<'k, Q, D> {
+    pub fn new(axes: [Spacing<'k, Q>; D]) -> Result<Self, &'static str> {
         if !(1..=8).contains(&D) {
             return Err("Unsupported LUT dimensions");
         }

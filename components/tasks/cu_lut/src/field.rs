@@ -11,7 +11,7 @@ use crate::{Float, Grid, Linear, Lut, Nearest, Policy, Spacing, uniform};
 /// ids.sample(&[0.5], &mut [0_u32]);
 /// ```
 pub struct Field<'a, Q, T, const D: usize, const C: usize> {
-    pub(crate) grid: &'a Grid<Q, D>,
+    pub(crate) grid: &'a Grid<'a, Q, D>,
     pub(crate) nodes: &'a [[T; C]],
 }
 impl<Q: Float, T: Copy, const D: usize, const C: usize> Field<'_, Q, T, D, C> {
@@ -28,23 +28,10 @@ impl<Q: Float, T: Copy, const D: usize, const C: usize> Field<'_, Q, T, D, C> {
         true
     }
     pub fn interpolate<M: Policy<Q, T, D>>(&self, point: &[Q; D], out: &mut [T; C]) -> bool {
-        let mut base = 0;
-        let mut fractions = [Q::ZERO; D];
-        for i in 0..D {
-            let Some((lower, t)) = self.grid.axes[i].locate(point[i]) else {
-                return false;
-            };
-            base += lower * self.grid.strides[i];
-            fractions[i] = t;
-        }
-        M::reduce(
-            base,
-            &self.grid.strides,
-            &fractions,
-            |n, c| self.nodes[n][c],
-            out,
-        );
-        true
+        let Some(cell) = self.grid.locate(point) else {
+            return false;
+        };
+        cell.apply::<M, _, C>(self, out).is_ok()
     }
     pub fn nearest(&self, point: &[Q; D], out: &mut [T; C]) -> bool {
         self.interpolate::<Nearest>(point, out)
@@ -59,7 +46,7 @@ impl<Q: Float, const D: usize, const C: usize> Field<'_, Q, Q, D, C> {
 /// A function of one input with one output, sampled at regular intervals.
 /// The first and last values correspond to the two ends of the input range.
 pub struct Curve<'a> {
-    axis: Spacing<f32>,
+    axis: Spacing<'a, f32>,
     values: &'a [f32],
 }
 impl<'a> Lut<'a, 1, 1> {

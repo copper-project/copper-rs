@@ -78,3 +78,23 @@ assert_eq!(id, [16_777_217]);
 
 Use `at` with integer indices or `nearest` with coordinates for any
 `Copy` value. Linear queries use matching `f32` or `f64` coordinates and values.
+
+## Reuse a Mach search
+
+```rust
+use cu_lut::{Grid, Linear, Nearest, knots, uniform};
+
+let grid = Grid::new([
+    knots(&[0.3_f64, 0.8, 0.95, 1.0, 1.2]),
+    uniform(-0.2, 0.2, 41),
+    uniform(0., 3., 4),
+])?;
+let lift = grid.bind(lift_nodes)?;
+let mode = grid.bind(mode_ids)?;
+let cell = grid.locate(&[mach, alpha, flap]).ok_or("Outside envelope")?;
+cell.interpolate::<(Linear, Linear, Nearest)>(&lift, &mut cl)?;
+cell.nearest(&mode, &mut id)?;
+```
+
+The tuple blends four corners on the nearest flap plane. Both fields
+share the same search. A cell rejects fields from another grid.
