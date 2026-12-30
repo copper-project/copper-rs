@@ -122,9 +122,6 @@ mod mpcc {
         optimizer: Optimizer,
         #[reflect(ignore)]
         model: Model,
-        #[cfg(feature = "twin")]
-        #[reflect(ignore)]
-        pub prediction: Option<Vec<crate::optimizer::PredictedPose>>,
     }
     impl Freezable for Mpcc {
         fn freeze<E: bincode::enc::Encoder>(
@@ -146,15 +143,19 @@ mod mpcc {
         }
     }
     impl Mpcc {
+        #[cfg(any(feature = "twin", target_arch = "wasm32"))]
+        pub(crate) fn predict_into(&self, prediction: &mut crate::optimizer::Prediction) {
+            if let (Some(road), Some(line)) = (&self.road, &self.line) {
+                self.optimizer
+                    .predict_into(road, line, &self.model, prediction);
+            } else {
+                prediction.poses.clear();
+            }
+        }
+
         pub(super) fn command(&mut self, m: &VehicleState) -> Option<Controls> {
-            self.optimizer.drive(
-                m,
-                self.road.as_deref()?,
-                self.line.as_deref()?,
-                &self.model,
-                #[cfg(feature = "twin")]
-                self.prediction.as_mut(),
-            )
+            self.optimizer
+                .drive(m, self.road.as_deref()?, self.line.as_deref()?, &self.model)
         }
     }
 }

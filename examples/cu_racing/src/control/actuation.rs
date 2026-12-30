@@ -112,7 +112,7 @@ fn missing_command_latches_full_braking_across_migration() {
 }
 
 /// Two committed inputs plus the first actuated tick give a 12 ms response at 250 Hz.
-#[derive(Default)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct CommandDelay([Controls; 2]);
 
 impl CommandDelay {

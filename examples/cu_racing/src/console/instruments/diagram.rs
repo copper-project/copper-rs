@@ -7,7 +7,7 @@ const SEAM: Color = Color::srgb_u8(81, 91, 119);
 const GLASS: Color = Color::srgb_u8(29, 38, 58);
 
 #[derive(Component)]
-pub(in crate::twin) enum MovingPart {
+pub(in crate::console) enum MovingPart {
     Wheel(usize),
     Profile,
     Arrow,
@@ -41,7 +41,7 @@ fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> Node {
 
 pub(super) fn plan(panel: &mut ChildSpawnerCommands) {
     panel
-        .spawn(rounded(100., 265., 100., 194., 14.))
+        .spawn(rounded(100., 230., 100., 194., 14.))
         .with_children(|body| {
             body.spawn((
                 rounded(11., 5., 78., 185., 12.),
@@ -120,7 +120,7 @@ pub(super) fn plan(panel: &mut ChildSpawnerCommands) {
 
 pub(super) fn profile(panel: &mut ChildSpawnerCommands) {
     panel
-        .spawn((MovingPart::Profile, rect(45., 561., 210., 84.)))
+        .spawn((MovingPart::Profile, rect(45., 526., 210., 84.)))
         .with_children(|p| {
             stroke(
                 p,
@@ -188,7 +188,7 @@ pub(super) fn profile(panel: &mut ChildSpawnerCommands) {
             }
         });
     panel
-        .spawn((MovingPart::Arrow, rect(140., 514., 20., 40.)))
+        .spawn((MovingPart::Arrow, rect(140., 479., 20., 40.)))
         .with_children(|arrow| {
             stroke(arrow, REFERENCE, 3., &[(10., 0.), (10., 38.)]);
             stroke(arrow, REFERENCE, 3., &[(1., 29.), (10., 38.), (19., 29.)]);

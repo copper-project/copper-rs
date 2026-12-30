@@ -219,6 +219,7 @@ mod tests {
         let tx = Publisher::new(peer).unwrap();
         let mut sensors = crate::missions::Sensors::new(
             bevy::prelude::Vec3::ZERO,
+            None,
             std::sync::Arc::new(std::sync::Mutex::new(cu29::prelude::NoopLogger::new())),
             Some(tx),
         )

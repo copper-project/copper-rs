@@ -59,6 +59,7 @@ cu29-build.workspace = true
 default = ["twin"]
 twin = ["bevy/bevy_sprite_render", "dep:cu29-logstream-udp"]
 pursuit = []
+survey-keyframe = []
 
 [[example]]
 name = "vesc"

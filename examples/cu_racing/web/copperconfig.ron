@@ -1,0 +1,4 @@
+(
+    includes: [(path: "../missions.ron"), (path: "race.ron")],
+    logging: (enable_task_logging: false, enable_keyframe_logging: false),
+)

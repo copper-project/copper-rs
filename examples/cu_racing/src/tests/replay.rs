@@ -38,7 +38,11 @@ pub(super) fn compare(
         assert_eq!(twin.stopped, m.stopped);
         assert_eq!(twin.matches, m.matches);
         #[cfg(not(feature = "pursuit"))]
-        assert_eq!(rx.prediction().is_some(), !m.road.is_empty() && !m.stopped);
+        {
+            let mut forecast = crate::optimizer::Prediction::default();
+            twin.predict_into(&mut forecast);
+            assert_eq!(!forecast.poses.is_empty(), !m.road.is_empty() && !m.stopped);
+        }
         if i.is_multiple_of(crate::car::HZ as usize) {
             assert_eq!(twin.trace, m.trace);
             assert_eq!(twin.racing_line, m.racing_line);

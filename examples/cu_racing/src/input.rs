@@ -1,17 +1,10 @@
 //! Simulator driving controls, mode changes and resets.
+use crate::camera::DrivingWindow;
 use crate::car::{Car, Controls, START};
 use crate::drivetrain::CenterDiff;
 use crate::{grip, navigation, skidpad, track};
 use avian3d::prelude::{AngularVelocity, LinearVelocity, Position, Rotation};
 use bevy::prelude::*;
-
-// Scale elapsed simulation time while keeping physics and sensors on 4 ms ticks.
-pub(crate) fn fast_forward(keys: Res<ButtonInput<KeyCode>>, mut clock: ResMut<Time<Virtual>>) {
-    let speed = if keys.pressed(KeyCode::KeyF) { 8. } else { 1. };
-    if clock.relative_speed() != speed {
-        clock.set_relative_speed(speed);
-    }
-}
 
 // Full-scale travel times for keyboard input only. The motor and servo
 // dynamics remain identical for direct commands in headless simulations.
@@ -98,9 +91,6 @@ pub(crate) fn manual_input(
     input.steer = ramp_axis(input.steer, target.steer, time.delta_secs());
     input.pedal = ramp_axis(input.pedal, target.pedal, time.delta_secs());
 }
-
-pub(crate) type DrivingWindow<'w, 's> =
-    Single<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>;
 
 pub(crate) fn reset(
     (window, mut commands, mut pilot): (

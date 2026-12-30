@@ -103,7 +103,7 @@ impl Aerodynamics {
 #[derive(Component)]
 pub struct Grass;
 
-#[derive(Component, Default)]
+#[derive(Component, Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Car {
     pub motor: Drivetrain,
     pub downforce: f32,
@@ -111,7 +111,7 @@ pub struct Car {
     pub wheels: [Wheel; 4],
 }
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct Wheel {
     pub load: f32,
     pub grip_loss: f32,

@@ -8,10 +8,18 @@ use cu_racing::tires::Tires;
 use cu29::units::si::angle::radian;
 use cu29::units::si::f32::Angle;
 
-#[cfg(feature = "twin")]
+#[cfg(any(feature = "twin", target_arch = "wasm32"))]
 pub(crate) struct PredictedPose {
     pub position: Vec3,
     pub rotation: Quat,
+}
+
+/// Renderer-owned cache. No pose history is retained by the live controller.
+#[cfg(any(feature = "twin", target_arch = "wasm32"))]
+#[derive(Default)]
+pub(crate) struct Prediction {
+    pub poses: Vec<PredictedPose>,
+    last_plan: usize,
 }
 
 pub(crate) struct Model {
@@ -191,13 +199,61 @@ impl Default for Optimizer {
 }
 
 impl Optimizer {
+    #[cfg(any(feature = "twin", target_arch = "wasm32"))]
+    pub(crate) fn predict_into(
+        &self,
+        road: &[crate::track::Section],
+        reference: &Reference,
+        model: &Model,
+        prediction: &mut Prediction,
+    ) {
+        let plan = self.tick.div_ceil(PERIOD);
+        if prediction.last_plan == plan {
+            return;
+        }
+        prediction.last_plan = plan;
+        let path = &mut prediction.poses;
+        path.clear();
+        if plan == 0 || road.is_empty() || road.len() != reference.points.len() {
+            return;
+        }
+        // The solver has already shifted its warm start. Finish the current
+        // command period before tracing those remaining inputs on the UI thread.
+        let mut start = Estimate {
+            body: self.estimate.body.clone(),
+            pending: self.estimate.pending,
+        };
+        let mut record = |s: &State| {
+            path.push(PredictedPose {
+                position: s.position,
+                rotation: s.rotation,
+            })
+        };
+        record(&start.body);
+        for _ in self.tick..self.tick.next_multiple_of(PERIOD) {
+            if start.try_issue(self.issued, model).is_err() {
+                path.clear();
+                return;
+            }
+        }
+        let grade = Grade {
+            road,
+            line: &reference.points,
+            tangents: &reference.tangents,
+            gate_targets: &reference.gate_targets,
+            index: self.index,
+        };
+        if rollout(&start, model, grade, &self.warm, horizon(&start), record).is_err() {
+            path.clear();
+        }
+    }
+
     pub(crate) fn drive(
         &mut self,
         nav: &VehicleState,
         road: &[crate::track::Section],
         reference: &Reference,
         model: &Model,
-        #[cfg(feature = "twin")] prediction: Option<&mut Vec<PredictedPose>>,
     ) -> Option<Controls> {
         if road.is_empty() || road.len() != reference.points.len() {
             return None;
@@ -219,22 +275,6 @@ impl Optimizer {
             self.index = g.index;
             let (best, c, _horizon) =
                 solve(&self.estimate, model, g, &self.warm, self.tick / PERIOD)?;
-            // Only the replay instance requests poses. Trace the winning
-            // inputs before the warm start shifts to the next control period.
-            #[cfg(feature = "twin")]
-            if let Some(path) = prediction {
-                path.clear();
-                let mut record = |s: &State| {
-                    path.push(PredictedPose {
-                        position: s.position,
-                        rotation: s.rotation,
-                    })
-                };
-                record(&self.estimate.body);
-                if rollout(&self.estimate, model, g, &best, _horizon, record).is_err() {
-                    path.clear();
-                }
-            }
             self.issued = c;
             self.warm = best;
             self.warm.copy_within(1.., 0);
@@ -242,6 +282,17 @@ impl Optimizer {
         self.tick += 1;
         self.estimate.try_issue(self.issued, model).ok()?;
         Some(self.issued.into())
+    }
+}
+
+fn horizon(start: &Estimate) -> usize {
+    let recovering = start.body.velocity.xz().length_squared() < 0.90_f32.powi(2);
+    // At a crawl, find a short, feasible move through the opening. The
+    // ordinary horizon can reject every move based on a turn still far ahead.
+    if recovering {
+        RECOVERY_HORIZON
+    } else {
+        HORIZON
     }
 }
 
@@ -255,14 +306,8 @@ fn solve(
     let mut best = *warm;
     let mut score = f32::INFINITY;
     let mut first = Drive::default();
-    let recovering = start.body.velocity.xz().length_squared() < 0.90_f32.powi(2);
-    // At a crawl, find a short, feasible move through the opening. The
-    // ordinary horizon can reject every move based on a turn still far ahead.
-    let horizon = if recovering {
-        RECOVERY_HORIZON
-    } else {
-        HORIZON
-    };
+    let horizon = horizon(start);
+    let recovering = horizon == RECOVERY_HORIZON;
     // Deterministic block coordinate search. Each successful trial updates
     // the incumbent. Rotate the distant block through the horizon.
     let mut evaluate = |candidate: Inputs, best: &mut Inputs| {
