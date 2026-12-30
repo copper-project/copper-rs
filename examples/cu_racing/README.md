@@ -27,4 +27,4 @@ Hold **X** in Twin to zoom in.
 Try `just pursuit` for pure pursuit, `just race --grip-seed 42` for
 repeatable slippery patches, or `just graph` to inspect the Copper missions.
 
-[Simulation and lap timing](docs/simulation.md)
+[Simulation and lap timing](docs/simulation.md) · [VESC bench setup](docs/hardware.md)
