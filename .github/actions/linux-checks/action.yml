@@ -86,6 +86,7 @@ runs:
       run: |
         cargo +${{ inputs.toolchain }} test -p cu-racing --all-targets --features cu29/disable-critical-update-checks
         cargo +${{ inputs.toolchain }} test -p cu-racing --bin cu-racing --features cu29/disable-critical-update-checks,pursuit
+        cargo +${{ inputs.toolchain }} check -p cu-racing --no-default-features --bin cu-racing --features cu29/disable-critical-update-checks
     - name: Run size-optimized runtime and keyframe restore
       if: inputs.task == 'test' && inputs.cuda != 'true'
       shell: bash

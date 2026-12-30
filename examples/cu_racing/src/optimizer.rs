@@ -8,6 +8,12 @@ use cu_racing::tires::Tires;
 use cu29::units::si::angle::radian;
 use cu29::units::si::f32::Angle;
 
+#[cfg(feature = "twin")]
+pub(crate) struct PredictedPose {
+    pub position: Vec3,
+    pub rotation: Quat,
+}
+
 pub(crate) struct Model {
     tires: Tires<'static>,
     aero: Aerodynamics,
@@ -191,6 +197,7 @@ impl Optimizer {
         road: &[crate::track::Section],
         reference: &Reference,
         model: &Model,
+        #[cfg(feature = "twin")] prediction: Option<&mut Vec<PredictedPose>>,
     ) -> Option<Controls> {
         if road.is_empty() || road.len() != reference.points.len() {
             return None;
@@ -212,6 +219,22 @@ impl Optimizer {
             self.index = g.index;
             let (best, c, _horizon) =
                 solve(&self.estimate, model, g, &self.warm, self.tick / PERIOD)?;
+            // Only the replay instance requests poses. Trace the winning
+            // inputs before the warm start shifts to the next control period.
+            #[cfg(feature = "twin")]
+            if let Some(path) = prediction {
+                path.clear();
+                let mut record = |s: &State| {
+                    path.push(PredictedPose {
+                        position: s.position,
+                        rotation: s.rotation,
+                    })
+                };
+                record(&self.estimate.body);
+                if rollout(&self.estimate, model, g, &best, _horizon, record).is_err() {
+                    path.clear();
+                }
+            }
             self.issued = c;
             self.warm = best;
             self.warm.copy_within(1.., 0);

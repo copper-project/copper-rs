@@ -20,11 +20,18 @@ pub struct Pilot {
     queue: crate::control::actuation::CommandDelay,
     ticks: usize,
 }
+impl Pilot {
+    #[cfg(all(test, feature = "twin"))]
+    pub fn issued(&self) -> Controls {
+        self.queue.command(self.ticks)
+    }
+}
 pub fn automatic_input(
     car: Single<(&Position, &Rotation, &LinearVelocity, &AngularVelocity), With<Car>>,
     spatial: SpatialQuery,
     vehicle: Single<&Car>,
     #[cfg(not(test))] recording: bevy::prelude::Res<RaceRecording>,
+    #[cfg(feature = "twin")] destination: Option<bevy::prelude::Res<crate::twin::Destination>>,
     pilot: Option<NonSendMut<Pilot>>,
     mut input: ResMut<Controls>,
 ) {
@@ -46,6 +53,12 @@ pub fn automatic_input(
             recording.0.clone(),
             #[cfg(test)]
             std::sync::Arc::new(std::sync::Mutex::new(cu29::prelude::NoopLogger::new())),
+            #[cfg(feature = "twin")]
+            destination.and_then(|peer| {
+                crate::twin::Publisher::new(peer.0)
+                    .inspect_err(|error| eprintln!("Twin telemetry unavailable: {error}"))
+                    .ok()
+            }),
         )
         .expect("start racing graph")
     });

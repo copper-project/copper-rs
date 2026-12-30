@@ -36,6 +36,7 @@ serde = { workspace = true, features = ["rc"] }
 bincode = { workspace = true, features = ["serde"] }
 cu29 = { workspace = true, features = ["logstream"] }
 cu29-export.workspace = true
+cu29-logstream-udp = { workspace = true, optional = true }
 cu-sensor-payloads.workspace = true
 
 [[example]]
@@ -52,4 +53,6 @@ serde_json.workspace = true
 cu29-build.workspace = true
 
 [features]
+default = ["twin"]
+twin = ["bevy/bevy_sprite_render", "dep:cu29-logstream-udp"]
 pursuit = []

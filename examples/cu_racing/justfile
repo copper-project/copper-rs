@@ -1,4 +1,4 @@
-# Survey the circuit, then race with MPCC.
+# Survey the circuit, then race with MPCC and Copper Twin.
 race *args:
     cargo run -r -- {{args}}
 
@@ -13,4 +13,4 @@ train *args:
 # Open the Copper graph for MPCC or run just graph pursuit.
 graph controller="mpcc":
     @test "{{controller}}" = mpcc || test "{{controller}}" = pursuit || { echo "Choose mpcc or pursuit" >&2; exit 1; }
-    cargo run -p cu29-graph-view -- copperconfig.ron --base-dir "{{justfile_directory()}}" {{if controller == 'pursuit' { '--features pursuit' } else { '' } }} --output "../../target/cu-racing-{{controller}}.svg" --open
+    cargo run -p cu29-graph-view -- copperconfig.ron --base-dir "{{justfile_directory()}}" --features "{{if controller == 'pursuit' { 'twin,pursuit' } else { 'twin' } }}" --output "../../target/cu-racing-{{controller}}.svg" --open
