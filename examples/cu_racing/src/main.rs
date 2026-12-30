@@ -1,4 +1,5 @@
 //! Autonomous and manual driving sandbox for the Copper Racing reference car.
+mod calibration;
 mod car;
 mod drivetrain;
 mod grip;
@@ -53,11 +54,13 @@ struct Options {
     listen: Option<std::net::SocketAddr>,
 }
 
+cu_lut::embed!(Responses: calibration::Skidpad<'static> = "assets/skidpad.lut");
+
 /// The image carries both the flash-backed table and its calibration record.
 /// No asset server or file access is needed when the simulator starts.
 #[derive(Resource)]
 pub struct SkidpadResponses {
-    pub table: cu_lut::Lut<'static, 5, 13>,
+    pub table: &'static calibration::Skidpad<'static>,
     pub tires: tires::Tires<'static>,
     pub calibration: &'static str,
 }
@@ -70,8 +73,7 @@ impl SkidpadResponses {
                 include_bytes!("../assets/traction.lut"),
             )
             .expect("invalid tire tables"),
-            table: cu_lut::Lut::from_bytes(include_bytes!("../assets/skidpad.lut"))
-                .expect("invalid embedded skidpad table"),
+            table: Responses::TABLE,
             calibration: include_str!("../assets/skidpad.json"),
         }
     }

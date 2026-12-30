@@ -871,21 +871,17 @@ fn embedded_skidpad_matches_plant_and_calibration() {
     let car = app.world().entity(id);
     let q = car.get::<Rotation>().unwrap().0;
     let local = q.inverse() * car.get::<LinearVelocity>().unwrap().0;
-    let mut predicted = [0.; 13];
-    assert!(
-        responses
-            .table
-            .sample(&[7., 0., 0., 0.5, 1.], &mut predicted)
-    );
-    assert!((predicted[3] + local.z).abs() < 0.001);
-    assert!((predicted[4] + local.x).abs() < 0.001);
-    assert!((predicted[5] - car.get::<AngularVelocity>().unwrap().y).abs() < 0.001);
-    assert!(predicted[5] > 0.);
-    assert!(
-        !responses
-            .table
-            .sample(&[17., 0., 0., 0., 0.], &mut predicted)
-    );
+    use crate::calibration::{Maneuver, Response};
+    use cu_lut::Row;
+    let mut predicted = Response::from_coherent([0.; 13]);
+    let point = Maneuver::from_coherent([7., 0., 0., 0.5, 1.]);
+    assert!(responses.table.sample(&point, &mut predicted));
+    assert!((predicted.3.raw() + local.z).abs() < 0.001);
+    assert!((predicted.4.raw() + local.x).abs() < 0.001);
+    assert!((predicted.5.raw() - car.get::<AngularVelocity>().unwrap().y).abs() < 0.001);
+    assert!(predicted.5.raw() > 0.);
+    let outside = Maneuver::from_coherent([17., 0., 0., 0., 0.]);
+    assert!(!responses.table.sample(&outside, &mut predicted));
 }
 
 #[test]

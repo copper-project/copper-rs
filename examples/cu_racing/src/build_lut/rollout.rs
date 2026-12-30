@@ -58,7 +58,13 @@ fn campaign(
             } else {
                 -sign * (12. + 18. * halton(n, 7))
             };
-            pad.measure([speed, slip, sign * halton(n, 11) * 2., steer, 1.]);
+            pad.measure([
+                speed,
+                slip.to_radians(),
+                sign * halton(n, 11) * 2.,
+                steer,
+                1.,
+            ]);
             let body = pad.app.world().entity(pad.id);
             let car = body.get::<Car>().unwrap();
             let mut s = State {

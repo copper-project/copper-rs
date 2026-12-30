@@ -1,4 +1,5 @@
 //! Rebuild the embedded skidpad response table using the interactive Avian plant.
+mod calibration;
 pub mod car;
 pub mod drivetrain;
 pub mod grip;
@@ -8,9 +9,13 @@ mod tires;
 use avian3d::prelude::*;
 use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
+use calibration::{Maneuver, Response, Skidpad};
 use car::{Car, Controls, HZ, START, chassis, simulation};
 use clap::Parser;
-use cu_lut::{Axis, Lut};
+use cu_lut::Row;
+use cu29::units::Quantity;
+use cu29::units::si::f32::{Angle, Force, Ratio};
+use cu29::units::si::{angle::degree, force::newton, ratio::ratio};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -32,33 +37,22 @@ struct Args {
 }
 
 const TICKS: usize = 25;
-const AXES: [Axis; 5] = [
-    Axis {
-        min: 1.,
-        max: 16.,
-        count: 6,
-    },
-    Axis {
-        min: -35.,
-        max: 35.,
-        count: 9,
-    },
-    Axis {
-        min: -4.,
-        max: 4.,
-        count: 5,
-    },
-    Axis {
-        min: -1.,
-        max: 1.,
-        count: 5,
-    },
-    Axis {
-        min: -1.,
-        max: 1.,
-        count: 5,
-    },
-];
+const COUNTS: [u32; 5] = [6, 9, 5, 5, 5];
+
+fn envelope() -> (Maneuver, Maneuver) {
+    use cu29::units::si::f32::{AngularVelocity as Rate, Velocity};
+    use cu29::units::si::{angular_velocity::radian_per_second, velocity::meter_per_second};
+    let limit = |speed, sign| {
+        (
+            Velocity::new::<meter_per_second>(speed),
+            Angle::new::<degree>(35. * sign),
+            Rate::new::<radian_per_second>(4. * sign),
+            Ratio::new::<ratio>(sign),
+            Ratio::new::<ratio>(sign),
+        )
+    };
+    (limit(1., -1.), limit(16., 1.))
+}
 
 struct Pad {
     app: App,
@@ -99,7 +93,7 @@ impl Pad {
         motor: Option<drivetrain::Drivetrain>,
         steering: f32,
     ) -> [f32; 13] {
-        let (sin, cos) = slip.to_radians().sin_cos();
+        let (sin, cos) = slip.sin_cos();
         let velocity = Vec3::new(-speed * sin, 0., -speed * cos);
         let mut car = Car::default();
         // Equal free rolling tread speeds along the initial body axis.
@@ -157,26 +151,24 @@ mod rollout;
 
 fn tire_tables() -> Result<[Vec<u8>; 2], &'static str> {
     Ok([
-        cu_lut::encode(
-            [Axis {
-                min: 0.,
-                max: 40.,
-                count: 161,
-            }],
+        tires::Gain::encode(
+            [Force::default()],
+            [Force::new::<newton>(40.)],
+            [161],
             |[load]| {
-                [
-                    drivetrain::cornering_gain(true, load),
-                    drivetrain::cornering_gain(false, load),
-                ]
+                [true, false].map(|front| {
+                    tires::CorneringGain::from_coherent(drivetrain::cornering_gain(
+                        front,
+                        load.raw(),
+                    ))
+                })
             },
         )?,
-        cu_lut::encode(
-            [Axis {
-                min: 0.,
-                max: 2.5,
-                count: 251,
-            }],
-            |[demand]| [drivetrain::traction(demand)],
+        tires::Traction::encode(
+            [Ratio::default()],
+            [Ratio::new::<ratio>(2.5)],
+            [251],
+            |[demand]| [Ratio::new::<ratio>(drivetrain::traction(demand.raw()))],
         )?,
     ])
 }
@@ -204,15 +196,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let probe = [7., 0., 0., 0., 1.];
     let initial = pad.measure(probe);
     assert!(initial[6] > 0. && pad.measure([7., 0., 0., 0., -1.])[6] < 0.);
-    let nodes: u32 = AXES.iter().map(|axis| axis.count).product();
+    let nodes: u32 = COUNTS.iter().product();
     println!("Sampling {nodes} skidpad responses at {HZ} Hz over {TICKS} ticks each");
-    let raw = cu_lut::encode(AXES, |point| pad.measure(point))?;
+    let (min, max) = envelope();
+    let raw = Skidpad::encode(min, max, COUNTS, |point| {
+        Response::from_coherent(pad.measure(point.coherent()))
+    })?;
+    let (min, max) = (min.coherent(), max.coherent());
     assert_eq!(
         initial,
         pad.measure(probe),
         "trial state leaked between samples"
     );
-    let table = Lut::<5, 13>::from_bytes(&raw)?;
+    let table = Skidpad::from_bytes(&raw)?;
     // Independent trials inside cells using a deterministic Halton sequence.
     let mut squares = [0f64; 13];
     const CHECKS: usize = 256;
@@ -220,10 +216,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let point = std::array::from_fn(|i| {
             let base = [2, 3, 5, 7, 11][i];
             let t = halton(sample, base);
-            AXES[i].min + t * (AXES[i].max - AXES[i].min)
+            min[i] + t * (max[i] - min[i])
         });
-        let mut predicted = [0.; 13];
-        assert!(table.sample(&point, &mut predicted));
+        let mut predicted = Response::from_coherent([0.; 13]);
+        assert!(table.sample(&Maneuver::from_coherent(point), &mut predicted));
+        let predicted = predicted.coherent();
         let actual = pad.measure(point);
         for i in 0..13 {
             let error = f64::from(predicted[i] - actual[i]);
@@ -248,8 +245,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "wheel_radius_m": drivetrain::RADIUS,
         },
         "hz": HZ, "ticks": TICKS,
-        "inputs": ["speed_m_s","sideslip_deg","yaw_rate_rad_s","steer_normalized","pedal_normalized"],
-        "axes_min_max_count": AXES.map(|a| (a.min,a.max,a.count)),
+        "inputs": ["speed_m_s","sideslip_rad","yaw_rate_rad_s","steer_normalized","pedal_normalized"],
+        "axes_min_max_count": std::array::from_fn::<_,5,_>(|i| (min[i],max[i],COUNTS[i])),
         "outputs": ["forward_m","left_m","yaw_rad","body_forward_m_s","body_left_m_s","yaw_rate_rad_s","mean_forward_m_s2","mean_left_m_s2","mean_yaw_rad_s2","fl_m_s","fr_m_s","rl_m_s","rr_m_s"],
         "validation_samples": CHECKS,"validation_rms": rms,
     });

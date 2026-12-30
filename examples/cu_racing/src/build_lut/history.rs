@@ -27,8 +27,14 @@ impl Errors {
 
 pub(super) fn run(pad: &mut Pad, directory: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let bytes = std::fs::read(directory.join("skidpad.lut"))?;
-    let lut = Lut::<5, 13>::from_bytes(&bytes)?;
-    if lut.axes() != &AXES {
+    let lut = Skidpad::from_bytes(&bytes)?;
+    let (min, max) = envelope();
+    if lut.axis::<0>() != (min.0, max.0, COUNTS[0])
+        || lut.axis::<1>() != (min.1, max.1, COUNTS[1])
+        || lut.axis::<2>() != (min.2, max.2, COUNTS[2])
+        || lut.axis::<3>() != (min.3, max.3, COUNTS[3])
+        || lut.axis::<4>() != (min.4, max.4, COUNTS[4])
+    {
         return Err("Unexpected skidpad axes".into());
     }
     let mut errors: [Errors; 7] = Default::default();
@@ -38,7 +44,7 @@ pub(super) fn run(pad: &mut Pad, directory: &Path) -> Result<(), Box<dyn std::er
         let signed = |base| 2. * halton(n, base) - 1.;
         let first = pad.measure([
             9. + 5. * signed(2),
-            25. * signed(3),
+            (25. * signed(3)).to_radians(),
             3. * signed(5),
             signed(7),
             signed(11),
@@ -52,13 +58,13 @@ pub(super) fn run(pad: &mut Pad, directory: &Path) -> Result<(), Box<dyn std::er
         let velocity = frame * body.get::<LinearVelocity>().unwrap().0;
         let point = [
             velocity.x.hypot(velocity.z),
-            (-velocity.x).atan2(-velocity.z).to_degrees(),
+            (-velocity.x).atan2(-velocity.z),
             first[5],
             steer,
             pedal,
         ];
-        let mut predicted = [0.; 13];
-        if !lut.sample(&point, &mut predicted) {
+        let mut predicted = Response::from_coherent([0.; 13]);
+        if !lut.sample(&Maneuver::from_coherent(point), &mut predicted) {
             continue;
         }
         let car = body.get::<Car>().unwrap();
@@ -82,7 +88,7 @@ pub(super) fn run(pad: &mut Pad, directory: &Path) -> Result<(), Box<dyn std::er
             -local.x,
             body.get::<AngularVelocity>().unwrap().y,
         ];
-        errors[0].record(&predicted, &actual);
+        errors[0].record(&predicted.coherent(), &actual);
         let mut current = drivetrain::Drivetrain::default();
         current.speed = -velocity.z;
         current.current = motor.current;

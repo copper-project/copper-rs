@@ -1,7 +1,9 @@
 //! Open-loop rigid body on a horizontal plane. No ECS, ray casts or track data.
 use super::*;
 use car::{Aerodynamics, Alignment, DAMPING, INERTIA, MASS, MU, SPRING};
-use tires::Tires;
+use cu29::units::si::f32::{Angle, Force, Ratio};
+use cu29::units::si::{angle::radian, force::newton, ratio::ratio};
+use tires::{CorneringGain, Tires};
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct State {
@@ -18,8 +20,8 @@ struct Patch {
     arm: Vec3,
     forward: Vec3,
     velocity: Vec2,
-    load: f32,
-    lateral: f32,
+    load: Force,
+    lateral: Ratio,
 }
 
 impl State {
@@ -67,8 +69,8 @@ impl State {
             }
             p.arm = arm - up * length;
             let v = self.velocity + self.omega.cross(p.arm);
-            p.load = (SPRING * (rest - length) - DAMPING * v.y).max(0.);
-            let mut gain = [0.; 2];
+            p.load = Force::new::<newton>((SPRING * (rest - length) - DAMPING * v.y).max(0.));
+            let mut gain = [CorneringGain::default(); 2];
             if !tires.gain.sample(&[p.load], &mut gain) {
                 return Err("Wheel load outside calibration");
             }
@@ -77,7 +79,8 @@ impl State {
                 .with_y(0.)
                 .normalize();
             p.velocity = Vec2::new(v.dot(p.forward), v.dot(p.forward.cross(Vec3::Y)));
-            p.lateral = -gain[i / 2] * (p.velocity.y / p.velocity.x.abs().max(1.)).atan();
+            let slip = Angle::new::<radian>((p.velocity.y / p.velocity.x.abs().max(1.)).atan());
+            p.lateral = gain[i / 2] * -slip;
         }
 
         // Hold road velocities fixed while advancing electrical and differential modes.
@@ -89,21 +92,20 @@ impl State {
             let speeds = self.motor.wheel_speeds();
             let forces = std::array::from_fn(|i| {
                 let p = &patches[i];
-                if p.load == 0. {
+                if p.load == Force::default() {
                     return 0.;
                 }
                 let tread = p.velocity - Vec2::X * speeds[i];
-                let demand = Vec2::new(-10. * tread.x / p.velocity.x.abs().max(1.), p.lateral);
+                let demand =
+                    Vec2::new(-10. * tread.x / p.velocity.x.abs().max(1.), p.lateral.raw());
                 let f = drivetrain::combined_force(demand, tread, p.velocity.length(), |x| {
                     // Full sliding friction is constant beyond the last knot.
-                    let mut value = [0.];
-                    assert!(
-                        tires
-                            .traction
-                            .sample(&[x.min(tires.traction.axes()[0].max)], &mut value)
-                    );
-                    value[0]
-                }) * (MU * p.load);
+                    let (_, limit, _) = tires.traction.axis::<0>();
+                    let demand = Ratio::new::<ratio>(x.min(limit.raw()));
+                    let mut value = [Ratio::default()];
+                    assert!(tires.traction.sample(&[demand], &mut value));
+                    value[0].raw()
+                }) * (MU * p.load.raw());
                 sum[i] += f;
                 f.x
             });
@@ -113,7 +115,7 @@ impl State {
         let mut force = drag + lift + gravity * MASS;
         let mut torque = (-nose * aero.center_z).cross(lift);
         for (p, f) in patches.iter().zip(sum) {
-            let tire = Vec3::Y * p.load
+            let tire = Vec3::Y * p.load.raw()
                 + (p.forward * f.x + p.forward.cross(Vec3::Y) * f.y) / STEPS as f32;
             force += tire;
             torque += p.arm.cross(tire);

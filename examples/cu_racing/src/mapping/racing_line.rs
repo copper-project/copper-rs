@@ -120,19 +120,29 @@ fn is_narrow_gate(road: &[Section], i: usize) -> bool {
 
 impl LapModel {
     fn calibrated() -> Self {
-        let table = crate::SkidpadResponses::embedded().table;
-        let axis = table.axes()[0];
+        use cu29::units::si::f32::{Acceleration, Velocity};
+        use cu29::units::si::velocity::meter_per_second;
+
+        let table = crate::Responses::TABLE;
+        let (min, max, _) = table.axis::<0>();
+        // Forward acceleration along speed, with zero slip, yaw rate and steering.
+        let forward = table.channel::<6>();
+        let curves = [0, 4].map(|pedal| {
+            forward
+                .line::<0>([4, 2, 2, pedal])
+                .expect("skidpad pedal plane")
+        });
         let acceleration = std::array::from_fn(|i| {
-            let speed = axis.min.lerp(axis.max, i as f32 / 15.);
-            [-1., 1.].map(|pedal| {
-                let mut response = [0.; 13];
-                assert!(table.sample(&[speed, 0., 0., 0., pedal], &mut response));
-                // Mean body-forward acceleration in the embedded calibration.
-                response[6]
+            let speed =
+                Velocity::new::<meter_per_second>(min.raw().lerp(max.raw(), i as f32 / 15.));
+            curves.each_ref().map(|curve| {
+                let mut ax = [Acceleration::default()];
+                assert!(curve.sample(&[speed], &mut ax));
+                ax[0].raw()
             })
         });
         Self {
-            speeds: [axis.min, axis.max],
+            speeds: [min.raw(), max.raw()],
             acceleration,
         }
     }
