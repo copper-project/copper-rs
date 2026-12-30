@@ -1,6 +1,39 @@
 //! Differentiate the multilinear weights while visiting each corner once.
 
-use crate::Float;
+use crate::{Column, Float};
+use core::marker::PhantomData;
+use cu29::units::{Per, Quantity};
+
+/// A coherent derivative matrix whose partials retain the input and output units.
+pub struct Jacobian<I, O, const D: usize, const C: usize, Q = f32> {
+    pub(crate) values: [[Q; D]; C],
+    marker: PhantomData<fn(I) -> O>,
+}
+
+impl<I, O, const D: usize, const C: usize, Q: Float> Default for Jacobian<I, O, D, C, Q> {
+    fn default() -> Self {
+        Self {
+            values: [[Q::ZERO; D]; C],
+            marker: PhantomData,
+        }
+    }
+}
+
+impl<I, O, const D: usize, const C: usize, Q: Float> Jacobian<I, O, D, C, Q> {
+    /// Select output channel K differentiated with respect to axis A.
+    pub fn partial<const K: usize, const A: usize>(&self) -> Per<O::Unit, I::Unit>
+    where
+        I: Column<A>,
+        O: Column<K>,
+        I::Unit: Quantity<Scalar = Q>,
+        O::Unit: Quantity<Scalar = Q>,
+    {
+        const {
+            assert!(K < C && A < D);
+        }
+        Per::from_coherent(self.values[K][A])
+    }
+}
 
 // The prefix and suffix products omit one factor without ever dividing by a
 // fraction. At a knot that factor can be zero even when the slope is nonzero.
@@ -10,10 +43,10 @@ pub(crate) fn reduce<Q: Float, const D: usize, const C: usize>(
     fractions: &[Q; D],
     widths: &[Q; D],
     read: impl Fn(usize, usize) -> Q,
-    out: &mut [Q; C],
+    out: &mut impl crate::Channels<Q, C>,
     jacobian: &mut [[Q; D]; C],
 ) {
-    out.fill(Q::ZERO);
+    out.each(|_, v| *v = Q::ZERO);
     jacobian.fill([Q::ZERO; D]);
     for corner in 0..1usize << D {
         let mut offset = base;
@@ -37,13 +70,13 @@ pub(crate) fn reduce<Q: Float, const D: usize, const C: usize>(
             partials[i] *= suffix;
             suffix *= factors[i];
         }
-        for (c, value) in out.iter_mut().enumerate() {
+        out.each(|c, value| {
             let sample = read(offset, c);
             *value += weight * sample;
             for (derivative, &partial) in jacobian[c].iter_mut().zip(&partials) {
                 *derivative += partial * sample;
             }
-        }
+        });
     }
     for row in jacobian {
         for (derivative, &width) in row.iter_mut().zip(widths) {

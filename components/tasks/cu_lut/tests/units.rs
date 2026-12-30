@@ -74,3 +74,21 @@ fn typed_grid_reuses_search() {
     cell.sample(&ratios, &mut out).unwrap();
     assert_eq!(out[0].raw(), 0.5);
 }
+
+#[test]
+fn typed_slope_is_per_radian() {
+    use cu_lut::Jacobian;
+    type Curve<'a> = Table<'a, [Angle; 1], [Force; 1], 1, 1>;
+    let x = Angle::new::<degree>(1.);
+    let bytes = Curve::encode([Angle::default()], [x], [2], |[a]| {
+        [Force::new::<newton>(a.get::<degree>())]
+    })
+    .unwrap();
+    let curve = Curve::from_bytes(&bytes).unwrap();
+    let mut jac = Jacobian::default();
+    let mut force = [Force::default()];
+    assert!(curve.sample_with_jacobian(&[x], &mut force, &mut jac));
+    let slope: Per<Force, Angle> = jac.partial::<0, 0>();
+    assert_eq!(Per::<Force, Angle>::SYMBOLS, ["N", "rad"]);
+    assert!((slope.coherent() - 180. / core::f32::consts::PI).abs() < 1e-4);
+}

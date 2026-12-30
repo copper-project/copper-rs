@@ -152,12 +152,20 @@ impl<Q: Float, const D: usize, const C: usize> Image<'_, Q, Q, D, C> {
         out: &mut [Q; C],
         jacobian: &mut [[Q; D]; C],
     ) -> bool {
+        self.differentiate(|i| point[i], out, jacobian)
+    }
+    pub(crate) fn differentiate(
+        &self,
+        point: impl Fn(usize) -> Q,
+        out: &mut impl crate::Channels<Q, C>,
+        jacobian: &mut [[Q; D]; C],
+    ) -> bool {
         let mut base = self.base;
         let mut fractions = [Q::ZERO; D];
         let mut widths = [Q::ZERO; D];
         for i in 0..D {
             let axis = self.axes[i];
-            let Some((lower, t)) = axis.locate(point[i]) else {
+            let Some((lower, t)) = axis.locate(point(i)) else {
                 return false;
             };
             base += lower * self.strides[i];

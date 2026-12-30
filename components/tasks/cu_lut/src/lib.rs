@@ -6,6 +6,7 @@ mod field;
 mod grid;
 mod image;
 mod jacobian;
+pub use jacobian::Jacobian;
 mod kernel;
 mod layout;
 mod scalar;

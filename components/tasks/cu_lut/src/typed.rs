@@ -429,3 +429,47 @@ impl<I, const D: usize, Q: Float> PhysicalCell<'_, I, D, Q> {
         self.interpolate::<Linear, _, C>(field, out)
     }
 }
+
+impl<I: Row<Q, D>, O: Row<Q, C>, const D: usize, const C: usize, Q: Float>
+    Table<'_, I, O, D, C, Q>
+{
+    /// Compute values and all coherent partials in a single pass.
+    pub fn sample_with_jacobian(
+        &self,
+        point: &I,
+        out: &mut O,
+        jacobian: &mut crate::Jacobian<I, O, D, C, Q>,
+    ) -> bool {
+        self.image
+            .differentiate(|i| point.read(i), &mut Output(out), &mut jacobian.values)
+    }
+}
+
+impl<I, const D: usize, Q: Float> PhysicalCell<'_, I, D, Q> {
+    /// Reuse the search to differentiate a field on the same grid.
+    pub fn sample_with_jacobian<O: Row<Q, C>, const C: usize>(
+        &self,
+        field: &PhysicalField<'_, I, O, D, C, Q>,
+        out: &mut O,
+        jacobian: &mut crate::Jacobian<I, O, D, C, Q>,
+    ) -> Result<(), &'static str> {
+        let cell = &self.cell;
+        if !core::ptr::eq(cell.grid, &field.grid.grid) {
+            return Err("Field belongs to a different grid");
+        }
+        let widths = core::array::from_fn(|i| {
+            let axis = cell.grid.axes[i];
+            axis.width((cell.base / cell.grid.strides[i]) % axis.count())
+        });
+        crate::jacobian::reduce(
+            cell.base,
+            &cell.grid.strides,
+            &cell.fractions,
+            &widths,
+            |n, c| field.nodes[n].read(c),
+            &mut Output(out),
+            &mut jacobian.values,
+        );
+        Ok(())
+    }
+}
