@@ -23,7 +23,7 @@ use std::time::Duration;
 #[command(about = "Sample dry skidpad responses and validate interpolation against the plant")]
 struct Args {
     /// Write a separate campaign here instead of replacing the embedded assets.
-    #[arg(long, default_value = concat!(env!("CARGO_MANIFEST_DIR"), "/assets"))]
+    #[arg(long, default_value = "assets")]
     output_dir: PathBuf,
     /// Regenerate in memory and fail on stale assets without writing.
     #[arg(long, conflicts_with = "history")]
@@ -144,7 +144,6 @@ impl Pad {
 
 #[path = "build_lut/history.rs"]
 mod history;
-#[path = "build_lut/predictor.rs"]
 mod predictor;
 #[path = "build_lut/rollout.rs"]
 mod rollout;

@@ -12,8 +12,8 @@
     ],
     includes: [
         (path: "sensors.ron"),
-        (path: "mpcc.ron", when: Not(Feature("pursuit"))),
-        (path: "pursuit.ron", when: Feature("pursuit")),
+        (path: "race.ron", params: {"controller": "Mpcc"}, when: Not(Feature("pursuit"))),
+        (path: "race.ron", params: {"controller": "PurePursuit"}, when: Feature("pursuit")),
     ],
     logging: (section_size_mib: 1, enable_keyframe_logging: false),
     tasks: [

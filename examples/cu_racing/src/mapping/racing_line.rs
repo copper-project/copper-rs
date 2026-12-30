@@ -625,8 +625,10 @@ pub(crate) fn check(road: &[Section], line: &[Vec3]) {
     };
     let reference = bending(&road.iter().map(|s| s.center).collect::<Vec<_>>());
     let optimized = bending(line);
-    eprintln!("Squared heading change {reference:.3} -> {optimized:.3}");
-    assert!(optimized < reference);
+    assert!(
+        optimized < reference,
+        "squared heading change {reference:.3} -> {optimized:.3}"
+    );
 }
 
 #[test]

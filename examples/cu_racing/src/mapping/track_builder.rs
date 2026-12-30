@@ -130,6 +130,9 @@ impl TrackBuilder {
 /// Deliver the corrected pose and shared centerline once, on the first race sample.
 #[derive(Default, Reflect, serde::Serialize, serde::Deserialize)]
 pub struct RaceMap {
+    #[cfg(test)]
+    #[serde(skip)]
+    pub(crate) fixed_line: bool,
     #[reflect(ignore)]
     track: Option<CompletedTrack>,
 }
@@ -138,7 +141,7 @@ freeze_state!(RaceMap);
 pub fn finish_survey(old: &mut TrackBuilder, next: &mut RaceMap) -> CuResult<()> {
     let mut track = old.completed.take().ok_or("Survey has not closed")?;
     #[cfg(test)]
-    if std::env::var_os("COPPER_LAGUNA_FIXED_LINE").is_some() {
+    if next.fixed_line {
         track.line = Some(Arc::new(super::racing_line::solve(&track.road)));
         next.track = Some(track);
         return Ok(());
@@ -165,6 +168,12 @@ impl CuTask for RaceMap {
         map.tov = input.tov;
         search.tov = input.tov;
         let track = self.track.take();
+        #[cfg(test)]
+        if self.fixed_line {
+            *map.payload_mut() = track;
+            search.clear_payload();
+            return Ok(());
+        }
         let ticks = ctx.cl_id();
         *search.payload_mut() = if let Some(track) = &track {
             Some(LineSearchRequest::Start(track.clone()))

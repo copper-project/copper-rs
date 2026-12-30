@@ -10,7 +10,7 @@
         (
             id: "race",
             missions: ["race"],
-            type: "crate::mapping::control::PurePursuit",
+            type: "crate::mapping::control::{{controller}}",
             streaming: (replay: reconstruct),
         ),
     ],

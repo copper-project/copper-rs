@@ -34,7 +34,6 @@ clap.workspace = true
 cu-lut.workspace = true
 serde = { workspace = true, features = ["rc"] }
 bincode = { workspace = true, features = ["serde"] }
-cu-racing-driver = { path = "driver" }
 cu29 = { workspace = true, features = ["logstream"] }
 cu29-export.workspace = true
 cu29-logstream-udp = { workspace = true, optional = true }
@@ -50,7 +49,6 @@ serialport.workspace = true
 tempfile.workspace = true
 cu-serial.workspace = true
 cu-lut = { workspace = true, features = ["std"] }
-clap.workspace = true
 blake3.workspace = true
 serde_json.workspace = true
 

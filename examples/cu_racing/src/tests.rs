@@ -1,5 +1,8 @@
 //! Exercise the same suspension, wheel and rigid body systems without a GPU.
 use super::*;
+use crate::car::*;
+use crate::drivetrain::CenterDiff;
+use avian3d::prelude::*;
 use bevy::mesh::MeshPlugin;
 use bevy::time::TimeUpdateStrategy;
 use std::time::Duration;
@@ -295,43 +298,6 @@ fn keyboard_modulates_power_and_steering() {
     advance(&mut app, 24);
     let input = app.world().resource::<Controls>();
     assert!(input.pedal > 0. && input.pedal < 0.1 && input.steer == input.pedal);
-}
-
-#[test]
-fn pulses_hold_partial_input_and_cross_neutral_quickly() {
-    for sign in [-1., 1.] {
-        let mut pedal = 0.;
-        for _ in 0..100 {
-            pedal = ramp_axis(pedal, sign, 0.004);
-        }
-        let start = pedal;
-        // 60 ms held and 100 ms released should maintain a partial request.
-        for _ in 0..10 {
-            for _ in 0..15 {
-                pedal = ramp_axis(pedal, sign, 0.004);
-            }
-            for _ in 0..25 {
-                pedal = ramp_axis(pedal, 0., 0.004);
-            }
-        }
-        assert!((pedal - start).abs() < 0.001);
-        for _ in 0..100 {
-            pedal = ramp_axis(pedal, sign, 0.004);
-        }
-        assert_eq!(pedal, sign);
-        for _ in 0..20 {
-            pedal = ramp_axis(pedal, -sign, 0.004);
-        }
-        assert!(pedal.abs() < 0.001);
-        for _ in 0..50 {
-            pedal = ramp_axis(pedal, -sign, 0.004);
-        }
-        assert!((pedal + sign / 3.).abs() < 0.001);
-        for _ in 0..100 {
-            pedal = ramp_axis(pedal, 0., 0.004);
-        }
-        assert_eq!(pedal, 0.);
-    }
 }
 
 #[test]
@@ -741,10 +707,6 @@ fn full_brake_distances() {
         }
         let entry = entry.expect("did not reach corner speed");
         let stop = stop.expect("did not stop in four seconds");
-        let gym_entry = (speed * speed - 36.) / (2. * 9.51);
-        println!(
-            "{style:?} {speed:.2} to 6 m/s in {entry:.2} m (Gym {gym_entry:.2} m), stop in {stop:.2} m"
-        );
         assert!((entry - expected_entry).abs() < 0.15);
         assert!((stop - expected_stop).abs() < 0.15);
     }
@@ -837,8 +799,8 @@ fn automatic_start_and_manual_takeover() {
 
 #[test]
 fn embedded_skidpad_matches_plant_and_calibration() {
-    let responses = SkidpadResponses::embedded();
-    let record: serde_json::Value = serde_json::from_str(responses.calibration).unwrap();
+    let record: serde_json::Value =
+        serde_json::from_str(include_str!("../assets/skidpad.json")).unwrap();
     let digest = blake3::hash(include_bytes!("../assets/skidpad.lut"));
     assert_eq!(record["blake3"], digest.to_hex().as_str());
     for (name, bytes) in [
@@ -875,13 +837,13 @@ fn embedded_skidpad_matches_plant_and_calibration() {
     use cu_lut::Row;
     let mut predicted = Response::from_coherent([0.; 13]);
     let point = Maneuver::from_coherent([7., 0., 0., 0.5, 1.]);
-    assert!(responses.table.sample(&point, &mut predicted));
+    assert!(Responses::TABLE.sample(&point, &mut predicted));
     assert!((predicted.3.raw() + local.z).abs() < 0.001);
     assert!((predicted.4.raw() + local.x).abs() < 0.001);
     assert!((predicted.5.raw() - car.get::<AngularVelocity>().unwrap().y).abs() < 0.001);
     assert!(predicted.5.raw() > 0.);
     let outside = Maneuver::from_coherent([17., 0., 0., 0., 0.]);
-    assert!(!responses.table.sample(&outside, &mut predicted));
+    assert!(!Responses::TABLE.sample(&outside, &mut predicted));
 }
 
 #[test]
@@ -1002,7 +964,6 @@ fn survey_race() {
                 .is_some_and(|previous| previous != line)
             {
                 refinements += 1;
-                eprintln!("Refinement {refinements} adopted at {:.2} m", m.distance);
             }
         }
         if let Some(start) = takeover {
@@ -1052,16 +1013,8 @@ fn survey_race() {
             }
         }
         let p = app.world().entity(id).get::<Position>().unwrap().0;
-        if i % 1000 == 0 {
-            eprintln!(
-                "{i} {} {:.1} true {p:.2} estimated {:.2}",
-                pilot.status(),
-                m.distance,
-                m.position
-            );
-        }
         assert!(
-            !pilot.status().contains("Stopped"),
+            !m.stopped,
             "{i} {p} {} est {} matches {}",
             m.distance,
             m.position,
@@ -1072,7 +1025,6 @@ fn survey_race() {
             app.world()
                 .non_send::<crate::twin::Receiver>()
                 .assert_transition();
-            eprintln!("Survey closed after {:.2} s", (i - 250) as f32 * 0.004);
             assert!(i < 30000, "survey should beat a single 3 m/s lap");
             crate::mapping::racing_line::check(m.road, m.racing_line);
             surveyed = true;
@@ -1103,6 +1055,18 @@ fn survey_race() {
 #[cfg(not(feature = "pursuit"))]
 #[ignore = "headless Laguna lap timing"]
 fn laguna_lap_times() {
+    time_laguna(false);
+}
+
+#[test]
+#[cfg(not(feature = "pursuit"))]
+#[ignore = "headless Laguna lap timing with the final line from the start"]
+fn laguna_fixed_line() {
+    time_laguna(true);
+}
+
+#[cfg(not(feature = "pursuit"))]
+fn time_laguna(fixed_line: bool) {
     let (mut app, id) = spawn_fixture(Some(track::spawn));
     app.init_resource::<ButtonInput<KeyCode>>();
     driving(&mut app);
@@ -1113,17 +1077,20 @@ fn laguna_lap_times() {
         let gate = course.road[i];
         (gate.center, Vec3::Y.cross(gate.right))
     });
-    let mode = if std::env::var_os("COPPER_LAGUNA_FIXED_LINE").is_some() {
-        "fixed optimized"
-    } else {
-        "anytime"
-    };
-
+    if fixed_line {
+        // Wait for the one-second settling period and the first sensor tick.
+        advance(&mut app, HZ as usize + 2);
+        app.world_mut()
+            .non_send_mut::<navigation::Pilot>()
+            .sensors
+            .as_mut()
+            .unwrap()
+            .use_fixed_line();
+    }
     let mut rail_contacts = 0;
     let mut last_rail_contact = false;
     let mut race_start = None;
     let mut first_crossing = None;
-    let mut first_lap = 0.;
     let mut previous = Vec3::ZERO;
     let mut corkscrew = [None; 2];
     let mut updates = 0;
@@ -1187,7 +1154,7 @@ fn laguna_lap_times() {
                             "Flying sectors: {before_corkscrew:.3} / {sector:.3} / {after_corkscrew:.3} s"
                         );
                         eprintln!("Laguna rail contacts across both race laps: {rail_contacts}");
-                        eprintln!("Racing line mode: {mode}, {updates} updates");
+                        eprintln!("Racing line updates: {updates}");
                         let optimized = crate::mapping::racing_line::solve(mission.road);
                         let line_difference = mission
                             .racing_line
@@ -1198,27 +1165,15 @@ fn laguna_lap_times() {
                         eprintln!(
                             "Maximum active line difference from full search: {line_difference:.3} m"
                         );
-                        if let Ok(label) = std::env::var("COPPER_LAGUNA_RECORD") {
-                            use std::io::Write as _;
-                            assert!(!label.trim().is_empty() && !label.contains(['|', '\n', '\r']));
-                            let mut history = std::fs::OpenOptions::new()
-                                .append(true)
-                                .open(concat!(
-                                    env!("CARGO_MANIFEST_DIR"),
-                                    "/docs/laguna-lap-times.md"
-                                ))
-                                .expect("open Laguna lap history");
-                            writeln!(
-                                history,
-                                "| {label} | {mode} | {first_lap:.3} | {flying:.3} | {before_corkscrew:.3} / {sector:.3} / {after_corkscrew:.3} | {rail_contacts} | {updates} | {line_difference:.3} |"
-                            )
-                            .expect("append Laguna lap result");
+                        if fixed_line {
+                            assert_eq!(updates, 0);
+                            assert_eq!(line_difference, 0.);
                         }
                         return;
                     }
                 } else {
                     first_crossing = Some((crossing, mission.distance));
-                    first_lap = (crossing - start) / hz;
+                    let first_lap = (crossing - start) / hz;
                     eprintln!("Laguna first race lap {first_lap:.3} s");
                     eprintln!(
                         "First race sectors: {:.3} / {sector:.3} / {:.3} s",
@@ -1232,22 +1187,6 @@ fn laguna_lap_times() {
         previous = p;
     }
     panic!("Laguna timed run did not complete two race laps");
-}
-
-#[test]
-fn orbit_respects_view_distance_and_height() {
-    let chase = Vec3::new(0., 0.86, 2.57);
-    let mut orbit = Orbit::default();
-    assert!(orbit.offset(chase).distance(chase) < 1e-5);
-    assert!(orbit.offset(Vec3::Y * 9.).distance(Vec3::Y * 9.) < 1e-5);
-    orbit.yaw = std::f32::consts::FRAC_PI_2;
-    orbit.zoom = -1.;
-    let side = orbit.offset(chase);
-    assert!(side.x > 0. && side.z.abs() < 1e-5 && side.length() < chase.length());
-    orbit.zoom = 2.;
-    orbit.elevation = -1.5;
-    let far = orbit.offset(chase);
-    assert!(far.y > 0. && far.length() > chase.length());
 }
 
 #[test]

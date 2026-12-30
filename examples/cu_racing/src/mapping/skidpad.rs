@@ -157,7 +157,7 @@ impl Maneuver {
                 let local = pose.q.inverse() * Vec3::new(offset.x, 0., offset.y);
                 let steer = (-2. * (crate::car::LF + crate::car::LR) * local.x)
                     .atan2(local.xz().length_squared())
-                    / 0.4189;
+                    / crate::car::STEERING_LOCK.raw();
                 let target_speed = (2. * remaining).sqrt().clamp(0.30, 1.6);
                 let pedal = 0.04 + 0.55 * (target_speed + pose.body_velocity().z);
                 Some(Controls {

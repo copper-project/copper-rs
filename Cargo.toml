@@ -163,7 +163,6 @@ members = [
   "examples/cu_python_task_demo",
   "examples/cu_run_in_sim",
   "examples/cu_racing",
-  "examples/cu_racing/driver",
   "examples/cu_rp_balancebot",
   "examples/cu_standalone_structlog",
   "examples/cu_zenoh",

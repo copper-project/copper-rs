@@ -215,45 +215,35 @@ mod tests {
     use super::*;
     use crate::twin::Receiver;
 
-    // Run the sender in another address space. Force RaptorQ recovery for
-    // metadata and both lifecycle events, and RLC recovery for sensor data.
+    fn send_survey(peer: SocketAddr) {
+        let tx = Publisher::new(peer).unwrap();
+        let mut sensors = crate::lidar::Sensors::new(
+            bevy::prelude::Vec3::ZERO,
+            std::sync::Arc::new(std::sync::Mutex::new(cu29::prelude::NoopLogger::new())),
+            Some(tx),
+        )
+        .unwrap();
+        for _ in 0..12 {
+            sensors
+                .tick(
+                    None,
+                    cu_vesc::Feedback {
+                        accel_g: [0., 0., 1.],
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+    }
+
+    // Drop source packets to force RaptorQ recovery of metadata and
+    // lifecycle events and RLC recovery of sensor data over UDP.
     #[test]
     fn remote_twin_recovers_lost_telemetry() {
-        const PORT: &str = "CU_RACING_TEST_RECEIVER_PORT";
-        if let Ok(port) = std::env::var(PORT) {
-            let tx =
-                Publisher::new((Ipv4Addr::LOCALHOST, port.parse::<u16>().unwrap()).into()).unwrap();
-            let mut sensors = crate::lidar::Sensors::new(
-                bevy::prelude::Vec3::ZERO,
-                std::sync::Arc::new(std::sync::Mutex::new(cu29::prelude::NoopLogger::new())),
-                Some(tx),
-            )
-            .unwrap();
-            for _ in 0..12 {
-                sensors
-                    .tick(
-                        None,
-                        cu_vesc::Feedback {
-                            accel_g: [0., 0., 1.],
-                            ..Default::default()
-                        },
-                    )
-                    .unwrap();
-            }
-            return;
-        }
         let mut link = Link::bind((Ipv4Addr::LOCALHOST, 0).into()).unwrap();
         let mut viewer = Receiver::default();
         for _ in 0..3 {
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "twin::link::tests::remote_twin_recovers_lost_telemetry",
-                ])
-                .env(PORT, link.address().port().to_string())
-                .status()
-                .unwrap();
-            assert!(status.success());
+            send_survey(link.address());
             let previous = viewer.identity;
             let mut lost_manifest = false;
             let mut lost_capture = false;

@@ -337,7 +337,7 @@ pub(super) fn update(
             Reading::Road => format!("{:3.0} km/h", speed * 3.6),
             Reading::Rack => format!(
                 "{:+.1}° {:+4.0}%",
-                (steer * 0.4189).to_degrees(),
+                (steer * crate::car::STEERING_LOCK.raw()).to_degrees(),
                 steer * 100.
             ),
             Reading::Pedal => {

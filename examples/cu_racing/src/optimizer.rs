@@ -1,14 +1,10 @@
-//! Two-second shooting controller for the visual simulator and lap campaigns.
-use crate::car::Controls;
+//! MPCC searches steering and pedal inputs over a two-second horizon.
+use crate::car::{Aerodynamics, Alignment, Controls, HZ, START, STEERING_LOCK};
+use crate::mapping::localization::VehicleState;
 use crate::mapping::racing_line::Reference;
-use crate::{
-    SkidpadResponses,
-    car::{Aerodynamics, Alignment, START},
-    predictor::State,
-    tires::Tires,
-};
+use crate::predictor::State;
+use crate::tires::Tires;
 use bevy::prelude::{Quat, Vec3, Vec3Swizzles};
-use cu_racing_driver::track::Drive;
 use cu29::units::si::angle::radian;
 use cu29::units::si::f32::Angle;
 
@@ -26,17 +22,38 @@ pub(crate) struct Model {
 impl Default for Model {
     fn default() -> Self {
         Self {
-            tires: SkidpadResponses::embedded().tires,
+            tires: Tires::new(
+                include_bytes!("../assets/gain.lut"),
+                include_bytes!("../assets/traction.lut"),
+            )
+            .expect("invalid tire tables"),
             aero: Aerodynamics::default(),
             alignment: Alignment::default(),
         }
     }
 }
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
-pub(crate) struct Estimate {
-    pub(crate) body: State,
-    pub(crate) pending: [Drive; 2],
+#[derive(
+    Default, Clone, Copy, serde::Serialize, serde::Deserialize, bincode::Encode, bincode::Decode,
+)]
+struct Drive {
+    angle: Angle,
+    pedal: f32,
+}
+
+impl From<Drive> for Controls {
+    fn from(command: Drive) -> Self {
+        Self {
+            steer: command.angle.raw() / STEERING_LOCK.raw(),
+            pedal: command.pedal,
+        }
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Estimate {
+    body: State,
+    pending: [Drive; 2],
 }
 
 impl Default for Estimate {
@@ -54,57 +71,55 @@ impl Default for Estimate {
         }
     }
 }
-pub(crate) fn heading(q: Quat) -> f32 {
+fn heading(q: Quat) -> f32 {
     let nose = q * Vec3::NEG_Z;
     (-nose.x).atan2(-nose.z)
 }
 impl Estimate {
-    pub(crate) fn observe(&mut self, n: &cu_racing_driver::predictor::State) {
+    fn observe(&mut self, nav: &VehicleState, yaw: f32) {
         let s = &mut self.body;
-        let delta = n.yaw - heading(s.rotation);
+        let delta = yaw - heading(s.rotation);
         let correction = Quat::from_rotation_y(delta);
         s.rotation = (correction * s.rotation).normalize();
         s.omega = correction * s.omega;
         // Correct only the rate residual. Differentiating the whole heading
         // and low-pass filtering it delays the rapid yaw change on turn-in.
-        s.omega.y += 0.3
-            * (delta.sin().atan2(delta.cos()) / cu_racing_driver::predictor::DT).clamp(-12., 12.);
-        s.position.x = -n.north;
-        s.position.z = -n.east;
+        s.omega.y += 0.3 * (delta.sin().atan2(delta.cos()) / (1. / HZ as f32)).clamp(-12., 12.);
+        s.position.x = nav.position.x;
+        s.position.z = nav.position.z;
         // Preserve predicted vertical velocity in the road frame.
-        let planar = s.rotation * Vec3::new(-n.left, 0., -n.forward);
+        let body = nav.rotation.inverse() * nav.velocity;
+        let planar = s.rotation * body.with_y(0.);
         let up = s.rotation * Vec3::Y;
         s.velocity = planar + up * ((s.velocity.y - planar.y) / up.y);
     }
-    fn try_issue<const STEPS: usize>(&mut self, c: Drive, m: &Model) -> Result<(), &'static str> {
+    fn try_issue(&mut self, c: Drive, m: &Model) -> Result<(), &'static str> {
         let [applied, next] = self.pending;
         self.pending = [next, c];
-        let input = Controls {
-            steer: applied.angle.get::<radian>() / 0.4189,
-            pedal: applied.pedal,
-        };
-        self.body
-            .tick::<STEPS>(input, &m.tires, &m.alignment, &m.aero)
+        self.body.tick::<{ crate::drivetrain::MOTOR_STEPS }>(
+            applied.into(),
+            &m.tires,
+            &m.alignment,
+            &m.aero,
+        )
     }
 }
 
-pub(crate) const FULL: usize = crate::drivetrain::MOTOR_STEPS;
-pub(crate) const FAST: usize = 4;
 // Follow each predicted position along the locally nearest road sections.
 #[derive(Clone, Copy)]
-pub(crate) struct Grade<'a> {
-    pub(crate) road: &'a [crate::track::Section],
-    pub(crate) line: &'a [Vec3],
-    pub(crate) tangents: &'a [Vec3],
-    pub(crate) gate_targets: &'a [Option<usize>],
-    pub(crate) index: usize,
+struct Grade<'a> {
+    road: &'a [crate::track::Section],
+    line: &'a [Vec3],
+    tangents: &'a [Vec3],
+    gate_targets: &'a [Option<usize>],
+    index: usize,
 }
 impl Grade<'_> {
     fn tracking_error(&self, position: Vec3) -> f32 {
         (position - self.line[self.index]).dot(self.tangents[self.index].cross(Vec3::Y))
     }
 
-    pub(crate) fn gravity(&mut self, p: Vec3) -> Vec3 {
+    fn gravity(&mut self, p: Vec3) -> Vec3 {
         let n = self.road.len();
         self.index = crate::track::nearest_station(self.road, p, self.index);
         let a = (self.index + n - 1) % n;
@@ -115,26 +130,19 @@ impl Grade<'_> {
     }
 }
 
-pub(crate) fn propagate(
+fn propagate(
     s: &mut State,
     c: Drive,
     ticks: usize,
     m: &Model,
-    grade: &mut Option<Grade>,
+    grade: &mut Grade,
 ) -> Result<(), &'static str> {
-    let input = Controls {
-        steer: c.angle.get::<radian>() / 0.4189,
-        pedal: c.pedal,
-    };
-    let dt = ticks as f32 / 250.;
-    let gravity = grade
-        .as_mut()
-        .map_or(Vec3::NEG_Y * 9.81, |g| g.gravity(s.position));
+    let input = c.into();
+    let dt = ticks as f32 / HZ as f32;
+    let gravity = grade.gravity(s.position);
     match ticks {
-        1 => s.advance::<FAST>(input, &m.tires, &m.alignment, &m.aero, dt, gravity),
-        2 => s.advance::<4>(input, &m.tires, &m.alignment, &m.aero, dt, gravity),
+        1 | 2 => s.advance::<4>(input, &m.tires, &m.alignment, &m.aero, dt, gravity),
         3 => s.advance::<6>(input, &m.tires, &m.alignment, &m.aero, dt, gravity),
-        4 => s.advance::<8>(input, &m.tires, &m.alignment, &m.aero, dt, gravity),
         _ => unreachable!(),
     }
 }
@@ -185,19 +193,20 @@ impl Default for Optimizer {
 impl Optimizer {
     pub(crate) fn drive(
         &mut self,
-        nav: &cu_racing_driver::predictor::State,
+        nav: &VehicleState,
         road: &[crate::track::Section],
         reference: &Reference,
         model: &Model,
         #[cfg(feature = "twin")] prediction: Option<&mut Vec<PredictedPose>>,
-    ) -> Option<Drive> {
+    ) -> Option<Controls> {
         if road.is_empty() || road.len() != reference.points.len() {
             return None;
         }
+        let yaw = heading(nav.rotation);
         if self.tick == 0 {
-            self.estimate.body.rotation = Quat::from_rotation_y(nav.yaw);
+            self.estimate.body.rotation = Quat::from_rotation_y(yaw);
         }
-        self.estimate.observe(nav);
+        self.estimate.observe(nav, yaw);
         if self.tick.is_multiple_of(PERIOD) {
             let mut g = Grade {
                 road,
@@ -231,8 +240,8 @@ impl Optimizer {
             self.warm.copy_within(1.., 0);
         }
         self.tick += 1;
-        self.estimate.try_issue::<FULL>(self.issued, model).ok()?;
-        Some(self.issued)
+        self.estimate.try_issue(self.issued, model).ok()?;
+        Some(self.issued.into())
     }
 }
 
@@ -317,15 +326,14 @@ fn solve(
 fn rollout(
     start: &Estimate,
     m: &Model,
-    g: Grade,
+    mut g: Grade,
     inputs: &Inputs,
     horizon: usize,
     mut trace: impl FnMut(&State),
 ) -> Result<(f32, Drive), &'static str> {
     let mut s = start.body.clone();
-    let mut grade = Some(g);
     for c in start.pending {
-        propagate(&mut s, c, 1, m, &mut grade)?;
+        propagate(&mut s, c, 1, m, &mut g)?;
     }
     let mut prev = start.pending[1];
     let mut cost = 0.;
@@ -334,7 +342,6 @@ fn rollout(
     let inset_cap = if recovering { 0.10 } else { 0. };
     let progress_weight = if recovering { 2.5 } else { 1. };
     for (i, &[trim, pedal]) in inputs.iter().take(horizon.div_ceil(PERIOD)).enumerate() {
-        let g = grade.as_mut().unwrap();
         g.gravity(s.position);
         let tangent = g.tangents[g.index];
         let right = tangent.cross(Vec3::Y);
@@ -372,7 +379,7 @@ fn rollout(
         } else {
             feedback
         };
-        let angle = (trim + steer).clamp(-0.4189, 0.4189);
+        let angle = (trim + steer).clamp(-STEERING_LOCK.raw(), STEERING_LOCK.raw());
         let c = Drive {
             angle: Angle::new::<radian>(angle),
             pedal,
@@ -392,10 +399,9 @@ fn rollout(
         };
         while ticks > 0 {
             let step = ticks.min(stride);
-            propagate(&mut s, c, step, m, &mut grade)?;
+            propagate(&mut s, c, step, m, &mut g)?;
             ticks -= step;
         }
-        let g = grade.as_mut().unwrap();
         g.gravity(s.position);
         let section = g.road[g.index];
         trace(&s);

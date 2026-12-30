@@ -281,10 +281,14 @@ impl<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static> Drop for Sens
 }
 
 impl<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static> Sensors<S, L> {
-    #[cfg(test)]
-    pub fn status(&self) -> &'static str {
-        self.app.as_ref().unwrap().view().1
+    #[cfg(all(test, not(feature = "pursuit")))]
+    pub fn use_fixed_line(&mut self) {
+        let Some(Session::Survey(_, next)) = &mut self.app else {
+            panic!("select the fixed line during survey");
+        };
+        next.inner_mut().copper_runtime_mut().tasks.1.fixed_line = true;
     }
+
     pub fn has_track(&self) -> bool {
         matches!(self.app, Some(Session::Race(_)))
     }
@@ -349,15 +353,8 @@ impl<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static> Sensors<S, L>
             let Some(Session::Survey(old, next)) = self.app.take() else {
                 unreachable!()
             };
-            #[cfg(test)]
-            let switch = std::time::Instant::now();
             let race = start_race(old.into_boxed(), next, &mut self.publisher)?;
             self.app = Some(Session::Race(race));
-            #[cfg(test)]
-            eprintln!(
-                "Prepared mission switch including UDP lifecycle output took {:?}",
-                switch.elapsed()
-            );
         }
         let clock = &self.clock;
         self.mock.increment(CuDuration::from_millis(4));

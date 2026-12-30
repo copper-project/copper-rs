@@ -34,12 +34,6 @@ impl Pilot {
     pub fn issued(&self) -> Controls {
         self.queue[self.ticks % 2]
     }
-    #[cfg(test)]
-    pub fn status(&self) -> &'static str {
-        self.sensors
-            .as_ref()
-            .map_or("AUTO   Settling", Sensors::status)
-    }
 }
 pub fn automatic_input(
     car: Single<(&Position, &Rotation, &LinearVelocity, &AngularVelocity), With<Car>>,

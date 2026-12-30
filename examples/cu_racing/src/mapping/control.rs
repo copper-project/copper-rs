@@ -1,3 +1,4 @@
+//! Refine the surveyed line and follow it with the selected controller.
 use super::{
     localization::VehicleState,
     racing_line::{Reference, Search},
@@ -53,10 +54,6 @@ impl CuAnytimeTask for LineOptimizer {
     ) -> CuResult<AnytimeStatus<Quality>> {
         out.tov = input.tov;
         if let Some(LineSearchRequest::Start(track)) = input.payload() {
-            #[cfg(test)]
-            if std::env::var_os("COPPER_LAGUNA_FIXED_LINE").is_some() {
-                return Ok(AnytimeStatus::Converged(quality_from_f32(0.)));
-            }
             self.published = track.line.clone().map(|line| (line, quality_from_f32(0.)));
             self.search = track
                 .line
@@ -109,22 +106,6 @@ impl CuAnytimeTask for LineOptimizer {
     }
 }
 
-fn select_line(
-    current: &mut Option<Arc<Reference>>,
-    track: Option<&CompletedTrack>,
-    update: Option<&RacingLine>,
-    pose: Option<&VehicleState>,
-) {
-    if let Some(track) = track {
-        *current = track.line.clone();
-    }
-    if let (Some(update), Some(pose)) = (update, pose)
-        && pose.distance.value < update.0.points.len() as f32 * STATION_SPACING
-    {
-        *current = Some(update.0.clone());
-    }
-}
-
 #[cfg(not(feature = "pursuit"))]
 mod mpcc {
     use super::*;
@@ -134,7 +115,7 @@ mod mpcc {
     #[derive(Default, Reflect)]
     pub struct Mpcc {
         #[reflect(ignore)]
-        road: Option<Road>,
+        pub(super) road: Option<Road>,
         #[reflect(ignore)]
         pub line: Option<Arc<Reference>>,
         #[reflect(ignore)]
@@ -165,58 +146,15 @@ mod mpcc {
         }
     }
     impl Mpcc {
-        fn command(&mut self, m: &VehicleState) -> Option<Controls> {
-            let body = m.rotation.inverse() * m.velocity;
-            let mut nav = cu_racing_driver::predictor::State::default();
-            nav.east = -m.position.z;
-            nav.north = -m.position.x;
-            nav.yaw = crate::optimizer::heading(m.rotation);
-            nav.forward = -body.z;
-            nav.left = -body.x;
-            let c = self.optimizer.drive(
-                &nav,
+        pub(super) fn command(&mut self, m: &VehicleState) -> Option<Controls> {
+            self.optimizer.drive(
+                m,
                 self.road.as_deref()?,
                 self.line.as_deref()?,
                 &self.model,
                 #[cfg(feature = "twin")]
                 self.prediction.as_mut(),
-            )?;
-            Some(Controls {
-                steer: c.angle.get::<cu29::units::si::angle::radian>() / 0.4189,
-                pedal: c.pedal,
-            })
-        }
-    }
-
-    impl CuTask for Mpcc {
-        type Resources<'r> = ();
-        type Input<'m> = input_msg!('m, VehicleState, CompletedTrack, RacingLine);
-        type Output<'m> = output_msg!(Controls);
-        fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
-            Ok(Self::default())
-        }
-        fn process(
-            &mut self,
-            _: &CuContext,
-            (pose, event, line): &Self::Input<'_>,
-            out: &mut Self::Output<'_>,
-        ) -> CuResult<()> {
-            out.tov = pose.tov;
-            if let Some(track) = event.payload() {
-                self.road = Some(track.road.clone());
-            }
-            select_line(
-                &mut self.line,
-                event.payload(),
-                line.payload(),
-                pose.payload(),
-            );
-            *out.payload_mut() = pose
-                .payload()
-                .filter(|s| !s.lost())
-                .and_then(|m| self.command(m));
-
-            Ok(())
+            )
         }
     }
 }
@@ -235,7 +173,7 @@ mod pursuit {
     }
     freeze_state!(PurePursuit);
     impl PurePursuit {
-        fn command(&self, m: &VehicleState) -> Option<Controls> {
+        pub(super) fn command(&self, m: &VehicleState) -> Option<Controls> {
             let line = &self.line.as_deref()?.points;
             let speed = -(m.rotation.inverse() * m.velocity).z;
             let lookahead = (0.65 + 0.14 * speed).clamp(0.8, 1.6);
@@ -251,40 +189,52 @@ mod pursuit {
                 .atan2(local.xz().length_squared());
             let grade = (m.rotation * Vec3::NEG_Z).y;
             Some(Controls {
-                steer: (angle / 0.4189).clamp(-1., 1.),
+                steer: (angle / crate::car::STEERING_LOCK.raw()).clamp(-1., 1.),
                 pedal: (0.55 * (4. - speed) + 0.04 + 0.65 * grade).clamp(-0.6, 0.45),
             })
-        }
-    }
-
-    impl CuTask for PurePursuit {
-        type Resources<'r> = ();
-        type Input<'m> = input_msg!('m, VehicleState, CompletedTrack, RacingLine);
-        type Output<'m> = output_msg!(Controls);
-        fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
-            Ok(Self::default())
-        }
-        fn process(
-            &mut self,
-            _: &CuContext,
-            (pose, event, line): &Self::Input<'_>,
-            out: &mut Self::Output<'_>,
-        ) -> CuResult<()> {
-            out.tov = pose.tov;
-            select_line(
-                &mut self.line,
-                event.payload(),
-                line.payload(),
-                pose.payload(),
-            );
-            *out.payload_mut() = pose
-                .payload()
-                .filter(|s| !s.lost())
-                .and_then(|m| self.command(m));
-
-            Ok(())
         }
     }
 }
 #[cfg(feature = "pursuit")]
 pub use pursuit::PurePursuit;
+
+#[cfg(not(feature = "pursuit"))]
+use Mpcc as Controller;
+#[cfg(feature = "pursuit")]
+use PurePursuit as Controller;
+
+impl CuTask for Controller {
+    type Resources<'r> = ();
+    type Input<'m> = input_msg!('m, VehicleState, CompletedTrack, RacingLine);
+    type Output<'m> = output_msg!(Controls);
+    fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
+        Ok(Self::default())
+    }
+    fn process(
+        &mut self,
+        _: &CuContext,
+        (pose, event, line): &Self::Input<'_>,
+        out: &mut Self::Output<'_>,
+    ) -> CuResult<()> {
+        out.tov = pose.tov;
+        if let Some(track) = event.payload() {
+            #[cfg(not(feature = "pursuit"))]
+            {
+                self.road = Some(track.road.clone());
+            }
+            self.line = track.line.clone();
+        }
+        // Hold the line fixed after the first race lap.
+        if let (Some(update), Some(state)) = (line.payload(), pose.payload())
+            && state.distance.value < update.0.points.len() as f32 * STATION_SPACING
+        {
+            self.line = Some(update.0.clone());
+        }
+        *out.payload_mut() = pose
+            .payload()
+            .filter(|s| !s.lost())
+            .and_then(|m| self.command(m));
+
+        Ok(())
+    }
+}

@@ -2,6 +2,10 @@
 use crate::drivetrain::{Contact, Drivetrain};
 use avian3d::prelude::*;
 use bevy::prelude::*;
+use cu29::units::si::f32::Angle;
+
+/// Full steering lock in radians.
+pub(crate) const STEERING_LOCK: Angle = Angle { value: 0.4189 };
 
 // F1TENTH Gym reference in doc/design/f1tenth-gym.json.
 pub(crate) const MASS: f32 = 3.74;
@@ -131,7 +135,7 @@ pub fn mount(i: usize) -> Vec3 {
 pub(crate) const INERTIA: Vec3 = Vec3::new(0.041, 0.04712, 0.019);
 
 pub(crate) fn servo(angle: f32, command: f32, dt: f32) -> f32 {
-    let error = command * 0.4189 - angle;
+    let error = command * STEERING_LOCK.raw() - angle;
     angle + (error * dt / (0.024 + dt)).clamp(-3.2 * dt, 3.2 * dt)
 }
 
