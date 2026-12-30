@@ -69,15 +69,15 @@ Already flying, driving, swimming, spacefaring, powering humanoids, and moving r
       <a href="examples/cu_rp_balancebot">Source code</a>
     </td>
     <td width="50%" valign="top">
-      <a href="https://cdn.copper-robotics.com/demo/fc-urban/index.html">
-        <img src="doc/static/demo-flight-controller-browser.png" alt="Flight controller browser demo" width="100%" />
+      <a href="https://cdn.copper-robotics.com/demo/racing/index.html">
+        <img src="doc/static/demo-racing-browser.webp" alt="A 1:10 truck drifting through a turn at Laguna Seca beside live Copper telemetry" width="100%" />
       </a>
       <br />
-      <strong><a href="https://cdn.copper-robotics.com/demo/fc-urban/index.html">Fly the city in FPV</a></strong>
+      <strong><a href="https://cdn.copper-robotics.com/demo/racing/index.html">Copper Racing at Laguna Seca</a></strong>
       <br />
-      Take the controls! Once calibration finishes, hold <kbd>Space</kbd> to lift off. Steer with <kbd>WASD</kbd> and press <kbd>V</kbd> to switch between the onboard camera and a chase view.
+      Watch a 1:10 truck finish mapping the track with LiDAR, cross the line and switch to racing. Hold <kbd>X</kbd> to see the full circuit or <kbd>I</kbd> to see how the tires slip through a turn.
       <br />
-      <a href="examples/cu_flight_controller">Source code</a>
+      <a href="examples/cu_racing">Source code</a>
     </td>
   </tr>
 </table>
