@@ -1,0 +1,36 @@
+[package]
+name = "cu-racing"
+description = "Vehicle dynamics for a 1:10 racing simulator"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[package.metadata.copper]
+environments = ["host"]
+ci_exclude_workspace = true
+
+[dependencies]
+avian3d = { workspace = true, features = ["3d", "parry-f32"] }
+bevy = { workspace = true, features = [
+  "std",
+  "serialize",
+  "multi_threaded",
+  "x11",
+  "wayland",
+  "bevy_winit",
+  "bevy_gilrs",
+  "bevy_gizmos_render",
+  "bevy_pbr",
+  "png",
+  "bevy_ui_render",
+  "default_font",
+  "bevy_log",
+] }
+serde = { workspace = true, features = ["rc"] }
+bincode = { workspace = true, features = ["serde"] }
+cu29.workspace = true
+
+[build-dependencies]
+cu29-build.workspace = true
