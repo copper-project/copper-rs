@@ -279,7 +279,7 @@ missing input or miss. Use `CuStatelessTask` with `kind: stateless_task`. No run
 This replaces the unreleased `LutSource::BYTES` and `CuLut<Gain, 1, 2>`
 wiring. Keep the racing library calls intact.
 
-## Proposed PR stack
+## PR stack
 
 Branch each PR from the previous one. The racing demo can merge after PR 1.
 
@@ -292,10 +292,7 @@ Branch each PR from the previous one. The racing demo can merge after PR 1.
 | 5 | Add layout-aware generation and borrowed slices in `src/layout.rs` | All six 3D permutations × both channel orders agree. Reproduce the racing probe with `channel` and `line`. |
 | 6 | Add `embed!` and switch the unreleased task to `CuLut<Source, Method>` | Invalid assets fail the build. Verify no startup scan, task parity, missing payloads, reflection and replay. |
 | 7 | Add `sample_with_jacobian` for MPC | Check analytic partials on irregular grids and one-sided derivatives at knots. Confirm unchanged value-only cost. |
-
-Optional follow-up for smooth 1D curves, independent after PR 4.
-Precompute monotone cubic Hermite (PCHIP) coefficients on the host.
-Check knot values, slope continuity and absence of overshoot on monotone data.
+| 8 | Add optional 1D `Cubic` and `MonotoneCubic` fits under `smooth` | Check host coefficient export, static evaluation, knot values, continuous slopes and PCHIP shape preservation. |
 
 Every pass checks `no_std`, zero heap use in queries, optimized code size
 and cycles for the two tire curves. Compare coherent sweeps and random

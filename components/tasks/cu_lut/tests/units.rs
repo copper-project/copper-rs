@@ -92,3 +92,19 @@ fn typed_slope_is_per_radian() {
     assert_eq!(Per::<Force, Angle>::SYMBOLS, ["N", "rad"]);
     assert!((slope.coherent() - 180. / core::f32::consts::PI).abs() < 1e-4);
 }
+
+#[cfg(feature = "smooth")]
+#[test]
+fn cubic_coefficients_keep_their_scale() {
+    use cu_lut::{Jacobian, MonotoneCubic, PhysicalCurve};
+    type Curve<'a> = PhysicalCurve<'a, Angle, [Force; 1], 1>;
+    let x = [0., 1., 2.].map(Angle::new::<radian>);
+    let y = [0., 3., 6.].map(|v| [Force::new::<newton>(v)]);
+    let fit = Curve::fit::<MonotoneCubic>(&x, &y).unwrap();
+    let curve = Curve::from_coefficients(&x, fit.coefficients()).unwrap();
+    let mut jac = Jacobian::default();
+    let mut out = [Force::default()];
+    assert!(curve.sample_with_jacobian(&[x[1]], &mut out, &mut jac));
+    let slope: Per<Force, Angle> = jac.partial::<0, 0>();
+    assert_eq!(slope * x[1], out[0]);
+}
