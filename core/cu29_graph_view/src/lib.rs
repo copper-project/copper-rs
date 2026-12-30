@@ -43,8 +43,8 @@ use svg::node::Node;
 use svg::node::Text as SvgTextNode;
 use svg::node::element::path::Data;
 use svg::node::element::{
-    Circle, Definitions, Element as SvgElement, Group, Image, Line, Marker, Path as SvgPath,
-    Polygon, Rectangle, Text, TextPath, Title,
+    Circle, Definitions, Element as SvgElement, Group, Line, Marker, Path as SvgPath, Polygon,
+    Rectangle, Text, TextPath, Title,
 };
 
 mod cli;
@@ -2421,14 +2421,13 @@ fn draw_created_with(svg: &mut SvgWriter, top_left: Point, right_edge: f64) -> f
         FontFamily::Sans,
     );
 
-    let logo_uri = svg_data_uri(COPPER_LOGO_SVG);
-    let image = Image::new()
+    // GitHub's raw SVG policy blocks images, including data URIs.
+    let logo = svg::Document::new()
         .set("x", logo_left)
         .set("y", logo_top)
         .set("width", LEGEND_LOGO_SIZE)
         .set("height", LEGEND_LOGO_SIZE)
-        .set("href", logo_uri.clone())
-        .set("xlink:href", logo_uri);
+        .add(svg::node::Blob::new(COPPER_LOGO_SVG.trim()));
     let mut text_node = build_text_node(
         Point::new(link_text_x, center_y),
         link_text,
@@ -2446,7 +2445,7 @@ fn draw_created_with(svg: &mut SvgWriter, top_left: Point, right_edge: f64) -> f
     link.assign("href", COPPER_GITHUB_URL);
     link.assign("target", "_blank");
     link.assign("rel", "noopener noreferrer");
-    link.append(image);
+    link.append(logo);
     link.append(text_node);
     svg.append_node(link);
 
@@ -3526,43 +3525,6 @@ fn build_text_node(
         .set("font-size", format!("{font_size}px"))
         .set("fill", color)
         .set("font-weight", weight)
-}
-
-fn svg_data_uri(svg: &str) -> String {
-    format!(
-        "data:image/svg+xml;base64,{}",
-        base64_encode(svg.as_bytes())
-    )
-}
-
-fn base64_encode(input: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
-    let mut i = 0;
-    while i < input.len() {
-        let b0 = input[i];
-        let b1 = if i + 1 < input.len() { input[i + 1] } else { 0 };
-        let b2 = if i + 2 < input.len() { input[i + 2] } else { 0 };
-        let triple = ((b0 as u32) << 16) | ((b1 as u32) << 8) | (b2 as u32);
-        let idx0 = ((triple >> 18) & 0x3F) as usize;
-        let idx1 = ((triple >> 12) & 0x3F) as usize;
-        let idx2 = ((triple >> 6) & 0x3F) as usize;
-        let idx3 = (triple & 0x3F) as usize;
-        out.push(TABLE[idx0] as char);
-        out.push(TABLE[idx1] as char);
-        if i + 1 < input.len() {
-            out.push(TABLE[idx2] as char);
-        } else {
-            out.push('=');
-        }
-        if i + 2 < input.len() {
-            out.push(TABLE[idx3] as char);
-        } else {
-            out.push('=');
-        }
-        i += 3;
-    }
-    out
 }
 
 fn legend_text_width(text: &str, font_size: usize) -> f64 {
@@ -5156,6 +5118,15 @@ mod tests {
         assert_eq!(svg.matches("\n+1\n").count(), 1);
         assert_eq!(svg.matches("\n+2\n").count(), 2);
         assert_eq!(svg.matches("\n+n\n").count(), 2);
+    }
+
+    #[test]
+    fn footer_draws_the_logo_without_image_requests() {
+        let mut svg = SvgWriter::new();
+        draw_created_with(&mut svg, Point::new(0.0, 0.0), 400.0);
+        let rendered = svg.finalize();
+        assert!(rendered.contains(COPPER_LOGO_SVG.trim()));
+        assert!(!rendered.contains("<image"));
     }
 
     #[test]
