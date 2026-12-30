@@ -15,6 +15,7 @@ members = [
   "components/res/cu_hc12",
   "components/res/cu29_logstream_serial",
   "components/bridges/cu_serial_bridge",
+  "components/bridges/cu_vesc",
 
   "core/cu29",
   "core/cu29_build",
