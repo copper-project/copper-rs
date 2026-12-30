@@ -1,6 +1,7 @@
 # cu-lut
 
-Use a uniform or rectilinear grid for a calibrated function of up to eight variables.
+Store a function of up to eight inputs on a uniform or rectilinear grid.
+For example, interpolate a sampled curve or select an action from a decision table.
 Each grid node holds one or more outputs. The host generates the bytes once.
 The application links them into its image with the `embed!` macro.
 The `no_std` lookup borrows the image directly and needs no allocator,
@@ -35,6 +36,12 @@ Use `PhysicalGrid` to bind native quantity rows or share irregular axes.
 For dynamically loaded, uniform f32 images, use `UniformTable` with the same
 type arguments to check the layout once and skip knot searches.
 The scalar APIs below also accept legacy images without unit information.
+
+## Import a CSV file
+
+Enable the `csv` feature and use [`cu_lut::csv!`](src/csv.rs) to compile a CSV
+file into a static lookup table. The macro documentation includes the handoff
+checklist, a three-input sweep and a two-input matrix. See the [sample CSV](tests/data/aero.csv).
 
 ## Generate on a host
 

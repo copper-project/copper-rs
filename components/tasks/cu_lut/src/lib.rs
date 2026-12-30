@@ -1,7 +1,15 @@
-//! Typed lookup tables and a stateless Copper task for embedded calibration.
+//! Typed lookup tables and a stateless Copper task for querying them.
 #![cfg_attr(not(feature = "std"), no_std)]
 
 mod cell;
+#[cfg(feature = "csv")]
+mod csv;
+#[cfg(feature = "csv")]
+#[doc(hidden)]
+pub use cu_lut_derive::encode_csv as __encode_csv;
+#[cfg(feature = "csv")]
+#[doc(hidden)]
+pub use cu29::units::si as __si;
 mod field;
 mod grid;
 mod image;
@@ -252,6 +260,10 @@ macro_rules! embed {
         const _: () = { let _ = $name::TABLE; };
     };
     ($vis:vis $name:ident: [$q:ty; $d:literal] => [$t:ty; $c:literal] = $path:literal $(,)?) => {
+        $crate::embed!(@bytes $vis $name: [$q; $d] => [$t; $c] =
+            include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/", $path)));
+    };
+    (@bytes $vis:vis $name:ident: [$q:ty; $d:literal] => [$t:ty; $c:literal] = $bytes:expr) => {
         /// Supplies an embedded lookup table to a Copper task.
         $vis struct $name;
 
@@ -259,7 +271,7 @@ macro_rules! embed {
             pub const TABLE: &'static $crate::Embedded<$q, $t, $d, $c> = {
                 static TABLE: $crate::Embedded<$q, $t, $d, $c> =
                     match $crate::Embedded::<$q, $t, $d, $c>::from_bytes(
-                        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/", $path))
+                        $bytes
                     ) {
                         Ok(table) => table,
                         Err(reason) => panic!("{}", reason),

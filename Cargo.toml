@@ -97,6 +97,7 @@ members = [
   "components/tasks/cu_peer_triangulation",
   "components/tasks/cu_flight_control",
   "components/tasks/cu_lut",
+  "components/tasks/cu_lut_derive",
   "components/tasks/cu_pid",
   "components/tasks/cu_python_task",
   "components/tasks/cu_ratelimit",
@@ -284,6 +285,7 @@ cu29 = { path = "core/cu29", version = "~1.5.0-dev" } # default std
 cu29-build = { path = "core/cu29_build", version = "~1.5.0-dev" }
 cu29-reflect-derive = { path = "core/cu29_reflect_derive", version = "~1.5.0-dev" }
 cu29-clock = { path = "core/cu29_clock", default-features = false, version = "~1.5.0-dev" }
+cu-lut-derive = { path = "components/tasks/cu_lut_derive", default-features = false, version = "~1.5.0-dev" }
 cu29-derive = { path = "core/cu29_derive", default-features = false, version = "~1.5.0-dev" }
 cu29-export = { path = "core/cu29_export", version = "~1.5.0-dev" } # std only
 cu29-intern-strs = { path = "core/cu29_intern_strs", version = "~1.5.0-dev" } # std only
