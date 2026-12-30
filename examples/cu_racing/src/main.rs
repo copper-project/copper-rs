@@ -2,6 +2,10 @@
 use cu_racing::calibration;
 use cu_racing::{car, drivetrain, grip, shell};
 mod camera;
+#[cfg(feature = "twin")]
+mod console;
+mod font;
+use font::{HudFont, load_hud_font};
 mod control;
 mod input;
 mod laguna;
@@ -23,6 +27,7 @@ mod skidpad;
 mod state;
 #[cfg(test)]
 mod tests;
+mod toolbar;
 mod track;
 #[cfg(feature = "twin")]
 mod twin;
@@ -76,10 +81,16 @@ fn main() {
     #[cfg(feature = "twin")]
     if let Some(addr) = options.listen {
         app.add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: None,
+            primary_window: Some(Window {
+                resolution: (660, 780).into(),
+                ..default()
+            }),
             ..default()
         }))
         .add_systems(PreStartup, load_hud_font)
+        .add_systems(Startup, |mut commands: Commands| {
+            commands.spawn((Camera2d, IsDefaultUiCamera));
+        })
         .insert_non_send(twin::Receiver::bind(addr))
         .add_plugins(twin::viewer);
         app.run();
@@ -96,6 +107,7 @@ fn main() {
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {
             title: "Copper Racing  /  1:10".into(),
+            resolution: (1440, 850).into(),
             ..default()
         }),
         ..default()
@@ -111,7 +123,7 @@ fn main() {
     .add_systems(Startup, (track::spawn, model::spawn, lines::setup))
     .add_systems(
         PreUpdate,
-        (reset, model::select_body, fast_forward).after(bevy::input::InputSystems),
+        (reset, model::select_body, fast_forward).after(toolbar::Controls),
     )
     .add_systems(PreUpdate, track::update_patches.after(reset))
     .add_systems(Update, track::draw_patches)
@@ -129,17 +141,4 @@ fn main() {
     #[cfg(feature = "survey-keyframe")]
     app.add_systems(PostStartup, resume::restart);
     app.run();
-}
-
-#[derive(Resource)]
-struct HudFont(Handle<Font>);
-
-fn load_hud_font(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
-    let font = fonts.add(Font::from_bytes(
-        include_bytes!(
-            "../../../components/libs/cu_bevy_terminal/assets/fonts/CopperMono-SemiBold.ttf"
-        )
-        .to_vec(),
-    ));
-    commands.insert_resource(HudFont(font));
 }

@@ -8,16 +8,22 @@ From `examples/cu_racing`, run
 just race
 ```
 
-Watch the car in the simulator and the map taking shape in **Copper Twin**.
+The simulator runs on the left. The **Copper Twin** console on the right
+shows the 1:10 track, lap times and a ten-second speed trace. Speed is the
+model’s speed in m/s. **CL/s** counts completed CopperLists per real second
+at the viewer, including during fast-forward and pauses.
 The car finds the track edges with LiDAR and estimates motion from the IMU
 and motor speed. Hold **F** to fast-forward through the survey.
 
 At the next grid crossing, the car starts racing. Twin draws the racing
 line in pink and the controller’s two-second prediction in green.
-Hold **X** in Twin to zoom in.
+Hold **X** to zoom in on the car, LiDAR returns and predicted path.
+Hold **I** for wheel loads, slip angles and motor readings during a race.
 
 | Simulator keys | Action |
 | --- | --- |
+| **Space** | Pause or resume |
+| **H** | Show or hide the native simulator controls |
 | **Tab** after the survey | Take the wheel or hand back control |
 | **A** / **Z** | Accelerate / brake |
 | **,** / **.** | Steer left / right |
@@ -29,7 +35,9 @@ repeatable slippery patches, or `just graph` to inspect the Copper missions.
 
 ## Browser demo
 
-Run `just web` for the simulator on the left and live telemetry on the right.
+Run `just web` for the same Rust/Bevy simulator and telemetry panel.
+The browser reads the graph and simulated car directly. Native Twin
+reconstructs the car’s instruments from UDP replay.
 Use **Space** to pause, **C** to change cameras and **R** to restart.
 The build needs Rust's `wasm32-unknown-unknown` target, wasm-bindgen CLI
 0.2.130 and Python 3. Open the demo in a WebGPU browser on localhost or HTTPS.
@@ -39,7 +47,7 @@ The web crate enables `survey-keyframe` by default. It restores a dry lap
 with about 2.5 seconds of survey left. The car finishes mapping, crosses
 the grid and switches to racing live. Run `just web 8084 grid` to drive the
 whole survey. The browser refines the racing line once per request on the
-main thread and reads telemetry locally.
+main thread.
 
 Native runs start at the grid. To try the same checkpoint at startup,
 run `cargo run -r --features survey-keyframe`. Both ends of a split Twin

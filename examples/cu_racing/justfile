@@ -26,7 +26,7 @@ web-dist start="keyframe":
     @test "{{start}}" = keyframe || test "{{start}}" = grid || { echo "Choose keyframe or grid" >&2; exit 1; }
     cargo build --manifest-path web/Cargo.toml --release --target wasm32-unknown-unknown {{if start == "grid" { "--no-default-features" } else { "" } }}
     wasm-bindgen --target web --out-dir "{{web_bundle}}" --out-name racing --remove-name-section --no-typescript web/target/wasm32-unknown-unknown/release/racing-preview.wasm
-    cp web/static/index.html web/static/telemetry.js "{{web_bundle}}/"
+    cp web/static/index.html "{{web_bundle}}/"
 
 # Open the browser preview and serve it until Ctrl+C.
 web port="8084" start="keyframe": (web-dist start)

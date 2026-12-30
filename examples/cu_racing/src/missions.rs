@@ -129,12 +129,6 @@ impl Replay {
         else {
             unreachable!()
         };
-        #[cfg(not(feature = "pursuit"))]
-        let next = {
-            let mut next = next;
-            next.inner_mut().copper_runtime_mut().tasks.7.prediction = Some(Vec::new());
-            next
-        };
         Ok((Self::Survey(app.into_boxed(), next), mock))
     }
 
@@ -159,6 +153,11 @@ pub struct MissionView<'a> {
     pub matches: &'a [(Vec3, Vec3)],
     pub racing_line: &'a [Vec3],
     pub stopped: bool,
+    #[cfg(all(
+        any(feature = "twin", target_arch = "wasm32"),
+        not(feature = "pursuit")
+    ))]
+    controller: Option<&'a crate::control::race::Mpcc>,
 }
 
 #[cfg(any(test, feature = "twin", target_arch = "wasm32"))]
@@ -198,6 +197,10 @@ impl<
                 }
                 #[cfg(not(feature = "pursuit"))]
                 {
+                    #[cfg(any(feature = "twin", target_arch = "wasm32"))]
+                    if !view.stopped {
+                        view.controller = Some(&app.tasks().7);
+                    }
                     label = "LIDAR   2 s MPCC";
                 }
             }
@@ -215,14 +218,30 @@ impl<
     }
 }
 
-#[cfg(all(feature = "twin", not(feature = "pursuit")))]
-pub fn prediction(app: &Replay) -> Option<&[crate::optimizer::PredictedPose]> {
-    let Session::Race(app) = app else { return None };
-    app.tasks()
-        .7
-        .prediction
-        .as_deref()
-        .filter(|p| !app.tasks().3.stopped && !p.is_empty())
+#[cfg(all(
+    any(feature = "twin", target_arch = "wasm32"),
+    not(feature = "pursuit")
+))]
+impl MissionView<'_> {
+    /// Compute the forecast only when a viewer requests a new plan.
+    pub(crate) fn predict_into(&self, prediction: &mut crate::optimizer::Prediction) {
+        if let Some(controller) = self.controller {
+            controller.predict_into(prediction);
+        } else {
+            *prediction = Default::default();
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Sensors {
+    pub(crate) fn scan(&self) -> Option<(&Scan, Vec3, Quat)> {
+        self.latest_scan.as_ref().map(|(scan, p, q)| (scan, *p, *q))
+    }
+
+    pub(crate) fn time_ms(&self) -> u64 {
+        self.clock.now().as_millis()
+    }
 }
 
 pub struct Sensors<S = DriverStorage, L = DriverLogger>
@@ -236,6 +255,10 @@ where
     publisher: Publisher,
     #[cfg(test)]
     pub scan: Option<Scan>,
+    #[cfg(target_arch = "wasm32")]
+    latest_scan: Option<(Scan, Vec3, Quat)>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) completed: u64,
     previous: Vec3,
     laser: SimLaser,
 }
@@ -303,6 +326,10 @@ impl<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static> Sensors<S, L>
             publisher,
             #[cfg(test)]
             scan: None,
+            #[cfg(target_arch = "wasm32")]
+            latest_scan: None,
+            #[cfg(target_arch = "wasm32")]
+            completed: 0,
             previous,
             laser,
         })
@@ -344,6 +371,8 @@ impl<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static> Sensors<S, L>
         let clock = &self.clock;
         self.mock.increment(CuDuration::from_micros(TICK_US));
         let mut result = None;
+        #[cfg(target_arch = "wasm32")]
+        let mut completed_scan = None;
         macro_rules! run {
             ($app:ident,$mission:ident) => {
                 $app.run_one_iteration(&mut |event| match event {
@@ -369,10 +398,19 @@ impl<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static> Sensors<S, L>
                         result = msg.payload().copied();
                         SimOverride::ExecutedBySim
                     }
-                    #[cfg(feature = "twin")]
+                    #[cfg(any(feature = "twin", target_arch = "wasm32"))]
                     $mission::SimStep::CopperListCompleted(list) => {
+                        #[cfg(feature = "twin")]
                         if let Some(tx) = &mut self.publisher {
                             tx.capture(clock.now(), list);
+                        }
+                        #[cfg(target_arch = "wasm32")]
+                        {
+                            // Both missions schedule the laser first. Move its buffer only
+                            // after every task has consumed it in this unlogged graph.
+                            let laser: &mut CuMsg<Scan> = &mut list.msgs.0.0;
+                            completed_scan = laser.payload_mut().take();
+                            self.completed += 1;
                         }
                         SimOverride::ExecutedBySim
                     }
@@ -384,6 +422,11 @@ impl<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static> Sensors<S, L>
             Session::Survey(app, _) => run!(app, survey),
             Session::Race(app) => run!(app, race),
         }?;
+        #[cfg(target_arch = "wasm32")]
+        if let Some(scan) = completed_scan {
+            let (view, _) = self.app.as_ref().unwrap().view();
+            self.latest_scan = Some((scan, view.position, view.rotation));
+        }
         result.ok_or_else(|| "Missing VESC actuation".into())
     }
 }

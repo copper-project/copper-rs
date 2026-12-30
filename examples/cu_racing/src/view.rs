@@ -12,94 +12,49 @@ pub(crate) fn simulator_view(app: &mut App) {
 
 #[derive(Component)]
 struct SimPanel;
-#[derive(Component)]
-struct SimValues;
-#[derive(Component)]
-struct ManualHelp;
 
 fn setup(mut commands: Commands, hud_font: Res<HudFont>) {
-    let mut panel = commands.spawn((
+    commands.spawn((
         SimPanel,
-        Node {
-            position_type: PositionType::Absolute,
-            width: px(264),
-            bottom: px(5),
-            right: px(5),
-            padding: UiRect::axes(px(15), px(10)),
-            flex_direction: FlexDirection::Column,
-            border: UiRect::all(px(2)),
-            border_radius: BorderRadius::all(px(10)),
+        Visibility::Hidden,
+        Text::default(),
+        TextFont {
+            font: hud_font.0.clone().into(),
+            font_size: FontSize::Px(14.),
             ..default()
         },
-        BackgroundColor(Color::srgba(0.03, 0.05, 0.09, 0.94)),
-        BorderColor::all(Color::srgba(0.58, 0.74, 0.96, 0.95)),
-    ));
-    panel.with_children(|panel| {
-        let row = Node {
-            column_gap: px(14),
+        TextLayout::default().with_no_wrap(),
+        Node {
+            position_type: PositionType::Absolute,
+            top: px(62.),
+            right: px(16.),
+            padding: UiRect::all(px(16.)),
+            border_radius: BorderRadius::all(px(6.)),
             ..default()
-        };
-        let cell = |width, text: &str, color| {
-            (
-                Node {
-                    width: px(width),
-                    flex_shrink: 0.,
-                    ..default()
-                },
-                TextLayout::default().with_no_wrap(),
-                Text::new(text.to_owned()),
-                TextFont {
-                    font: hud_font.0.clone().into(),
-                    font_size: FontSize::Px(12.),
-                    ..default()
-                },
-                TextColor(color),
-            )
-        };
-        let muted = Color::srgb(0.78, 0.86, 0.96);
-        panel.spawn(row.clone()).with_children(|status| {
-            let labels = concat!(
-                "SIM      Tab\nFast forward\nView     C / M\nOrbit / zoom\nRecenter\n",
-                "Body     V\nDiff     D\nSurface  G\nGrip loss\n\nTrail / pad\nReset / rejoin"
-            );
-            status.spawn(cell(110, labels, muted));
-            status.spawn((SimValues, cell(106, "", Color::WHITE)));
-        });
-        panel.spawn((ManualHelp, row)).with_children(|help| {
-            help.spawn(cell(110, "Power / brake\nSteer", muted));
-            help.spawn(cell(106, "A / Z\n, / .", Color::WHITE));
-        });
-    });
+        },
+        BackgroundColor(crate::toolbar::IDLE),
+    ));
 }
-
-type HudPanel<'w, 's> = (
-    Single<'w, 's, &'static mut Visibility, With<SimPanel>>,
-    Single<'w, 's, &'static mut Node, With<ManualHelp>>,
-);
 
 fn telemetry(
     pilot: Option<NonSend<navigation::Pilot>>,
-    (aero, grip, clock): (Res<Aerodynamics>, Res<grip::Grip>, Res<Time<Virtual>>),
+    (aero, grip): (Res<Aerodynamics>, Res<grip::Grip>),
     keys: Res<ButtonInput<KeyCode>>,
     pads: Query<&Gamepad>,
     car: Single<(&Car, &Position)>,
-    (mut panel, mut help): HudPanel,
-    mut text: Single<&mut Text, With<SimValues>>,
+    panel: Single<(&mut Visibility, &mut Text), With<SimPanel>>,
+    mut open: Local<bool>,
 ) {
-    if keys.pressed(KeyCode::KeyM) {
-        panel.set_if_neq(Visibility::Hidden);
+    let (mut visibility, mut text) = panel.into_inner();
+    if keys.just_pressed(KeyCode::KeyH) {
+        *open = !*open;
+    }
+    if !*open || keys.pressed(KeyCode::KeyM) {
+        visibility.set_if_neq(Visibility::Hidden);
         return;
     }
-    panel.set_if_neq(Visibility::Inherited);
+    visibility.set_if_neq(Visibility::Inherited);
     let automatic = pilot.is_some_and(|p| !p.manual);
-    let display = if automatic {
-        Display::None
-    } else {
-        Display::Flex
-    };
-    if help.display != display {
-        help.display = display;
-    }
     let mode = if automatic {
         "Auto"
     } else if pads.is_empty() {
@@ -119,14 +74,21 @@ fn telemetry(
         .map(|w| w.grip_loss)
         .fold(0_f32, f32::max);
     text.0 = format!(
-        "{mode}\n{}\nCycle / map\nDrag / wheel\nRight click\n{:?}\n{:?}\n{surface}\n{:4.1}%\n\nL / P\nR / Backspace",
-        if clock.relative_speed() > 1. {
-            "▶▶"
-        } else {
-            "Hold F"
-        },
+        concat!(
+            "Driving (Tab)       {}\n",
+            "Body (V)            {:?}\n",
+            "Differential (D)    {:?}\n",
+            "Surface (G)         {}\n",
+            "Grip loss           {:.1}%\n\n",
+            "Fast forward (hold F)\nMap (hold M)\n",
+            "Orbit (drag)    Zoom (wheel)\nRecenter (right click)\n\n",
+            "Trail (L)       Skidpad (P)\nRejoin (Backspace)\n",
+            "Throttle (A)    Brake (Z)\nLeft (,)        Right (.)"
+        ),
+        mode,
         aero.style,
         car.motor.setting,
+        surface,
         loss * 100.,
     );
 }

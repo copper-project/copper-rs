@@ -292,15 +292,15 @@ fn display(
         "    —".to_owned()
     };
     let mode = match s.phase {
-        Phase::Manual => "I   Run circle",
-        Phase::Circle | Phase::Braking => "I   Manual",
-        Phase::Finished => "Finished   I repeat",
-        Phase::Lost => "Scan lost   R reset",
+        Phase::Manual => "Run circle (I)",
+        Phase::Circle | Phase::Braking => "Manual (I)",
+        Phase::Finished => "Finished   Repeat (I)",
+        Phase::Lost => "Scan lost",
     };
     let [imu, fused, reference] = run.samples.back().copied().unwrap_or_default();
     let lock = if s.tracking { "Tracking" } else { "Searching" };
     text.0 = format!(
-        "SKIDPAD  /  {lock}\n{mode}\nC   Cycle to overhead\n\nSpeed       {speed:5.2} m/s\nSideslip     {slip}\nLateral     {:+5.2} g\n\nPosition error vs sim\nLavender  IMU        {:5.2} m\nGreen     IMU+LiDAR  {:5.2} m\nWhite     Sim reference",
+        "SKIDPAD  /  {lock}\n{mode}\n\nSpeed       {speed:5.2} m/s\nSideslip     {slip}\nLateral     {:+5.2} g\n\nPosition error vs sim\nLavender  IMU        {:5.2} m\nGreen     IMU+LiDAR  {:5.2} m\nWhite     Sim reference",
         run.lateral_g,
         (imu - reference).xz().length(),
         (fused - reference).xz().length(),

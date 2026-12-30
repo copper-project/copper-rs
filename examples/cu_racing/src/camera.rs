@@ -9,7 +9,9 @@ pub(crate) type DrivingWindow<'w, 's> =
     Single<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>;
 
 pub(crate) fn driving_view(app: &mut App) {
-    app.add_systems(Startup, setup).add_systems(Update, camera);
+    app.add_plugins(crate::toolbar::plugin)
+        .add_systems(Startup, setup)
+        .add_systems(Update, camera);
 }
 
 fn setup(mut commands: Commands) {
@@ -23,7 +25,6 @@ fn setup(mut commands: Commands) {
     ));
     commands.spawn((
         Camera3d::default(),
-        #[cfg(not(target_arch = "wasm32"))]
         IsDefaultUiCamera,
         Projection::Perspective(hood_lens()),
         bevy::core_pipeline::tonemapping::Tonemapping::ReinhardLuminance,

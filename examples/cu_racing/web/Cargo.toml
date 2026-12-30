@@ -36,6 +36,9 @@ bevy = { version = "0.20.1", default-features = false, features = [
   "default_app",
   "bevy_winit",
   "3d_api",
+  "bevy_ui_render",
+  "bevy_sprite_render",
+  "bevy_gizmos_render",
   "bevy_pbr",
   "bevy_core_pipeline",
   "bevy_render",
@@ -57,6 +60,7 @@ cu-vesc = { path = "../../../components/bridges/cu_vesc" }
 cu29 = { path = "../../../core/cu29", default-features = false, features = [
   "std",
   "units",
+  "logstream",
 ] }
 serde = { version = "1", features = ["rc"] }
 wasm-bindgen = "=0.2.130"

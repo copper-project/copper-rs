@@ -1,195 +1,20 @@
 <!doctype html>
 <html lang="en">
-<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Copper Racing · Laguna Seca</title>
 <link rel="icon" href="data:,">
 <style>
-:root {
-    color-scheme: dark;
-    --muted: #a6adc8;
-    --rule: #313244;
-    --lavender: #cba6f7;
-    --pink: #f5c2e7;
-    --green: #a6e3a1;
-    --red: #f38ba8;
-    --mono: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
-    font: 15px system-ui, sans-serif;
-    background: #000;
-    color: #eff1ff;
-}
-* { box-sizing: border-box }
-body { margin: 0 }
-header, nav, button, .row, .legend, #status { display: flex; align-items: center }
-header, .row { justify-content: space-between }
-header { padding: 14px 24px; border-bottom: 1px solid var(--rule); gap: 12px }
-h1 { display: flex; gap: 12px; align-items: center; margin: 0; font: italic 800 22px system-ui; letter-spacing: -.04em }
-h1 svg { fill: var(--lavender); width: 36px }
-nav { gap: 8px }
-button {
-    font: 600 13px system-ui;
-    gap: 9px;
-    border: 1px solid var(--rule);
-    background: #11111b;
-    border-radius: 7px;
-    min-height: 38px;
-    padding: 6px 10px;
-    cursor: pointer;
-}
-button:disabled { opacity: .5; cursor: default }
-button:enabled:hover { border-color: var(--lavender) }
-button:focus-visible { outline: 2px solid var(--lavender); outline-offset: 2px }
-button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round }
-kbd { font: 12px var(--mono); color: var(--muted); border-left: 1px solid var(--rule); padding-left: 9px }
-main { display: grid; grid-template-columns: 1fr clamp(348px, 28vw, 440px) }
-#scene { position: relative; min-width: 0 }
-#bevy {
-    position: absolute;
-    inset: 0;
-    display: block;
-    width: 100% !important;
-    height: 100% !important;
-    background: #000;
-    touch-action: none;
-    outline: none;
-}
-#loading {
-    position: absolute;
-    inset: 0;
-    display: grid;
-    place-content: center;
-    text-align: center;
-    padding: 8%;
-    color: var(--lavender);
-    background: #000;
-    font: 14px/1.6 var(--mono);
-}
-#loading[role=alert] { color: var(--red) }
-aside {
-    display: grid;
-    grid-template-rows: minmax(220px, 1fr) auto auto;
-    padding-inline: clamp(18px, 1.7vw, 28px);
-    border-left: 1px solid var(--rule);
-}
-section { padding-block: clamp(14px, 2.5vh, 26px) }
-section + section { border-top: 1px solid var(--rule) }
-h2 { font-size: 18px; letter-spacing: -.03em; margin: 0 }
-#status, .label { font: 600 11px var(--mono); text-transform: uppercase; letter-spacing: .09em; color: var(--muted) }
-#status { gap: 7px }
-#status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor }
-#status.live, #best { color: var(--green) }
-#status.stopped { color: var(--red) }
-.course { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 12px }
-#map { width: 100%; height: 100%; min-height: 0; background: radial-gradient(#20202b 1px, transparent 1px) center / 18px 18px }
-#road, #line { fill: none; stroke-linejoin: round; vector-effect: non-scaling-stroke }
-#road { stroke: #585b70; stroke-width: 8 }
-#line { stroke: var(--pink); stroke-width: 1.75 }
-.legend { justify-content: center; gap: 18px; color: var(--muted); font-size: 12px }
-.legend span::before { content: ""; display: inline-block; width: 14px; height: 3px; vertical-align: middle; margin-right: 6px; background: #585b70 }
-.legend span + span::before { background: var(--pink) }
-.times, .gauges { display: grid; gap: 14px }
-.value { font: 15px var(--mono) }
-#current { font: 600 26px var(--mono); color: var(--lavender) }
-#speed { font: 600 42px var(--mono); letter-spacing: -.07em }
-small { color: var(--muted); font: 13px var(--mono) }
-#trend { width: 47%; height: 45px; border-bottom: 1px solid var(--rule) }
-.track { position: relative; margin-top: 8px; height: 6px; background: var(--rule) }
-.track::after { position: absolute; content: ""; inset: -2px auto -2px 50%; width: 1px; background: white }
-.track i { display: block; position: absolute; height: 100%; left: 50%; width: 50%; transform-origin: left; transform: scaleX(0); background: var(--lavender) }
-#throttle { background: var(--green) }
-#throttle.braking { background: var(--red) }
-@media (min-width: 820px) {
-    body { height: 100dvh; min-height: 590px; display: grid; grid-template-rows: auto 1fr }
-    main { min-height: 0; grid-template-rows: minmax(0, 1fr) }
-    aside, .course { min-height: 0 }
-    #map { contain: size }
-}
-@media (max-height: 720px) {
-    section { padding-block: 12px }
-    .times, .gauges, .course { gap: 9px }
-}
-@media (max-width: 819px) {
-    header { padding: 12px 16px }
-    main { display: block }
-    #scene { height: min(72vw, 65dvh) }
-    aside { border: 0; grid-template-columns: 1fr 1fr; grid-template-rows: auto auto; column-gap: 24px }
-    .course { grid-row: span 2 }
-    .times { border-top: none }
-    kbd { display: none }
-}
-@media (max-width: 580px) {
-    header { flex-wrap: wrap; justify-content: center }
-    nav { width: 100% }
-    button { flex: 1; justify-content: center; padding-inline: 4px; gap: 6px }
-    aside { display: flex; flex-direction: column }
-    #map { height: 210px }
-    .times { border-top: 1px solid var(--rule) }
-}
+body { margin:0; background:black; color:#cba6f7; font:16px monospace }
+main { position:relative; width:100vw; height:100dvh; min-height:580px; min-width:720px; display:grid; place-items:center }
+canvas { position:absolute; inset:0; width:100% !important; height:100% !important; outline:none; touch-action:none }
 </style>
-</head>
-<body>
-<header>
-    <h1>
-        <svg viewBox="0 0 42 24" aria-hidden="true"><path d="M0 24 12 0h5L5 24zm9 0L21 0h8L17 24zm12 0L33 0h9L30 24z"/></svg>
-        Copper Racing
-    </h1>
-    <nav aria-label="Simulation controls">
-        <button disabled data-action="pause" aria-keyshortcuts="Space">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path id="pauseIcon" d="M5 2v12M11 2v12"/></svg>
-            <span id="pauseText">Pause</span><kbd>Space</kbd>
-        </button>
-        <button disabled data-action="camera" aria-keyshortcuts="C">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 5h3l1.5-2h5L12 5h3v9H1z"/><circle cx="8" cy="9" r="3"/></svg>
-            Camera<kbd>C</kbd>
-        </button>
-        <button disabled data-action="reset" aria-keyshortcuts="R">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 2v5h5M1.5 7a6.5 6.5 0 1 1 1 5"/></svg>
-            Reset<kbd>R</kbd>
-        </button>
-    </nav>
-</header>
 <main>
-    <div id="scene">
-        <canvas id="bevy" tabindex="0" aria-label="Autonomous 1:10 race at Laguna Seca"></canvas>
-        <div id="loading" role="status">Loading Copper Racing…</div>
-    </div>
-    <aside aria-label="Race telemetry">
-        <section class="course">
-            <div class="row"><h2>Laguna Seca</h2><span id="status" role="status">Loading</span></div>
-            <svg id="map" role="img" aria-label="Surveyed track and live vehicle position">
-                <path id="road"/>
-                <path id="line"/>
-                <g id="car" visibility="hidden">
-                    <circle r="3.8" fill="#000" stroke="#a6e3a1" stroke-width=".45"/>
-                    <path fill="#a6e3a1" d="M0 -2.9 2.3 2 0 .95 -2.3 2Z"/>
-                </g>
-            </svg>
-            <div class="legend"><span>Survey</span><span id="lineKey" hidden>Racing line</span></div>
-        </section>
-        <section class="times" aria-label="Lap timing">
-            <div class="row"><span class="label" id="lap">Survey</span><span id="current">00:00.000</span></div>
-            <div class="row"><span class="label">Last</span><span class="value" id="last">--:--.---</span></div>
-            <div class="row"><span class="label">Best</span><span class="value" id="best">--:--.---</span></div>
-        </section>
-        <section class="gauges" aria-label="Vehicle">
-            <div class="row">
-                <div><div class="label">Speed</div><span id="speed">0.0</span> <small>m/s</small></div>
-                <svg id="trend" viewBox="0 0 100 40" preserveAspectRatio="none" role="img" aria-label="Speed over the last ten seconds">
-                    <path id="trace" fill="none" stroke="#a6e3a1" stroke-width="2" vector-effect="non-scaling-stroke"/>
-                </svg>
-            </div>
-            <div>
-                <div class="row"><span class="label">Steering</span><span id="steering" class="value">0.0°</span></div>
-                <div class="track"><i id="rack"></i></div>
-            </div>
-            <div>
-                <div class="row"><span class="label">Pedal</span><span id="pedal" class="value">0.00</span></div>
-                <div class="track"><i id="throttle"></i></div>
-            </div>
-        </section>
-    </aside>
+    <div>Loading Copper Racing…<br>Requires WebGPU on localhost or HTTPS.</div>
+    <canvas id="bevy" tabindex="0" autofocus aria-label="Copper Racing simulator and telemetry"></canvas>
 </main>
-<script type="module" src="./telemetry.js"></script>
-</body>
+<script type="module">
+import init from "./racing.js";
+await init();
+</script>
 </html>
