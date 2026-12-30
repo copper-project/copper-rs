@@ -9,7 +9,7 @@ Wire order is big endian. Each frame has start byte 02, one payload length byte,
 | GET_VALUES_SELECTIVE (50) | `02 05 32 00 00 81 80 f1 4c 03` | signed i32 ERPM, signed i16 input decivolts, u8 fault |
 | GET_IMU_DATA (65) | `02 03 41 01 f8 77 bb 03` | XYZ acceleration in g then XYZ gyro in degrees/s, six float32 values and optional trailing controller ID |
 
-The driver waits for values followed by IMU, rejects invalid CRCs and non-finite readings, and retries after 50 ms. Time of validity is host receipt time. USB buffering and sequential requests introduce skew. There is no request sequence number or sensor clock here.
+The driver waits for values followed by IMU, rejects invalid CRCs and non-finite readings, and retries after 50 ms. Time of validity is host receipt time. Serial buffering and paired requests introduce skew. There is no request sequence number or sensor clock here.
 
 TX sends servo position (12, signed i16 thousandths) followed by motor current (6, signed i32 mA) or braking current (7, positive i32 mA). Negative Copper effort requests braking. The commands are separate and unacknowledged. No reverse, firmware flashing, CAN forwarding or settings writes are provided.
 

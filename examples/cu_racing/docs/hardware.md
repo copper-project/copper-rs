@@ -1,26 +1,38 @@
 # RoboRacer VESC bench
 
-The [Linux bench](../bench.ron) reads motor and IMU telemetry over USB.
-It has no drive producer. The racing simulator opens no USB device.
+The [Linux bench](../bench.ron) reads motor and IMU telemetry through
+[cu-vesc](../../../components/bridges/cu_vesc/README.md). It has no drive
+producer. Physical MkVI testing is pending.
 
 ## What to buy
 
-For telemetry alone, use the [USB bench shopping list](../../../components/bridges/cu_vesc/README.md).
+- One [TRAMPA VESC 6 MkVI](https://trampa.co.uk/product/vesc6-mk6/) with onboard IMU.
+- A Linux computer and one of the serial connections below.
+- External power for the controller, with a matching lead. RoboRacer uses
+  a 3S pack (11.1 V nominal). Use a compatible charger and verify polarity
+  against the [MkVI manual](https://trampa.co.uk/wp-content/uploads/2023/12/VESC-6-Mk6.pdf).
+
+Leave the motor and steering servo disconnected for the first test.
+
 For the full car, the [Ambimat RoboRacer Core Kit](https://orders.ambimat.com/product/roboracer-core-kit/)
 pairs the TRAMPA VESC 6 MkVI with a Traxxas Slash 4×4 Brushless (68454-4)
 and Velineon V3200 motor (3,200 rpm/V). International orders require a
 locally sourced 3S battery and charger.
 
-## Which port?
+## Choose one serial connection
 
-Connect the MkVI USB socket to the Linux host. In [vesc.ron](../vesc.ron),
-`jetson.serial0` names the first Linux serial resource. It selects neither
-a Jetson GPIO UART nor a VESC UART header. The bench opens `serial0_dev`
-in nonblocking mode at 115200 baud. This setting does not configure the
-controller's UARTs.
+| Connection | Hardware |
+| --- | --- |
+| Native UART | An SBC UART and a compatible cable to a VESC UART header |
+| USB-to-UART | A serial adapter compatible with the VESC header’s logic levels |
+| Controller USB | A data cable matching the MkVI socket, as in the [RoboRacer build](https://f1tenth.readthedocs.io/en/main/getting_started/firmware/firmware_vesc.html) |
 
-[Linux assigns the USB device number at connection time](https://f1tenth.readthedocs.io/en/main/getting_started/firmware/drive_workspace.html).
-The default `/dev/ttyACM0` may belong to another device.
+For either UART connection, verify the pinout and logic levels for your
+board revision. Enable VESC packet communication on the selected UART and
+match `serial0_baudrate` to its firmware settings.
+
+All three use the same [serial resource](../vesc.ron). The example binds
+`serial` to `jetson.serial0` and defaults to `/dev/ttyACM0` at 115200 baud.
 
 ## First connection
 
@@ -28,10 +40,10 @@ The default `/dev/ttyACM0` may belong to another device.
    away from moving parts. Check the controller revision, connectors and
    power requirements against the [board manual](https://trampa.co.uk/wp-content/uploads/2023/12/VESC-6-Mk6.pdf)
    and [RoboRacer setup guide](https://f1tenth.readthedocs.io/en/main/getting_started/firmware/firmware_vesc.html).
-2. Close VESC Tool and any ROS serial driver. Compare `ls -l /dev/serial/by-id/`
-   before and after connecting USB. Set `serial0_dev` to the controller's
-   persistent path. If none appears, identify the new `/dev/ttyACM*` device
-   and verify its identity and read/write permissions before proceeding.
+2. Close VESC Tool and any ROS serial driver. Set `serial0_dev` in
+   [vesc.ron](../vesc.ron) to the host UART device or the persistent
+   path under `/dev/serial/by-id/` when available. Verify device identity
+   and read/write permissions.
 3. Run `just vesc` from `examples/cu_racing`. Press **Ctrl+C** to stop.
 
 Every half second the monitor reports electrical RPM, bus voltage, fault

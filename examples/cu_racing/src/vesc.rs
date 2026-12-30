@@ -1,4 +1,4 @@
-//! Read-only USB bring-up. There is no producer for the drive channel.
+//! Read-only serial bring-up. There is no producer for the drive channel.
 use cu29::prelude::*;
 type Vesc = cu_vesc::Vesc<cu_linux_resources::LinuxNonblockingSerialPort>;
 #[copper_runtime(config = "bench.ron")]
@@ -36,7 +36,7 @@ impl CuSinkTask for Monitor {
                 );
             } else {
                 eprintln!(
-                    "No complete VESC feedback. Check USB device, firmware masks and IMU configuration."
+                    "No complete VESC feedback. Check serial port, firmware masks and IMU configuration."
                 );
             }
             self.last = now;
@@ -54,7 +54,7 @@ fn main() -> CuResult<()> {
 
 #[cfg(all(test, target_os = "linux"))]
 #[test]
-fn bench_over_virtual_usb() {
+fn bench_over_pseudo_terminal() {
     use cu_linux_resources::LinuxNonblockingSerialPort;
     use cu_serial::SerialIo;
     use serialport::SerialPort;
