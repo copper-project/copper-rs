@@ -11,7 +11,7 @@ just race
 The car finds the track edges with LiDAR and estimates motion from the IMU
 and motor speed. Hold **F** to fast-forward through the survey.
 
-At the next grid crossing, the car starts racing with pure pursuit.
+At the next grid crossing, the car starts racing.
 
 | Simulator keys | Action |
 | --- | --- |
@@ -21,6 +21,7 @@ At the next grid crossing, the car starts racing with pure pursuit.
 | **C** / hold **M** | Cycle cameras / see the whole track |
 | **R** | Reset to the grid |
 
-Try `just race --grip-seed 42` for repeatable slippery patches, or `just graph` to inspect the Copper missions.
+Try `just pursuit` for pure pursuit, `just race --grip-seed 42` for
+repeatable slippery patches, or `just graph` to inspect the Copper missions.
 
-[Simulation](docs/simulation.md)
+[Simulation and lap timing](docs/simulation.md)

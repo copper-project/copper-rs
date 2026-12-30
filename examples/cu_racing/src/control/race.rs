@@ -106,6 +106,53 @@ impl CuAnytimeTask for LineOptimizer {
     }
 }
 
+#[cfg(not(feature = "pursuit"))]
+mod mpcc {
+    use super::*;
+    use crate::mapping::Road;
+    use crate::optimizer::{Model, Optimizer};
+
+    #[derive(Default, Reflect)]
+    pub struct Mpcc {
+        #[reflect(ignore)]
+        pub(super) road: Option<Road>,
+        #[reflect(ignore)]
+        pub line: Option<Arc<Reference>>,
+        #[reflect(ignore)]
+        optimizer: Optimizer,
+        #[reflect(ignore)]
+        model: Model,
+    }
+    impl Freezable for Mpcc {
+        fn freeze<E: bincode::enc::Encoder>(
+            &self,
+            e: &mut E,
+        ) -> Result<(), bincode::error::EncodeError> {
+            bincode::serde::Compat(&self.road).encode(e)?;
+            bincode::serde::Compat(&self.line).encode(e)?;
+            self.optimizer.encode(e)
+        }
+        fn thaw<D: bincode::de::Decoder>(
+            &mut self,
+            d: &mut D,
+        ) -> Result<(), bincode::error::DecodeError> {
+            self.road = bincode::serde::Compat::decode(d)?.0;
+            self.line = bincode::serde::Compat::decode(d)?.0;
+            self.optimizer = Decode::decode(&mut d.with_context(()))?;
+            Ok(())
+        }
+    }
+    impl Mpcc {
+        pub(super) fn command(&mut self, m: &VehicleState) -> Option<Controls> {
+            self.optimizer
+                .drive(m, self.road.as_deref()?, self.line.as_deref()?, &self.model)
+        }
+    }
+}
+#[cfg(not(feature = "pursuit"))]
+pub use mpcc::Mpcc;
+
+#[cfg(feature = "pursuit")]
 mod pursuit {
     use super::*;
     use bevy::math::{Vec3, Vec3Swizzles};
@@ -139,9 +186,15 @@ mod pursuit {
         }
     }
 }
+#[cfg(feature = "pursuit")]
 pub use pursuit::PurePursuit;
 
-impl CuTask for PurePursuit {
+#[cfg(not(feature = "pursuit"))]
+use Mpcc as Controller;
+#[cfg(feature = "pursuit")]
+use PurePursuit as Controller;
+
+impl CuTask for Controller {
     type Resources<'r> = ();
     type Input<'m> = input_msg!('m, VehicleState, CompletedTrack, RacingLine);
     type Output<'m> = output_msg!(Controls);
@@ -156,6 +209,10 @@ impl CuTask for PurePursuit {
     ) -> CuResult<()> {
         out.tov = pose.tov;
         if let Some(track) = event.payload() {
+            #[cfg(not(feature = "pursuit"))]
+            {
+                self.road = Some(track.road.clone());
+            }
             self.line = track.line.clone();
         }
         // Hold the line fixed after the first race lap.

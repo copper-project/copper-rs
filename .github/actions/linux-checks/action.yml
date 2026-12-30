@@ -83,7 +83,9 @@ runs:
     - name: Test Copper Racing
       if: inputs.task == 'test' && inputs.cuda != 'true'
       shell: bash
-      run: cargo +${{ inputs.toolchain }} test -p cu-racing --all-targets --features cu29/disable-critical-update-checks
+      run: |
+        cargo +${{ inputs.toolchain }} test -p cu-racing --all-targets --features cu29/disable-critical-update-checks
+        cargo +${{ inputs.toolchain }} test -p cu-racing --bin cu-racing --features cu29/disable-critical-update-checks,pursuit
     - name: Run size-optimized runtime and keyframe restore
       if: inputs.task == 'test' && inputs.cuda != 'true'
       shell: bash

@@ -11,13 +11,17 @@ mod missions;
 mod model;
 mod navigation;
 mod neighborhood;
+#[cfg(not(feature = "pursuit"))]
+mod optimizer;
 mod perception;
 mod racing_line;
 mod sensors;
-mod skidpad;
 mod state;
+
+mod skidpad;
 #[cfg(test)]
 mod tests;
+
 mod track;
 mod view;
 

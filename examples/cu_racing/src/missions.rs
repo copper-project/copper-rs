@@ -94,13 +94,14 @@ impl<
     pub fn view(&self) -> (MissionView<'_>, &'static str) {
         let mut view = MissionView::default();
         let state: &VehicleState;
-        let label = match self {
+        let label;
+        match self {
             Self::Survey(app, _) => {
                 let (_, _, odom, builder, _, brake, ..) = app.tasks();
                 state = &odom.state;
                 view.trace = &builder.trace;
                 view.stopped = brake.stopped;
-                "SURVEY"
+                label = "SURVEY";
             }
             Self::Race(app) => {
                 let (_, _, localize, brake, ..) = app.tasks();
@@ -114,9 +115,16 @@ impl<
                     .line
                     .as_deref()
                     .map_or(&[], |line| line.points.as_slice());
-                "LIDAR   Pure pursuit"
+                #[cfg(feature = "pursuit")]
+                {
+                    label = "LIDAR   Pure pursuit";
+                }
+                #[cfg(not(feature = "pursuit"))]
+                {
+                    label = "LIDAR   2 s MPCC";
+                }
             }
-        };
+        }
         view.position = state.position;
         view.rotation = state.rotation;
         view.velocity = state.velocity;
@@ -160,6 +168,14 @@ impl<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static> Drop for Sens
 }
 
 impl<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static> Sensors<S, L> {
+    #[cfg(test)]
+    pub fn use_fixed_line(&mut self) {
+        let Some(Session::Survey(_, next)) = &mut self.app else {
+            panic!("select the fixed line during survey");
+        };
+        next.inner_mut().copper_runtime_mut().tasks.1.fixed_line = true;
+    }
+
     pub fn has_track(&self) -> bool {
         matches!(self.app, Some(Session::Race(_)))
     }
