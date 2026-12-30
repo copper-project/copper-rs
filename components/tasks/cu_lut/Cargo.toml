@@ -12,6 +12,9 @@ homepage.workspace = true
 repository.workspace = true
 documentation = "https://docs.rs/cu-lut"
 
+[package.metadata.docs.rs]
+features = ["csv", "smooth"]
+
 [package.metadata.copper]
 kind = "task"
 domains = ["algorithm/control"]
@@ -22,8 +25,10 @@ default = ["std"]
 std = ["cu29/std"]
 reflect = ["cu29/reflect"]
 smooth = []
+csv = ["dep:cu-lut-derive", "cu-lut-derive/csv"]
 
 [dependencies]
+cu-lut-derive = { workspace = true, optional = true }
 cu29 = { path = "../../../core/cu29", version = "~1.5.0-dev", default-features = false, features = [
   "units",
 ] }

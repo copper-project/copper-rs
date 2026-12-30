@@ -1,0 +1,22 @@
+[package]
+name = "cu-lut-derive"
+description = "Procedural macros for cu-lut."
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+keywords.workspace = true
+categories.workspace = true
+homepage.workspace = true
+repository.workspace = true
+
+[lib]
+proc-macro = true
+
+[features]
+csv = ["dep:csv", "dep:syn"]
+
+[dependencies]
+csv = { version = "1.4", optional = true }
+syn = { workspace = true, optional = true }
