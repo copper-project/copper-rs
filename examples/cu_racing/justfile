@@ -2,6 +2,10 @@
 race *args:
     cargo run -r -- {{args}}
 
+# Train the vehicle response table on the dry skidpad. Pass --check to verify.
+train *args:
+    cargo run -r --example build-lut -- {{args}}
+
 # Inspect the survey and race missions.
 graph:
     cargo run -p cu29-graph-view -- copperconfig.ron --base-dir "{{justfile_directory()}}" --output "../../target/cu-racing.svg" --open

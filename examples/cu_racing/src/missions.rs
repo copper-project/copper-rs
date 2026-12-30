@@ -17,6 +17,10 @@ use std::sync::{Arc, Mutex};
 #[copper_runtime(config = "copperconfig.ron", sim_mode = true, ignore_resources = true)]
 struct RacingApp {}
 
+pub(crate) use skidpad::{
+    CuStampedDataSet as SkidpadData, RacingApp as SkidpadApp, SimStep as SkidpadStep,
+};
+
 #[cfg(not(test))]
 type DriverStorage = memmap::MmapSectionStorage;
 #[cfg(test)]

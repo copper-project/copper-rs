@@ -31,13 +31,22 @@ bevy = { workspace = true, features = [
   "bevy_log",
 ] }
 clap.workspace = true
+cu-lut.workspace = true
 serde = { workspace = true, features = ["rc"] }
 bincode = { workspace = true, features = ["serde"] }
-cu29.workspace = true
+cu29 = { workspace = true, features = ["logstream"] }
+cu29-export.workspace = true
 cu-sensor-payloads.workspace = true
+
+[[example]]
+name = "build-lut"
+path = "src/build_lut.rs"
 
 [dev-dependencies]
 tempfile.workspace = true
+cu-lut = { workspace = true, features = ["std"] }
+blake3.workspace = true
+serde_json.workspace = true
 
 [build-dependencies]
 cu29-build.workspace = true

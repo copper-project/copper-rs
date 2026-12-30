@@ -1,5 +1,5 @@
 (
-    missions: [(id: "survey"), (id: "race")],
+    missions: [(id: "survey"), (id: "race"), (id: "skidpad")],
     transitions: [
         (
             from: "survey",
@@ -28,6 +28,13 @@
         (id: "map", missions: ["race"], type: "crate::mapping::track_builder::RaceMap"),
         (id: "localize", missions: ["race"], type: "crate::mapping::localization::Localization"),
         (id: "survey", missions: ["survey"], type: "crate::control::survey::SurveyControl"),
+        (
+            id: "operator",
+            type: "crate::control::skidpad::OperatorSource",
+            run_in_sim: true,
+            missions: ["skidpad"],
+        ),
+        (id: "pad", type: "crate::control::skidpad::Skidpad", missions: ["skidpad"]),
         (id: "brake", type: "crate::control::actuation::BrakeLatch"),
         (id: "drive", type: "crate::control::actuation::DriveAdapter"),
     ],
@@ -95,6 +102,26 @@
             dst: "survey",
             msg: "crate::perception::measurements::Measurements",
             missions: ["survey"],
+        ),
+        (
+            src: "measurements",
+            dst: "pad",
+            msg: "crate::perception::measurements::Measurements",
+            missions: ["skidpad"],
+        ),
+        (src: "laser", dst: "pad", msg: "cu_hokuyo::Scan", missions: ["skidpad"]),
+        (
+            src: "operator",
+            dst: "pad",
+            msg: "crate::control::skidpad::Operator",
+            missions: ["skidpad"],
+        ),
+        (src: "pad", dst: "brake", msg: "crate::car::Controls", missions: ["skidpad"]),
+        (
+            src: "pad",
+            dst: "__nc__",
+            msg: "crate::control::skidpad::Estimate",
+            missions: ["skidpad"],
         ),
         (src: "survey", dst: "brake", msg: "crate::car::Controls", missions: ["survey"]),
         (src: "race", dst: "brake", msg: "crate::car::Controls", missions: ["race"]),
