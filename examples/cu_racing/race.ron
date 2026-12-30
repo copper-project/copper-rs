@@ -7,7 +7,12 @@
             background: true,
             anytime: (max_refines: 4),
         ),
-        (id: "race", missions: ["race"], type: "crate::control::race::{{controller}}"),
+        (
+            id: "race",
+            missions: ["race"],
+            type: "crate::control::race::{{controller}}",
+            streaming: (replay: reconstruct),
+        ),
     ],
     cnx: [
         (

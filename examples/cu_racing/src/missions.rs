@@ -1,10 +1,10 @@
 //! Copper racing graph with simulation overrides at the physical endpoints.
 use crate::car::Controls;
 use crate::lidar::{SimLaser, scan_time};
-#[cfg(test)]
+#[cfg(any(test, feature = "twin"))]
 use crate::mapping::localization::VehicleState;
 use crate::sensors::{TICK_US, feedback, specific_force};
-#[cfg(test)]
+#[cfg(any(test, feature = "twin"))]
 use crate::track::Section;
 use avian3d::prelude::{LayerMask, SpatialQuery};
 use bevy::prelude::{Quat, Vec3};
@@ -39,38 +39,97 @@ pub enum Session<Survey, Race, Next> {
 }
 type Driver<S, L> =
     Session<Running<survey::RacingApp, S, L>, Running<race::RacingApp, S, L>, Ready<S, L>>;
+#[cfg(feature = "twin")]
+pub type Replay =
+    Session<Box<survey::RacingApp>, Box<race::RacingApp>, Ready<NoopSectionStorage, NoopLogger>>;
+
+#[cfg(feature = "twin")]
+pub type SurveyData = survey::CuStampedDataSet;
+#[cfg(feature = "twin")]
+pub type RaceData = race::CuStampedDataSet;
+
+#[cfg(feature = "twin")]
+type Publisher = Option<crate::twin::Publisher>;
+#[cfg(not(feature = "twin"))]
+type Publisher = ();
+
+#[cfg(feature = "twin")]
+pub const SURVEY: u32 = <survey::RacingApp as cu29::logstream::twin::LiveReplay>::MISSION_INDEX;
+#[cfg(feature = "twin")]
+pub const RACE: u32 = <race::RacingApp as cu29::logstream::twin::LiveReplay>::MISSION_INDEX;
+macro_rules! lifecycle {
+    ($mission:ident,$tx:expr) => {
+        &mut |step| {
+            #[cfg(feature = "twin")]
+            if let $mission::SimStep::MissionLifecycle { mission, record } = step
+                && let Some(tx) = $tx
+            {
+                tx.lifecycle(mission, &record);
+            }
+            #[cfg(not(feature = "twin"))]
+            let _ = (step, &$tx);
+            SimOverride::ExecuteByRuntime
+        }
+    };
+}
+
 fn prepare<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static>(
     clock: RobotClock,
+    tx: &mut Publisher,
     logger: Arc<Mutex<L>>,
 ) -> CuResult<Driver<S, L>> {
     let next = race::RacingApp::builder()
         .with_clock(clock.clone())
         .with_logger::<S, L>(logger.clone())
-        .with_sim_callback(&mut |_| SimOverride::ExecuteByRuntime)
+        .with_sim_callback(lifecycle!(race, tx))
         .build()?;
     let survey = survey::RacingApp::builder()
         .with_clock(clock)
         .with_logger::<S, L>(logger)
-        .with_sim_callback(&mut |_| SimOverride::ExecuteByRuntime)
+        .with_sim_callback(lifecycle!(survey, tx))
         .build()?;
-    Ok(Session::Survey(
-        survey.start(&mut |_| SimOverride::ExecuteByRuntime)?,
-        next,
-    ))
+    Ok(Session::Survey(survey.start(lifecycle!(survey, tx))?, next))
 }
 
 fn start_race<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static>(
     mut old: Box<survey::RacingApp>,
     mut next: Ready<S, L>,
+    tx: &mut Publisher,
 ) -> CuResult<Running<race::RacingApp, S, L>> {
     next.inner_mut()
-        .migrate_from_survey(&mut old, &mut |_| SimOverride::ExecuteByRuntime)?;
+        .migrate_from_survey(&mut old, lifecycle!(survey, tx))?;
     drop(old);
-    Ok(next.start(&mut |_| SimOverride::ExecuteByRuntime)?)
+    Ok(next.start(lifecycle!(race, tx))?)
 }
 
-// The graph owns all buffers. Tests only borrow a view of the current mission.
-#[cfg(test)]
+#[cfg(feature = "twin")]
+impl Replay {
+    pub fn new() -> CuResult<(Self, cu29::clock::RobotClockMock)> {
+        let (clock, mock) = RobotClock::mock();
+        let Session::Survey(app, next) =
+            prepare(clock, &mut None, Arc::new(Mutex::new(NoopLogger::new())))?
+        else {
+            unreachable!()
+        };
+        #[cfg(not(feature = "pursuit"))]
+        let next = {
+            let mut next = next;
+            next.inner_mut().copper_runtime_mut().tasks.7.prediction = Some(Vec::new());
+            next
+        };
+        Ok((Self::Survey(app.into_boxed(), next), mock))
+    }
+
+    pub fn into_race(self) -> CuResult<Self> {
+        let Self::Survey(old, next) = self else {
+            return Err("Duplicate race start".into());
+        };
+        Ok(Self::Race(start_race(old, next, &mut None)?.into_boxed()))
+    }
+}
+
+// Only the viewer and tests need a combined view. The graph owns all buffers.
+#[cfg(any(test, feature = "twin"))]
 #[derive(Default)]
 pub struct MissionView<'a> {
     pub position: Vec3,
@@ -84,7 +143,7 @@ pub struct MissionView<'a> {
     pub stopped: bool,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "twin"))]
 impl<
     S: std::ops::Deref<Target = survey::RacingApp>,
     R: std::ops::Deref<Target = race::RacingApp>,
@@ -138,6 +197,16 @@ impl<
     }
 }
 
+#[cfg(all(feature = "twin", not(feature = "pursuit")))]
+pub fn prediction(app: &Replay) -> Option<&[crate::optimizer::PredictedPose]> {
+    let Session::Race(app) = app else { return None };
+    app.tasks()
+        .7
+        .prediction
+        .as_deref()
+        .filter(|p| !app.tasks().3.stopped && !p.is_empty())
+}
+
 pub struct Sensors<S = DriverStorage, L = DriverLogger>
 where
     S: SectionStorage + 'static,
@@ -146,6 +215,7 @@ where
     app: Option<Driver<S, L>>,
     clock: RobotClock,
     mock: cu29::clock::RobotClockMock,
+    publisher: Publisher,
     #[cfg(test)]
     pub scan: Option<Scan>,
     previous: Vec3,
@@ -157,10 +227,10 @@ impl<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static> Drop for Sens
         if let Some(app) = self.app.take() {
             match app {
                 Session::Survey(app, _) => {
-                    let _ = app.stop(&mut |_| SimOverride::ExecuteByRuntime);
+                    let _ = app.stop(lifecycle!(survey, &mut self.publisher));
                 }
                 Session::Race(app) => {
-                    let _ = app.stop(&mut |_| SimOverride::ExecuteByRuntime);
+                    let _ = app.stop(lifecycle!(race, &mut self.publisher));
                 }
             }
         }
@@ -183,13 +253,21 @@ impl<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static> Sensors<S, L>
     pub fn mission(&self) -> MissionView<'_> {
         self.app.as_ref().unwrap().view().0
     }
-    pub fn new(v: Vec3, logger: Arc<Mutex<L>>) -> CuResult<Self> {
+    pub fn new(
+        v: Vec3,
+        logger: Arc<Mutex<L>>,
+        #[cfg(feature = "twin")] publisher: Option<crate::twin::Publisher>,
+    ) -> CuResult<Self> {
         let (clock, mock) = RobotClock::mock();
-        let app = prepare(clock.clone(), logger)?;
+        #[cfg(not(feature = "twin"))]
+        let publisher = ();
+        let mut publisher = publisher;
+        let app = prepare(clock.clone(), &mut publisher, logger)?;
         Ok(Self {
             app: Some(app),
             clock,
             mock,
+            publisher,
             #[cfg(test)]
             scan: None,
             previous: v,
@@ -227,7 +305,7 @@ impl<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static> Sensors<S, L>
             let Some(Session::Survey(old, next)) = self.app.take() else {
                 unreachable!()
             };
-            let race = start_race(old.into_boxed(), next)?;
+            let race = start_race(old.into_boxed(), next, &mut self.publisher)?;
             self.app = Some(Session::Race(race));
         }
         let clock = &self.clock;
@@ -258,6 +336,13 @@ impl<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static> Sensors<S, L>
                         result = msg.payload().copied();
                         SimOverride::ExecutedBySim
                     }
+                    #[cfg(feature = "twin")]
+                    $mission::SimStep::CopperListCompleted(list) => {
+                        if let Some(tx) = &mut self.publisher {
+                            tx.capture(clock.now(), list);
+                        }
+                        SimOverride::ExecutedBySim
+                    }
                     _ => SimOverride::ExecuteByRuntime,
                 })
             };
@@ -279,6 +364,8 @@ fn fixed_sensor_sequence_holds_then_latches_the_brake() {
     let mut sensors = Sensors::new(
         Vec3::ZERO,
         cu29::supervisor::open_log(&log, Some(16 << 20)).unwrap(),
+        #[cfg(feature = "twin")]
+        None,
     )
     .unwrap();
     let feedback = cu_vesc::Feedback {

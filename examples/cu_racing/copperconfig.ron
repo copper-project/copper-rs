@@ -17,21 +17,47 @@
     ],
     logging: (section_size_mib: 1, enable_keyframe_logging: false),
     tasks: [
-        (id: "measurements", type: "crate::perception::measurements::DecodeFeedback"),
+        (
+            id: "measurements",
+            type: "crate::perception::measurements::DecodeFeedback",
+            streaming: (replay: reconstruct),
+        ),
         (
             id: "corridor",
             missions: ["survey"],
             type: "crate::perception::corridor::CorridorDetection",
+            streaming: (replay: reconstruct),
         ),
         (
             id: "odometry",
             missions: ["survey"],
             type: "crate::mapping::localization::SurveyOdometry",
+            streaming: (replay: reconstruct),
         ),
-        (id: "track", missions: ["survey"], type: "crate::mapping::track_builder::TrackBuilder"),
-        (id: "map", missions: ["race"], type: "crate::mapping::track_builder::RaceMap"),
-        (id: "localize", missions: ["race"], type: "crate::mapping::localization::Localization"),
-        (id: "survey", missions: ["survey"], type: "crate::control::survey::SurveyControl"),
+        (
+            id: "track",
+            missions: ["survey"],
+            type: "crate::mapping::track_builder::TrackBuilder",
+            streaming: (replay: reconstruct),
+        ),
+        (
+            id: "map",
+            missions: ["race"],
+            type: "crate::mapping::track_builder::RaceMap",
+            streaming: (replay: reconstruct),
+        ),
+        (
+            id: "localize",
+            missions: ["race"],
+            type: "crate::mapping::localization::Localization",
+            streaming: (replay: reconstruct),
+        ),
+        (
+            id: "survey",
+            missions: ["survey"],
+            type: "crate::control::survey::SurveyControl",
+            streaming: (replay: reconstruct),
+        ),
         (
             id: "operator",
             type: "crate::control::skidpad::OperatorSource",
@@ -39,8 +65,16 @@
             missions: ["skidpad"],
         ),
         (id: "pad", type: "crate::control::skidpad::Skidpad", missions: ["skidpad"]),
-        (id: "brake", type: "crate::control::actuation::BrakeLatch"),
-        (id: "drive", type: "crate::control::actuation::DriveAdapter"),
+        (
+            id: "brake",
+            type: "crate::control::actuation::BrakeLatch",
+            streaming: (replay: reconstruct),
+        ),
+        (
+            id: "drive",
+            type: "crate::control::actuation::DriveAdapter",
+            streaming: (replay: reconstruct),
+        ),
     ],
     cnx: [
         (src: "vesc/feedback", dst: "measurements", msg: "cu_vesc::Feedback"),

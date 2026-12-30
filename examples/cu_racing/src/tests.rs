@@ -12,3 +12,6 @@ mod missions;
 mod sensors;
 mod skidpad;
 mod timing;
+
+#[cfg(feature = "twin")]
+mod replay;

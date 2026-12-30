@@ -89,10 +89,21 @@ fn lidar_grid() {
             FixedUpdate,
             crate::navigation::automatic_input.before(drive),
         );
+    #[cfg(feature = "twin")]
+    super::replay::attach(&mut app);
     advance(&mut app, 251);
     let mut scans = 0;
     for _ in 0..250 {
         app.update();
+        #[cfg(feature = "twin")]
+        {
+            app.world_mut()
+                .non_send_mut::<crate::twin::Receiver>()
+                .update();
+            let pilot = app.world().non_send::<crate::navigation::Pilot>();
+            let rx = app.world().non_send::<crate::twin::Receiver>();
+            assert_eq!(rx.command, Some(pilot.issued()));
+        }
         if let Some(scan) = &app
             .world()
             .non_send::<crate::navigation::Pilot>()

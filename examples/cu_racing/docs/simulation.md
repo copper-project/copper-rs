@@ -16,7 +16,8 @@ command latches the brakes.
 
 Both controllers start on a geometric line. A background task refines it
 using measured acceleration, braking, grip and grade. The controller accepts
-updates during the first race lap.
+updates during the first race lap. Twin replays the sensors and the published
+line updates.
 
 | Command | Controller | Graph |
 | --- | --- | --- |
@@ -60,6 +61,23 @@ lateral acceleration. To regenerate the dry calibration tables from the
 vehicle model, run `just train`. Use `just train --check` to verify them
 without writing.
 
+## Run Twin on another machine
+
+Use the same revision and controller on both machines. Start Twin first
+on a trusted network with inbound UDP enabled.
+
+```sh
+just race --listen 0.0.0.0:7447
+```
+
+On the simulator host, substitute the viewer’s IP.
+
+```sh
+just race --send-to 192.0.2.10:7447
+```
+
+The stream is one-way and unauthenticated. If Twin joins late or reports
+a telemetry gap, press **R** in the simulator to restart the survey.
 
 ## Headless checks
 
