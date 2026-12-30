@@ -27,6 +27,10 @@ do not silently install skills.
 
 ## Always apply
 
+- Never pair gold and cyan anywhere in Copper unless the user explicitly requests
+  this combination. This includes examples, twins, web pages, apps, terminal UI,
+  charts, diagrams, documentation, and generated assets.
+
 - Source authority: code > rustdoc/API > wiki/book. Start with `README.md`,
   `justfile`, and `CONTRIBUTING.md`; narrative docs live in `../copper-rs.wiki`
   and `../copper-rs-book/book/src`.
