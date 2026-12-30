@@ -1,4 +1,5 @@
 //! Simulator driving controls, mode changes and resets.
+use crate::camera::DrivingWindow;
 use crate::car::{Car, Controls, START};
 use crate::drivetrain::CenterDiff;
 use crate::{grip, navigation, skidpad, track};
@@ -98,9 +99,6 @@ pub(crate) fn manual_input(
     input.steer = ramp_axis(input.steer, target.steer, time.delta_secs());
     input.pedal = ramp_axis(input.pedal, target.pedal, time.delta_secs());
 }
-
-pub(crate) type DrivingWindow<'w, 's> =
-    Single<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>;
 
 pub(crate) fn reset(
     (window, mut commands, mut pilot): (

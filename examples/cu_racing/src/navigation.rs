@@ -6,7 +6,7 @@ use crate::{
 use avian3d::prelude::{AngularVelocity, LinearVelocity, Position, Rotation, SpatialQuery};
 use bevy::prelude::{NonSendMut, ResMut, Single, With};
 
-#[cfg(not(test))]
+#[cfg(not(any(test, target_arch = "wasm32")))]
 #[derive(bevy::prelude::Resource)]
 pub(crate) struct RaceRecording(
     pub std::sync::Arc<std::sync::Mutex<cu29::prelude::UnifiedLoggerWrite>>,
@@ -17,8 +17,9 @@ pub struct Pilot {
     pub sensors: Option<Sensors>,
     // Keep localization, planning and replay running during a racing takeover.
     pub manual: bool,
-    queue: crate::control::actuation::CommandDelay,
-    ticks: usize,
+    pub(crate) queue: crate::control::actuation::CommandDelay,
+    pub(crate) ticks: usize,
+    pub(crate) initial: Option<Box<crate::missions::SensorStart>>,
 }
 impl Pilot {
     #[cfg(all(test, feature = "twin"))]
@@ -30,7 +31,7 @@ pub fn automatic_input(
     car: Single<(&Position, &Rotation, &LinearVelocity, &AngularVelocity), With<Car>>,
     spatial: SpatialQuery,
     vehicle: Single<&Car>,
-    #[cfg(not(test))] recording: bevy::prelude::Res<RaceRecording>,
+    #[cfg(not(any(test, target_arch = "wasm32")))] recording: bevy::prelude::Res<RaceRecording>,
     #[cfg(feature = "twin")] destination: Option<bevy::prelude::Res<crate::twin::Destination>>,
     pilot: Option<NonSendMut<Pilot>>,
     mut input: ResMut<Controls>,
@@ -46,12 +47,14 @@ pub fn automatic_input(
     if !pilot.manual {
         *input = pilot.queue.command(tick);
     }
+    let pilot = &mut *pilot;
     let sensors = pilot.sensors.get_or_insert_with(|| {
         Sensors::new(
             v.0,
-            #[cfg(not(test))]
+            pilot.initial.take(),
+            #[cfg(not(any(test, target_arch = "wasm32")))]
             recording.0.clone(),
-            #[cfg(test)]
+            #[cfg(any(test, target_arch = "wasm32"))]
             std::sync::Arc::new(std::sync::Mutex::new(cu29::prelude::NoopLogger::new())),
             #[cfg(feature = "twin")]
             destination.and_then(|peer| {

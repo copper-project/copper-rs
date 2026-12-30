@@ -1,0 +1,13 @@
+(
+    // This declaration takes precedence over the included background task.
+    // On the browser thread, refine the line at most once per request.
+    tasks: [
+        (
+            id: "line",
+            missions: ["race"],
+            type: "crate::control::race::LineOptimizer",
+            anytime: (max_refines: 1),
+        ),
+    ],
+    includes: [(path: "../race.ron", params: {"controller": "Mpcc"})],
+)

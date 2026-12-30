@@ -1,6 +1,7 @@
 //! Autonomous and manual driving sandbox for the Copper Racing reference car.
 use cu_racing::calibration;
 use cu_racing::{car, drivetrain, grip, shell};
+mod camera;
 mod control;
 mod input;
 mod laguna;
@@ -15,13 +16,13 @@ mod neighborhood;
 mod optimizer;
 mod perception;
 mod racing_line;
+#[cfg(feature = "survey-keyframe")]
+mod resume;
 mod sensors;
-mod state;
-
 mod skidpad;
+mod state;
 #[cfg(test)]
 mod tests;
-
 mod track;
 #[cfg(feature = "twin")]
 mod twin;
@@ -125,6 +126,8 @@ fn main() {
             .insert_non_send(rx)
             .add_plugins(twin::viewer);
     }
+    #[cfg(feature = "survey-keyframe")]
+    app.add_systems(PostStartup, resume::restart);
     app.run();
 }
 

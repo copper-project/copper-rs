@@ -20,7 +20,7 @@ pub(crate) fn scan_time(now: CuTime) -> Tov {
 
 pub(crate) const LASER_OFFSET: Vec3 = Vec3::new(0., 0.13, -0.12);
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SimLaser {
     poses: [(Vec3, Quat); HISTORY],
     elapsed: u64,

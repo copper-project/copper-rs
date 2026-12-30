@@ -15,3 +15,6 @@ mod timing;
 
 #[cfg(feature = "twin")]
 mod replay;
+
+#[cfg(feature = "survey-keyframe")]
+mod snapshot;

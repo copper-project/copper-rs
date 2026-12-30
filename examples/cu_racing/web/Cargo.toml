@@ -1,0 +1,65 @@
+[workspace]
+
+[package]
+name = "racing-preview"
+version = "0.1.0"
+edition = "2024"
+publish = false
+autobins = false
+
+[[bin]]
+name = "racing-preview"
+path = "../src/browser.rs"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = [
+  'cfg(feature, values("twin", "pursuit"))',
+] }
+
+[lib]
+name = "cu_racing"
+path = "../src/lib.rs"
+
+[features]
+default = ["survey-keyframe"]
+survey-keyframe = []
+
+[build-dependencies]
+cu29-build = { path = "../../../core/cu29_build" }
+
+[dependencies]
+avian3d = { version = "0.8", default-features = false, features = [
+  "3d",
+  "parry-f32",
+] }
+bevy = { version = "0.20.1", default-features = false, features = [
+  "default_app",
+  "bevy_winit",
+  "3d_api",
+  "bevy_pbr",
+  "bevy_core_pipeline",
+  "bevy_render",
+  "webgpu",
+  "mouse",
+  "keyboard",
+  "bevy_log",
+  "png",
+  "reflect_auto_register",
+  "serialize",
+] }
+bincode = { package = "cu-bincode", path = "../../../core/cu_bincode", features = [
+  "serde",
+] }
+cu-hokuyo = { path = "../../../components/sources/cu_hokuyo" }
+cu-lut = { path = "../../../components/tasks/cu_lut" }
+cu-sensor-payloads = { path = "../../../components/payloads/cu_sensor_payloads" }
+cu-vesc = { path = "../../../components/bridges/cu_vesc" }
+cu29 = { path = "../../../core/cu29", default-features = false, features = [
+  "std",
+  "units",
+] }
+serde = { version = "1", features = ["rc"] }
+wasm-bindgen = "=0.2.130"
+
+[profile.release]
+opt-level = 2

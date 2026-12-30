@@ -27,4 +27,31 @@ Hold **X** in Twin to zoom in.
 Try `just pursuit` for pure pursuit, `just race --grip-seed 42` for
 repeatable slippery patches, or `just graph` to inspect the Copper missions.
 
+## Browser demo
+
+Run `just web` for the simulator on the left and live telemetry on the right.
+Use **Space** to pause, **C** to change cameras and **R** to restart.
+The build needs Rust's `wasm32-unknown-unknown` target, wasm-bindgen CLI
+0.2.130 and Python 3. Open the demo in a WebGPU browser on localhost or HTTPS.
+`just web-dist` builds the static site in `target/web/racing`.
+
+The web crate enables `survey-keyframe` by default. It restores a dry lap
+with about 2.5 seconds of survey left. The car finishes mapping, crosses
+the grid and switches to racing live. Run `just web 8084 grid` to drive the
+whole survey. The browser refines the racing line once per request on the
+main thread and reads telemetry locally.
+
+Native runs start at the grid. To try the same checkpoint at startup,
+run `cargo run -r --features survey-keyframe`. Both ends of a split Twin
+session need the feature. Native **R** still resets to the grid.
+
+After changing the survey graph or vehicle state, check the capture order
+in `Sensors::finish_capture` against the generated restore order. Regenerate
+the checkpoint and verify the live transition with
+
+```sh
+cargo test -r --bin cu-racing --features survey-keyframe export_web_survey -- --ignored
+cargo test -r --bin cu-racing --features survey-keyframe survey_keyframe_reaches_live_handoff
+```
+
 [Simulation and lap timing](docs/simulation.md) · [VESC bench setup](docs/hardware.md)

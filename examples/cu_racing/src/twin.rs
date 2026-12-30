@@ -144,7 +144,7 @@ impl Receiver {
                 match record.event {
                     RuntimeLifecycleEvent::MissionStarted if self.started.is_none() => {
                         let session = if self.mission_id == Some(SURVEY) {
-                            Replay::new().map_err(|e| e.to_string())?
+                            Replay::new(record.timestamp).map_err(|e| e.to_string())?
                         } else {
                             let (survey, clock) =
                                 self.replay.take().ok_or("Missing survey replay")?;
