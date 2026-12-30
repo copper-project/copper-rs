@@ -1,6 +1,7 @@
 [package]
 name = "cu-hokuyo"
-description = "Copper Ethernet source for Hokuyo UST-10LX"
+description = "Read 1,081 ranges per scan from the Hokuyo UST-10LX 2D LiDAR over SCIP 2.0 TCP."
+readme = "README.md"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true

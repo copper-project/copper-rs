@@ -1,5 +1,10 @@
 # Hokuyo UST-10LX
 
+The [Copper driver](src/lib.rs) reads 270° scans over Ethernet at 40 Hz.
+It implements SCIP 2.0 directly in Rust. For a separate open-source host
+implementation, see the [URG library](https://github.com/UrgNetwork/urg_library)
+and [Hokuyo’s ROS 2 driver](https://github.com/Hokuyo-aut/urg_node2).
+
 Use `cu_hokuyo::Hokuyo` as a Copper source with output `cu_hokuyo::Scan`.
 Set `config: {"address": "192.168.0.10:10940"}` to the scanner's IP and TCP port.
 Poll faster than 40 Hz. An incomplete frame produces no scan.
