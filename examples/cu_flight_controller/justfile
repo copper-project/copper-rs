@@ -58,7 +58,7 @@ sim-mkl:
 
 # Debug an MCU simulation or firmware recording.
 resim-mcu-debug debug_base="copper/examples/cu_flight_controller/debug/v1" log="logs/flight_controller_sim.copper" replay_log="logs/flight_controller_resim.copper" recording="sim":
-  cargo run -r --no-default-features --features {{if recording == "firmware" { "firmware-replay" } else if recording == "sim" { "rerun" } else { error("Choose sim or firmware") }}} --bin quad-resim -- \
+  cargo run -r --no-default-features --features {{if recording == "firmware" { "firmware-replay" } else if recording == "sim" { "rerun" } else { error("Choose sim or firmware") } }} --bin quad-resim -- \
     --debug-base {{quote(debug_base)}} --log-base {{quote(log)}} --replay-log-base {{quote(replay_log)}}
 
 # Debug the compute log with the depth images sent to ViTFly.
