@@ -9,10 +9,16 @@ mod cell;
 mod field;
 pub use cell::{Blend, Cell};
 mod grid;
+mod image;
 mod kernel;
+mod layout;
+mod scalar;
 pub use field::{Curve, Field};
 pub use grid::{Float, Grid, Spacing, knots, uniform};
+pub use image::Image;
 pub use kernel::{Linear, Nearest, Policy};
+pub use layout::Layout;
+pub use scalar::Scalar;
 
 const MAGIC: &[u8; 6] = b"CULUT\x01";
 

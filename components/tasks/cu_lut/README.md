@@ -98,3 +98,18 @@ cell.nearest(&mode, &mut id)?;
 
 The tuple blends four corners on the nearest flap plane. Both fields
 share the same search. A cell rejects fields from another grid.
+
+## Store Mach contiguously
+
+```rust
+use cu_lut::{Image, Layout};
+
+let layout = Layout::fastest_first([0, 2, 1]).planar();
+let bytes = grid.encode_with(layout, coefficients)?;
+let table = Image::<f64, f64, 3, 2>::from_bytes(&bytes)?;
+let lift = table.channel::<0>().line::<0>([alpha_index, flap_index])?;
+assert!(lift.sample(&[mach], &mut cl));
+```
+
+Layout changes physical storage only. Supply fixed indices in logical
+order, skipping the varying axis. The line borrows the original bytes.
