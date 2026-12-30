@@ -33,5 +33,10 @@ serde = { workspace = true, features = ["rc"] }
 bincode = { workspace = true, features = ["serde"] }
 cu29.workspace = true
 
+[dev-dependencies]
+cu-vesc = { path = "../../components/bridges/cu_vesc" }
+cu-hokuyo = { path = "../../components/sources/cu_hokuyo" }
+cu-sensor-payloads.workspace = true
+
 [build-dependencies]
 cu29-build.workspace = true
