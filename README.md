@@ -75,7 +75,7 @@ Already flying, driving, swimming, spacefaring, powering humanoids, and moving r
       <br />
       <strong><a href="https://cdn.copper-robotics.com/demo/racing/index.html">Copper Racing at Laguna Seca</a></strong>
       <br />
-      Watch a 1:10 truck finish mapping the track with LiDAR, cross the line and switch to racing. Hold <kbd>X</kbd> to zoom in on its predicted path or <kbd>I</kbd> to see how the tires slip through a turn.
+      Watch a 1:10 truck finish mapping the track with LiDAR, cross the line and switch to racing. Hold <kbd>X</kbd> to see the full circuit or <kbd>I</kbd> to see how the tires slip through a turn.
       <br />
       <a href="examples/cu_racing">Source code</a>
     </td>
