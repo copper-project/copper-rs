@@ -64,6 +64,8 @@ fn survey_race() {
     let mut surveyed = false;
     let mut finished = false;
     let mut takeover = None;
+    let mut active_line = None;
+    let mut refinements = 0;
     for i in 0..59000 {
         // Coast briefly after the survey, then resume from the moving car.
         let mut keys = ButtonInput::default();
@@ -80,6 +82,15 @@ fn survey_race() {
             continue;
         };
         let m = sensors.mission();
+        if !m.racing_line.is_empty() {
+            let line = m.racing_line.as_ptr();
+            if active_line
+                .replace(line)
+                .is_some_and(|previous| previous != line)
+            {
+                refinements += 1;
+            }
+        }
         if let Some(start) = takeover {
             assert!(!m.road.is_empty());
             assert_eq!(pilot.manual, (start..start + 25).contains(&i));
@@ -105,6 +116,7 @@ fn survey_race() {
             finished = true;
         }
         if finished {
+            assert!(refinements > 0, "race never adopted a refined line");
             return;
         }
         last_z = p.z;

@@ -2,7 +2,12 @@
 use crate::track::Section;
 use bevy::prelude::*;
 
-const CLEARANCE: f32 = 0.70;
+mod refinement;
+#[cfg(test)]
+pub(crate) use refinement::solve;
+pub(crate) use refinement::{Search, seed};
+
+const CLEARANCES: [f32; 3] = [0.70, 0.56, 0.44];
 pub(crate) const NARROW_OPENING: f32 = 0.80;
 
 #[derive(Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -108,15 +113,6 @@ fn align_at_gates(road: &[Section], points: &mut [Vec3], gates: &[Option<usize>]
     }
 }
 
-pub(crate) fn seed(road: &[Section]) -> Reference {
-    let gates = gate_targets(road);
-    let mut line = geometric_candidate(road, CLEARANCE);
-    if road.len() >= 20 {
-        align_at_gates(road, &mut line, &gates, CLEARANCE);
-    }
-    reference(road, line, gates)
-}
-
 fn reference(road: &[Section], line: Vec<Vec3>, gates: Vec<Option<usize>>) -> Reference {
     let n = line.len();
     let tangents = (0..n)
@@ -213,7 +209,7 @@ pub(crate) fn check(road: &[Section], line: &[Vec3]) {
     assert_eq!(road.len(), line.len());
     for (s, p) in road.iter().zip(line) {
         let offset = (*p - s.center).dot(s.right);
-        let [low, high] = offset_bounds(s, CLEARANCE);
+        let [low, high] = offset_bounds(s, CLEARANCES[2]);
         assert!(offset >= low - 1e-5 && offset <= high + 1e-5);
     }
     // Measure heading changes on the final dense line including its seam.
@@ -252,10 +248,32 @@ fn smooths_a_winding_loop_without_track_landmarks() {
         })
         .collect();
     let road = crate::mapping::track_builder::resample(&samples);
-    let line = seed(&road).points;
+    let line = solve(&road).points;
     check(&road, &line);
-    assert_eq!(line, seed(&road).points);
-    assert!(seed(&[]).points.is_empty());
+    assert_eq!(line, solve(&road).points);
+    assert!(solve(&[]).points.is_empty());
+}
+
+#[test]
+fn reaches_an_off_center_exit_from_a_wide_approach() {
+    let mut road: Vec<_> = (0..7500)
+        .map(|i| {
+            let angle = i as f32 * std::f32::consts::TAU / 7500.;
+            let radial = Vec3::new(angle.cos(), 0., angle.sin());
+            let mut section = Section::new(120. * radial, -radial);
+            section.limits = [50., 50.];
+            section
+        })
+        .collect();
+    // A single short opening near the extreme right of the corridor.
+    for section in &mut road[1000..1004] {
+        section.limits = [-49., 50.];
+    }
+    let line = solve(&road).points;
+    for i in [900, 1000] {
+        let offset = (line[i] - road[i].center).dot(road[i].right);
+        assert!(offset > 49., "station {i}, offset {offset}");
+    }
 }
 
 #[test]

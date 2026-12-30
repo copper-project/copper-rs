@@ -110,7 +110,7 @@ impl<
                 view.stopped = brake.stopped;
                 view.racing_line = app
                     .tasks()
-                    .6
+                    .7
                     .line
                     .as_deref()
                     .map_or(&[], |line| line.points.as_slice());
