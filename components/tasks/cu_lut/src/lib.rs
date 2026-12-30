@@ -1,24 +1,23 @@
-//! Uniform multidimensional tables backed by unaligned, immutable firmware bytes.
+//! Typed lookup tables and a stateless Copper task for embedded calibration.
 #![cfg_attr(not(feature = "std"), no_std)]
-
-use core::marker::PhantomData;
-use cu29::prelude::*;
-use cu29::reflect::ReflectTypePath;
 
 mod cell;
 mod field;
-pub use cell::{Blend, Cell};
 mod grid;
 mod image;
 mod kernel;
 mod layout;
 mod scalar;
+mod task;
+
+pub use cell::{Blend, Cell};
 pub use field::{Curve, Field};
 pub use grid::{Float, Grid, Spacing, knots, uniform};
 pub use image::Image;
-pub use kernel::{Linear, Nearest, Policy};
+pub use kernel::{Interpolation, Linear, Nearest, Policy};
 pub use layout::Layout;
 pub use scalar::Scalar;
+pub use task::{CuLut, Exact, LutSource};
 
 const MAGIC: &[u8; 6] = b"CULUT\x01";
 
@@ -105,6 +104,21 @@ impl<'a, const D: usize, const C: usize> Lut<'a, D, C> {
         &self.axes
     }
 
+    /// Read one node at integer indices in logical axis order.
+    pub fn at(&self, index: &[u32; D], out: &mut [f32; C]) -> bool {
+        let mut base = 0;
+        for (i, &k) in index.iter().enumerate() {
+            if k >= self.axes[i].count {
+                return false;
+            }
+            base += k as usize * self.strides[i];
+        }
+        for (value, &bytes) in out.iter_mut().zip(&self.data[base]) {
+            *value = f32::from_le_bytes(bytes);
+        }
+        true
+    }
+
     /// Interpolate into caller storage. Invalid or out-of-domain inputs return
     /// false and leave the output untouched. No extrapolation or clamping.
     pub fn sample(&self, point: &[f32; D], output: &mut [f32; C]) -> bool {
@@ -183,57 +197,41 @@ pub fn encode<const D: usize, const C: usize>(
     Ok(bytes)
 }
 
-/// Implement with an associated constant backed by `include_bytes!`.
-pub trait LutSource {
-    const BYTES: &'static [u8];
-}
+/// A statically validated image embedded in the application.
+pub type Embedded<Q, T, const D: usize, const C: usize> = Image<'static, Q, T, D, C>;
 
-/// Stateless Copper task. Bind the source type and dimensions in an app type alias.
-#[derive(Reflect)]
-#[reflect(from_reflect = false)]
-pub struct CuLut<S, const D: usize, const C: usize> {
-    #[reflect(ignore)]
-    table: Lut<'static, D, C>,
-    #[reflect(ignore)]
-    source: PhantomData<fn() -> S>,
-}
+/// Embed an asset relative to the application manifest. A malformed image,
+/// wrong shape or incompatible scalar type fails const evaluation.
+///
+/// ```compile_fail
+/// cu_lut::embed!(Wrong: [f32; 2] => [f32; 1] = "tests/data/gain.lut");
+/// ```
+#[macro_export]
+macro_rules! embed {
+    ($vis:vis $name:ident: [$q:ty; $d:literal] => [$t:ty; $c:literal] = $path:literal $(,)?) => {
+        /// Supplies an embedded lookup table to a Copper task.
+        $vis struct $name;
 
-impl<S, const D: usize, const C: usize> Freezable for CuLut<S, D, C> {}
-
-impl<S: LutSource + ReflectTypePath + 'static, const D: usize, const C: usize> CuTask
-    for CuLut<S, D, C>
-where
-    [f32; D]: CuMsgPayload,
-    [f32; C]: CuMsgPayload,
-{
-    type Resources<'r> = ();
-    type Input<'m> = input_msg!([f32; D]);
-    type Output<'m> = output_msg!([f32; C]);
-
-    fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
-        Ok(Self {
-            table: Lut::from_bytes(S::BYTES).map_err(CuError::from)?,
-            source: PhantomData,
-        })
-    }
-
-    fn process<'m>(
-        &mut self,
-        _: &CuContext,
-        input: &Self::Input<'m>,
-        output: &mut Self::Output<'m>,
-    ) -> CuResult<()> {
-        output.tov = input.tov;
-        if !input.payload().is_some_and(|point| {
-            self.table.sample(
-                point,
-                output.payload_mut().get_or_insert_with(Default::default),
-            )
-        }) {
-            output.clear_payload();
+        impl $name {
+            pub const TABLE: &'static $crate::Embedded<$q, $t, $d, $c> = {
+                static TABLE: $crate::Embedded<$q, $t, $d, $c> =
+                    match $crate::Embedded::<$q, $t, $d, $c>::from_bytes(
+                        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/", $path))
+                    ) {
+                        Ok(table) => table,
+                        Err(reason) => panic!("{}", reason),
+                    };
+                &TABLE
+            };
         }
-        Ok(())
-    }
+
+        impl $crate::LutSource for $name {
+            type Table = $crate::Embedded<$q, $t, $d, $c>;
+            const TABLE: &'static Self::Table = $name::TABLE;
+        }
+
+        const _: () = { let _ = $name::TABLE; };
+    };
 }
 
 #[cfg(all(test, feature = "std"))]
@@ -259,6 +257,9 @@ mod tests {
         let lut = Lut::from_bytes(&data[1..]).unwrap();
         assert_eq!(lut.axes(), &[X, y]);
         let mut out = [0.; 2];
+        assert!(lut.at(&[2, 3], &mut out));
+        assert!(!lut.at(&[0, 4], &mut out));
+        assert_eq!(out, function([1., 6.]));
         for point in [[-1., 0.], [1., 6.], [0., 2.], [-0.25, 3.], [0.5, 5.]] {
             assert!(lut.sample(&point, &mut out));
             assert_eq!(out, function(point));
@@ -292,33 +293,6 @@ mod tests {
             )
             .is_err()
         );
-    }
-
-    #[derive(Reflect)]
-    struct Gain;
-    impl LutSource for Gain {
-        // One axis from 0 to 1 with two nodes, mapping x to 2x.
-        const BYTES: &'static [u8] =
-            b"CULUT\x01\x01\x01\0\0\0\0\0\0\x80\x3f\x02\0\0\0\0\0\0\0\0\0\0\x40";
-    }
-
-    #[test]
-    fn task_propagates_time_and_clears_invalid_samples() {
-        let mut task = CuLut::<Gain, 1, 1>::new(None, ()).unwrap();
-        let ctx = CuContext::new_with_clock();
-        let mut output = CuMsg::new(None);
-        for (input, expected) in [
-            (Some([0.25]), Some([0.5])),
-            (Some([-1.]), None),
-            (Some([1.]), Some([2.])),
-            (None, None),
-        ] {
-            let mut msg = CuMsg::new(input);
-            msg.tov = Tov::Time(CuTime::from(42));
-            task.process(&ctx, &msg, &mut output).unwrap();
-            assert_eq!(output.payload(), expected.as_ref());
-            assert_eq!(output.tov, msg.tov);
-        }
     }
 }
 

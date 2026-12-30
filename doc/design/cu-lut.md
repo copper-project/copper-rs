@@ -202,7 +202,7 @@ pub type NodeTask  = CuLut<Routes, Exact>; // [u32; 2] → [u32; 1]
 `CuLut<Source, Method = Linear>` infers payloads from source and method.
 Require `CuMsgPayload` only at the adapter. Use the alias in the graph.
 Borrow the input, write into the output slot, propagate `tov`, clear on
-missing input or miss. Stateless `Freezable`. No runtime method selection.
+missing input or miss. Use `CuStatelessTask` with `kind: stateless_task`. No runtime method selection.
 This replaces the unreleased `LutSource::BYTES` and `CuLut<Gain, 1, 2>`
 wiring. Keep the racing library calls intact.
 

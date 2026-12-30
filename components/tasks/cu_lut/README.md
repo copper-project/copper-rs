@@ -1,8 +1,8 @@
 # cu-lut
 
-Use a regular grid for a calibrated function of up to eight variables.
+Use a uniform or rectilinear grid for a calibrated function of up to eight variables.
 Each grid node holds one or more outputs. The host generates the bytes once.
-The application links them into its image with Rust's `include_bytes!`.
+The application links them into its image with the `embed!` macro.
 The `no_std` lookup borrows the image directly and needs no allocator,
 filesystem, alignment padding or mutable cache.
 
@@ -27,25 +27,39 @@ type in the application. Use that alias in the Copper graph with input
 and output payloads of type `[f32; 2]`.
 
 ```rust
-use cu29::prelude::*;
-use cu_lut::{CuLut, Lut, LutSource};
+use cu_lut::CuLut;
 
-#[derive(Reflect)]
-pub struct Gain;
-impl LutSource for Gain {
-    const BYTES: &'static [u8] = include_bytes!("gain.lut");
-}
-pub type GainTask = CuLut<Gain, 2, 2>;
+cu_lut::embed!(pub Gain: [f32; 2] => [f32; 2] = "gain.lut");
+pub type GainTask = CuLut<Gain>;
+
+let mut output = [0.; 2];
+assert!(Gain::TABLE.sample(&[2., 0.5], &mut output));
 ```
 
-The task validates the table once in `new`, propagates the input time of
-validity, and clears the output for missing, nonfinite or out-of-range
-queries. For many lookups within a solver, construct
-`Lut::<2, 2>::from_bytes(Gain::BYTES)` once and reuse its
-`sample(&point, &mut output)` method. Check the boolean result. On failure
-the destination retains its previous contents. Multilinear interpolation
-reads up to 2^D nodes for D axes. The immutable table is part of the
-application version. Replay with the same bytes.
+Declare the alias as a `CuStatelessTask` so Copper can run lookups for
+different CopperLists concurrently. Copper manages the empty keyframe slot.
+
+```ron
+(id: "gain", type: "GainTask", kind: stateless_task)
+```
+
+Paths start at the application manifest directory. The compiler checks
+the image once. Task construction performs no scan. The task propagates
+time of validity and clears the output on missing or invalid input.
+A direct query returns false on a miss and leaves caller storage untouched.
+Replay with the same bytes.
+
+For runtime assets use `Lut::<2, 2>::from_bytes` for uniform f32 tables or
+`Image::<f64, u32, 2, 1>::from_bytes` for a typed index table. Both validate
+once and borrow the bytes.
+
+```rust
+use cu_lut::{CuLut, Exact, Nearest};
+
+cu_lut::embed!(pub Routes: [f64; 2] => [u32; 1] = "routes.lut");
+pub type RouteTask = CuLut<Routes, Nearest>; // [f64; 2] -> [u32; 1]
+pub type NodeTask = CuLut<Routes, Exact>;    // [u32; 2] -> [u32; 1]
+```
 
 ## Choose a query at compile time
 
