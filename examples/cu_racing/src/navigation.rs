@@ -15,6 +15,8 @@ pub(crate) struct RaceRecording(
 #[derive(Default)]
 pub struct Pilot {
     pub sensors: Option<Sensors>,
+    // Keep localization, planning and replay running during a racing takeover.
+    pub manual: bool,
     queue: crate::control::actuation::CommandDelay,
     ticks: usize,
 }
@@ -34,7 +36,9 @@ pub fn automatic_input(
         return;
     }
     let tick = pilot.ticks;
-    *input = pilot.queue.command(tick);
+    if !pilot.manual {
+        *input = pilot.queue.command(tick);
+    }
     let sensors = pilot.sensors.get_or_insert_with(|| {
         Sensors::new(
             v.0,

@@ -1,6 +1,16 @@
 (
-    missions: [(id: "survey")],
-    includes: [(path: "sensors.ron")],
+    missions: [(id: "survey"), (id: "race")],
+    transitions: [
+        (
+            from: "survey",
+            to: "race",
+            migrate: [
+                "brake",
+                (from: "track", to: "map", with: "crate::mapping::track_builder::finish_survey"),
+            ],
+        ),
+    ],
+    includes: [(path: "sensors.ron"), (path: "race.ron", params: {"controller": "PurePursuit"})],
     logging: (section_size_mib: 1, enable_keyframe_logging: false),
     tasks: [
         (id: "measurements", type: "crate::perception::measurements::DecodeFeedback"),
@@ -15,6 +25,8 @@
             type: "crate::mapping::localization::SurveyOdometry",
         ),
         (id: "track", missions: ["survey"], type: "crate::mapping::track_builder::TrackBuilder"),
+        (id: "map", missions: ["race"], type: "crate::mapping::track_builder::RaceMap"),
+        (id: "localize", missions: ["race"], type: "crate::mapping::localization::Localization"),
         (id: "survey", missions: ["survey"], type: "crate::control::survey::SurveyControl"),
         (id: "brake", type: "crate::control::actuation::BrakeLatch"),
         (id: "drive", type: "crate::control::actuation::DriveAdapter"),
@@ -47,6 +59,26 @@
             missions: ["survey"],
         ),
         (
+            src: "measurements",
+            dst: "localize",
+            msg: "crate::perception::measurements::Measurements",
+            missions: ["race"],
+        ),
+        (src: "laser", dst: "localize", msg: "cu_hokuyo::Scan", missions: ["race"]),
+        (src: "track", dst: "__nc__", msg: "bool", missions: ["survey"]),
+        (
+            src: "measurements",
+            dst: "map",
+            msg: "crate::perception::measurements::Measurements",
+            missions: ["race"],
+        ),
+        (
+            src: "map",
+            dst: "localize",
+            msg: "crate::mapping::track_builder::CompletedTrack",
+            missions: ["race"],
+        ),
+        (
             src: "odometry",
             dst: "survey",
             msg: "crate::mapping::localization::VehicleState",
@@ -64,8 +96,8 @@
             msg: "crate::perception::measurements::Measurements",
             missions: ["survey"],
         ),
-        (src: "track", dst: "survey", msg: "bool"),
         (src: "survey", dst: "brake", msg: "crate::car::Controls", missions: ["survey"]),
+        (src: "race", dst: "brake", msg: "crate::car::Controls", missions: ["race"]),
         (src: "brake", dst: "drive", msg: "crate::car::Controls"),
         (src: "drive", dst: "vesc/drive", msg: "cu_vesc::Drive"),
     ],

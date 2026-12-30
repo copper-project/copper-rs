@@ -6,5 +6,6 @@ use avian3d::prelude::*;
 mod fixtures;
 use fixtures::*;
 mod manual;
+
+mod missions;
 mod sensors;
-mod survey;

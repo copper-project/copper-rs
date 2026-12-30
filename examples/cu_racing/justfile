@@ -1,3 +1,7 @@
-# Survey Laguna, optionally with a repeatable grip seed.
+# Survey the circuit, then race with pure pursuit.
 race *args:
     cargo run -r -- {{args}}
+
+# Inspect the survey and race missions.
+graph:
+    cargo run -p cu29-graph-view -- copperconfig.ron --base-dir "{{justfile_directory()}}" --output "../../target/cu-racing.svg" --open

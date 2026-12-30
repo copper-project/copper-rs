@@ -1,7 +1,11 @@
 //! Copper racing graph with simulation overrides at the physical endpoints.
 use crate::car::Controls;
 use crate::lidar::{SimLaser, scan_time};
+#[cfg(test)]
+use crate::mapping::localization::VehicleState;
 use crate::sensors::{TICK_US, feedback, specific_force};
+#[cfg(test)]
+use crate::track::Section;
 use avian3d::prelude::{LayerMask, SpatialQuery};
 use bevy::prelude::{Quat, Vec3};
 #[cfg(test)]
@@ -22,7 +26,105 @@ type DriverLogger = UnifiedLoggerWrite;
 #[cfg(test)]
 type DriverLogger = NoopLogger;
 
-type Driver<S, L> = app::CuSimAppLifecycle<S, L, survey::RacingApp, app::Running>;
+type Running<A, S, L> = app::CuSimAppLifecycle<S, L, A, app::Running>;
+type Ready<S, L> = app::CuSimAppLifecycle<S, L, race::RacingApp, app::Initialized>;
+
+pub enum Session<Survey, Race, Next> {
+    Survey(Survey, Next),
+    Race(Race),
+}
+type Driver<S, L> =
+    Session<Running<survey::RacingApp, S, L>, Running<race::RacingApp, S, L>, Ready<S, L>>;
+fn prepare<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static>(
+    clock: RobotClock,
+    logger: Arc<Mutex<L>>,
+) -> CuResult<Driver<S, L>> {
+    let next = race::RacingApp::builder()
+        .with_clock(clock.clone())
+        .with_logger::<S, L>(logger.clone())
+        .with_sim_callback(&mut |_| SimOverride::ExecuteByRuntime)
+        .build()?;
+    let survey = survey::RacingApp::builder()
+        .with_clock(clock)
+        .with_logger::<S, L>(logger)
+        .with_sim_callback(&mut |_| SimOverride::ExecuteByRuntime)
+        .build()?;
+    Ok(Session::Survey(
+        survey.start(&mut |_| SimOverride::ExecuteByRuntime)?,
+        next,
+    ))
+}
+
+fn start_race<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static>(
+    mut old: Box<survey::RacingApp>,
+    mut next: Ready<S, L>,
+) -> CuResult<Running<race::RacingApp, S, L>> {
+    next.inner_mut()
+        .migrate_from_survey(&mut old, &mut |_| SimOverride::ExecuteByRuntime)?;
+    drop(old);
+    Ok(next.start(&mut |_| SimOverride::ExecuteByRuntime)?)
+}
+
+// The graph owns all buffers. Tests only borrow a view of the current mission.
+#[cfg(test)]
+#[derive(Default)]
+pub struct MissionView<'a> {
+    pub position: Vec3,
+    pub rotation: Quat,
+    pub velocity: Vec3,
+    pub distance: f32,
+    pub road: &'a [Section],
+    pub trace: &'a [crate::mapping::track_builder::SurveySample],
+    pub matches: &'a [(Vec3, Vec3)],
+    pub racing_line: &'a [Vec3],
+    pub stopped: bool,
+}
+
+#[cfg(test)]
+impl<
+    S: std::ops::Deref<Target = survey::RacingApp>,
+    R: std::ops::Deref<Target = race::RacingApp>,
+    N,
+> Session<S, R, N>
+{
+    pub fn view(&self) -> (MissionView<'_>, &'static str) {
+        let mut view = MissionView::default();
+        let state: &VehicleState;
+        let label = match self {
+            Self::Survey(app, _) => {
+                let (_, _, odom, builder, _, brake, ..) = app.tasks();
+                state = &odom.state;
+                view.trace = &builder.trace;
+                view.stopped = brake.stopped;
+                "SURVEY"
+            }
+            Self::Race(app) => {
+                let (_, _, localize, brake, ..) = app.tasks();
+                state = &localize.state;
+                view.road = localize.road.as_deref().map_or(&[], Vec::as_slice);
+                view.matches = &localize.matches;
+                view.stopped = brake.stopped;
+                view.racing_line = app
+                    .tasks()
+                    .6
+                    .line
+                    .as_deref()
+                    .map_or(&[], |line| line.points.as_slice());
+                "LIDAR   Pure pursuit"
+            }
+        };
+        view.position = state.position;
+        view.rotation = state.rotation;
+        view.velocity = state.velocity;
+        view.distance = state.distance.value;
+        let status = if view.stopped {
+            "LIDAR   Stopped"
+        } else {
+            label
+        };
+        (view, status)
+    }
+}
 
 pub struct Sensors<S = DriverStorage, L = DriverLogger>
 where
@@ -32,6 +134,8 @@ where
     app: Option<Driver<S, L>>,
     clock: RobotClock,
     mock: cu29::clock::RobotClockMock,
+    #[cfg(test)]
+    pub scan: Option<Scan>,
     previous: Vec3,
     laser: SimLaser,
 }
@@ -39,34 +143,35 @@ where
 impl<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static> Drop for Sensors<S, L> {
     fn drop(&mut self) {
         if let Some(app) = self.app.take() {
-            let _ = app.stop(&mut |_| SimOverride::ExecuteByRuntime);
+            match app {
+                Session::Survey(app, _) => {
+                    let _ = app.stop(&mut |_| SimOverride::ExecuteByRuntime);
+                }
+                Session::Race(app) => {
+                    let _ = app.stop(&mut |_| SimOverride::ExecuteByRuntime);
+                }
+            }
         }
     }
 }
 
 impl<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static> Sensors<S, L> {
-    #[cfg(test)]
-    pub fn distance(&self) -> f32 {
-        self.app.as_ref().unwrap().tasks().2.state.distance.value
+    pub fn has_track(&self) -> bool {
+        matches!(self.app, Some(Session::Race(_)))
     }
-
     #[cfg(test)]
-    pub fn completed(&self) -> bool {
-        self.app.as_ref().unwrap().tasks().3.ready()
+    pub fn mission(&self) -> MissionView<'_> {
+        self.app.as_ref().unwrap().view().0
     }
-
     pub fn new(v: Vec3, logger: Arc<Mutex<L>>) -> CuResult<Self> {
         let (clock, mock) = RobotClock::mock();
-        let app = survey::RacingApp::builder()
-            .with_clock(clock.clone())
-            .with_logger::<S, L>(logger)
-            .with_sim_callback(&mut |_| SimOverride::ExecuteByRuntime)
-            .build()?
-            .start(&mut |_| SimOverride::ExecuteByRuntime)?;
+        let app = prepare(clock.clone(), logger)?;
         Ok(Self {
             app: Some(app),
             clock,
             mock,
+            #[cfg(test)]
+            scan: None,
             previous: v,
             laser: SimLaser::default(),
         })
@@ -84,6 +189,10 @@ impl<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static> Sensors<S, L>
         let specific = specific_force(q, v, self.previous);
         self.previous = v;
         let scan = self.laser.sample(spatial, p, q, LayerMask(0b10));
+        #[cfg(test)]
+        {
+            self.scan = scan.clone();
+        }
         let feedback = feedback(shaft, specific, q.inverse() * omega);
         self.tick(scan, feedback)
             .map(crate::control::actuation::controls)
@@ -94,37 +203,49 @@ impl<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static> Sensors<S, L>
         mut scan: Option<Scan>,
         feedback: cu_vesc::Feedback,
     ) -> CuResult<cu_vesc::Drive> {
+        if matches!(&self.app,Some(Session::Survey(app,_)) if app.tasks().3.ready()) {
+            let Some(Session::Survey(old, next)) = self.app.take() else {
+                unreachable!()
+            };
+            let race = start_race(old.into_boxed(), next)?;
+            self.app = Some(Session::Race(race));
+        }
         let clock = &self.clock;
         self.mock.increment(CuDuration::from_micros(TICK_US));
         let mut result = None;
-        self.app
-            .as_mut()
-            .ok_or("Driver is idle")?
-            .run_one_iteration(&mut |event| match event {
-                survey::SimStep::Laser(CuTaskCallbackState::Process(_, out)) => {
-                    out.metadata.process_time.start = clock.now().into();
-                    out.metadata.process_time.end = clock.now().into();
-                    out.clear_payload();
-                    out.tov = Tov::None;
-                    if let Some(scan) = scan.take() {
-                        out.tov = scan_time(clock.now());
-                        out.set_payload(scan);
+        macro_rules! run {
+            ($app:ident,$mission:ident) => {
+                $app.run_one_iteration(&mut |event| match event {
+                    $mission::SimStep::Laser(CuTaskCallbackState::Process(_, out)) => {
+                        out.metadata.process_time.start = clock.now().into();
+                        out.metadata.process_time.end = clock.now().into();
+                        out.clear_payload();
+                        out.tov = Tov::None;
+                        if let Some(scan) = scan.take() {
+                            out.tov = scan_time(clock.now());
+                            out.set_payload(scan);
+                        }
+                        SimOverride::ExecutedBySim
                     }
-                    SimOverride::ExecutedBySim
-                }
-                survey::SimStep::VescRxFeedback { msg: out, .. } => {
-                    out.metadata.process_time.start = clock.now().into();
-                    out.metadata.process_time.end = clock.now().into();
-                    out.tov = Tov::Time(clock.now());
-                    out.set_payload(feedback);
-                    SimOverride::ExecutedBySim
-                }
-                survey::SimStep::VescTxDrive { msg, .. } => {
-                    result = msg.payload().copied();
-                    SimOverride::ExecutedBySim
-                }
-                _ => SimOverride::ExecuteByRuntime,
-            })?;
+                    $mission::SimStep::VescRxFeedback { msg: out, .. } => {
+                        out.metadata.process_time.start = clock.now().into();
+                        out.metadata.process_time.end = clock.now().into();
+                        out.tov = Tov::Time(clock.now());
+                        out.set_payload(feedback);
+                        SimOverride::ExecutedBySim
+                    }
+                    $mission::SimStep::VescTxDrive { msg, .. } => {
+                        result = msg.payload().copied();
+                        SimOverride::ExecutedBySim
+                    }
+                    _ => SimOverride::ExecuteByRuntime,
+                })
+            };
+        }
+        match self.app.as_mut().ok_or("Driver is idle")? {
+            Session::Survey(app, _) => run!(app, survey),
+            Session::Race(app) => run!(app, race),
+        }?;
         result.ok_or_else(|| "Missing VESC actuation".into())
     }
 }
