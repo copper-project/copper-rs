@@ -14,15 +14,33 @@ to the [race mission](../race.ron). Racing starts on the next 4 ms tick.
 Scan matching corrects drift against the surveyed track. A missing control
 command latches the brakes.
 
-The controller starts on a geometric line. A background task refines it
+Both controllers start on a geometric line. A background task refines it
 using measured acceleration, braking, grip and grade. The controller accepts
 updates during the first race lap.
 
-Pure pursuit steers toward a point ahead every 4 ms.
-Use `just graph` to inspect the missions.
+| Command | Controller | Graph |
+| --- | --- | --- |
+| `just race` | Model predictive contouring control (MPCC), replans every 20 ms | `just graph` |
+| `just pursuit` | Pure pursuit, steers toward a point ahead every 4 ms | `just graph pursuit` |
 
 Each launch replaces `logs/racer.copper`. Close the simulator or press
 **Ctrl+C** to finish recording. Keep the numbered slabs with the base file.
+
+## Compare lap times
+
+Run these headless tests from `examples/cu_racing`. Add `--features pursuit`
+after `cargo test` to compare pure pursuit with MPCC. The first uses
+background updates. The second finishes the search before racing and
+holds that line fixed.
+
+```sh
+cargo test -r --bin cu-racing tests::timing::laguna_lap_times -- --ignored --exact --nocapture
+cargo test -r --bin cu-racing tests::timing::laguna_fixed_line -- --ignored --exact --nocapture
+```
+
+The first timed lap starts at handoff. The flying lap runs from grid to
+grid. Both use simulated seconds. The background worker runs in wall time,
+so its updates can land at different points on each run.
 
 ## Skidpad
 

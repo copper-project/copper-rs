@@ -1,11 +1,16 @@
-# Survey the circuit, then race with pure pursuit.
+# Survey the circuit, then race with MPCC.
 race *args:
     cargo run -r -- {{args}}
 
-# Train the vehicle response table on the dry skidpad. Pass --check to verify.
+# Compare pure pursuit on the same survey and sensor graph.
+pursuit *args:
+    cargo run -r --features pursuit -- {{args}}
+
+# Train the MPCC response table on the dry skidpad. Pass --check to verify.
 train *args:
     cargo run -r --example build-lut -- {{args}}
 
-# Inspect the survey and race missions.
-graph:
-    cargo run -p cu29-graph-view -- copperconfig.ron --base-dir "{{justfile_directory()}}" --output "../../target/cu-racing.svg" --open
+# Open the Copper graph for MPCC or run just graph pursuit.
+graph controller="mpcc":
+    @test "{{controller}}" = mpcc || test "{{controller}}" = pursuit || { echo "Choose mpcc or pursuit" >&2; exit 1; }
+    cargo run -p cu29-graph-view -- copperconfig.ron --base-dir "{{justfile_directory()}}" {{if controller == 'pursuit' { '--features pursuit' } else { '' } }} --output "../../target/cu-racing-{{controller}}.svg" --open
