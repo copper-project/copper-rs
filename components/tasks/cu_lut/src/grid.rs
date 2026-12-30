@@ -121,7 +121,7 @@ impl<Q: Float> Spacing<'_, Q> {
 pub struct Grid<'k, Q, const D: usize> {
     pub(crate) axes: [Spacing<'k, Q>; D],
     pub(crate) strides: [usize; D],
-    size: usize,
+    pub(crate) size: usize,
 }
 
 impl<'k, Q: Float, const D: usize> Grid<'k, Q, D> {

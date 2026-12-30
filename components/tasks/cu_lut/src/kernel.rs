@@ -1,5 +1,20 @@
 //! Static reduction over a located grid cell.
 
+/// Write scalar contributions directly into each channel of the caller's output.
+#[doc(hidden)]
+pub trait Channels<T, const C: usize> {
+    fn each(&mut self, visit: impl FnMut(usize, &mut T));
+}
+
+impl<T, const C: usize> Channels<T, C> for [T; C] {
+    #[inline(always)]
+    fn each(&mut self, mut visit: impl FnMut(usize, &mut T)) {
+        for (c, value) in self.iter_mut().enumerate() {
+            visit(c, value);
+        }
+    }
+}
+
 /// Interpolate between neighboring samples in proportion to the distance along each axis.
 pub struct Linear;
 /// Return the value at the closest grid point. Exact midpoints select the lower index.
@@ -18,7 +33,7 @@ pub trait Policy<Q, T, const D: usize>: Interpolation {
         strides: &[usize; D],
         fractions: &[Q; D],
         read: impl Fn(usize, usize) -> T,
-        out: &mut [T; C],
+        out: &mut impl Channels<T, C>,
     );
 }
 
@@ -29,14 +44,14 @@ impl<Q: crate::Float, T: Copy, const D: usize> Policy<Q, T, D> for Nearest {
         strides: &[usize; D],
         fractions: &[Q; D],
         read: impl Fn(usize, usize) -> T,
-        out: &mut [T; C],
+        out: &mut impl Channels<T, C>,
     ) {
         for i in 0..D {
             base += usize::from(fractions[i] > Q::HALF) * strides[i];
         }
-        for (c, value) in out.iter_mut().enumerate() {
+        out.each(|c, value| {
             *value = read(base, c);
-        }
+        });
     }
 }
 
@@ -47,9 +62,9 @@ impl<Q: crate::Float, const D: usize> Policy<Q, Q, D> for Linear {
         strides: &[usize; D],
         fractions: &[Q; D],
         read: impl Fn(usize, usize) -> Q,
-        out: &mut [Q; C],
+        out: &mut impl Channels<Q, C>,
     ) {
-        out.fill(Q::ZERO);
+        out.each(|_, value| *value = Q::ZERO);
         for corner in 0..1usize << D {
             let mut weight = Q::ONE;
             let mut offset = base;
@@ -61,9 +76,9 @@ impl<Q: crate::Float, const D: usize> Policy<Q, Q, D> for Linear {
                     offset += strides[i];
                 }
             }
-            for (c, value) in out.iter_mut().enumerate() {
+            out.each(|c, value| {
                 *value += weight * read(offset, c);
-            }
+            });
         }
     }
 }
@@ -133,11 +148,11 @@ macro_rules! mixed {
                 strides: &[usize; $d],
                 fractions: &[Q; $d],
                 read: impl Fn(usize, usize) -> Q,
-                out: &mut [Q; C],
+                out: &mut impl Channels<Q,C>,
             ) {
                 let corners = 1usize $(* $a::SAMPLES)+;
                 $(base += $a::base_offset(fractions, strides, $i);)+
-                out.fill(Q::ZERO);
+                out.each(|_, value| *value=Q::ZERO);
                 for corner in 0..corners {
                     // The first axis varies fastest, preserving the summation order.
                     let mut remaining = corner;
@@ -151,9 +166,7 @@ macro_rules! mixed {
                         remaining /= $a::SAMPLES;
                     )+
                     let _ = remaining;
-                    for (c, value) in out.iter_mut().enumerate() {
-                        *value += weight * read(offset, c);
-                    }
+                    out.each(|c,value| { *value += weight * read(offset, c); });
                 }
             }
         }

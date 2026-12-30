@@ -9,6 +9,12 @@ mod kernel;
 mod layout;
 mod scalar;
 mod task;
+mod typed;
+#[doc(hidden)]
+pub use kernel::Channels;
+pub use typed::{
+    Axes, Column, Line, PhysicalCell, PhysicalField, PhysicalGrid, Row, Table, UniformTable,
+};
 
 pub use cell::{Blend, Cell};
 pub use field::{Curve, Field};
@@ -136,16 +142,25 @@ impl<'a, const D: usize, const C: usize> Lut<'a, D, C> {
         point: &[f32; D],
         output: &mut [f32; C],
     ) -> bool {
+        self.interpolate_into::<M>(|i| point[i], output)
+    }
+    #[inline(always)]
+    fn interpolate_into<M: Policy<f32, f32, D>>(
+        &self,
+        point: impl Fn(usize) -> f32,
+        output: &mut impl Channels<f32, C>,
+    ) -> bool {
         let mut base = 0;
         let mut fractions = [0.; D];
-        for i in 0..D {
+        for (i, fraction) in fractions.iter_mut().enumerate() {
+            let x = point(i);
             let Axis { min, max, count } = self.axes[i];
-            if !(min..=max).contains(&point[i]) {
+            if !(min..=max).contains(&x) {
                 return false;
             }
-            let pos = ((point[i] - min) / (max - min)) * (count - 1) as f32;
+            let pos = ((x - min) / (max - min)) * (count - 1) as f32;
             let lower = (pos as usize).min(count as usize - 2);
-            fractions[i] = pos - lower as f32;
+            *fraction = pos - lower as f32;
             base += lower * self.strides[i];
         }
         M::reduce(
@@ -208,6 +223,26 @@ pub type Embedded<Q, T, const D: usize, const C: usize> = Image<'static, Q, T, D
 /// ```
 #[macro_export]
 macro_rules! embed {
+    ($vis:vis $name:ident: $table:ty = $path:literal $(,)?) => {
+        $crate::embed!(@typed $vis $name: $table = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/", $path)));
+    };
+    (@typed $vis:vis $name:ident: $table:ty = $bytes:expr) => {
+        $vis struct $name;
+        impl $name {
+            pub const TABLE: &'static $table = {
+                static TABLE: $table = match <$table>::from_bytes($bytes) {
+                    Ok(table) => table,
+                    Err(reason) => panic!("{}", reason),
+                };
+                &TABLE
+            };
+        }
+        impl $crate::LutSource for $name {
+            type Table = $table;
+            const TABLE: &'static Self::Table = Self::TABLE;
+        }
+        const _: () = { let _ = $name::TABLE; };
+    };
     ($vis:vis $name:ident: [$q:ty; $d:literal] => [$t:ty; $c:literal] = $path:literal $(,)?) => {
         /// Supplies an embedded lookup table to a Copper task.
         $vis struct $name;

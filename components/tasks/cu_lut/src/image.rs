@@ -57,6 +57,13 @@ impl<'a, Q: Float, T: Scalar, const D: usize, const C: usize> Image<'a, Q, T, D,
         }
     }
     pub fn at(&self, index: &[u32; D], out: &mut [T; C]) -> bool {
+        self.at_into(index, out)
+    }
+    pub(crate) fn bounds(&self, i: usize) -> (Q, Q, u32) {
+        let axis = self.axes[i];
+        (axis.min, axis.max, axis.count)
+    }
+    pub(crate) fn at_into(&self, index: &[u32; D], out: &mut impl crate::Channels<T, C>) -> bool {
         let mut base = self.base;
         for (i, &k) in index.iter().enumerate() {
             if k >= self.axes[i].count {
@@ -64,21 +71,27 @@ impl<'a, Q: Float, T: Scalar, const D: usize, const C: usize> Image<'a, Q, T, D,
             }
             base += k as usize * self.strides[i];
         }
-        for (c, v) in out.iter_mut().enumerate() {
-            *v = self.read(base, c);
-        }
+        out.each(|c, v| *v = self.read(base, c));
         true
     }
     #[inline(always)]
     pub fn interpolate<M: Policy<Q, T, D>>(&self, point: &[Q; D], out: &mut [T; C]) -> bool {
+        self.interpolate_into::<M>(|i| point[i], out)
+    }
+    #[inline(always)]
+    pub(crate) fn interpolate_into<M: Policy<Q, T, D>>(
+        &self,
+        point: impl Fn(usize) -> Q,
+        out: &mut impl crate::Channels<T, C>,
+    ) -> bool {
         let mut base = self.base;
         let mut fractions = [Q::ZERO; D];
-        for i in 0..D {
-            let Some((lower, t)) = self.axes[i].locate(point[i]) else {
+        for (i, fraction) in fractions.iter_mut().enumerate() {
+            let Some((lower, t)) = self.axes[i].locate(point(i)) else {
                 return false;
             };
             base += lower * self.strides[i];
-            fractions[i] = t;
+            *fraction = t;
         }
         M::reduce(base, &self.strides, &fractions, |n, c| self.read(n, c), out);
         true
@@ -134,6 +147,24 @@ impl<Q: Float, const D: usize, const C: usize> Image<'_, Q, Q, D, C> {
     #[inline]
     pub fn sample(&self, point: &[Q; D], out: &mut [Q; C]) -> bool {
         self.interpolate::<Linear>(point, out)
+    }
+}
+
+impl<'a, const D: usize, const C: usize> Image<'a, f32, f32, D, C> {
+    // Called only on a complete, validated image. Preserve the host's axis order.
+    pub(crate) fn into_uniform(self) -> Result<Lut<'a, D, C>, &'static str> {
+        if self.axes.iter().any(|axis| !axis.knots.is_empty()) || self.channel_stride != 1 {
+            return Err("Expected uniform axes and interleaved channels");
+        }
+        Ok(Lut {
+            axes: self.axes.map(|axis| crate::Axis {
+                min: axis.min,
+                max: axis.max,
+                count: axis.count,
+            }),
+            strides: self.strides.map(|offset| offset / C),
+            data: self.data.as_chunks::<4>().0.as_chunks::<C>().0,
+        })
     }
 }
 

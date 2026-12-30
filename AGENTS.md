@@ -34,6 +34,14 @@ do not silently install skills.
   with breaking changes and call them out in the handoff. If a change affects
   a released version or a known deployment, confirm which APIs, formats, and
   existing user data must remain compatible.
+- Treat missing units as a safety issue during design, implementation and
+  review. For every physical value, identify the quantity and the unit at
+  each boundary. If unclear, flag the exact field and ask before guessing
+  (e.g. does thrust mean newtons or kilogram-force?).
+- Use zero-cost `cu29-units` types throughout, including calibration axes,
+  outputs, derivatives and messages. Extend `cu29-units` when support is
+  missing. Keep raw scalars inside typed numeric kernels or at explicit
+  conversion boundaries. Show units during inspection from static metadata.
 - Preserve static typed wiring, deterministic replay, and `no_std`. Require
   explicit user approval for added hot-path copies, allocation, serialization,
   or latency; keep offline/debug costs outside the real-time path.

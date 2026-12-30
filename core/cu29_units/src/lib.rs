@@ -10,6 +10,8 @@
 
 extern crate alloc;
 
+mod quantity;
+pub use quantity::{Per, Quantity};
 pub use uom;
 
 macro_rules! define_storage_wrappers {
@@ -83,6 +85,24 @@ macro_rules! define_storage_wrappers {
                         fn from_base_value(value: $storage_ty) -> Self {
                             Self { value }
                         }
+                    }
+
+                    impl crate::Quantity for $quantity_name {
+                        type Scalar = $storage_ty;
+                        const IDS: [u32; 2] = [cu29_value_types::Quantity::$quantity_name.id(), 0];
+                        const SYMBOLS: [&'static str; 2] = [$unit_symbol, ""];
+                        #[inline]
+                        fn from_coherent(value: $storage_ty) -> Self { Self { value } }
+                        #[inline]
+                        fn coherent_slice(values: &[Self]) -> &[$storage_ty] {
+                            // SAFETY: The wrapper is transparent over one scalar. Preserve
+                            // the input slice's length, alignment and shared lifetime.
+                            unsafe { core::slice::from_raw_parts(values.as_ptr().cast(), values.len()) }
+                        }
+                        #[inline]
+                        fn coherent(&self) -> $storage_ty { self.value }
+                        #[inline]
+                        fn coherent_mut(&mut self) -> &mut $storage_ty { &mut self.value }
                     }
 
                     impl Default for $quantity_name {

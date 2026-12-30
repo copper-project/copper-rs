@@ -1,5 +1,78 @@
 # cu-lut proposal
 
+## Proposed unit contract
+
+Replace the scalar signatures in the physical examples below before merging
+the remaining stack. A coordinate has a quantity, a CSV number has a source
+unit, and a column name only selects data. Never infer units from spelling.
+
+### Application API
+
+```rust
+cu_lut::csv! {
+    pub Aero: (Angle(degree), Angle(degree), Ratio) => [Ratio; 3] {
+        file: "calibration/aerodynamics.csv",
+        inputs: ["alpha_deg", "beta_deg", "mach"],
+        outputs: ["CL", "CD", "CM"],
+    }
+}
+
+pub type AeroTask = cu_lut::CuLut<Aero>;
+let mut coefficients = [Ratio::default(); 3];
+assert!(Aero::TABLE.sample(&(alpha, beta, mach), &mut coefficients));
+```
+
+`Angle(degree)` is proposed macro syntax. The Rust input is
+`(Angle, Angle, Ratio)` from `cu29::units::si::f32`. Both the solver and
+the stateless task receive angles in Copper's coherent representation.
+Callers can construct them with `Angle::new::<degree>(5.)` or supply angles
+already in radians. The output is `[Ratio; 3]`. Types catch Mach in an angle
+slot. They cannot distinguish alpha from beta. Keep ordered column names
+with the static schema for inspection.
+
+Use `Angle(radian)` for a radian export. Require a source unit on physical
+CSV quantities, including outputs. Define bare `Ratio` as a fraction and
+`Ratio(percent)` as a percentage. Default the macro to f32 storage, with
+`Aero<f64>` for double precision and separate input and output widths
+(`Aero<f64, f32>`) for nearest or exact queries. Resolve these tokens in
+the macro so the host knows the precision before encoding. Keep the
+`csv` feature and existing RON task alias. No unit settings in RON.
+
+### Implementation order
+
+1. **Before merging the embedded task**, enable `cu29/units` in
+   `components/tasks/cu_lut/Cargo.toml`. In `src/lib.rs` and `src/task.rs`,
+   carry the quantity schema on the table type so `TaskMethod` and direct
+   lookup agree. Use tuples for mixed quantities and arrays for uniform
+   ones. Keep integer indices for `Exact` and integer IDs for discrete
+   outputs. Verify incorrect quantities fail compilation in both APIs.
+2. **Bind the data to the schema.** Today `src/image.rs` checks shape and
+   scalar encoding. Have the host encoder include ordered quantity IDs from
+   `cu29-value-types` in a new image version with coherent storage. Check
+   once in `embed!` at compile time or when opening a runtime asset. Reject
+   same-shape, wrong-quantity assets. Keep v1/v2 readable as raw images.
+   Regenerate physical assets from known units before typed use.
+3. **Keep scalar arithmetic internal.** In `src/grid.rs`, `src/field.rs`,
+   `src/image.rs` and `src/kernel.rs`, specialize coordinate reads and
+   in-place channel writes for typed storage. Avoid tuple layout casts and
+   staging arrays. Carry the schema through cells, lines and channels.
+   Preserve misses and `tov`. Compare optimized code, stack and cycles
+   against the same coherent scalar data on `no_std` before accepting.
+4. **Before Jacobians and smooth fits**, normalize knots and values before
+   fitting. Type each partial as output per input in `src/jacobian.rs` and
+   `src/smooth.rs`. Extend `cu29-units` for missing quotient types and
+   metadata. Check force per angle displays as N/rad and a linear slope
+   of 1 N/° becomes 180/π N/rad.
+5. **CSV import.** In `components/tasks/cu_lut_derive/src/csv.rs`, reuse
+   the `cu29_units::constant` catalogue and normalization functions for
+   rows and matrices. Reject incompatible units, nonfinite results and
+   collapsed knots at the selected precision. In `cu_lut/src/csv.rs`,
+   emit the same typed binding as `embed!`. Test the existing fixture
+   with `(Angle(degree), Ratio, Angle(degree))`. At 5°, Mach 0.5 and
+   5° flap, expect CL ≈ 0.62 and CD ≈ 0.06. Compare a radian query
+   against the same image. Verify inspection shows rad and 1 without
+   adding per-sample tags.
+
 ## One table, two callers
 
 ```rust
