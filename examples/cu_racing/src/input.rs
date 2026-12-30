@@ -69,7 +69,7 @@ pub(crate) fn manual_input(
     mut input: ResMut<Controls>,
     (mut using_pad, mut target): (Local<bool>, Local<Controls>),
 ) {
-    if pilot.is_some() {
+    if pilot.is_some_and(|p| !p.manual) {
         return;
     }
     if std::mem::take(&mut *using_pad) {
@@ -103,7 +103,11 @@ pub(crate) type DrivingWindow<'w, 's> =
     Single<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>;
 
 pub(crate) fn reset(
-    (window, mut commands, pilot): (DrivingWindow, Commands, Option<NonSend<navigation::Pilot>>),
+    (window, mut commands, mut pilot): (
+        DrivingWindow,
+        Commands,
+        Option<NonSendMut<navigation::Pilot>>,
+    ),
     mut on_pad: Local<bool>,
     mut grip: ResMut<grip::Grip>,
     course: Option<Res<track::Course>>,
@@ -134,12 +138,20 @@ pub(crate) fn reset(
     } else if switch {
         *on_pad = !*on_pad;
     }
-    let automatic = start_auto || (pilot.is_some() && !toggle && !switch && !rejoin);
-    if toggle && pilot.is_some() {
+    let mut automatic = start_auto || pilot.as_ref().is_some_and(|p| !p.manual);
+    if switch || rejoin {
+        automatic = false;
+    } else if toggle && let Some(pilot) = pilot.as_mut() {
         *input = default();
-        commands.queue(|world: &mut World| {
-            world.remove_non_send::<navigation::Pilot>();
-        });
+        if pilot.sensors.as_ref().is_some_and(|s| s.has_track()) {
+            pilot.manual = !pilot.manual;
+            automatic = !pilot.manual;
+        } else {
+            automatic = false;
+            commands.queue(|world: &mut World| {
+                world.remove_non_send::<navigation::Pilot>();
+            });
+        }
     }
     let start = if *on_pad { START + track::PAD } else { START };
     for (mut car, mut pose, mut position, mut rotation, mut v, mut omega) in &mut cars {

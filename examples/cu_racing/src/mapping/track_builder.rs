@@ -4,6 +4,7 @@ use crate::{
     mapping::Road,
     mapping::localization::VehicleState,
     perception::corridor::{Corridor, Observation},
+    racing_line::Reference,
     track::Section,
 };
 use bevy::math::Vec3;
@@ -17,6 +18,9 @@ pub struct CompletedTrack {
     #[reflect(ignore)]
     pub road: Road,
     pub start: VehicleState,
+    #[bincode(with_serde)]
+    #[reflect(ignore)]
+    pub(crate) line: Option<Arc<Reference>>,
 }
 
 #[derive(Reflect, serde::Serialize, serde::Deserialize)]
@@ -112,9 +116,47 @@ impl TrackBuilder {
 
             let mut road = self.pending.take().ok_or("Track already published")?;
             *Arc::get_mut(&mut road).ok_or("Survey road already shared")? = resample(&self.trace);
-            self.completed = Some(CompletedTrack { road, start });
+            self.completed = Some(CompletedTrack {
+                road,
+                start,
+                line: None,
+            });
             self.trace.clear();
         }
+        Ok(())
+    }
+}
+
+/// Deliver the corrected pose and shared centerline once, on the first race sample.
+#[derive(Default, Reflect, serde::Serialize, serde::Deserialize)]
+pub struct RaceMap {
+    #[reflect(ignore)]
+    track: Option<CompletedTrack>,
+}
+crate::state::freeze_state!(RaceMap);
+
+pub fn finish_survey(old: &mut TrackBuilder, next: &mut RaceMap) -> CuResult<()> {
+    let mut track = old.completed.take().ok_or("Survey has not closed")?;
+    track.line = Some(Arc::new(crate::racing_line::seed(&track.road)));
+    next.track = Some(track);
+    Ok(())
+}
+
+impl CuTask for RaceMap {
+    type Resources<'r> = ();
+    type Input<'m> = input_msg!(crate::perception::measurements::Measurements);
+    type Output<'m> = output_msg!(CompletedTrack);
+    fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
+        Ok(Self::default())
+    }
+    fn process(
+        &mut self,
+        _: &CuContext,
+        input: &Self::Input<'_>,
+        out: &mut Self::Output<'_>,
+    ) -> CuResult<()> {
+        out.tov = input.tov;
+        *out.payload_mut() = self.track.take();
         Ok(())
     }
 }
@@ -178,7 +220,7 @@ pub(crate) fn resample(samples: &[SurveySample]) -> Vec<Section> {
 }
 
 #[test]
-fn closing_the_loop_corrects_drift() {
+fn closing_the_loop_corrects_drift_and_publishes_once() {
     let mut builder = TrackBuilder::default();
     let ctx = CuContext::new_with_clock();
     let mut out = CuMsg::new(None);
@@ -199,13 +241,22 @@ fn closing_the_loop_corrects_drift() {
         assert_eq!(builder.ready(), i == 360);
         assert_eq!(out.payload(), Some(&(i == 360)));
     }
-    let track = builder.completed.as_ref().unwrap();
+    let mut map = RaceMap::default();
+    let addr = Arc::as_ptr(&builder.completed.as_ref().unwrap().road);
+    finish_survey(&mut builder, &mut map).unwrap();
+    assert!(finish_survey(&mut builder, &mut map).is_err());
+    let mut event = CuMsg::new(None);
+    map.process(&ctx, &CuMsg::new(None), &mut event).unwrap();
+    let track = event.payload().unwrap();
+    assert_eq!(Arc::as_ptr(&track.road), addr);
     assert_eq!(track.start.distance.value, 0.);
     assert!(track.start.position.x.abs() < 1e-5);
     assert_eq!(track.road.len(), 314);
     for w in track.road.windows(2) {
         assert!((w[0].center.distance(w[1].center) - STATION_SPACING).abs() < 0.002);
     }
+    map.process(&ctx, &CuMsg::new(None), &mut event).unwrap();
+    assert!(event.payload().is_none());
 }
 
 #[test]

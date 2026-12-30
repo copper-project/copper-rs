@@ -44,7 +44,7 @@ crate::state::freeze_state!(SurveyControl);
 
 impl CuTask for SurveyControl {
     type Resources<'r> = ();
-    type Input<'m> = input_msg!('m, VehicleState, Observation, Measurements, bool);
+    type Input<'m> = input_msg!('m, VehicleState, Observation, Measurements);
     type Output<'m> = output_msg!(Controls);
     fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
         Ok(Self::default())
@@ -52,15 +52,11 @@ impl CuTask for SurveyControl {
     fn process(
         &mut self,
         _: &CuContext,
-        (pose, corridor, measurements, completed): &Self::Input<'_>,
+        (pose, corridor, measurements): &Self::Input<'_>,
         out: &mut Self::Output<'_>,
     ) -> CuResult<()> {
         out.tov = measurements.tov;
         out.clear_payload();
-        if completed.payload() == Some(&true) {
-            // End the survey at lap closure, latching full braking.
-            return Ok(());
-        }
         if let (Some(state), Some(f)) = (pose.payload(), measurements.payload()) {
             match corridor.payload() {
                 Some(Observation::Visible(c)) => self.observe(c),
@@ -105,16 +101,7 @@ mod tests {
         ] {
             pose.payload_mut().as_mut().unwrap().missing = gap;
             controller
-                .process(
-                    &ctx,
-                    &(
-                        &pose,
-                        &CuMsg::new(obs),
-                        &measurements,
-                        &CuMsg::new(Some(false)),
-                    ),
-                    &mut out,
-                )
+                .process(&ctx, &(&pose, &CuMsg::new(obs), &measurements), &mut out)
                 .unwrap();
             assert!((out.payload().unwrap().pedal - expected).abs() < 1e-6);
         }

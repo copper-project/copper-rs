@@ -248,7 +248,7 @@ fn telemetry(
         return;
     }
     panel.set_if_neq(Visibility::Inherited);
-    let automatic = pilot.is_some();
+    let automatic = pilot.is_some_and(|p| !p.manual);
     let display = if automatic {
         Display::None
     } else {

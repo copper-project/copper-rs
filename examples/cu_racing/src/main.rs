@@ -1,4 +1,5 @@
 //! Autonomous and manual driving sandbox for the Copper Racing reference car.
+
 use cu_racing::{car, drivetrain, grip, shell};
 mod control;
 mod input;
@@ -11,8 +12,10 @@ mod model;
 mod navigation;
 mod neighborhood;
 mod perception;
+mod racing_line;
 mod sensors;
 mod state;
+
 #[cfg(test)]
 mod tests;
 mod track;

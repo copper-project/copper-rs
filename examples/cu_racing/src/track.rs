@@ -602,7 +602,6 @@ fn borders(road: &[Section]) -> Strip {
 }
 
 /// Start at the previous station so adjacent hairpin legs cannot steal a match.
-#[cfg(test)]
 pub(crate) fn nearest_station(road: &[Section], p: Vec3, mut i: usize) -> usize {
     let n = road.len();
     let distance = |i: usize| (road[i].center - p).xz().length_squared();

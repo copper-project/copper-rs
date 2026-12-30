@@ -1,0 +1,49 @@
+# Racing simulation
+
+[Run the demo and learn the controls](../README.md)
+
+## From survey to race
+
+The [survey mission](../copperconfig.ron) integrates IMU and motor feedback
+at 250 Hz. Each 40 Hz LiDAR scan updates the wall offsets and the distance
+the car can see ahead. The car steers between the walls while it builds
+a centerline.
+
+At lap closure, Copper transfers the corrected pose, track and brake latch
+to the [race mission](../race.ron). Racing starts on the next 4 ms tick.
+Scan matching corrects drift against the surveyed track. A missing control
+command latches the brakes.
+
+The controller follows a fixed geometric line fitted to the surveyed corridor.
+Pure pursuit steers toward a point ahead every 4 ms.
+Use `just graph` to inspect the missions.
+
+Each launch replaces `logs/racer.copper`. Close the simulator or press
+**Ctrl+C** to finish recording. Keep the numbered slabs with the base file.
+
+
+## Headless checks
+
+Run these from `examples/cu_racing`. The second command runs a full survey,
+checks the mission handoff and exercises manual takeover during a race lap.
+
+```sh
+cargo test -r -p cu-racing --all-targets
+cargo test -r --bin cu-racing tests::missions::survey_race -- --ignored --exact
+```
+
+## Vehicle and sensors
+
+The 1:10 vehicle model uses Avian to integrate a sprung body at 250 Hz.
+Each suspension ray measures wheel contact and load. The drivetrain, tire
+forces and aerodynamic loads all act on the same body.
+
+The [reference parameters](../../../doc/design/f1tenth-gym.json) document the
+baseline vehicle. The shell silhouettes in `../assets/` determine its planform
+area and aerodynamic center.
+
+The rolling scan covers 270° in 18.75 ms and arrives at 40 Hz. Each beam
+uses the interpolated sensor pose at emission time. VESC feedback converts
+shaft speed, specific force and angular velocity to ERPM, g and degrees/s.
+The drive adapter clamps the commands and converts them to servo position
+and milliamps. A missing command latches full braking.
