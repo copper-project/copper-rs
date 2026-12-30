@@ -94,6 +94,7 @@ impl<Q: Float> Spacing<'_, Q> {
             }
         }
     }
+    #[inline(always)]
     pub(crate) fn locate(self, x: Q) -> Option<(usize, Q)> {
         match self {
             Self::Knots(k) => {

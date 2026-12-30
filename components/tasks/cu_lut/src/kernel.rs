@@ -5,8 +5,13 @@ pub struct Linear;
 /// Return the value at the closest grid point. Exact midpoints select the lower index.
 pub struct Nearest;
 
+/// Marker for coordinate-based methods on a Copper task.
+pub trait Interpolation {}
+impl Interpolation for Linear {}
+impl Interpolation for Nearest {}
+
 /// A rule for computing outputs from nearby samples and the query position.
-pub trait Policy<Q, T, const D: usize> {
+pub trait Policy<Q, T, const D: usize>: Interpolation {
     #[doc(hidden)]
     fn reduce<const C: usize>(
         base: usize,
@@ -120,6 +125,7 @@ impl AxisPolicy for Nearest {
 // Each axis has a compile-time sample count, so the compiler can fold the index arithmetic.
 macro_rules! mixed {
     ($d:literal,$($a:ident:$i:literal),+) => {
+        impl<$($a: AxisPolicy),+> Interpolation for ($($a,)+) {}
         impl<Q: crate::Float, $($a: AxisPolicy),+> Policy<Q, Q, $d> for ($($a,)+) {
             #[inline]
             fn reduce<const C: usize>(

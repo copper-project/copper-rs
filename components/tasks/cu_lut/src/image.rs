@@ -1,6 +1,7 @@
 use crate::{Float, Layout, Linear, Lut, Nearest, Policy, Scalar, uniform};
 use core::marker::PhantomData;
 
+/// One encoded axis, with optional sample positions for uneven spacing.
 #[derive(Clone, Copy)]
 struct AxisView<'a, Q> {
     min: Q,
@@ -10,6 +11,8 @@ struct AxisView<'a, Q> {
 }
 
 impl<Q: Float> AxisView<'_, Q> {
+    // Expose static axis kinds to the optimizer for embedded tables.
+    #[inline(always)]
     fn locate(self, x: Q) -> Option<(usize, Q)> {
         if self.knots.is_empty() {
             return uniform(self.min, self.max, self.count).locate(x);
@@ -32,7 +35,8 @@ impl<Q: Float> AxisView<'_, Q> {
     }
 }
 
-/// Borrowed typed image. All offsets are measured in scalar elements.
+/// A view of an encoded lookup table that reads samples directly from its bytes.
+/// The layout determines where each grid point and output channel is stored.
 pub struct Image<'a, Q, T, const D: usize, const C: usize> {
     axes: [AxisView<'a, Q>; D],
     strides: [usize; D],
@@ -45,7 +49,12 @@ pub struct Image<'a, Q, T, const D: usize, const C: usize> {
 impl<'a, Q: Float, T: Scalar, const D: usize, const C: usize> Image<'a, Q, T, D, C> {
     #[inline]
     fn read(&self, n: usize, c: usize) -> T {
-        T::read(self.data, n + c * self.channel_stride)
+        if self.channel_stride == 1 {
+            // Whole interleaved nodes need one bounds check. A channel view has C = 1.
+            T::interleaved::<C>(self.data, n / C, c)
+        } else {
+            T::read(self.data, n + c * self.channel_stride)
+        }
     }
     pub fn at(&self, index: &[u32; D], out: &mut [T; C]) -> bool {
         let mut base = self.base;
@@ -60,6 +69,7 @@ impl<'a, Q: Float, T: Scalar, const D: usize, const C: usize> Image<'a, Q, T, D,
         }
         true
     }
+    #[inline(always)]
     pub fn interpolate<M: Policy<Q, T, D>>(&self, point: &[Q; D], out: &mut [T; C]) -> bool {
         let mut base = self.base;
         let mut fractions = [Q::ZERO; D];
@@ -121,6 +131,7 @@ impl<'a, Q: Float, T: Scalar, const D: usize, const C: usize> Image<'a, Q, T, D,
     }
 }
 impl<Q: Float, const D: usize, const C: usize> Image<'_, Q, Q, D, C> {
+    #[inline]
     pub fn sample(&self, point: &[Q; D], out: &mut [Q; C]) -> bool {
         self.interpolate::<Linear>(point, out)
     }
@@ -262,17 +273,25 @@ macro_rules! reader {
                 if !matches!(total.checked_mul(size_of::<T>()),Some(n) if n==bytes.len()) {
                     return Err("Invalid LUT length");
                 }
-                if T::TAG == f32::TAG || T::TAG == f64::TAG {
-                    let mut data = bytes;
-                    while !data.is_empty() {
-                        let valid = if T::TAG == f32::TAG {
-                            take!(data, f32).is_finite()
-                        } else {
-                            take!(data, f64).is_finite()
-                        };
-                        if !valid {
+                // Index whole words so large firmware images stay within the
+                // compiler's const evaluation budget.
+                if T::TAG == f32::TAG {
+                    let words = bytes.as_chunks::<4>().0;
+                    let mut n = 0;
+                    while n < words.len() {
+                        if !f32::from_le_bytes(words[n]).is_finite() {
                             return Err("Nonfinite LUT value");
                         }
+                        n += 1;
+                    }
+                } else if T::TAG == f64::TAG {
+                    let words = bytes.as_chunks::<8>().0;
+                    let mut n = 0;
+                    while n < words.len() {
+                        if !f64::from_le_bytes(words[n]).is_finite() {
+                            return Err("Nonfinite LUT value");
+                        }
+                        n += 1;
                     }
                 }
                 Ok(Self {

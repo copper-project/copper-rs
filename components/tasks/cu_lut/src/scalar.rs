@@ -1,4 +1,5 @@
 mod sealed {
+    /// Restricts encoded values to types supported by the table format.
     pub trait Sealed {}
 }
 
@@ -8,6 +9,8 @@ pub trait Scalar: sealed::Sealed + Copy + 'static {
     const TAG: u8;
     #[doc(hidden)]
     fn read(bytes: &[u8], index: usize) -> Self;
+    #[doc(hidden)]
+    fn interleaved<const C: usize>(bytes: &[u8], node: usize, channel: usize) -> Self;
     #[doc(hidden)]
     fn finite(self) -> bool {
         true
@@ -26,6 +29,12 @@ macro_rules! scalar {
             #[inline]
             fn read(bytes: &[u8], index: usize) -> Self {
                 Self::from_le_bytes(bytes.as_chunks::<{ size_of::<$t>() }>().0[index])
+            }
+
+            #[inline]
+            fn interleaved<const C: usize>(bytes: &[u8], node: usize, channel: usize) -> Self {
+                let words = bytes.as_chunks::<{ size_of::<$t>() }>().0;
+                Self::from_le_bytes(words.as_chunks::<C>().0[node][channel])
             }
 
             $(fn finite(self) -> bool { self.$check() })?
