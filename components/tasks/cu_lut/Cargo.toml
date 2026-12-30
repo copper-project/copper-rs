@@ -23,7 +23,9 @@ std = ["cu29/std"]
 reflect = ["cu29/reflect"]
 
 [dependencies]
-cu29 = { path = "../../../core/cu29", version = "~1.5.0-dev", default-features = false }
+cu29 = { path = "../../../core/cu29", version = "~1.5.0-dev", default-features = false, features = [
+  "units",
+] }
 
 [build-dependencies]
 cu29-build = { workspace = true }

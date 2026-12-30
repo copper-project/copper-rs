@@ -6,6 +6,36 @@ The application links them into its image with the `embed!` macro.
 The `no_std` lookup borrows the image directly and needs no allocator,
 filesystem, alignment padding or mutable cache.
 
+## Physical calibration
+
+Use `Table` for physical inputs and outputs. Use a tuple for mixed quantities
+and an array for channels of the same quantity. The host writes the ordered
+quantity IDs once. The target checks them before accepting the image.
+
+```rust
+use cu29::units::si::angle::degree;
+use cu29::units::si::f32::{Angle, Force, Ratio};
+use cu29::units::si::force::newton;
+use cu29::units::si::ratio::ratio;
+use cu_lut::Table;
+
+type Lift<'a> = Table<'a, (Angle, Ratio), [Force; 1], 2, 1>;
+let max = (Angle::new::<degree>(10.), Ratio::new::<ratio>(1.));
+let bytes = Lift::encode(Default::default(), max, [11, 5], |(alpha, throttle)| {
+    [Force::new::<newton>(alpha.get::<degree>() * throttle.raw())]
+})?;
+let table = Lift::from_bytes(&bytes)?;
+let mut force = [Force::default()];
+assert!(table.sample(&max, &mut force));
+```
+
+Save the bytes and use `cu_lut::embed!(pub Wing: Lift<'static> = "lift.lut");`
+in firmware. `CuLut<Wing>` takes the same tuple and writes the same force array.
+Use `PhysicalGrid` to bind native quantity rows or share irregular axes.
+For dynamically loaded, uniform f32 images, use `UniformTable` with the same
+type arguments to check the layout once and skip knot searches.
+The scalar APIs below also accept legacy images without unit information.
+
 ## Generate on a host
 
 Enable the `std` feature for the generator. This example stores two channels

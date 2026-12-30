@@ -126,6 +126,10 @@ uses allocation-free `SyncError`; runtime adapters return `CuError`.
 
 ## Experimental
 
+- `cu29::units::Quantity` and `Per` expose coherent storage and typed slopes.
+  The physical table, grid, curve, Jacobian and macro APIs in `cu-lut` are
+  experimental, including their calibration image format.
+
 - Multi-Copper `BusDelivery`, `MultiCopperBus::delivery` and `batch_rx` select
   addressed publication and bounded graph receives. `CuTxBatch` stores
   `CuAddressed` values with `CuRecipients::All`, `One` or `Many` within a

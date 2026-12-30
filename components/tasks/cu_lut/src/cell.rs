@@ -3,18 +3,22 @@ use crate::{Field, Float, Grid, Linear, Nearest, Policy};
 /// The grid region containing a query and its fractional position along each axis.
 /// Reuse it to sample several fields without searching the grid again.
 pub struct Cell<'a, Q, const D: usize> {
-    grid: &'a Grid<'a, Q, D>,
-    base: usize,
-    fractions: [Q; D],
+    pub(crate) grid: &'a Grid<'a, Q, D>,
+    pub(crate) base: usize,
+    pub(crate) fractions: [Q; D],
 }
 impl<Q: Float, const D: usize> Grid<'_, Q, D> {
     pub fn locate(&self, point: &[Q; D]) -> Option<Cell<'_, Q, D>> {
+        self.locate_with(|i| point[i])
+    }
+    #[inline]
+    pub(crate) fn locate_with(&self, point: impl Fn(usize) -> Q) -> Option<Cell<'_, Q, D>> {
         let mut base = 0;
         let mut fractions = [Q::ZERO; D];
-        for i in 0..D {
-            let (lower, t) = self.axes[i].locate(point[i])?;
+        for (i, fraction) in fractions.iter_mut().enumerate() {
+            let (lower, t) = self.axes[i].locate(point(i))?;
             base += lower * self.strides[i];
-            fractions[i] = t;
+            *fraction = t;
         }
         Some(Cell {
             grid: self,

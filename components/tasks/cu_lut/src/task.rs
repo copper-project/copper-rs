@@ -1,4 +1,5 @@
 use crate::{Embedded, Float, Linear, Policy, Scalar};
+use crate::{Row, Table};
 use core::marker::PhantomData;
 use cu29::prelude::*;
 
@@ -111,6 +112,33 @@ impl<S: LutSource, M: TaskMethod<S::Table> + 'static> CuStatelessTask for CuLut<
             output.clear_payload();
         }
         Ok(())
+    }
+}
+
+impl<I, O, const D: usize, const C: usize, Q: Float, T: Float, M: Policy<Q, T, D>>
+    TaskMethod<Table<'static, I, O, D, C, Q, T>> for M
+where
+    I: Row<Q, D> + CuMsgPayload,
+    O: Row<T, C> + CuMsgPayload,
+{
+    type Input = I;
+    type Output = O;
+    #[inline]
+    fn query(table: &Table<'static, I, O, D, C, Q, T>, point: &I, out: &mut O) -> bool {
+        table.interpolate::<M>(point, out)
+    }
+}
+
+impl<I: Row<Q, D>, O: Row<T, C> + CuMsgPayload, const D: usize, const C: usize, Q: Float, T: Float>
+    TaskMethod<Table<'static, I, O, D, C, Q, T>> for Exact
+where
+    [u32; D]: CuMsgPayload,
+{
+    type Input = [u32; D];
+    type Output = O;
+    #[inline]
+    fn query(table: &Table<'static, I, O, D, C, Q, T>, point: &Self::Input, out: &mut O) -> bool {
+        table.at(point, out)
     }
 }
 

@@ -35,3 +35,10 @@ value-description tooling.
 
 Coherent storage symbols use conventional Unicode SI notation, such as `V`, `T`,
 `N·m`, and `m·s⁻¹`, from the shared `cu29-value-types` catalogue.
+
+## Coherent numerical interfaces
+
+The experimental `Quantity` trait exposes coherent storage, including borrowed
+slices, and a pair of permanent quantity IDs. `Per<Force, Angle>` represents
+a slope in N/rad. Multiplying by an `Angle` yields a `Force`. Use
+`Quantity::SYMBOLS` for the numerator and denominator when inspecting a slope.
