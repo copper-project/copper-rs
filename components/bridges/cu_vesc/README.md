@@ -1,5 +1,10 @@
 # cu-vesc
 
+The [Copper bridge](src/lib.rs) speaks the serial protocol of the
+[open-source VESC motor controller firmware](https://github.com/vedderb/bldc).
+It reads motor and IMU telemetry and can command steering, propulsion and
+braking. Drive output is disabled by default.
+
 Bind the bridge’s `serial` resource to a nonblocking serial port supplied by
 your Copper resource provider. The provider configures the port and line
 settings. The bridge handles VESC framing and request timing.

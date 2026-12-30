@@ -117,6 +117,7 @@
         (name: "cu-tuimon", source: GitHub(path: "components/libs/cu_tuimon")),
         (name: "cu-udp-inject", source: GitHub(path: "components/testing/cu_udp_inject")),
         (name: "cu-v4l", source: GitHub(path: "components/sources/cu_v4l")),
+        (name: "cu-vesc", source: GitHub(path: "components/bridges/cu_vesc")),
         (
             name: "cu-visloc",
             source: GitHub(

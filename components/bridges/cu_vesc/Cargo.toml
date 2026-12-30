@@ -1,6 +1,7 @@
 [package]
 name = "cu-vesc"
-description = "VESC motor control and inertial feedback over serial"
+description = "Read motor and IMU telemetry and send steering and current commands to open-source VESC firmware over serial."
+readme = "README.md"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
