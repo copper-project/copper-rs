@@ -35,7 +35,7 @@ Already flying, driving, swimming, spacefaring, powering humanoids, and moving r
   <tr>
     <td width="50%" valign="top">
       <a href="https://cdn.copper-robotics.com/demo/fc-forest/index.html">
-        <img src="doc/static/demo-forest-browser.jpg" alt="Drone flying through the forest with the ViTFly depth view and Copper monitor alongside" width="100%" />
+        <img src="doc/static/demo-forest-browser.webp" alt="Drone banking past a pine with the ViTFly depth view and Copper monitor alongside" width="100%" />
       </a>
       <br />
       <strong><a href="https://cdn.copper-robotics.com/demo/fc-forest/index.html">Autonomous forest flight</a></strong>
@@ -46,7 +46,7 @@ Already flying, driving, swimming, spacefaring, powering humanoids, and moving r
     </td>
     <td width="50%" valign="top">
       <a href="https://cdn.copper-robotics.com/demo/drone-show/index.html">
-        <img src="doc/static/demo-drone-show-browser.png" alt="200 drones flying a green and violet double helix beside the fleet console" width="100%" />
+        <img src="doc/static/demo-drone-show-browser.webp" alt="200 drones shifting from a double helix into a running cheetah" width="100%" />
       </a>
       <br />
       <strong><a href="https://cdn.copper-robotics.com/demo/drone-show/index.html">Deterministic Autonomous Robot Swarm</a></strong>
@@ -59,7 +59,7 @@ Already flying, driving, swimming, spacefaring, powering humanoids, and moving r
   <tr>
     <td width="50%" valign="top">
       <a href="https://cdn.copper-robotics.com/demo/balancebot/index.html">
-        <img src="doc/static/demo-balancebot-browser.png" alt="BalanceBot browser demo" width="100%" />
+        <img src="doc/static/demo-balancebot-browser.webp" alt="BalanceBot moving its cart to catch the rod after a nudge" width="100%" />
       </a>
       <br />
       <strong><a href="https://cdn.copper-robotics.com/demo/balancebot/index.html">BalanceBot</a></strong>
