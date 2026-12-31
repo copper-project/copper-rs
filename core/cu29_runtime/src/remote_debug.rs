@@ -113,7 +113,7 @@
 //! | --- | --- | --- | --- |
 //! | `api` | `string` | yes | Must be `"debug.v1"`. |
 //! | `request_id` | `string` | yes | Correlation key echoed in response. |
-//! | `session_id` | `string \| null` | no | Required for most methods except `session.open` and `admin.stop`. |
+//! | `session_id` | `string \| null` | no | Optional for discovery, `session.open` and `admin.stop`. |
 //! | `method` | `string` | yes | RPC method name (`"nav.seek"`, `"state.read"`, ...). |
 //! | `params` | `object` | yes | Method-specific params (can be `{}`). |
 //! | `reply_to` | `string` | yes | Reply topic keyexpr. |
@@ -205,7 +205,8 @@
 //!
 //! | Method | Session required | Params | Result (key fields) |
 //! | --- | --- | --- | --- |
-//! | `session.open` | no | [`SessionOpenParams`] | `session_id`, `capabilities`, `wire_codec`, `initial_cursor` |
+//! | `session.list_runs` | no | `log_base` | `runs`, `mission` (default), `missions` (supported) |
+//! | `session.open` | no | [`SessionOpenParams`] | `run`, `copperlist_count`, `session_id`, `capabilities`, `wire_codec`, `initial_cursor` |
 //! | `session.close` | yes | `{}` | `closed: bool` |
 //! | `representation.list` | yes | `{}` | descriptors for represented messages, task states and task views |
 //! | `representation.read` | yes | `target`, optional exact `at`, optional `replayed`, `entity_path` | CBOR `representation` bytes, or absent payload |
@@ -273,11 +274,15 @@
 //!
 //! Minimal control flow:
 //!
-//! 1. `session.open` -> get `session_id`
-//! 2. `session.capabilities`
-//! 3. one or more `nav.*` / `timeline.*` / `schema.*` / `state.*` / `health.*`
-//! 4. `session.close`
-//! 5. `admin.stop` (if caller owns server lifecycle)
+//! 1. Optionally call `session.list_runs` with `log_base`. Each run has a zero-based
+//!    `index`, `run_id`, `mission_index`, `mission`, `copperlist_bytes`, `keyframe_bytes`,
+//!    and nullable `started_at_ns`, `stopped_at_ns`, `duration_ns` from mission lifecycle
+//!    events on the robot clock. A missing boundary stays null.
+//! 2. Pass the chosen index as `run` in `session.open` to get `session_id`.
+//! 3. `session.capabilities`
+//! 4. one or more `nav.*` / `timeline.*` / `schema.*` / `state.*` / `health.*`
+//! 5. `session.close`
+//! 6. `admin.stop` (if caller owns server lifecycle)
 //!
 //! Example replay-focused flow:
 //!
@@ -325,7 +330,9 @@
 
 use crate::app::{CuSimApplication, CurrentRuntimeCopperList};
 use crate::config::{BridgeChannelConfigRepresentation, Flavor, read_configuration_str};
-use crate::debug::{CuDebugSession, IndexedResolveMode, JumpOutcome};
+use crate::debug::{
+    CuDebugSession, IndexedResolveMode, JumpOutcome, LogInventory, RecordedRun, RunSelection,
+};
 use crate::distributed_replay::Participant;
 use crate::pool::{
     CollectedDebugHandleAttachment, CuSharedMemoryElementType, DebugHandleEncoding,
@@ -643,12 +650,58 @@ pub enum WatchMode {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionOpenParams {
     pub log_base: String,
+    /// Zero-based index from session.list_runs. Omit for a unique matching mission.
+    #[serde(default)]
+    pub run: Option<usize>,
     #[serde(default)]
     pub cache_cap: Option<usize>,
     #[serde(default)]
     pub role: Option<String>,
     #[serde(default)]
     pub codecs: Option<Vec<WireCodec>>,
+}
+
+fn select_session_run<'a>(
+    runs: &'a [RecordedRun],
+    requested: Option<usize>,
+    mission: Option<&str>,
+) -> CuResult<&'a RecordedRun> {
+    let matches = |run: &RecordedRun| {
+        mission
+            .zip(run.mission.as_deref())
+            .is_none_or(|(app, recorded)| app == recorded)
+    };
+    if let Some(index) = requested {
+        let run = runs
+            .get(index)
+            .ok_or_else(|| CuError::from(format!("Recorded run {index} does not exist")))?;
+        if !matches(run) {
+            return Err(CuError::from(format!(
+                "Run {index} belongs to mission {}, server replays {}",
+                run.mission.as_deref().unwrap(),
+                mission.unwrap()
+            )));
+        }
+        if run.copperlist_bytes == 0 {
+            return Err(CuError::from(format!(
+                "Run {index} contains no CopperLists"
+            )));
+        }
+        return Ok(run);
+    }
+    let mut candidates = runs
+        .iter()
+        .filter(|run| matches(run) && run.copperlist_bytes > 0);
+    let first = candidates.next().ok_or_else(|| {
+        CuError::from(format!(
+            "No recorded CopperLists for mission {}",
+            mission.unwrap_or("(unspecified)")
+        ))
+    })?;
+    if candidates.next().is_some() {
+        return Err("Multiple recorded runs match. Choose a run index from session.list_runs and pass it as run to session.open".into());
+    }
+    Ok(first)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -919,6 +972,7 @@ where
 {
     session: CuDebugSession<App, P, CB, TF, S, L>,
     log_base: PathBuf,
+    run_id: u64,
     log_index_path: Option<PathBuf>,
     interned_strings: Option<Vec<String>>,
     replay_structured_logs: Vec<CuLogEntry>,
@@ -1554,6 +1608,15 @@ impl EventPublishers {
     }
 }
 
+type OpenMission = Box<
+    dyn Fn(
+        String,
+        SessionOpenParams,
+        crate::debug::LogIndexPlan,
+        u64,
+    ) -> (DebugRpcResponse, distributed::Dispatch),
+>;
+
 struct ReplayHandler<App, P, CB, TF, S, L>
 where
     App: CuSimApplication<S, L> + ReflectTaskIntrospection + CurrentRuntimeCopperList<P>,
@@ -1575,6 +1638,8 @@ where
     time_of: TF,
     sessions: HashMap<String, SessionState<App, P, CB, TF, S, L>>,
     groups: distributed::Groups,
+    missions: HashMap<&'static str, OpenMission>,
+    active_mission: Option<distributed::LocalSession>,
     next_session_id: u64,
     next_watch_id: u64,
     next_op_id: u64,
@@ -1745,6 +1810,61 @@ where
     pub fn with_distributed_log_root(mut self, root: impl Into<PathBuf>) -> Self {
         self.handler.groups.log_root = Some(root.into());
         self
+    }
+
+    /// Register an additional typed mission on the same server. An explicit run
+    /// selects its graph from the recording. Omitted runs use the primary mission.
+    pub fn with_mission_replay<A, T, C, F, Storage, Log, Factory>(
+        mut self,
+        factory: Factory,
+        callback: C,
+        time_of: F,
+    ) -> CuResult<Self>
+    where
+        A: CuSimApplication<Storage, Log>
+            + ReflectTaskIntrospection
+            + CurrentRuntimeCopperList<T>
+            + 'static,
+        T: CopperListTuple + 'static,
+        Storage: SectionStorage + 'static,
+        Log: UnifiedLogWrite<Storage> + 'static,
+        C: for<'a> Fn(
+                &'a crate::copperlist::CopperList<T>,
+                RobotClock,
+                RobotClockMock,
+            )
+                -> Box<dyn for<'z> FnMut(A::Step<'z>) -> crate::simulation::SimOverride + 'a>
+            + Clone
+            + 'static,
+        F: Fn(&crate::copperlist::CopperList<T>) -> Option<CuTime> + Clone + 'static,
+        Factory: Fn(&SessionOpenParams) -> CuResult<(A, RobotClock, RobotClockMock)> + 'static,
+    {
+        let mission = A::mission_id().ok_or("Mission replay requires a mission id")?;
+        if Some(mission) == App::mission_id() || self.handler.missions.contains_key(mission) {
+            return Err("Duplicate replay mission".into());
+        }
+        let paths = self.handler.paths.clone();
+        let events = self.handler.event_publishers.clone();
+        let info = self.handler.process_info.clone();
+        self.handler.missions.insert(
+            mission,
+            Box::new(move |request_id, params, plan, next| {
+                let mut handler = ReplayHandler::<A, T, C, F, Storage, Log>::new(
+                    paths.clone(),
+                    info.clone(),
+                    events.clone(),
+                    callback.clone(),
+                    time_of.clone(),
+                );
+                handler.next_session_id = next;
+                let response = handler.open_planned_session(request_id, params, plan, &factory);
+                (
+                    response,
+                    Box::new(move |request, codec| handler.dispatch_request(request, codec)),
+                )
+            }),
+        );
+        Ok(self)
     }
 
     /// Register a typed participant replay on this server's existing transport.
@@ -2119,6 +2239,8 @@ where
             time_of,
             sessions: HashMap::new(),
             groups: distributed::Groups::default(),
+            missions: HashMap::new(),
+            active_mission: None,
             next_session_id: 1,
             next_watch_id: 1,
             next_op_id: 1,
@@ -2131,6 +2253,16 @@ where
         request: &DebugRpcRequest,
         codec: WireCodec,
     ) -> DebugRpcResponse {
+        if let Some(active) = &mut self.active_mission
+            && request.session_id.as_ref() == Some(&active.id)
+        {
+            let response = (active.dispatch)(request, codec);
+            active.touched = Instant::now();
+            if request.method == "session.close" {
+                self.active_mission = None;
+            }
+            return response;
+        }
         let response = self.dispatch_method(request, codec);
         if let Some(session_id) = request.session_id.as_deref()
             && let Some(state) = self.sessions.get_mut(session_id)
@@ -2152,12 +2284,30 @@ where
             _ if self.groups.handles(request) => self.groups.dispatch(
                 request,
                 self.session_lifecycle,
-                self.sessions.len(),
+                self.sessions.len() + usize::from(self.active_mission.is_some()),
                 &mut self.next_session_id,
                 self.event_publishers.index_progress(request_id, codec),
             ),
             "representation.list" => self.handle_representation_list(request),
             "representation.read" => self.handle_representation_read(request),
+            "session.list_runs" => {
+                let Some(path) = request.params.get("log_base").and_then(Value::as_str) else {
+                    return param_err_response(request_id, "log_base is required".into());
+                };
+                match LogInventory::read(Path::new(path), true) {
+                    Ok(inventory) => ok_response(
+                        request_id,
+                        json!({
+                            "runs": inventory.runs,
+                            "mission": App::mission_id(),
+                            "missions": App::mission_id().into_iter().chain(self.missions.keys().copied()).collect::<Vec<_>>(),
+                        }),
+                        None,
+                        None,
+                    ),
+                    Err(e) => err_response(request_id, "SessionOpenFailed", &e.to_string()),
+                }
+            }
             "session.close" => self.handle_session_close(request_id, request.session_id.as_deref()),
             "session.capabilities" => {
                 self.handle_session_capabilities(request_id, request.session_id.as_deref())
@@ -2262,24 +2412,78 @@ where
         params: &Value,
         factory: impl FnOnce(&SessionOpenParams) -> CuResult<(App, RobotClock, RobotClockMock)>,
     ) -> DebugRpcResponse {
-        let parsed: SessionOpenParams = match from_params(params) {
+        let mut parsed: SessionOpenParams = match from_params(params) {
             Ok(v) => v,
             Err(err) => return param_err_response(request_id, err),
         };
         self.cleanup_expired_sessions();
-        if !self
-            .session_lifecycle
-            .can_open(self.sessions.len() + self.groups.sessions.len())
-        {
+        if !self.session_lifecycle.can_open(
+            self.sessions.len()
+                + self.groups.sessions.len()
+                + usize::from(self.active_mission.is_some()),
+        ) {
             return err_response(
                 request_id,
                 "SessionBusy",
                 "Another replay session is active; retry after its lease is closed or expires",
             );
         }
-        let wire_codec = negotiate_codec(parsed.codecs.as_deref()).unwrap_or(WireCodec::Cbor);
 
         let path = PathBuf::from(&parsed.log_base);
+        let inventory = match LogInventory::read(&path, false) {
+            Ok(value) => value,
+            Err(e) => return err_response(request_id, "SessionOpenFailed", &e.to_string()),
+        };
+        let alternate = parsed
+            .run
+            .and_then(|i| inventory.runs.get(i))
+            .and_then(|r| r.mission.as_deref())
+            .and_then(|name| self.missions.get(name));
+        let run = match select_session_run(
+            &inventory.runs,
+            parsed.run,
+            if alternate.is_some() {
+                None
+            } else {
+                App::mission_id()
+            },
+        ) {
+            Ok(run) => run,
+            Err(e) => return param_err_response(request_id, e.to_string()),
+        };
+        parsed.run = Some(run.index);
+        let plan = match inventory.plan(RunSelection::Index(parsed.run)) {
+            Ok(plan) => plan,
+            Err(e) => return param_err_response(request_id, e.to_string()),
+        };
+        if let Some(open) = alternate {
+            let next = self.next_session_id;
+            let (response, dispatch) = open(request_id, parsed, plan, next);
+            if response.ok {
+                self.next_session_id += 1;
+                self.active_mission = Some(distributed::LocalSession {
+                    id: format!("s{next}"),
+                    touched: Instant::now(),
+                    dispatch,
+                });
+            }
+            return response;
+        }
+        self.open_planned_session(request_id, parsed, plan, factory)
+    }
+
+    fn open_planned_session(
+        &mut self,
+        request_id: String,
+        parsed: SessionOpenParams,
+        plan: crate::debug::LogIndexPlan,
+        factory: impl FnOnce(&SessionOpenParams) -> CuResult<(App, RobotClock, RobotClockMock)>,
+    ) -> DebugRpcResponse {
+        let wire_codec = negotiate_codec(parsed.codecs.as_deref()).unwrap_or(WireCodec::Cbor);
+        let path = PathBuf::from(&parsed.log_base);
+        let Some(run_id) = plan.run_id else {
+            return param_err_response(request_id, "Missing recorded run".into());
+        };
         let (app, clock, clock_mock) = match factory(&parsed) {
             Ok(v) => v,
             Err(e) => return err_response(request_id, "SessionOpenFailed", &e.to_string()),
@@ -2288,35 +2492,24 @@ where
         let mut report_progress = self
             .event_publishers
             .index_progress(request_id.clone(), wire_codec);
-        let session = match parsed.cache_cap {
-            Some(cap) => {
-                CuDebugSession::<App, P, CB, TF, S, L>::from_log_with_cache_cap_and_progress(
-                    path.as_path(),
-                    app,
-                    clock,
-                    clock_mock,
-                    self.build_callback.clone(),
-                    self.time_of.clone(),
-                    cap,
-                    &mut report_progress,
-                )
-            }
-            None => CuDebugSession::<App, P, CB, TF, S, L>::from_log_with_progress(
-                path.as_path(),
-                app,
-                clock,
-                clock_mock,
-                self.build_callback.clone(),
-                self.time_of.clone(),
-                &mut report_progress,
-            ),
-        };
+        let session = CuDebugSession::<App, P, CB, TF, S, L>::from_plan(
+            &path,
+            plan,
+            app,
+            clock,
+            clock_mock,
+            self.build_callback.clone(),
+            self.time_of.clone(),
+            parsed.cache_cap,
+            &mut report_progress,
+        );
 
         let session = match session {
             Ok(v) => v,
             Err(e) => return err_response(request_id, "SessionOpenFailed", &e.to_string()),
         };
 
+        let copperlist_count = session.total_entries();
         let session_id = format!("s{}", self.next_session_id);
         self.next_session_id = self.next_session_id.saturating_add(1);
 
@@ -2325,6 +2518,7 @@ where
             SessionState {
                 session,
                 log_base: path,
+                run_id,
                 log_index_path: None,
                 interned_strings: None,
                 replay_structured_logs: Vec::new(),
@@ -2342,6 +2536,8 @@ where
             request_id,
             json!({
                 "session_id": session_id,
+                "run": parsed.run,
+                "copperlist_count": copperlist_count,
                 "capabilities": capabilities_json(self.session_lifecycle),
                 "wire_codec": wire_codec,
                 "initial_cursor": Value::Null,
@@ -3028,7 +3224,7 @@ where
             );
         }
 
-        let mut reader = match open_structured_log_reader(&state.log_base) {
+        let mut reader = match open_structured_log_reader(&state.log_base, state.run_id) {
             Ok(reader) => reader,
             Err(err) => {
                 return err_response(request_id, "StructuredLogOpenFailed", &err.to_string());
@@ -3664,6 +3860,13 @@ where
         let now = Instant::now();
         let session_lifecycle = self.session_lifecycle;
         self.groups.cleanup_expired(session_lifecycle, now);
+        if self
+            .active_mission
+            .as_ref()
+            .is_some_and(|m| session_lifecycle.is_expired(m.touched, now))
+        {
+            self.active_mission = None;
+        }
         self.sessions
             .retain(|_, state| !session_lifecycle.is_expired(state.last_touched_at, now));
     }
@@ -3684,6 +3887,7 @@ where
         match serde_json::to_value(&self.process_info) {
             Ok(mut value) => {
                 self.groups.describe(&mut value);
+                value["supports_list_runs"] = json!(true);
                 ok_response(request_id, value, None, None)
             }
             Err(err) => err_response(
@@ -3751,6 +3955,7 @@ pub use client::{RemoteDebugZenohClient, RemoteDebugZenohClientBuilder};
 fn capabilities_json(session_lifecycle: SessionLifecycleLimits) -> Value {
     let methods = vec![
         "admin.stop",
+        "session.list_runs",
         "session.open",
         "session.close",
         "session.capabilities",
@@ -3946,15 +4151,16 @@ fn push_log_index_candidate(candidates: &mut Vec<PathBuf>, candidate: PathBuf) {
     }
 }
 
-fn open_structured_log_reader(log_base: &Path) -> CuResult<UnifiedLoggerIOReader> {
+fn open_structured_log_reader(log_base: &Path, run_id: u64) -> CuResult<UnifiedLoggerIOReader> {
     let logger = UnifiedLoggerBuilder::new()
         .file_base_name(log_base)
         .build()
         .map_err(|err| CuError::new_with_cause("failed opening unified log", err))?;
     match logger {
-        UnifiedLogger::Read(read_logger) => Ok(UnifiedLoggerIOReader::new(
+        UnifiedLogger::Read(read_logger) => Ok(UnifiedLoggerIOReader::for_run(
             read_logger,
             UnifiedLogType::StructuredLogLine,
+            run_id,
         )),
         UnifiedLogger::Write(_) => Err(CuError::from(
             "expected read-only unified logger for structured log",
