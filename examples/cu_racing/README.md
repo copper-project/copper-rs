@@ -35,11 +35,9 @@ repeatable slippery patches, or `just graph` to inspect the Copper missions.
 
 ## Inspect the racing LUTs
 
-1. Run `just debug` here. It restores the bundled survey checkpoint, drives
-   headlessly through handoff and records one second of MPCC control. Each run
-   replaces `logs/debug-survey.copper` and `logs/debug-race.copper`. It leaves
-   the interactive simulator's recording alone.
-2. In Timetraveler, choose **Attach to Running** and attach to **cu-racing**.
+1. Run `just race`, finish the survey, drive a race, and close the simulator.
+   Run `just debug` to serve both missions from `logs/racer.copper`.
+2. In Timetraveler, choose **Attach to Running** and select the **race** run under **cu-racing**.
 3. In **Tasks**, click **+** beside **race** to add the calibration layout.
    Switch between front and rear cornering in the upper left. Scrub the
    recording to compare the braking and acceleration limits at each speed.

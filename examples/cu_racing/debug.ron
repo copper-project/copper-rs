@@ -1,9 +1,0 @@
-(
-    includes: [(path: "missions.ron"), (path: "race.ron", params: {"controller": "Mpcc"})],
-    logging: (
-        copperlist_count: 256,
-        section_size_mib: 4,
-        keyframe_interval: 50,
-        keyframe_capacity: 2097152,
-    ),
-)

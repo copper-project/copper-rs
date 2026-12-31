@@ -9,7 +9,7 @@ use bevy::prelude::{NonSendMut, ResMut, Single, With};
 #[cfg(not(any(test, target_arch = "wasm32")))]
 #[derive(bevy::prelude::Resource)]
 pub(crate) struct RaceRecording(
-    pub [std::sync::Arc<std::sync::Mutex<cu29::prelude::UnifiedLoggerWrite>>; 2],
+    pub std::sync::Arc<std::sync::Mutex<cu29::prelude::UnifiedLoggerWrite>>,
 );
 
 #[derive(Default)]
@@ -55,9 +55,7 @@ pub fn automatic_input(
             #[cfg(not(any(test, target_arch = "wasm32")))]
             recording.0.clone(),
             #[cfg(any(test, target_arch = "wasm32"))]
-            std::array::from_fn(|_| {
-                std::sync::Arc::new(std::sync::Mutex::new(cu29::prelude::NoopLogger::new()))
-            }),
+            std::sync::Arc::new(std::sync::Mutex::new(cu29::prelude::NoopLogger::new())),
             #[cfg(feature = "twin")]
             destination.and_then(|peer| {
                 crate::twin::Publisher::new(peer.0)

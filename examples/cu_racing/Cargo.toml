@@ -61,7 +61,7 @@ default = ["twin"]
 twin = ["bevy/bevy_sprite_render", "dep:cu29-logstream-udp"]
 pursuit = []
 survey-keyframe = []
-debug = ["survey-keyframe", "cu-lut/rerun", "dep:cu-rerun", "cu29/remote-debug"]
+debug = ["cu-lut/rerun", "dep:cu-rerun", "cu29/remote-debug"]
 
 [[example]]
 name = "vesc"

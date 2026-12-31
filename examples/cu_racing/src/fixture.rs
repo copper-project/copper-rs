@@ -5,15 +5,12 @@ use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
 use std::time::Duration;
 
-#[cfg(test)]
 pub(crate) fn fixture() -> (App, Entity) {
     build_fixture(None)
 }
 
-#[cfg(test)]
 pub(crate) type RoadSetup = fn(Commands, ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>);
 
-#[cfg(test)]
 pub(crate) fn build_fixture(road: Option<RoadSetup>) -> (App, Entity) {
     let (mut app, id) = spawn_fixture(road);
     advance(&mut app, 250);

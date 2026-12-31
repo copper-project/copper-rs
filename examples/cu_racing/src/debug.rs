@@ -1,45 +1,9 @@
-//! Capture a bounded headless drive, then serve the race mission alone.
-use crate::{car::HZ, missions::*, navigation, resume, track};
+//! Serve both missions from the simulator recording.
+use crate::missions::*;
 use cu29::prelude::*;
-use cu29::replay::{ReplayArgs, ReplayDefaults, serve_remote_debug};
-use std::path::Path;
+use cu29::remote_debug::{RemoteDebugPaths, RemoteDebugZenohServer};
+use cu29::replay::{ReplayArgs, ReplayDefaults, ensure_log_family_exists};
 use std::sync::{Arc, Mutex};
-
-#[path = "fixture.rs"]
-mod fixture;
-
-fn record(log: &Path) -> CuResult<()> {
-    let survey = log.with_file_name("debug-survey.copper");
-    if survey == log {
-        return Err("Choose a race log distinct from debug-survey.copper".into());
-    }
-    if let Some(dir) = log.parent() {
-        std::fs::create_dir_all(dir)
-            .map_err(|e| CuError::new_with_cause("create racing log directory", e))?;
-    }
-    let (mut app, _) = fixture::spawn_fixture(Some(track::spawn));
-    app.init_resource::<bevy::prelude::ButtonInput<bevy::prelude::KeyCode>>()
-        .insert_resource(navigation::RaceRecording([
-            cu29::supervisor::open_log(&survey, Some(32 << 20))?,
-            cu29::supervisor::open_log(log, Some(32 << 20))?,
-        ]));
-    crate::driving(&mut app);
-    resume::restart(app.world_mut());
-    for _ in 0..5 * HZ as usize {
-        app.update();
-        if app
-            .world()
-            .non_send::<navigation::Pilot>()
-            .sensors
-            .as_ref()
-            .is_some_and(|s| s.has_track())
-        {
-            fixture::advance(&mut app, HZ as usize);
-            return Ok(());
-        }
-    }
-    Err("Survey did not hand off to the race mission".into())
-}
 
 type Recorded = CopperList<RecordedRace>;
 type Callback = for<'a> fn(
@@ -60,32 +24,49 @@ fn callback<'a>(
     })
 }
 
-pub(super) fn run(args: ReplayArgs, capture: bool) -> CuResult<()> {
+fn survey_callback<'a>(
+    recorded: &'a CopperList<RecordedSurvey>,
+    _: RobotClock,
+    _: RobotClockMock,
+) -> Box<dyn for<'z> FnMut(SurveyStep<'z>) -> SimOverride + 'a> {
+    Box::new(move |step| survey_step(step, recorded))
+}
+
+pub(super) fn run(args: ReplayArgs) -> CuResult<()> {
     let cli = args.resolve(&ReplayDefaults::new(
-        "logs/debug-race.copper",
+        "logs/racer.copper",
         "logs/replay.copper",
     ));
-    if capture {
-        record(&cli.log_base)?;
-    }
     let Some(base) = cli.debug_base else {
         return Ok(());
     };
-    serve_remote_debug::<RaceApp, RecordedRace, Callback, _, NoopSectionStorage, NoopLogger, _>(
-        &base,
-        &cli.log_base,
+    ensure_log_family_exists(&cli.log_base)?;
+    RemoteDebugZenohServer::<RaceApp, RecordedRace, Callback, _, NoopSectionStorage, NoopLogger, _>::new(
+        RemoteDebugPaths::new(&base),
         |_| {
             let (clock, mock) = RobotClock::mock();
             let app = RaceApp::builder()
                 .with_clock(clock.clone())
-                .with_logger::<NoopSectionStorage, NoopLogger>(Arc::new(Mutex::new(
-                    NoopLogger::new(),
-                )))
+                .with_logger::<NoopSectionStorage, NoopLogger>(Arc::new(Mutex::new(NoopLogger::new())))
                 .with_sim_callback(&mut |_| SimOverride::ExecuteByRuntime)
                 .build()?;
             Ok((app.into_inner(), clock, mock))
         },
         callback,
         cu29::simulation::recorded_copperlist_timestamp,
-    )
+    )?
+    .with_mission_replay::<SurveyApp, RecordedSurvey, _, _, NoopSectionStorage, NoopLogger, _>(
+        |_| {
+            let (clock, mock) = RobotClock::mock();
+            let app = SurveyApp::builder()
+                .with_clock(clock.clone())
+                .with_logger::<NoopSectionStorage, NoopLogger>(Arc::new(Mutex::new(NoopLogger::new())))
+                .with_sim_callback(&mut |_| SimOverride::ExecuteByRuntime)
+                .build()?;
+            Ok((app.into_inner(), clock, mock))
+        },
+        survey_callback,
+        cu29::simulation::recorded_copperlist_timestamp,
+    )?
+    .serve_until_stopped()
 }

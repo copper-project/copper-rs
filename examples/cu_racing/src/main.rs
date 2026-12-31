@@ -45,9 +45,6 @@ struct Options {
     #[cfg(all(feature = "debug", not(any(test, feature = "pursuit"))))]
     #[command(flatten)]
     replay: cu29::replay::ReplayArgs,
-    #[cfg(all(feature = "debug", not(any(test, feature = "pursuit"))))]
-    #[arg(long)]
-    record_debug: bool,
     /// Uniform dry asphalt or a reproducible slippery patch layout.
     #[arg(long, default_value = "dry")]
     grip_seed: grip::Grip,
@@ -79,8 +76,8 @@ fn driving(app: &mut App) {
 fn main() {
     let options = Options::parse();
     #[cfg(all(feature = "debug", not(any(test, feature = "pursuit"))))]
-    if options.record_debug || options.replay.debug_base.is_some() {
-        debug::run(options.replay, options.record_debug).expect("racing debug session");
+    if options.replay.debug_base.is_some() {
+        debug::run(options.replay).expect("racing debug session");
         return;
     }
     if let Some(path) = options.skidpad_report {
@@ -113,9 +110,9 @@ fn main() {
     {
         std::fs::create_dir_all("logs").expect("create racing log directory");
         let logger =
-            cu29::supervisor::open_log(std::path::Path::new("logs/racer.copper"), Some(16 << 20))
+            cu29::supervisor::open_log(std::path::Path::new("logs/racer.copper"), Some(32 << 20))
                 .expect("open logs/racer.copper");
-        app.insert_resource(navigation::RaceRecording([logger.clone(), logger]));
+        app.insert_resource(navigation::RaceRecording(logger));
     }
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(Window {

@@ -32,6 +32,6 @@ web-dist start="keyframe":
 web port="8084" start="keyframe": (web-dist start)
     python3 web/serve.py "{{port}}" "{{web_bundle}}"
 
-# Record a short headless MPCC run and serve the race mission to Timetraveler.
+# Inspect the recorded race in Timetraveler.
 debug:
-    cargo run --features debug --bin cu-racing -- --record-debug --debug-base copper/examples/cu_racing/debug/v1 --log-base "{{justfile_directory()}}/logs/debug-race.copper"
+    cargo run --features debug --bin cu-racing -- --debug-base copper/examples/cu_racing/debug/v1 --log-base "{{justfile_directory()}}/logs/racer.copper"
