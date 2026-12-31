@@ -40,9 +40,9 @@ repeatable slippery patches, or `just graph` to inspect the Copper missions.
    replaces `logs/debug-survey.copper` and `logs/debug-race.copper`. It leaves
    the interactive simulator's recording alone.
 2. In Timetraveler, choose **Attach to Running** and attach to **cu-racing**.
-3. In the state inspector, click **+** on **race** to add the calibration
-   layout. Scrub the recording to compare steering and pedal commands with
-   the speed-dependent skidpad limits. Right-click **+** to choose a child.
+3. In **Tasks**, click **+** beside **race** to add the calibration layout.
+   Switch between front and rear cornering in the upper left. Scrub the
+   recording to compare the braking and acceleration limits at each speed.
 4. Press Ctrl+C in the example terminal to stop the server.
 
 The tire panels show front and rear cornering gain versus wheel load and

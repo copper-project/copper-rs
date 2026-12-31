@@ -79,12 +79,13 @@ fn mpcc_view_groups_tire_calibrations_and_skidpad_limits() {
     .unwrap();
     assert!(snapshot.blueprint.is_some());
     for path in [
-        "race/cornering_gain_0_curve",
-        "race/cornering_gain_1_curve",
+        "race/front_gain_curve",
+        "race/rear_gain_curve",
         "race/traction_curve",
         "race/braking_query",
         "race/acceleration_query",
-        "race/operating_point",
+        "race/braking_scale",
+        "race/acceleration_reading",
     ] {
         assert!(
             snapshot.entities.iter().any(|entity| entity.path == path),

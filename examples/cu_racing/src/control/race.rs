@@ -147,11 +147,8 @@ mod mpcc {
         pub(super) fn calibrations(
             &self,
             pose: Option<&VehicleState>,
-            command: Option<&Controls>,
         ) -> CuResult<cu_rerun::Composition<'static>> {
-            use cu_rerun::{
-                entity, horizontal, rerun::TextDocument, vertical, views::TextDocumentView,
-            };
+            use cu_rerun::{ContainerKind, horizontal, named_container};
             use cu29::units::si::{f32::Velocity, velocity::meter_per_second};
             let speed = pose.map(|p| {
                 [Velocity::new::<meter_per_second>(
@@ -159,26 +156,32 @@ mod mpcc {
                 )]
             });
             let curves = crate::calibration::longitudinal_curves(crate::Responses::TABLE);
-            let curve = |name: &str, pedal: usize| {
+            let curve = |id: &str, title: &str, pedal: usize| {
                 let line = &curves[pedal];
                 let mut value = Default::default();
                 let point = speed.as_ref().filter(|x| line.sample(x, &mut value));
-                line.view(name, speed.as_ref(), point.map(|_| &value))
+                line.view(
+                    cu_lut::PlotLabels {
+                        id,
+                        title,
+                        inputs: ["Speed"],
+                        output: "a",
+                    },
+                    speed.as_ref(),
+                    point.map(|_| &value),
+                )
             };
-            let mut summary = String::from(
-                "Cornering gain 0 = front, 1 = rear. Tire curves are static. Skidpad points evaluate both pedal limits at the selected forward speed, with zero sideslip, yaw rate and steering.",
-            );
-            if let Some(c) = command {
-                summary.push_str(&format!(
-                    "  Command (ratios)   steering {:.3}   pedal {:.3}",
-                    c.steer, c.pedal
-                ));
-            }
-            Ok(vertical([
-                self.model.tire_view(),
-                horizontal([curve("braking", 0), curve("acceleration", 1)]),
-                entity::<TextDocumentView>("operating_point", TextDocument::new(summary)),
-            ]))
+            Ok(named_container(
+                ContainerKind::Vertical,
+                "Race · Calibrations",
+                [
+                    self.model.tire_view(),
+                    horizontal([
+                        curve("braking", "Braking", 0),
+                        curve("acceleration", "Acceleration", 1),
+                    ]),
+                ],
+            ))
         }
 
         #[cfg(any(feature = "twin", target_arch = "wasm32"))]
@@ -246,7 +249,7 @@ impl CuTask for Controller {
     #[cfg(all(feature = "debug", not(feature = "pursuit")))]
     fn task_representation<'m>()
     -> Option<TaskRepresentation<Self, Self::Input<'m>, Self::Output<'m>>> {
-        Some(|task, (pose, _, _), output| task.calibrations(pose.payload(), output.payload()))
+        Some(|task, (pose, _, _), _| task.calibrations(pose.payload()))
     }
 
     type Resources<'r> = ();
