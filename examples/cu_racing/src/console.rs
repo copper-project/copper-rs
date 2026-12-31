@@ -159,6 +159,7 @@ pub(crate) const REFERENCE: Color = Color::srgb_u8(137, 180, 250);
 const SURVEY_TRACE: Color = Color::srgb_u8(140, 151, 165);
 const PAIRS: Color = Color::srgb_u8(111, 144, 188);
 const RACING_LINE: Color = Color::srgb_u8(245, 194, 231);
+#[cfg(not(feature = "pursuit"))]
 const PLAN: Color = Color::srgb_u8(166, 227, 161);
 
 fn prediction_view(car: Vec3, path: impl IntoIterator<Item = Vec3>, size: Vec2) -> (Vec3, f32) {
