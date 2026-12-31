@@ -65,13 +65,7 @@ impl LapModel {
 
         let table = crate::Responses::TABLE;
         let (min, max, _) = table.axis::<0>();
-        // Forward acceleration along speed, with zero slip, yaw rate and steering.
-        let forward = table.channel::<6>();
-        let curves = [0, 4].map(|pedal| {
-            forward
-                .line::<0>([4, 2, 2, pedal])
-                .expect("skidpad pedal plane")
-        });
+        let curves = crate::calibration::longitudinal_curves(table);
         let acceleration = std::array::from_fn(|i| {
             let speed =
                 Velocity::new::<meter_per_second>(min.raw().lerp(max.raw(), i as f32 / 15.));

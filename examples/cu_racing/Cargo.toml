@@ -32,6 +32,7 @@ bevy = { workspace = true, features = [
 ] }
 clap.workspace = true
 cu-lut.workspace = true
+cu-rerun = { path = "../../components/libs/cu_rerun", optional = true }
 serde = { workspace = true, features = ["rc"] }
 bincode = { workspace = true, features = ["serde"] }
 cu29 = { workspace = true, features = ["logstream"] }
@@ -60,6 +61,7 @@ default = ["twin"]
 twin = ["bevy/bevy_sprite_render", "dep:cu29-logstream-udp"]
 pursuit = []
 survey-keyframe = []
+debug = ["survey-keyframe", "cu-lut/rerun", "dep:cu-rerun", "cu29/remote-debug"]
 
 [[example]]
 name = "vesc"

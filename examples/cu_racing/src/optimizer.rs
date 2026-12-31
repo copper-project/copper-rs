@@ -27,6 +27,16 @@ pub(crate) struct Model {
     aero: Aerodynamics,
     alignment: Alignment,
 }
+#[cfg(feature = "debug")]
+impl Model {
+    pub(crate) fn tire_view(&self) -> cu_rerun::Composition<'static> {
+        cu_rerun::horizontal([
+            self.tires.gain.view("cornering_gain", None, None),
+            self.tires.traction.view("traction", None, None),
+        ])
+    }
+}
+
 impl Default for Model {
     fn default() -> Self {
         Self {

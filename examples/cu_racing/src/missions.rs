@@ -14,8 +14,21 @@ use cu_hokuyo::Scan;
 use cu29::prelude::*;
 use std::sync::{Arc, Mutex};
 
-#[copper_runtime(config = "copperconfig.ron", sim_mode = true, ignore_resources = true)]
+#[cfg_attr(
+    all(feature = "debug", not(feature = "pursuit")),
+    copper_runtime(config = "debug.ron", sim_mode = true, ignore_resources = true)
+)]
+#[cfg_attr(
+    any(not(feature = "debug"), feature = "pursuit"),
+    copper_runtime(config = "copperconfig.ron", sim_mode = true, ignore_resources = true)
+)]
 struct RacingApp {}
+
+#[cfg(all(feature = "debug", not(any(test, feature = "pursuit"))))]
+pub(crate) use race::{
+    CuStampedDataSet as RecordedRace, RacingApp as RaceApp, SimStep as RaceStep,
+    recorded_debug_replay_step, recorded_replay_step,
+};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use skidpad::{
@@ -78,16 +91,16 @@ fn prepare<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static>(
     clock: RobotClock,
     tx: &mut Publisher,
     frame: Option<&KeyFrame>,
-    logger: Arc<Mutex<L>>,
+    [survey_log, race_log]: [Arc<Mutex<L>>; 2],
 ) -> CuResult<Driver<S, L>> {
     let next = race::RacingApp::builder()
         .with_clock(clock.clone())
-        .with_logger::<S, L>(logger.clone())
+        .with_logger::<S, L>(race_log)
         .with_sim_callback(lifecycle!(race, tx))
         .build()?;
     let mut survey = survey::RacingApp::builder()
         .with_clock(clock)
-        .with_logger::<S, L>(logger)
+        .with_logger::<S, L>(survey_log)
         .with_sim_callback(lifecycle!(survey, tx))
         .build()?;
     if let Some(frame) = frame {
@@ -124,7 +137,7 @@ impl Replay {
             clock,
             &mut None,
             frame.as_ref(),
-            Arc::new(Mutex::new(NoopLogger::new())),
+            std::array::from_fn(|_| Arc::new(Mutex::new(NoopLogger::new()))),
         )?
         else {
             unreachable!()
@@ -304,7 +317,7 @@ impl<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static> Sensors<S, L>
     pub fn new(
         v: Vec3,
         initial: Option<Box<SensorStart>>,
-        logger: Arc<Mutex<L>>,
+        logs: [Arc<Mutex<L>>; 2],
         #[cfg(feature = "twin")] mut publisher: Option<crate::twin::Publisher>,
     ) -> CuResult<Self> {
         let (clock, mock) = RobotClock::mock();
@@ -314,7 +327,7 @@ impl<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static> Sensors<S, L>
         if let Some(frame) = frame {
             mock.set_value(frame.timestamp.as_nanos());
         }
-        let app = prepare(clock.clone(), &mut publisher, frame, logger)?;
+        let app = prepare(clock.clone(), &mut publisher, frame, logs)?;
         let (previous, laser) = match initial {
             Some(start) => (start.previous, start.laser),
             None => (v, SimLaser::default()),
@@ -437,10 +450,11 @@ fn fixed_sensor_sequence_holds_then_latches_the_brake() {
     let log = directory.path().join("racer.copper");
     let old_tail = directory.path().join("racer_1.copper");
     std::fs::write(&old_tail, b"previous recording").unwrap();
+    let logger = cu29::supervisor::open_log(&log, Some(16 << 20)).unwrap();
     let mut sensors = Sensors::new(
         Vec3::ZERO,
         None,
-        cu29::supervisor::open_log(&log, Some(16 << 20)).unwrap(),
+        [logger.clone(), logger],
         #[cfg(feature = "twin")]
         None,
     )

@@ -143,6 +143,44 @@ mod mpcc {
         }
     }
     impl Mpcc {
+        #[cfg(feature = "debug")]
+        pub(super) fn calibrations(
+            &self,
+            pose: Option<&VehicleState>,
+            command: Option<&Controls>,
+        ) -> CuResult<cu_rerun::Composition<'static>> {
+            use cu_rerun::{
+                entity, horizontal, rerun::TextDocument, vertical, views::TextDocumentView,
+            };
+            use cu29::units::si::{f32::Velocity, velocity::meter_per_second};
+            let speed = pose.map(|p| {
+                [Velocity::new::<meter_per_second>(
+                    p.velocity.dot(p.rotation * bevy::math::Vec3::NEG_Z),
+                )]
+            });
+            let curves = crate::calibration::longitudinal_curves(crate::Responses::TABLE);
+            let curve = |name: &str, pedal: usize| {
+                let line = &curves[pedal];
+                let mut value = Default::default();
+                let point = speed.as_ref().filter(|x| line.sample(x, &mut value));
+                line.view(name, speed.as_ref(), point.map(|_| &value))
+            };
+            let mut summary = String::from(
+                "Cornering gain 0 = front, 1 = rear. Tire curves are static. Skidpad points evaluate both pedal limits at the selected forward speed, with zero sideslip, yaw rate and steering.",
+            );
+            if let Some(c) = command {
+                summary.push_str(&format!(
+                    "  Command (ratios)   steering {:.3}   pedal {:.3}",
+                    c.steer, c.pedal
+                ));
+            }
+            Ok(vertical([
+                self.model.tire_view(),
+                horizontal([curve("braking", 0), curve("acceleration", 1)]),
+                entity::<TextDocumentView>("operating_point", TextDocument::new(summary)),
+            ]))
+        }
+
         #[cfg(any(feature = "twin", target_arch = "wasm32"))]
         pub(crate) fn predict_into(&self, prediction: &mut crate::optimizer::Prediction) {
             if let (Some(road), Some(line)) = (&self.road, &self.line) {
@@ -205,6 +243,12 @@ use Mpcc as Controller;
 use PurePursuit as Controller;
 
 impl CuTask for Controller {
+    #[cfg(all(feature = "debug", not(feature = "pursuit")))]
+    fn task_representation<'m>()
+    -> Option<TaskRepresentation<Self, Self::Input<'m>, Self::Output<'m>>> {
+        Some(|task, (pose, _, _), output| task.calibrations(pose.payload(), output.payload()))
+    }
+
     type Resources<'r> = ();
     type Input<'m> = input_msg!('m, VehicleState, CompletedTrack, RacingLine);
     type Output<'m> = output_msg!(Controls);

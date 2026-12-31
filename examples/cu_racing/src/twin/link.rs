@@ -220,7 +220,9 @@ mod tests {
         let mut sensors = crate::missions::Sensors::new(
             bevy::prelude::Vec3::ZERO,
             None,
-            std::sync::Arc::new(std::sync::Mutex::new(cu29::prelude::NoopLogger::new())),
+            std::array::from_fn(|_| {
+                std::sync::Arc::new(std::sync::Mutex::new(cu29::prelude::NoopLogger::new()))
+            }),
             Some(tx),
         )
         .unwrap();
