@@ -335,6 +335,18 @@ impl<'a, I: Row<f32, D>, O: Row<f32, C>, const D: usize, const C: usize>
             schema: PhantomData,
         })
     }
+    /// Borrow one output channel while retaining the input axes and units.
+    pub fn channel<const K: usize>(&self) -> Table<'a, I, [O::Unit; 1], D, 1>
+    where
+        O: Column<K>,
+        O::Unit: Quantity<Scalar = f32>,
+    {
+        Table {
+            image: self.lut.channel::<K>(),
+            schema: PhantomData,
+        }
+    }
+
     /// Inclusive bounds and node count on axis A.
     #[inline]
     pub fn axis<const A: usize>(&self) -> (I::Unit, I::Unit, u32)

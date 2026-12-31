@@ -108,3 +108,8 @@ Tasks that use linear tables internally can compose `Table::view` and
 `UniformTable::view` directly. Give each table a distinct name. For example,
 `self.tires.gain.view("gain", None, None)` shows the calibration without
 claiming a particular wheel load was observed.
+
+Pass `PlotLabels { id: "front", title: "Front cornering", inputs: ["Load"],
+output: "Gain" }` in place of the name for a custom title and axis names.
+The table supplies the unit symbols. Use `channel::<0>()` to plot one output
+of a multichannel table independently.
