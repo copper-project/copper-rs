@@ -42,7 +42,7 @@ Already flying, driving, swimming, spacefaring, powering humanoids, and moving r
       <br />
       Watch ViTFly guide a drone through the forest! Follow in the depth camera view to see how it steers around trees.
       <br />
-      <a href="doc/static/demo-forest-graph.svg?raw=true">Copper graph</a> · <a href="examples/cu_flight_controller">Source code</a>
+      <a href="https://raw.githubusercontent.com/copper-project/copper-rs/master/doc/static/demo-forest-graph.svg">Copper graph</a> · <a href="examples/cu_flight_controller">Source code</a>
     </td>
     <td width="50%" valign="top">
       <a href="https://cdn.copper-robotics.com/demo/drone-show/index.html">
@@ -53,7 +53,7 @@ Already flying, driving, swimming, spacefaring, powering humanoids, and moving r
       <br />
       Start a 200-drone show! Press <kbd>A</kbd> to launch, then <kbd>S</kbd> for a sphere, <kbd>H</kbd> for a DNA helix, or <kbd>R</kbd> for a running cheetah. Select a few drones in the console, press <kbd>Enter</kbd> to disable them, and watch the formation heal itself.
       <br />
-      <a href="doc/static/demo-drone-show-graph.svg?raw=true">Copper graph</a> · <a href="examples/cu_drone_show">Source code</a>
+      <a href="https://raw.githubusercontent.com/copper-project/copper-rs/master/doc/static/demo-drone-show-graph.svg">Copper graph</a> · <a href="examples/cu_drone_show">Source code</a>
     </td>
   </tr>
   <tr>
@@ -66,7 +66,7 @@ Already flying, driving, swimming, spacefaring, powering humanoids, and moving r
       <br />
       See Copper in action with a simple balancing robot! Click and drag the rod to give it a nudge, then watch the cart move to keep it upright. If the robot enters safety mode, press <kbd>R</kbd> to reset.
       <br />
-      <a href="doc/static/demo-balancebot-graph.svg?raw=true">Copper graph</a> · <a href="examples/cu_rp_balancebot">Source code</a>
+      <a href="https://raw.githubusercontent.com/copper-project/copper-rs/master/doc/static/demo-balancebot-graph.svg">Copper graph</a> · <a href="examples/cu_rp_balancebot">Source code</a>
     </td>
     <td width="50%" valign="top">
       <a href="https://cdn.copper-robotics.com/demo/racing/index.html">
@@ -77,7 +77,7 @@ Already flying, driving, swimming, spacefaring, powering humanoids, and moving r
       <br />
       Watch a 1:10 truck finish mapping the track with LiDAR, cross the line and switch to racing. Hold <kbd>X</kbd> to see the full circuit or <kbd>I</kbd> to see how the tires slip through a turn.
       <br />
-      <a href="doc/static/demo-racing-graph.svg?raw=true">Copper graph</a> · <a href="examples/cu_racing">Source code</a>
+      <a href="https://raw.githubusercontent.com/copper-project/copper-rs/master/doc/static/demo-racing-graph.svg">Copper graph</a> · <a href="examples/cu_racing">Source code</a>
     </td>
   </tr>
 </table>
