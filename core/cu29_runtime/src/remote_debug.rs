@@ -123,7 +123,9 @@
 //! `representation.read` reads a recorded message at `at`, or reconstructs task state there
 //! (moving the cursor). A `task` target borrows that instance and its wired messages from
 //! the selected CopperList, returning a composition independent of `task_state`. With `replayed: true`,
-//! omit `at` to serialize the current runtime output/state. `nav.replay` accepts optional
+//! omit `at` to serialize the current runtime output/state. At a freshly restored keyframe
+//! without a runtime list, only `task` views use that exact keyframe's recorded messages.
+//! `nav.replay` accepts optional
 //! `representation_targets` and returns `representation_frames` captured before each advance,
 //! using `replayed/representations/...` entity paths. Both binary paths require CBOR.
 //!

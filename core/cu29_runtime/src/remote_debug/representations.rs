@@ -359,8 +359,20 @@ where
             if !field_path.is_empty() {
                 return Err("task views do not have reflected field paths".into());
             }
-            let Some(cl) = selected_list()? else {
-                return Ok(None);
+            let cl = match selected_list()? {
+                Some(cl) => cl,
+                // Restoring a keyframe clears the runtime list. No iteration runs
+                // at the anchor itself, so pair its task with that exact logged row.
+                None if replayed
+                    && state.last_keyframe == Some(context.culistid)
+                    && state.last_replayed == 0 =>
+                {
+                    let Some(cl) = state.session.cl_at(index)? else {
+                        return Ok(None);
+                    };
+                    cl
+                }
+                None => return Ok(None),
             };
             let composition = state
                 .session
