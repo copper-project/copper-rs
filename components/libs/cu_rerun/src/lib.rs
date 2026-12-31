@@ -83,7 +83,7 @@ fn encode_components(
 mod composition;
 pub use composition::{
     Composition, composite, container, entity, field, horizontal, named_container, named_overlay,
-    overlay, represent, vertical,
+    overlay, plot_2d, represent, vertical,
 };
 
 /// Encode a complete scene on its own stream. Log geometry at the supplied

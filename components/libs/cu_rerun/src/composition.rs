@@ -7,10 +7,10 @@ use cu29_traits::debug_representation::{
 };
 use cu29_traits::{CuError, CuResult};
 use rerun::external::re_sdk_types::blueprint::archetypes::{
-    ContainerBlueprint, ViewBlueprint, ViewContents, ViewportBlueprint,
+    ContainerBlueprint, ViewBlueprint, ViewContents, ViewportBlueprint, VisualBounds2D,
 };
 use rerun::external::re_sdk_types::blueprint::components::{ContainerKind, RootContainer};
-use rerun::external::re_sdk_types::encodings::Uuid;
+use rerun::external::re_sdk_types::encodings::{Range2D, Uuid};
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -25,7 +25,7 @@ pub enum Composition<'a> {
     ),
     Container(ContainerKind, Option<Cow<'a, str>>, Vec<Composition<'a>>),
     /// Several entities selected by one native Rerun view.
-    Overlay(Option<Cow<'a, str>>, Vec<Composition<'a>>),
+    Overlay(Option<Cow<'a, str>>, Option<Range2D>, Vec<Composition<'a>>),
 }
 
 impl Composition<'_> {
@@ -80,7 +80,7 @@ pub fn vertical<'a>(children: impl IntoIterator<Item = Composition<'a>>) -> Comp
 
 /// Select compatible entities in one native view sharing the parent's coordinates.
 pub fn overlay<'a>(children: impl IntoIterator<Item = Composition<'a>>) -> Composition<'a> {
-    Composition::Overlay(None, children.into_iter().collect())
+    Composition::Overlay(None, None, children.into_iter().collect())
 }
 
 /// Give a shared view a native title independent of its space origin.
@@ -88,7 +88,26 @@ pub fn named_overlay<'a>(
     title: impl Into<Cow<'a, str>>,
     children: impl IntoIterator<Item = Composition<'a>>,
 ) -> Composition<'a> {
-    Composition::Overlay(Some(title.into()), children.into_iter().collect())
+    Composition::Overlay(Some(title.into()), None, children.into_iter().collect())
+}
+
+/// Open a 2D overlay at fixed initial bounds, including space for axis labels.
+/// The viewer still supports pan and zoom.
+pub fn plot_2d<'a>(
+    title: impl Into<Cow<'a, str>>,
+    x_range: [f64; 2],
+    y_range: [f64; 2],
+    children: impl IntoIterator<Item = Composition<'a>>,
+) -> Composition<'a> {
+    let bounds = Range2D {
+        x_range: x_range.into(),
+        y_range: y_range.into(),
+    };
+    Composition::Overlay(
+        Some(title.into()),
+        Some(bounds),
+        children.into_iter().collect(),
+    )
 }
 
 /// Attach a composition with `#[reflect(@cu_rerun::composite(Self::compose))]`.
@@ -290,7 +309,7 @@ fn encode(
                 None => Ok(None),
             }
         }
-        Composition::Overlay(title, children) => {
+        Composition::Overlay(title, bounds, children) => {
             let start = entities.len();
             for child in children {
                 encode(child, context, None, entities, names)?;
@@ -310,13 +329,21 @@ fn encode(
             let Some(rec) = rec else {
                 return Ok(None);
             };
-            Ok(Some(log_view(
+            let path = log_view(
                 rec,
                 first.view_class,
                 context.entity_path,
                 title.as_deref(),
                 added.iter().map(|entity| entity.path.clone()).collect(),
-            )?))
+            )?;
+            if let Some(bounds) = bounds {
+                rec.log(
+                    format!("{path}/VisualBounds2D"),
+                    &VisualBounds2D::new(bounds),
+                )
+                .map_err(|e| CuError::new_with_cause("serialize plot bounds", e))?;
+            }
+            Ok(Some(path))
         }
     }
 }
