@@ -17,6 +17,8 @@ mod jacobian;
 pub use jacobian::Jacobian;
 mod kernel;
 mod layout;
+#[cfg(feature = "rerun")]
+mod representation;
 mod scalar;
 #[cfg(feature = "smooth")]
 mod smooth;

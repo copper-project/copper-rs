@@ -8,6 +8,9 @@ use cu29::units::Quantity;
 pub trait Row<S, const N: usize>: Sized {
     #[doc(hidden)]
     const IDS: [[u32; 2]; N];
+    #[cfg(feature = "rerun")]
+    #[doc(hidden)]
+    const SYMBOLS: [[&'static str; 2]; N] = [["", ""]; N];
     /// Convert a record at an external format boundary.
     fn from_coherent(values: [S; N]) -> Self;
     /// Export a record in coherent units.
@@ -54,6 +57,8 @@ impl<U: Quantity, const N: usize, const INDEX: usize> Column<INDEX> for [U; N] {
 
 impl<S, U: Quantity<Scalar = S>, const N: usize> Row<S, N> for [U; N] {
     const IDS: [[u32; 2]; N] = [U::IDS; N];
+    #[cfg(feature = "rerun")]
+    const SYMBOLS: [[&'static str; 2]; N] = [U::SYMBOLS; N];
     fn from_coherent(values: [S; N]) -> Self {
         values.map(U::from_coherent)
     }
@@ -88,6 +93,8 @@ macro_rules! tuple {
         }
         impl<S:Copy,$($name:Quantity<Scalar=S>),+> Row<S,$len> for ($($name,)+) {
             const IDS:[[u32;2];$len]=[$($name::IDS),+];
+            #[cfg(feature = "rerun")]
+            const SYMBOLS: [[&'static str; 2]; $len] = [$($name::SYMBOLS),+];
             fn from_coherent(values:[S;$len])->Self { ($($name::from_coherent(values[$index]),)+) }
             #[inline(always)]
             fn read(&self,i:usize)->S { match i { $($index=>self.$index.coherent(),)+ _=>unreachable!() } }
@@ -303,7 +310,7 @@ impl<I: Row<Q, D>, O: Row<Q, C>, const D: usize, const C: usize, Q: Float>
 /// A compact f32 table for uniform, interleaved assets. Validating this
 /// layout up front removes knot and channel layout checks from every lookup.
 pub struct UniformTable<'a, I, O, const D: usize, const C: usize> {
-    lut: crate::Lut<'a, D, C>,
+    pub(crate) lut: crate::Lut<'a, D, C>,
     schema: PhantomData<fn(I) -> O>,
 }
 

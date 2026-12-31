@@ -89,3 +89,22 @@ cu_lut::embed!(Motor: ThrustMap<'static> = "thrust.lut");
 
 [CSV formats and multiple outputs](src/csv.rs) ·
 [Generate a table, compute slopes, or fit a smooth curve](tests/units.rs)
+
+## Inspect a calibration in Timetraveler
+
+Enable `cu-lut/rerun` on the debug host and click the task's **+**. Each
+output gets a panel. Linear tables show curves or triangulated surfaces.
+Nearest and exact lookups show discrete samples. The orange point uses the
+selected input and output messages and disappears when either is missing.
+For three or more inputs the first two axes vary and the rest stay at the
+query coordinates, falling back to middle knots without a valid query.
+
+The axes are normalized for display. Labels show the ranges and query in
+coherent units for typed tables. Large plots sample up to 512 knots per
+curve or 64 per surface axis, including the endpoints. The surface is a
+visual approximation between knots.
+
+Tasks that use linear tables internally can compose `Table::view` and
+`UniformTable::view` directly. Give each table a distinct name. For example,
+`self.tires.gain.view("gain", None, None)` shows the calibration without
+claiming a particular wheel load was observed.
