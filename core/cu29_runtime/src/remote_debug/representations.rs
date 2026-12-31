@@ -10,8 +10,16 @@ use std::sync::Arc;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RepresentationTarget {
-    Message { output_index: usize },
-    TaskState { task_id: String },
+    Message {
+        output_index: usize,
+    },
+    TaskState {
+        task_id: String,
+    },
+    /// Task instance together with its wired messages at one cursor.
+    Task {
+        task_id: String,
+    },
 }
 
 impl RepresentationTarget {
@@ -21,6 +29,7 @@ impl RepresentationTarget {
             Self::Message { output_index } => {
                 format!("{root}/representations/messages/{output_index}")
             }
+            Self::Task { task_id } => format!("{root}/representations/task_views/{task_id}"),
             Self::TaskState { task_id } => format!("{root}/representations/tasks/{task_id}"),
         }
     }
@@ -106,6 +115,16 @@ where
             );
         }
         for task_id in P::get_all_task_ids() {
+            if let Some(type_path) = App::represented_task_type(task_id) {
+                entries.push(RepresentationDescriptor {
+                    target: RepresentationTarget::Task {
+                        task_id: task_id.to_string(),
+                    },
+                    task_id: task_id.to_string(),
+                    type_path: type_path.to_string(),
+                    view_class: None,
+                });
+            }
             if let Some(type_path) = App::debug_state_type_path(task_id) {
                 append_descriptor(
                     &registry,
@@ -165,8 +184,7 @@ where
             };
             // Task state must be reconstructed, while recorded messages can be read directly.
             // This explicit seek mutates the session; callers must invalidate cached remote state.
-            if parsed.at.is_some()
-                && matches!(parsed.target, RepresentationTarget::TaskState { .. })
+            if parsed.at.is_some() && !matches!(parsed.target, RepresentationTarget::Message { .. })
             {
                 let jump = seek_to_index(&mut state.session, resolved.idx)?;
                 update_after_jump(state, &jump);
@@ -312,41 +330,59 @@ where
         -> Box<dyn for<'z> FnMut(App::Step<'z>) -> crate::simulation::SimOverride + 'a>,
     TF: Fn(&crate::copperlist::CopperList<P>) -> Option<CuTime> + Clone,
 {
+    let mut selected_list = || -> CuResult<_> {
+        let cl = if replayed {
+            state.session.with_app(|app| {
+                app.current_runtime_copperlist_bytes()
+                    .map(|bytes| {
+                        bincode::decode_from_slice::<crate::copperlist::CopperList<P>, _>(
+                            bytes,
+                            bincode::config::standard(),
+                        )
+                        .map(|(cl, _)| Arc::new(cl))
+                        .map_err(|e| {
+                            CuError::new_with_cause("decode replayed representation input", e)
+                        })
+                    })
+                    .transpose()
+            })?
+        } else {
+            state.session.cl_at(index)?
+        };
+        Ok(cl)
+    };
     Ok(match target {
         RepresentationTarget::TaskState { task_id } => state
             .session
             .with_debug_state(task_id, |value| encode(value, context, field_path))??,
+        RepresentationTarget::Task { task_id } => {
+            if !field_path.is_empty() {
+                return Err("task views do not have reflected field paths".into());
+            }
+            let Some(cl) = selected_list()? else {
+                return Ok(None);
+            };
+            let composition = state
+                .session
+                .with_app(|app| app.represent_task(task_id, &cl.msgs, context))?;
+            Some(RrdPayload {
+                bytes: Vec::new(),
+                composition: Some(composition),
+            })
+        }
         RepresentationTarget::Message { output_index } => {
             if *output_index >= P::get_output_specs().len() {
                 return Err("representation output index out of range".into());
             }
-            let cl = if replayed {
-                state.session.with_app(|app| {
-                    app.current_runtime_copperlist_bytes()
-                        .map(|bytes| {
-                            bincode::decode_from_slice::<crate::copperlist::CopperList<P>, _>(
-                                bytes,
-                                bincode::config::standard(),
-                            )
-                            .map(|(cl, _)| Arc::new(cl))
-                            .map_err(|e| {
-                                CuError::new_with_cause("decode replayed representation input", e)
-                            })
-                        })
-                        .transpose()
-                })?
-            } else {
-                state.session.cl_at(index)?
+            let Some(cl) = selected_list()? else {
+                return Ok(None);
             };
-            match cl {
-                Some(cl) => match cl
-                    .cumsgs()
-                    .get(*output_index)
-                    .and_then(|msg| msg.payload_reflect())
-                {
-                    Some(value) => encode(value, context, field_path)?,
-                    None => None,
-                },
+            match cl
+                .cumsgs()
+                .get(*output_index)
+                .and_then(|msg| msg.payload_reflect())
+            {
+                Some(value) => encode(value, context, field_path)?,
                 None => None,
             }
         }

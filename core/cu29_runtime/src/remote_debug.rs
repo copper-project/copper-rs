@@ -121,7 +121,8 @@
 //! Remote debugging always includes Rerun representation RPCs. RRD headers carry format versions.
 //! Payload crates must enable their own representation features to advertise their types.
 //! `representation.read` reads a recorded message at `at`, or reconstructs task state there
-//! (moving the cursor). With `replayed: true`,
+//! (moving the cursor). A `task` target borrows that instance and its wired messages from
+//! the selected CopperList, returning a composition independent of `task_state`. With `replayed: true`,
 //! omit `at` to serialize the current runtime output/state. `nav.replay` accepts optional
 //! `representation_targets` and returns `representation_frames` captured before each advance,
 //! using `replayed/representations/...` entity paths. Both binary paths require CBOR.
@@ -204,7 +205,7 @@
 //! | --- | --- | --- | --- |
 //! | `session.open` | no | [`SessionOpenParams`] | `session_id`, `capabilities`, `wire_codec`, `initial_cursor` |
 //! | `session.close` | yes | `{}` | `closed: bool` |
-//! | `representation.list` | yes | `{}` | descriptors for explicitly annotated message and task-state types |
+//! | `representation.list` | yes | `{}` | descriptors for represented messages, task states and task views |
 //! | `representation.read` | yes | `target`, optional exact `at`, optional `replayed`, `entity_path` | CBOR `representation` bytes, or absent payload |
 //! | `session.capabilities` | yes | `{}` | protocol capability descriptor |
 //! | `session.cancel` | yes | `{ op_id }` | `cancelled` (currently always `false`, placeholder) |

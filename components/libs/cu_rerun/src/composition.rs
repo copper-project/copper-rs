@@ -11,6 +11,7 @@ use rerun::external::re_sdk_types::blueprint::archetypes::{
 };
 use rerun::external::re_sdk_types::blueprint::components::{ContainerKind, RootContainer};
 use rerun::external::re_sdk_types::encodings::Uuid;
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -18,13 +19,23 @@ use std::sync::Arc;
 pub enum Composition<'a> {
     Field(&'a str, &'a dyn Reflect),
     Entity(
-        &'a str,
+        Cow<'a, str>,
         ViewClassIdentifier,
         Box<dyn rerun::AsComponents + 'a>,
     ),
     Container(ContainerKind, Vec<Composition<'a>>),
     /// Several entities selected by one native Rerun view.
     Overlay(Vec<Composition<'a>>),
+}
+
+impl Composition<'_> {
+    /// Encode a borrowed task view at the requested CopperList and clock time.
+    pub fn snapshot(
+        self,
+        context: &DebugRepresentationContext<'_>,
+    ) -> CuResult<CompositionSnapshot> {
+        snapshot(|rec, entities| encode(self, context, Some(rec), entities, &mut HashSet::new()))
+    }
 }
 
 /// Reuse a reflected field's representation under its stable field name.
@@ -34,10 +45,10 @@ pub fn field<'a>(name: &'a str, value: &'a dyn Reflect) -> Composition<'a> {
 
 /// Emit computed data with an explicit native Rerun view class.
 pub fn entity<'a, V: rerun::external::re_sdk_types::View>(
-    name: &'a str,
+    name: impl Into<Cow<'a, str>>,
     value: impl rerun::AsComponents + 'a,
 ) -> Composition<'a> {
-    Composition::Entity(name, V::identifier(), Box::new(value))
+    Composition::Entity(name.into(), V::identifier(), Box::new(value))
 }
 
 /// Arrange children with any native Rerun container kind, including tabs and grids.
@@ -70,15 +81,7 @@ pub fn composite<T: Reflect>(compose: for<'a> fn(&'a T) -> Composition<'a>) -> D
             let value = value
                 .downcast_ref::<T>()
                 .ok_or_else(|| CuError::from("composition type mismatch"))?;
-            snapshot(|rec, entities| {
-                encode(
-                    compose(value),
-                    context,
-                    Some(rec),
-                    entities,
-                    &mut HashSet::new(),
-                )
-            })
+            compose(value).snapshot(context)
         }),
     }
 }
@@ -241,7 +244,7 @@ fn encode(
         }
         Composition::Entity(name, class, value) => {
             let mut path = String::new();
-            let context = child_context(name, context, names, &mut path)?;
+            let context = child_context(&name, context, names, &mut path)?;
             let bytes = super::encode_components(value.as_ref(), &context)?;
             let view = rec
                 .map(|rec| log_view(rec, class, &path, vec![path.clone()]))
