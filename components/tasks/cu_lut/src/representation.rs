@@ -4,7 +4,7 @@ use crate::{Float, Image, Linear, Policy, Row, Scalar, Table, UniformTable};
 use cu_rerun::rerun::components::Radius;
 use cu_rerun::rerun::{Color, LineStrips2D, Mesh3D, Points2D, Points3D};
 use cu_rerun::views::{Spatial2DView, Spatial3DView};
-use cu_rerun::{Composition, entity, named_overlay, vertical};
+use cu_rerun::{Composition, entity, named_overlay, plot_2d, vertical};
 
 type Unit = [&'static str; 2];
 
@@ -200,21 +200,15 @@ pub(crate) fn plot<'a, Q: Float, T: Scalar, M: Policy<Q, T, D>, const D: usize, 
                     .with_colors([Color::from_rgb(53, 61, 74)])
                     .with_radii([Radius::new_ui_points(0.5)]),
             ));
-            // Reserve room for screen-space text outside the data rectangle.
-            layers.push(entity::<Spatial2DView>(
-                format!("{id}_frame"),
-                Points2D::new([[-0.65, -0.34], [2.25, 1.42]])
-                    .with_colors([Color::from_unmultiplied_rgba(0, 0, 0, 0)]),
-            ));
             layers.push(entity::<Spatial2DView>(
                 format!("{id}_scale"),
                 Points2D::new([
-                    [-0.24, -0.09],
-                    [-0.24, 0.91],
-                    [0., 1.04],
-                    [2., 1.04],
-                    [1., 1.04],
-                    [-0.24, 0.4],
+                    [-0.22, -0.09],
+                    [-0.22, 0.91],
+                    [0., 1.10],
+                    [2., 1.10],
+                    [1., 1.10],
+                    [0.06, -0.34],
                 ])
                 .with_colors([tick])
                 .with_radii([Radius::new_ui_points(0.)])
@@ -312,7 +306,7 @@ pub(crate) fn plot<'a, Q: Float, T: Scalar, M: Policy<Q, T, D>, const D: usize, 
                 ));
                 layers.push(entity::<Spatial2DView>(
                     format!("{id}_reading"),
-                    Points2D::new([[1., -0.33]])
+                    Points2D::new([[1.68, -0.34]])
                         .with_colors([orange])
                         .with_radii([Radius::new_ui_points(0.)])
                         .with_labels([format!(
@@ -338,7 +332,12 @@ pub(crate) fn plot<'a, Q: Float, T: Scalar, M: Policy<Q, T, D>, const D: usize, 
             };
             layers.push(marker);
         }
-        named_overlay(title, layers)
+        if D == 1 {
+            // Leave gutters for screen-space ticks and a dedicated row for the readout.
+            plot_2d(title, [-0.49, 2.16], [-0.39, 1.39], layers)
+        } else {
+            named_overlay(title, layers)
+        }
     });
     if C == 1 {
         panels.next().unwrap()
