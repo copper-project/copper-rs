@@ -94,8 +94,10 @@ cu_lut::embed!(Motor: ThrustMap<'static> = "thrust.lut");
 
 Enable `cu-lut/rerun` on the debug host and click the task's **+**. Each
 output gets a panel. Linear tables show curves or triangulated surfaces.
-Nearest and exact lookups show discrete samples. The orange point uses the
-selected input and output messages and disappears when either is missing.
+On surfaces, grid lines follow the knots and dashed guides project the query
+onto the input plane. Nearest and exact lookups show discrete samples.
+The orange point shows the selected input and output. It disappears when
+either message is missing.
 For three or more inputs the first two axes vary and the rest stay at the
 query coordinates, falling back to middle knots without a valid query.
 

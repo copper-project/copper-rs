@@ -2,7 +2,7 @@
 //! across unrelated SI quantities. Labels retain the coherent values and units.
 use crate::{Float, Image, Linear, Policy, Row, Scalar, Table, UniformTable};
 use cu_rerun::rerun::components::Radius;
-use cu_rerun::rerun::{Color, LineStrips2D, Mesh3D, Points2D, Points3D};
+use cu_rerun::rerun::{Color, LineStrips2D, LineStrips3D, Mesh3D, Points2D, Points3D};
 use cu_rerun::views::{Spatial2DView, Spatial3DView};
 use cu_rerun::{Composition, entity, named_overlay, plot_2d, vertical};
 
@@ -110,6 +110,55 @@ fn scale(x: f64, (low, high): (f64, f64)) -> f32 {
     } else {
         ((x - low) / (high - low)) as f32
     }
+}
+
+// A billboard at the query gets clipped by the surface. Use an unlit
+// mesh centered at the sample so the dot stays round as the camera orbits.
+fn query_dot(center: [f32; 3]) -> Mesh3D {
+    const SIDES: u32 = 16;
+    const RINGS: u32 = 8;
+    const RADIUS: f32 = 0.022;
+    let vertices = (0..=RINGS).flat_map(|ring| {
+        let (r, z) = (std::f32::consts::PI * ring as f32 / RINGS as f32).sin_cos();
+        (0..SIDES).map(move |side| {
+            let (y, x) = (std::f32::consts::TAU * side as f32 / SIDES as f32).sin_cos();
+            [
+                center[0] + RADIUS * r * x,
+                center[1] + RADIUS * r * y,
+                center[2] + RADIUS * z,
+            ]
+        })
+    });
+    let faces = (0..RINGS * SIDES).flat_map(|i| {
+        let j = if (i + 1) % SIDES == 0 {
+            i + 1 - SIDES
+        } else {
+            i + 1
+        };
+        [[i, i + SIDES, j], [j, i + SIDES, j + SIDES]]
+    });
+    Mesh3D::new(vertices)
+        .with_triangle_indices(faces)
+        .with_albedo_factor(*Color::from_rgb(255, 111, 23))
+}
+
+// Project the query onto the input plane and from there to each axis.
+fn query_guides([x, y, z]: [f32; 3]) -> LineStrips3D {
+    let mut dashes = Vec::new();
+    for (axis, length) in [x, y, z].into_iter().enumerate() {
+        let count = (length.abs().min(1.) * 24.).ceil() as usize;
+        for i in 0..count {
+            let point = |step: f32| {
+                let mut p = [x, y, 0.];
+                p[axis] = length * (1. - step / count as f32);
+                p
+            };
+            dashes.push([point(i as f32), point(i as f32 + 0.54)]);
+        }
+    }
+    LineStrips3D::new(dashes)
+        .with_colors([Color::from_rgb(255, 151, 65)])
+        .with_radii([Radius::new_ui_points(0.85)])
 }
 
 // Retain real knot coordinates (including uneven grids) and both endpoints.
@@ -242,20 +291,44 @@ pub(crate) fn plot<'a, Q: Float, T: Scalar, M: Policy<Q, T, D>, const D: usize, 
                 let triangles = (nx..points.len() as u32)
                     .filter(|i| i % nx != 0)
                     .flat_map(|i| [[i - nx - 1, i - nx, i], [i - nx - 1, i, i - 1]]);
-                let colors = points
-                    .iter()
-                    .map(|p| Color::from_rgb((60. + 170. * p[2]) as u8, 100, 210));
+                let colors = points.iter().map(|p| {
+                    Color::from_rgb(
+                        (43. + 159. * p[2]) as u8,
+                        (38. + 145. * p[2]) as u8,
+                        (95. + 154. * p[2]) as u8,
+                    )
+                });
                 layers.push(entity::<Spatial3DView>(
                     format!("{id}_surface"),
                     Mesh3D::new(points.iter().copied())
                         .with_triangle_indices(triangles)
                         .with_vertex_colors(colors),
                 ));
+                let width = nx as usize;
+                let rows = points.chunks(width).map(|row| row.to_vec());
+                let columns = (0..width).map(|i| {
+                    points
+                        .iter()
+                        .skip(i)
+                        .step_by(width)
+                        .copied()
+                        .collect::<Vec<_>>()
+                });
+                layers.push(entity::<Spatial3DView>(
+                    format!("{id}_grid"),
+                    LineStrips3D::new(rows.chain(columns))
+                        .with_colors([Color::from_rgb(49, 45, 66)])
+                        .with_radii([Radius::new_ui_points(0.53)]),
+                ));
             }
             layers.push(entity::<Spatial3DView>(
                 format!("{id}_nodes"),
                 Points3D::new(points)
-                    .with_colors([blue])
+                    .with_colors([if M::LINEAR {
+                        Color::from_rgb(225, 240, 255)
+                    } else {
+                        blue
+                    }])
                     .with_radii([0.006]),
             ));
             layers.push(entity::<Spatial3DView>(
@@ -323,12 +396,14 @@ pub(crate) fn plot<'a, Q: Float, T: Scalar, M: Policy<Q, T, D>, const D: usize, 
                         .with_radii([Radius::new_ui_points(4.)]),
                 )
             } else {
-                entity::<Spatial3DView>(
-                    path,
-                    Points3D::new([[x, scale(q[1].display_value(), bounds(1)), z]])
-                        .with_colors([orange])
-                        .with_radii([Radius::new_ui_points(4.)]),
-                )
+                let y = scale(q[1].display_value(), bounds(1));
+                if M::LINEAR {
+                    layers.push(entity::<Spatial3DView>(
+                        format!("{id}_guides"),
+                        query_guides([x, y, z]),
+                    ));
+                }
+                entity::<Spatial3DView>(path, query_dot([x, y, z]))
             };
             layers.push(marker);
         }
