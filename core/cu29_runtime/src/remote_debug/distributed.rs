@@ -108,7 +108,7 @@ type Factory = Box<dyn Fn(&Path) -> CuResult<DistributedReplayBuilder> + Send + 
 // state changes when the selected participant belongs to a different graph.
 pub(super) type Dispatch = Box<dyn FnMut(&DebugRpcRequest, WireCodec) -> DebugRpcResponse>;
 pub(super) type OpenLocal =
-    Box<dyn Fn(&Participant, &DebugRpcRequest, u64) -> (DebugRpcResponse, Dispatch)>;
+    Box<dyn Fn(&Participant, &DebugRpcRequest, u64, bool) -> (DebugRpcResponse, Dispatch)>;
 
 pub(super) struct LocalSession {
     pub(super) id: String,
@@ -118,6 +118,7 @@ pub(super) struct LocalSession {
 
 #[derive(Default)]
 pub(crate) struct Groups {
+    pub(super) create_index: Option<bool>,
     pub(super) local: HashMap<String, OpenLocal>,
     pub(super) log_root: Option<PathBuf>,
     pub(super) replays: HashMap<String, String>,
@@ -205,7 +206,12 @@ impl Groups {
         };
         let next = *next_id;
         *next_id += 1;
-        let (response, dispatch) = open(participant, request, next);
+        let (response, dispatch) = open(
+            participant,
+            request,
+            next,
+            self.create_index.unwrap_or_default(),
+        );
         // Indexing blocks this same RPC loop, including group heartbeats.
         group.touched = Instant::now();
         if response.ok {
@@ -282,9 +288,13 @@ impl Groups {
             } else {
                 Coverage::Strict
             };
-            let session = match factory(&params.log_root)
-                .and_then(|b| b.open_debug_with_progress(coverage, progress))
-            {
+            let session = match factory(&params.log_root).and_then(|builder| {
+                let builder = match self.create_index {
+                    Some(enabled) => builder.create_index(enabled),
+                    None => builder,
+                };
+                builder.open_debug_with_progress(coverage, progress)
+            }) {
                 Ok(session) => session,
                 Err(e) => return err_response(id, "SessionOpenFailed", &e.to_string()),
             };
@@ -539,7 +549,8 @@ mod tests {
         groups.replays.insert("ping".into(), "system".into());
         groups.local.insert(
             "ping".into(),
-            Box::new(|participant, request, id| {
+            Box::new(|participant, request, id, create_index| {
+                assert!(!create_index);
                 let instance = participant.instance_id;
                 (
                     ok_response(

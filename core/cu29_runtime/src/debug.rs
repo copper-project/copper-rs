@@ -121,6 +121,59 @@ where
     phantom: PhantomData<(S, L)>,
 }
 
+/// Settings shared by direct and remote debug sessions.
+#[derive(Default)]
+pub(crate) struct DebugLogOptions {
+    pub(crate) cache_cap: Option<usize>,
+    // Only recorded timestamps can share the log reader's index. A custom
+    // timestamp extractor must run even if a replay index already exists.
+    pub(crate) recorded_index: Option<bool>,
+}
+
+impl<App, P, CB, S, L>
+    CuDebugSession<App, P, CB, fn(&crate::copperlist::CopperList<P>) -> Option<CuTime>, S, L>
+where
+    App: CuSimApplication<S, L>,
+    L: UnifiedLogWrite<S> + 'static,
+    S: SectionStorage,
+    P: CopperListTuple + 'static,
+    CB: for<'a> Fn(
+        &'a crate::copperlist::CopperList<P>,
+        RobotClock,
+        RobotClockMock,
+    ) -> Box<dyn for<'z> FnMut(App::Step<'z>) -> SimOverride + 'a>,
+{
+    /// Open a recorded run with the same timestamps and index as the log reader.
+    ///
+    /// A valid index is reused. Set `create_index` to save missing or stale indexes
+    /// beside the log. A failed write leaves the in-memory index available.
+    /// See [`Self::from_log_run`] for run selection.
+    pub fn from_indexed_log(
+        log_base: &Path,
+        run: Option<usize>,
+        app: App,
+        robot_clock: RobotClock,
+        clock_mock: RobotClockMock,
+        build_callback: CB,
+        create_index: bool,
+    ) -> CuResult<Self> {
+        Self::from_plan(
+            log_base,
+            plan_log_index(log_base, RunSelection::Index(run))?,
+            app,
+            robot_clock,
+            clock_mock,
+            build_callback,
+            crate::simulation::recorded_copperlist_timestamp::<P>,
+            DebugLogOptions {
+                recorded_index: Some(create_index),
+                ..Default::default()
+            },
+            |_| {},
+        )
+    }
+}
+
 impl<App, P, CB, TF, S, L> CuDebugSession<App, P, CB, TF, S, L>
 where
     App: CuSimApplication<S, L>,
@@ -178,7 +231,7 @@ where
             clock_mock,
             build_callback,
             time_of,
-            None,
+            DebugLogOptions::default(),
             |_| {},
         )
     }
@@ -201,7 +254,10 @@ where
             clock_mock,
             build_callback,
             time_of,
-            Some(cache_cap),
+            DebugLogOptions {
+                cache_cap: Some(cache_cap),
+                ..Default::default()
+            },
             |_| {},
         )
     }
@@ -215,14 +271,18 @@ where
         clock_mock: RobotClockMock,
         build_callback: CB,
         time_of: TF,
-        cache_cap: Option<usize>,
+        options: DebugLogOptions,
         progress: impl FnMut(LogIndexProgress),
     ) -> CuResult<Self> {
         #[cfg(feature = "clock-sync")]
         let run_id = plan.run_id;
         let _ = crate::logcodec::seed_effective_config_from_log::<P>(log_base)?;
-        let (sections, recovery) =
-            index_planned_log::<P, _, _>(log_base, &time_of, plan, progress)?;
+        let (sections, recovery) = match options.recorded_index {
+            Some(create_index) => {
+                index_with_cache::<P, _, _>(log_base, &time_of, plan, progress, create_index)?
+            }
+            None => index_planned_log::<P, _, _>(log_base, &time_of, plan, progress)?,
+        };
         let log_reader = build_read_logger(log_base)?;
         #[allow(unused_mut)]
         let mut session = Self::new_with_cache_cap(
@@ -234,7 +294,7 @@ where
             recovery,
             build_callback,
             time_of,
-            cache_cap.unwrap_or(DEFAULT_SECTION_CACHE_CAP),
+            options.cache_cap.unwrap_or(DEFAULT_SECTION_CACHE_CAP),
         );
         #[cfg(feature = "clock-sync")]
         {
@@ -1159,6 +1219,7 @@ impl LogInventory {
         self.layout
             .retain(|(_, _, id)| run_id.is_none_or(|run| *id == run));
         Ok(LogIndexPlan {
+            create_index: false,
             multiple_runs: self.runs.len() > 1,
             closed: self.closed,
             layout: self.layout,
@@ -1184,7 +1245,48 @@ where
     index_planned_log(log_base, time_of, plan, progress)
 }
 
+fn index_with_cache<P, TF, PF>(
+    log_base: &Path,
+    time_of: TF,
+    plan: LogIndexPlan,
+    mut progress: PF,
+    create: bool,
+) -> CuResult<(Vec<SectionIndexEntry>, ReplayRecovery)>
+where
+    P: CopperListTuple,
+    TF: FnMut(&crate::copperlist::CopperList<P>) -> Option<CuTime>,
+    PF: FnMut(LogIndexProgress),
+{
+    if let Some(cache) = sidecar::Sidecar::new::<P>(log_base, &plan) {
+        if let Some((index, _)) = cache.load(log_base, &plan) {
+            plan.report_cached(index.ids.len(), &mut progress);
+            return Ok((index.sections, index.recovery));
+        }
+        if create {
+            let index = sidecar::scan::<P>(log_base, plan, |_, _| {}, &mut progress)?;
+            let _ = cache.save(log_base, &index, &[]);
+            return Ok((index.sections, index.recovery));
+        }
+    }
+    index_planned_log(log_base, time_of, plan, progress)
+}
+
+impl LogIndexPlan {
+    pub(crate) fn report_cached(
+        &self,
+        indexed_entries: usize,
+        progress: &mut dyn FnMut(LogIndexProgress),
+    ) {
+        progress(LogIndexProgress {
+            scanned_bytes: self.total_bytes,
+            total_bytes: self.total_bytes,
+            indexed_entries,
+        });
+    }
+}
+
 pub(crate) struct LogIndexPlan {
+    pub(crate) create_index: bool,
     pub(crate) total_bytes: u64,
     pub(crate) run_id: Option<u64>,
     multiple_runs: bool,

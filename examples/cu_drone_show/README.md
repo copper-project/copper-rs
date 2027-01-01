@@ -163,6 +163,11 @@ The backend builds the pick map and encodes a single scene per revision.
 2. Close the preview window to finish recording. **Q** only disconnects the console.
 3. Run `just debug`. In TimeTraveler, open **Connect**, refresh and attach to `cu-drone-show`.
 
+By default, the debugger reuses valid replay indexes and keeps newly built indexes
+in memory. To save missing or stale indexes beside the logs for later sessions, run
+`cargo run -r --features resim -- --debug --create-index` in place of `just debug`.
+You can delete the `.cuidx` files at any time while the server is stopped.
+
 One process serves all 200 drones and the ground station. Press Ctrl+C in the terminal to stop it.
 Save any show you want to keep before recording again. The simulator reuses the same log paths.
 

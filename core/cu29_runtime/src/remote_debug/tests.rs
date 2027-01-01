@@ -102,6 +102,21 @@ impl ErasedCuStampedDataSet for AliasPayloadCopperList {
 }
 
 #[test]
+fn replay_index_policy_preserves_custom_timestamp_extractors() {
+    type List = crate::copperlist::CopperList<AliasPayloadCopperList>;
+    fn policy<T: Fn(&List) -> Option<CuTime> + 'static>(_: T, create: bool) -> Option<bool> {
+        super::recorded_index_policy::<AliasPayloadCopperList, T>(create)
+    }
+
+    let standard = crate::simulation::recorded_copperlist_timestamp::<AliasPayloadCopperList>;
+    assert_eq!(policy(standard, false), Some(false));
+    assert_eq!(policy(standard, true), Some(true));
+    assert_eq!(policy(|_| None, true), None);
+    let pointer: fn(&List) -> Option<CuTime> = standard;
+    assert_eq!(policy(pointer, true), None);
+}
+
+#[test]
 fn copperlist_snapshot_omits_runtime_state() {
     let mut list = crate::copperlist::CopperList::new(7, AliasPayloadCopperList);
     list.change_state(crate::copperlist::CopperListState::Processing);

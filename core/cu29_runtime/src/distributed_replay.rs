@@ -812,6 +812,7 @@ pub enum Coverage {
 /// Inventory results for inspection before causal execution.
 #[derive(Debug, Clone)]
 pub struct DistributedReplaySelection {
+    create_index: bool,
     plan: DistributedReplayPlan,
     missing: Vec<Participant>,
 }
@@ -831,6 +832,7 @@ impl DistributedReplaySelection {
 /// Builder for a validated distributed replay plan.
 #[derive(Debug, Clone)]
 pub struct DistributedReplayBuilder {
+    create_index: bool,
     multi_config_path: PathBuf,
     multi_config: MultiCopperConfig,
     discovery_inputs: Vec<PathBuf>,
@@ -846,6 +848,7 @@ impl DistributedReplayBuilder {
         let multi_config_path = multi_config_path.as_ref().to_path_buf();
         let multi_config = read_multi_configuration(&multi_config_path.to_string_lossy())?;
         Ok(Self {
+            create_index: false,
             multi_config_path,
             multi_config,
             discovery_inputs: Vec::new(),
@@ -1204,7 +1207,11 @@ impl DistributedReplayBuilder {
             registrations: self.registrations.into_values().collect(),
             assignments,
         };
-        Ok(DistributedReplaySelection { plan, missing })
+        Ok(DistributedReplaySelection {
+            plan,
+            missing,
+            create_index: self.create_index,
+        })
     }
 }
 
@@ -2211,6 +2218,55 @@ pub(crate) mod tests {
         assert!(!truncated.started);
         truncated.goto_cl(7)?;
         assert_eq!(truncated.app.restored, [6]);
+        Ok(())
+    }
+
+    #[test]
+    fn replay_index_writes_require_opt_in() -> CuResult<()> {
+        let dir = TempDir::new().unwrap();
+        let base = dir.path().join("ping_0.copper");
+        let sidecar = dir.path().join("ping_0.copper.cuidx");
+        recovery_log(&base, &[0, 1, 4, 5, 6], &[5])?;
+        let mut builder = inventory_builder(&[("ping", 1)])?.inventory(Inventory::Declared);
+        builder.catalog.as_mut().unwrap().logs[0].base_path = base.clone();
+        builder.clone().open_debug(Coverage::Strict)?;
+        assert!(!sidecar.exists());
+        builder
+            .clone()
+            .create_index(true)
+            .open_debug(Coverage::Strict)?;
+        assert!(sidecar.is_file());
+
+        let open = |create_index| {
+            let (clock, mock) = RobotClock::mock();
+            crate::debug::CuDebugSession::<
+                _,
+                DummyRecordedDataSet,
+                _,
+                _,
+                NoopSectionStorage,
+                NoopLogger,
+            >::from_indexed_log(
+                &base,
+                None,
+                PingRegisteredApp::default(),
+                clock,
+                mock,
+                |_, _, _| Box::new(|_| SimOverride::ExecuteByRuntime),
+                create_index,
+            )
+        };
+        let mut reopened = open(false)?;
+        assert_eq!(reopened.goto_cl(6)?.keyframe_culistid, Some(5));
+        drop(reopened);
+
+        // A corrupt index must also stay untouched with the default policy.
+        std::fs::write(&sidecar, b"bad").unwrap();
+        builder.open_debug(Coverage::Strict)?;
+        assert_eq!(open(false)?.total_entries(), 5);
+        assert_eq!(std::fs::read(&sidecar).unwrap(), b"bad");
+        assert_eq!(open(true)?.total_entries(), 5);
+        assert!(sidecar.metadata().unwrap().len() > 3);
         Ok(())
     }
 
@@ -3245,6 +3301,42 @@ pub(crate) mod tests {
             Recovery::ReplayFromStart
         );
         assert_eq!(state(&mut session)?, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn cached_projection_reuses_only_matching_versions() -> CuResult<()> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static EXTRACTED: AtomicUsize = AtomicUsize::new(0);
+        fn extract(cl: &CopperList<DummyRecordedDataSet>) -> Option<u64> {
+            EXTRACTED.fetch_add(1, Ordering::Relaxed);
+            (cl.id == 1).then_some(41)
+        }
+
+        let dir = TempDir::new().unwrap();
+        let mut builder = inventory_builder(&[("ping", 1)])?.inventory(Inventory::Declared);
+        let log = &mut builder.catalog.as_mut().unwrap().logs[0];
+        log.base_path = dir.path().join("ping.copper");
+        write_history(&log.base_path, &[0, 1, 2], &[], |_, _| {})?;
+        let open = |version: Option<&'static str>, create: bool| -> CuResult<usize> {
+            let plan = match version {
+                Some(v) => builder.clone().project_cached("ping", v, extract)?,
+                None => builder.clone().project("ping", extract)?,
+            };
+            let mut session = plan.create_index(create).open_debug(Coverage::Strict)?;
+            let participant = Participant::new("ping", 0);
+            session.goto_cl(&participant, 2)?;
+            assert_eq!(session.latest_projected::<u64>(&participant, 1), Some(&41));
+            assert_eq!(session.latest_projected::<u64>(&participant, 0), None);
+            Ok(EXTRACTED.swap(0, Ordering::Relaxed))
+        };
+        assert_eq!(open(Some("ping/v1"), true)?, 3);
+        assert_eq!(open(Some("ping/v1"), false)?, 0);
+        assert_eq!(open(Some("ping/v2"), false)?, 3);
+        assert_eq!(open(None, true)?, 3);
+        assert_eq!(open(Some("ping/v1"), false)?, 0);
+        assert_eq!(open(Some("ping/v2"), true)?, 3);
+        assert_eq!(open(Some("ping/v2"), false)?, 0);
         Ok(())
     }
 

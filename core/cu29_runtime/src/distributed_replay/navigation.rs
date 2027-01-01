@@ -2,7 +2,8 @@
 //! execution prefix cannot determine what a selected CopperList depended on.
 use super::*;
 use crate::debug::{
-    LogIndexPlan, LogIndexProgress, RunSelection, index_planned_log, plan_log_index,
+    LogIndexPlan, LogIndexProgress, RunSelection, plan_log_index,
+    sidecar::{self, Delivery, RecordedIndex, Sidecar},
 };
 use cu29_clock::CuTime;
 use cu29_traits::CuMsgOrigin;
@@ -80,14 +81,9 @@ pub struct UnresolvedDelivery {
     pub origin: Option<CuMsgOrigin>,
 }
 
-struct Delivery {
-    receiver: usize,
-    output: usize,
-    sample: usize,
-    origin: Option<CuMsgOrigin>,
-}
-
-type ProjectionExtractor = dyn Fn(&dyn Any) -> Option<Box<dyn Any + Send + Sync>> + Send + Sync;
+type ProjectedValue = Box<dyn Any + Send + Sync>;
+type ProjectedSample = (usize, ProjectedValue);
+type ProjectionExtractor = dyn Fn(&dyn Any) -> Option<ProjectedValue> + Send + Sync;
 type StartReplay = fn(&Track) -> CuResult<Box<dyn LocalReplay>>;
 // The live replay app in Track can be !Send. Move just the decoded index
 // across threads and attach the empty replay slot on the caller.
@@ -102,9 +98,70 @@ pub(super) type DebugFactory = fn(
 pub(super) struct Projection {
     dataset: TypeId,
     extract: Arc<ProjectionExtractor>,
+    cache: Option<ProjectionCodec>,
 }
+
+#[derive(Clone)]
+struct ProjectionCodec {
+    version: &'static str,
+    encode_sample: fn(&ProjectedSample, &mut Vec<u8>) -> Option<()>,
+    decode_sample: fn(&[u8]) -> Option<(ProjectedSample, usize)>,
+}
+
+impl ProjectionCodec {
+    fn new<T: bincode::Encode + bincode::Decode<()> + Send + Sync + 'static>(
+        version: &'static str,
+    ) -> Self {
+        Self {
+            version,
+            encode_sample: |(index, value), bytes| {
+                let sample = (*index, value.downcast_ref::<T>()?);
+                bincode::encode_into_std_write(sample, bytes, bincode::config::standard()).ok()?;
+                Some(())
+            },
+            decode_sample: |bytes| {
+                let config = bincode::config::standard().with_limit::<1_048_576>();
+                let ((index, value), used) =
+                    bincode::decode_from_slice::<(usize, T), _>(bytes, config).ok()?;
+                Some(((index, Box::new(value)), used))
+            },
+        }
+    }
+
+    fn encode(&self, projected: &[ProjectedSample]) -> Option<Vec<u8>> {
+        let mut bytes =
+            bincode::encode_to_vec(projected.len(), bincode::config::standard()).ok()?;
+        for sample in projected {
+            (self.encode_sample)(sample, &mut bytes)?;
+        }
+        Some(bytes)
+    }
+
+    fn decode(&self, bytes: &[u8], len: usize) -> Option<Vec<ProjectedSample>> {
+        let (count, used) =
+            bincode::decode_from_slice::<usize, _>(bytes, bincode::config::standard()).ok()?;
+        let mut remaining = bytes.get(used..)?;
+        // Each sample has at least one byte for its index, even for empty values.
+        if count > len || count > remaining.len() {
+            return None;
+        }
+        let mut samples = Vec::new();
+        let mut next = 0;
+        for _ in 0..count {
+            let (sample, used) = (self.decode_sample)(remaining)?;
+            if !(next..len).contains(&sample.0) {
+                return None;
+            }
+            next = sample.0 + 1;
+            samples.push(sample);
+            remaining = remaining.get(used..)?;
+        }
+        remaining.is_empty().then_some(samples)
+    }
+}
+
 pub(super) struct Track {
-    projected: Vec<(usize, Box<dyn Any + Send + Sync>)>,
+    projected: Vec<ProjectedSample>,
     assignment: DistributedReplayAssignment,
     sections: Arc<[SectionIndexEntry]>,
     recovery: Arc<ReplayRecovery>,
@@ -161,6 +218,58 @@ where
     )?))
 }
 
+fn participant_data<P: CopperListTuple + 'static>(
+    base: &std::path::Path,
+    plan: LogIndexPlan,
+    projection: Option<&Projection>,
+    progress: &mut dyn FnMut(LogIndexProgress),
+) -> CuResult<(RecordedIndex, Vec<ProjectedSample>)> {
+    let codec = projection.and_then(|p| p.cache.as_ref());
+    let cache = if projection.is_none() || codec.is_some() {
+        Sidecar::new::<P>(base, &plan)
+    } else {
+        None
+    };
+    if let Some((index, extra)) = cache.as_ref().and_then(|c| c.load(base, &plan)) {
+        let samples = match codec {
+            None => Some(Vec::new()),
+            Some(codec) => extra
+                .strip_prefix(blake3::hash(codec.version.as_bytes()).as_bytes())
+                .and_then(|data| codec.decode(data, index.ids.len())),
+        };
+        if let Some(samples) = samples {
+            plan.report_cached(index.ids.len(), progress);
+            return Ok((index, samples));
+        }
+    }
+    let create = plan.create_index;
+    let mut projected = Vec::new();
+    let index = sidecar::scan::<P>(
+        base,
+        plan,
+        |receiver, cl| {
+            if let Some(project) = projection
+                && let Some(value) = (project.extract)(cl)
+            {
+                projected.push((receiver, value));
+            }
+        },
+        progress,
+    )?;
+    if create && let Some(cache) = cache {
+        let mut extra = Vec::new();
+        if let Some(codec) = codec {
+            let Some(samples) = codec.encode(&projected) else {
+                return Ok((index, projected));
+            };
+            extra.extend(blake3::hash(codec.version.as_bytes()).as_bytes());
+            extra.extend(samples);
+        }
+        let _ = cache.save(base, &index, &extra);
+    }
+    Ok((index, projected))
+}
+
 pub(super) fn index_participant<App>(
     assignment: DistributedReplayAssignment,
     plan: LogIndexPlan,
@@ -169,10 +278,6 @@ pub(super) fn index_participant<App>(
 where
     App: CuDistributedReplayApplication<NoopSectionStorage, NoopLogger> + 'static,
 {
-    let mut ids = Vec::new();
-    let mut times = Vec::new();
-    let mut deliveries = Vec::new();
-    let mut projected = Vec::new();
     if let Some(project) = &assignment.registration.projection
         && project.dataset != TypeId::of::<App::RecordedDataSet>()
     {
@@ -185,39 +290,21 @@ where
             &assignment.log.effective_config_ron,
         );
     }
-    let (sections, recovery) = index_planned_log::<App::RecordedDataSet, _, _>(
-        &assignment.log.base_path,
-        |cl| {
-            let receiver = ids.len();
-            if let Some(project) = &assignment.registration.projection
-                && let Some(value) = (project.extract)(cl)
-            {
-                projected.push((receiver, value));
-            }
-            ids.push(cl.id);
-            let time = recorded_copperlist_timestamp(cl);
-            times.push(time);
-            cl.visit_batch_samples(&mut |output, sample, origin| {
-                deliveries.push(Delivery {
-                    receiver,
-                    output,
-                    sample,
-                    origin: origin.cloned(),
-                });
-            });
-            for (output, msg) in cl.cumsgs().into_iter().enumerate() {
-                if let Some(origin) = msg.metadata().origin() {
-                    deliveries.push(Delivery {
-                        receiver,
-                        output,
-                        sample: 0,
-                        origin: Some(origin.clone()),
-                    });
-                }
-            }
-            time
+    let (
+        RecordedIndex {
+            sections,
+            recovery,
+            ids,
+            times,
+            deliveries,
+            #[cfg(feature = "clock-sync")]
+            clocks,
         },
+        projected,
+    ) = participant_data::<App::RecordedDataSet>(
+        &assignment.log.base_path,
         plan,
+        assignment.registration.projection.as_ref(),
         progress,
     )?;
     if ids.windows(2).any(|pair| pair[0] >= pair[1]) {
@@ -228,7 +315,10 @@ where
         .into());
     }
     #[cfg(feature = "clock-sync")]
-    let clocks = crate::clock_sync::load_clock_sync_records(&assignment.log.base_path)?;
+    let clocks = match clocks {
+        Some(records) => records,
+        None => crate::clock_sync::load_clock_sync_records(&assignment.log.base_path)?,
+    };
     Ok(Box::new(move || Track {
         projected,
         #[cfg(feature = "clock-sync")]
@@ -260,15 +350,7 @@ impl Track {
     }
 
     fn find_index(&self, cl: u64) -> Option<usize> {
-        // Most histories are contiguous, including retained suffixes. Check the
-        // actual ID before trusting the offset because recordings can have gaps.
-        let offset = cl.checked_sub(*self.ids.first()?)?;
-        if let Ok(index) = usize::try_from(offset)
-            && self.ids.get(index) == Some(&cl)
-        {
-            return Some(index);
-        }
-        self.ids.binary_search(&cl).ok()
+        find_id(&self.ids, cl)
     }
 
     fn index(&self, cl: u64) -> CuResult<usize> {
@@ -315,8 +397,20 @@ impl Drop for Track {
     }
 }
 
+fn find_id(ids: &[u64], cl: u64) -> Option<usize> {
+    // Most histories are contiguous, including retained suffixes. Check the
+    // actual ID before trusting the offset because recordings can have gaps.
+    let offset = cl.checked_sub(*ids.first()?)?;
+    if let Ok(index) = usize::try_from(offset)
+        && ids.get(index) == Some(&cl)
+    {
+        return Some(index);
+    }
+    ids.binary_search(&cl).ok()
+}
+
 // Dense indices follow the immutable participant order in session.tracks.
-type Sources<'a> = HashMap<(u16, u32), (usize, &'a Track)>;
+type Sources<'a> = HashMap<(u16, u32), (usize, &'a [u64])>;
 
 fn indexed_sources(tracks: &BTreeMap<Participant, Track>) -> Sources<'_> {
     tracks
@@ -325,7 +419,7 @@ fn indexed_sources(tracks: &BTreeMap<Participant, Track>) -> Sources<'_> {
         .map(|(i, (peer, track))| {
             (
                 (track.assignment.log.subsystem_code(), peer.instance_id),
-                (i, track),
+                (i, track.ids.as_slice()),
             )
         })
         .collect()
@@ -335,7 +429,7 @@ impl Delivery {
     fn source(&self, sources: &Sources<'_>) -> Option<(usize, usize)> {
         let origin = self.origin.as_ref()?;
         let &(sender, source) = sources.get(&(origin.subsystem_code, origin.instance_id))?;
-        Some((sender, source.find_index(origin.cl_id)?))
+        Some((sender, find_id(source, origin.cl_id)?))
     }
 }
 
@@ -348,29 +442,43 @@ struct Causes {
 }
 
 impl Causes {
-    fn index(tracks: &BTreeMap<Participant, Track>) -> Vec<Self> {
+    fn index(tracks: &BTreeMap<Participant, Track>, workers: usize) -> Vec<Self> {
         let sources = indexed_sources(tracks);
-        let mut causes = Vec::with_capacity(tracks.len());
-        for track in tracks.values() {
+        let inputs: Vec<_> = tracks.values().map(|t| t.deliveries.as_slice()).collect();
+        let n = inputs.len();
+        let build = |deliveries: &&[Delivery]| {
             let mut first_unresolved = None;
-            let mut checkpoints = Vec::with_capacity(track.deliveries.len());
-            let mut lengths = vec![0; tracks.len()];
-            for (i, delivery) in track.deliveries.iter().enumerate() {
+            let mut checkpoints = Vec::with_capacity(deliveries.len());
+            let mut lengths = vec![0; n];
+            for (i, delivery) in deliveries.iter().enumerate() {
                 if let Some((sender, index)) = delivery.source(&sources) {
                     lengths[sender] = lengths[sender].max(index + 1);
                 } else {
                     first_unresolved.get_or_insert(delivery.receiver);
                 }
-                if (i + 1).is_multiple_of(tracks.len()) {
+                if (i + 1).is_multiple_of(n) {
                     checkpoints.extend_from_slice(&lengths);
                 }
             }
-            causes.push(Self {
+            Self {
                 checkpoints,
                 first_unresolved,
-            });
+            }
+        };
+        // Sidecars are local to each log. Revalidate origins against the
+        // current inventory, sharing only IDs and deliveries between workers.
+        if workers <= 1 || inputs.iter().map(|d| d.len()).sum::<usize>() < 65536 {
+            return inputs.iter().map(build).collect();
         }
-        causes
+        thread::scope(|scope| {
+            let jobs: Vec<_> = inputs
+                .chunks(n.div_ceil(workers))
+                .map(|chunk| scope.spawn(move || chunk.iter().map(build).collect::<Vec<_>>()))
+                .collect();
+            jobs.into_iter()
+                .flat_map(|job| job.join().expect("causal index worker panicked"))
+                .collect()
+        })
     }
 
     fn required(&self, deliveries: &[Delivery], sources: &Sources<'_>, lengths: &mut [usize]) {
@@ -416,6 +524,15 @@ pub struct DistributedDebugSession {
 }
 
 impl DistributedReplayBuilder {
+    /// Allow the debugger to persist missing or stale replay indexes beside the logs.
+    ///
+    /// Creation is off by default. Valid indexes are reused either way.
+    /// If a sidecar cannot be written, the in-memory index remains usable.
+    pub fn create_index(mut self, enabled: bool) -> Self {
+        self.create_index = enabled;
+        self
+    }
+
     /// Validate the inventory and index local times and deliveries in log order.
     /// Independent participants can be indexed by up to four workers. Any
     /// registration with a custom log codec keeps the entire scan serial.
@@ -483,11 +600,16 @@ fn index_queue(
 fn index_tracks(
     assignments: Vec<DistributedReplayAssignment>,
     workers: usize,
+    create_index: bool,
     mut progress: impl FnMut(LogIndexProgress),
 ) -> CuResult<Vec<Track>> {
     let plans = assignments
         .iter()
-        .map(|a| plan_log_index(&a.log.base_path, RunSelection::All))
+        .map(|a| {
+            let mut plan = plan_log_index(&a.log.base_path, RunSelection::All)?;
+            plan.create_index = create_index;
+            Ok(plan)
+        })
         .collect::<CuResult<Vec<_>>>()?;
     let total_bytes = plans
         .iter()
@@ -563,7 +685,7 @@ impl DistributedDebugSession {
         let mut senders = BTreeMap::new();
         let assignments = selection.plan.assignments;
         let workers = index_workers(&assignments, available);
-        for track in index_tracks(assignments, workers, progress)? {
+        for track in index_tracks(assignments, workers, selection.create_index, progress)? {
             let assignment = &track.assignment;
             let name = Participant::new(&assignment.subsystem_id, assignment.instance_id);
             let key = (assignment.log.subsystem_code(), assignment.instance_id);
@@ -575,7 +697,7 @@ impl DistributedDebugSession {
             coverage: _coverage,
             #[cfg(feature = "clock-sync")]
             reference: None,
-            causes: Causes::index(&tracks),
+            causes: Causes::index(&tracks, workers),
             tracks,
             senders,
             missing: selection.missing,
@@ -599,7 +721,9 @@ impl DistributedDebugSession {
             .collect();
         self.tracks
             .values()
-            .flat_map(|track| {
+            .zip(&self.causes)
+            .filter(|(_, causes)| causes.first_unresolved.is_some())
+            .flat_map(|(track, _)| {
                 track
                     .deliveries
                     .iter()
@@ -1059,9 +1183,39 @@ impl DistributedReplayBuilder {
     /// Different participants may call the extractor concurrently. Each log is
     /// visited in order, so keep the projection independent of other logs.
     pub fn project<P: CopperListTuple + 'static, T: Send + Sync + 'static>(
+        self,
+        subsystem: &str,
+        extract: fn(&CopperList<P>) -> Option<T>,
+    ) -> CuResult<Self> {
+        self.register_projection(subsystem, extract, None)
+    }
+
+    /// Allow the replay index to store and reuse a deterministic [projection](Self::project).
+    /// A cache hit skips the extractor. Use a unique version per projection and
+    /// change it whenever the extraction logic or encoded value layout changes.
+    /// Each sample has a 1 MiB decode budget. Use [`Self::project`] for larger values.
+    /// Registration alone never enables writing index files.
+    pub fn project_cached<P, T>(
+        self,
+        subsystem: &str,
+        version: &'static str,
+        extract: fn(&CopperList<P>) -> Option<T>,
+    ) -> CuResult<Self>
+    where
+        P: CopperListTuple + 'static,
+        T: bincode::Encode + bincode::Decode<()> + Send + Sync + 'static,
+    {
+        if version.is_empty() {
+            return Err("Cached projection requires a version".into());
+        }
+        self.register_projection(subsystem, extract, Some(ProjectionCodec::new::<T>(version)))
+    }
+
+    fn register_projection<P: CopperListTuple + 'static, T: Send + Sync + 'static>(
         mut self,
         subsystem: &str,
         extract: fn(&CopperList<P>) -> Option<T>,
+        cache: Option<ProjectionCodec>,
     ) -> CuResult<Self> {
         let reg = self
             .registrations
@@ -1072,6 +1226,7 @@ impl DistributedReplayBuilder {
         }
         reg.projection = Some(Projection {
             dataset: TypeId::of::<P>(),
+            cache,
             extract: Arc::new(move |cl| {
                 extract(cl.downcast_ref::<CopperList<P>>()?)
                     .map(|v| Box::new(v) as Box<dyn Any + Send + Sync>)
@@ -1099,5 +1254,35 @@ impl DistributedDebugSession {
             .as_nanos()
             .checked_sub(track.times[*index]?.as_nanos())?;
         (age <= max_age_ns).then(|| v.downcast_ref())?
+    }
+}
+
+#[cfg(test)]
+mod projection_tests {
+    use super::{ProjectedSample, ProjectionCodec};
+
+    #[test]
+    fn test_sparse_projection_codec() {
+        let codec = ProjectionCodec::new::<u64>("test/v1");
+        let samples: [ProjectedSample; 2] = [(0, Box::new(40u64)), (3, Box::new(41u64))];
+        let mut bytes = codec.encode(&samples).unwrap();
+        let decoded = codec.decode(&bytes, 4).unwrap();
+        assert_eq!(decoded.len(), 2);
+        assert_eq!(decoded[1].0, 3);
+        assert_eq!(decoded[1].1.downcast_ref::<u64>(), Some(&41));
+        assert!(codec.decode(&bytes, 3).is_none());
+        assert!(codec.decode(&bytes[..bytes.len() - 1], 4).is_none());
+        bytes.push(0);
+        assert!(codec.decode(&bytes, 4).is_none());
+        for second in [0, 1] {
+            let invalid: [ProjectedSample; 2] = [(1, Box::new(40u64)), (second, Box::new(41u64))];
+            assert!(codec.decode(&codec.encode(&invalid).unwrap(), 4).is_none());
+        }
+        assert!(
+            codec
+                .decode(&codec.encode(&[]).unwrap(), 0)
+                .unwrap()
+                .is_empty()
+        );
     }
 }

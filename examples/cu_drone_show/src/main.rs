@@ -40,6 +40,10 @@ struct Options {
     #[cfg(feature = "resim")]
     #[arg(long, conflicts_with = "console")]
     debug: bool,
+    /// Save replay indexes beside the recorded logs when opening the debugger.
+    #[cfg(feature = "resim")]
+    #[arg(long, requires = "debug")]
+    create_index: bool,
 }
 
 fn main() -> std::io::Result<()> {
@@ -54,7 +58,7 @@ fn main() -> std::io::Result<()> {
         // Decoding fixed-capacity radio batches needs a larger stack.
         return std::thread::Builder::new()
             .stack_size(32 * 1024 * 1024)
-            .spawn(sim::resim::serve)?
+            .spawn(move || sim::resim::serve(options.create_index))?
             .join()
             .expect("debug server panicked")
             .map_err(std::io::Error::other);
