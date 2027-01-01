@@ -16,9 +16,16 @@ The writer reports the exclusive end offset of each new section. This
 includes headers, padding and small records. A worker samples that offset
 every 20 ms and estimates demand over the last 50 samples. During startup
 it uses at least 100 ms as the divisor to limit the effect of the first
-few sections. The worker projects four seconds of growth, caps the
-projection at 8 GiB and uses at least one increment. When the remaining
-length drops below half the target, the worker restores the full lead.
+few sections. The worker targets four seconds of measured section growth,
+with a minimum of one increment. It restores the full lead when the remaining
+length drops below half the target. At 12 GiB/s it refills below 24 GiB
+and aims for 48 GiB of sparse headroom, plus rounding.
+
+The same calculation applies across camera counts and storage layouts.
+At creation the writer reads the process file-size limit (`RLIMIT_FSIZE`).
+It bounds the absolute file length by that limit and the signed file offset
+range, rounded down to a page. The mmap reader needs enough virtual address
+space to map the entire file, including speculative length.
 
 Only extensions share a resize lock. The writer checks length before
 publishing each section and extends synchronously if demand gets ahead
