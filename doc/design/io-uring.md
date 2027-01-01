@@ -1,13 +1,27 @@
 # Linux io_uring log writer
 
-**Experimental, opt-in, grow-only.** Keep mmap as the default. On one Linux
-NVMe laptop, logging aligned immutable frames used 81% less process CPU per
-GiB. The first half of the recording favored io_uring and the second favored
-mmap. We have no repeatable sustained throughput win yet.
+**Experimental, opt-in, grow-only.** The Linux writer grows one
+`_0.copper` file. The default mmap writer still rotates slabs. The NVMe
+measurements below describe the earlier multi-file prototype. Repeat the
+three-way comparison before drawing conclusions about single-file performance.
 
-The next experiment is a fully verified three-way comparison on another
-Linux host. Include the staged writer to separate the cost of copying a frame
-from the effects of direct I/O, batching and drive history.
+## File growth
+
+`uring::create(path, growth_bytes)` reserves the first increment with
+`fallocate`. Both descriptors point at the same inode. Section offsets stay
+valid during extensions, even for an older section with outstanding writes.
+A record can cross any number of growth increments.
+
+To pace allocations, call `monitor.reserve_through(end_bytes)` from outside
+the recording thread. The argument is an exclusive file offset including
+headers and section space. The method rounds up to the next increment and
+returns the reserved size in bytes. Smaller requests leave the file alone.
+If an allocation reaches the reservation first, the writer extends the file
+synchronously. Reservation and submission use separate locks.
+
+On drop, the writer publishes compact bounds before trimming spare capacity.
+An existing mmap reader holds a shared lock and prevents trimming. The base
+path still points to `_0.copper` and the standard reader opens the v3 file.
 
 ## Ownership and storage design
 
@@ -30,18 +44,15 @@ source could safely remain in use after a write returned.
    Default implementations write the borrowed bytes synchronously. Keep this
    extension optional for mmap, SD/eMMC and other encoders.
 3. **Choose the data path.** [`UringStorage`](../../core/cu29_unifiedlog/src/uring.rs)
-   delegates slab layout, headers, small writes and partial pages to mmap.
+   uses buffered positional writes for headers, small writes and partial pages.
    For contiguous writes of at least 64 KiB, send whole interior pages through
-   a separate `O_DIRECT` descriptor per slab. Split at slab boundaries and
-   1 MiB. Check memory and offset alignment with `statx`. An aligned shared
+   one `O_DIRECT` descriptor in chunks of at most 1 MiB.
+   Check memory and offset alignment with `statx`. An aligned shared
    slice supplies the pointer for `Write`. Borrowed or misaligned data gets
    one copy into a registered staging slot for `WriteFixed`.
 4. **Retain through completion.** One ring has 16 slots and 16 MiB of registered
    staging memory. Submit in groups of four or on wait. Each slot owns its
    source until the matching completion, including across out-of-order writes.
-   On growth, retire old direct descriptors unless a live region or queued
-   request still needs them. Keep the current tail for spanning sections.
-   The mmap adapter still retains its own mappings and file descriptors.
    Only the final owner can return the frame to its pool. Shared source pages
    are not registered. This path still makes submission and wait syscalls.
 5. **Publish in order.** Drain pending writes before advancing the committed
@@ -51,13 +62,13 @@ source could safely remain in use after a write returned.
    per record. A short or failed write faults the queue. Logical publication,
    clean close and durable sync are separate operations.
 
-`cu29/uring` enables `uring::create(path, slab_bytes)` and the generated
+`cu29/uring` enables `uring::create(path, growth_bytes)` and the generated
 builder accepts the logger via `with_logger`. Use a fresh path because creation
-replaces the log family. The prototype requires Linux, 4 KiB pages, aligned
-slabs, compatible direct I/O and sufficient locked memory. See the
+replaces the log family. The prototype requires Linux, 4 KiB pages, page-aligned
+growth, fallocate, compatible direct I/O and sufficient locked memory. See the
 [writer requirements](../../core/cu29_unifiedlog/README.md#experimental-linux-bulk-writer).
 
-## First platform · XPG MARS 970 PLUS
+## Earlier multi-file prototype · XPG MARS 970 PLUS
 
 Local prototype based on `fe687682470f`, Rust 1.101.0 release build,
 `io-uring` 0.7.17, Linux 7.4.0-6-cachyos x86_64, Intel Core Ultra X9 388H.
@@ -175,7 +186,7 @@ The measurements cannot rule out controller throttling.
    Verify no early buffer reuse, commit past a gap or clean close after failure.
    Replace the emergency slot leak on indeterminate ring teardown only when
    kernel access has provably ended.
-2. **Bound resource use and latency.** Measure descriptor use on long recordings.
+2. **Bound resource use and latency.** Measure growth stalls and small-write syscall costs.
    A shared mutex covers waits. Measure contention, submission calls,
    completion latency and pool occupancy. Test per-stream completion tracking
    against global drains while preserving [publication order](concurrent-logging.md).
@@ -185,8 +196,8 @@ The measurements cannot rule out controller throttling.
    exhaustion and a slow drive. Keep copy and latency costs explicit.
 4. **Define supported modes.** Ring setup and the first direct open precede
    log replacement. Later creation errors can still leave a partial log.
-   Improve diagnostics for ring access and locked memory limits. Keep append and rollover disabled until reuse,
-   recovery and generation tests pass. Expose pending bytes and completions
+   Improve diagnostics for ring access and locked memory limits. Keep append
+   and rollover disabled until reuse, recovery and generation tests pass. Expose pending bytes and completions
    for [admission control](mmap-writeback.md) and distinguish sync from completion.
 5. **Qualify the backend.** Complete large readbacks under controlled thermal
    conditions, compare staged and shared paths on multiple hosts, and verify

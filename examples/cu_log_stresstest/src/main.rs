@@ -46,7 +46,7 @@ struct Args {
     /// Capture task state every N CopperLists
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
     keyframe_interval: Option<u32>,
-    /// Override the sparse log slab size in MiB
+    /// Override mmap slab size or io_uring growth increment in MiB
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
     slab_mib: Option<u64>,
     /// Fail if the runtime drops more than this many CopperLists
@@ -161,7 +161,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .div_ceil(1 << 20)
         .max(8);
     logging.section_size_mib = Some(section_mib);
-    println!("Log geometry: {slab_mib} MiB slabs, {section_mib} MiB CopperList sections");
     let graph = config.get_graph_mut(None)?;
     let source = graph.get_node_mut(0).unwrap();
     source.set_param("payload_bytes", bytes);
@@ -175,11 +174,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     #[cfg(all(feature = "uring", target_os = "linux"))]
     if args.uring {
+        println!("Log growth {slab_mib} MiB, CopperList sections {section_mib} MiB");
         let (logger, stats) = uring::create(&path, slab_bytes)?;
         let result = run(args, path, clock, config, logger);
         println!("Direct I/O {:?}", stats.stats()?);
         return result;
     }
+    println!("Log geometry: {slab_mib} MiB slabs, {section_mib} MiB CopperList sections");
     let opened = UnifiedLoggerBuilder::new()
         .file_base_name(&path)
         .write(true)

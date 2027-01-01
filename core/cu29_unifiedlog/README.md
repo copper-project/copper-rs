@@ -121,16 +121,23 @@ See the [design and benchmark results](../../doc/design/io-uring.md) for
 buffer ownership, current limits and the cross-platform test plan.
 
 Enable `cu29/uring` on Linux. For a **new** grow-only log,
-`uring::create(path, slab_bytes)` returns the logger and a byte counter
+`uring::create(path, growth_bytes)` returns the logger and a byte counter
 monitor. Pass the logger in an `Arc<Mutex<_>>` to the generated builder's
 `with_logger`. Creation replaces the target log family. Use the normal mmap
-reader after close. The writer needs 4 KiB pages, page-aligned slab sizes,
+reader after close. The writer needs 4 KiB pages, a page-aligned growth increment,
 io_uring, 16 MiB of registerable memory and a filesystem reporting compatible
 direct I/O alignment via statx. Setup failure is an error.
 
+The writer grows a single `_0.copper` file using `fallocate`. The increment
+sets both the initial reservation and the growth step in bytes. To reserve
+ahead of recording, call `monitor.reserve_through(end_bytes)` off the writer
+thread with an exclusive absolute file offset. The writer grows synchronously
+if the next section exceeds the reservation. On drop it trims unused space
+when no mmap reader holds a shared lock.
+
 The writer keeps the v3 format. For contiguous encoder writes of at least
 64 KiB it sends interior pages to direct I/O. Headers, short writes and
-partial pages use the mapped adapter. An exclusively owned
+partial pages use buffered positional writes. An exclusively owned
 `CuHandle<Vec<u8>>` can be consumed by `try_freeze_bytes()` before fan-out.
 The resulting `CuFrozenBytes` is cloneable and encodes like the original
 byte vector. Keep the handle mutable until capture has finished. The
@@ -145,4 +152,4 @@ including other streams on this ring. Queue pressure and section flushes
 can block. Use asynchronous CopperList logging and avoid forking while
 direct writes are in flight. Like normal mmap mode, a clean close does
 not guarantee power-loss durability. The [benchmark](../../examples/cu_log_stresstest/README.md#linux-io_uring-experiment)
-syncs every slab explicitly.
+syncs each backing file explicitly.

@@ -105,7 +105,10 @@ Times include decoding. The file cache stays warm and no RPC transport runs.
 ## Linux io_uring experiment
 
 The [design note](../../doc/design/io-uring.md) records the first NVMe
-measurements and the comparison procedure for other machines.
+measurements from the multi-file prototype. The current `staged` and
+`uring` modes grow a single `_0.copper` file in 256 MiB increments. The
+paced application uses `--slab-mib` as its growth increment with `--uring`.
+These increments reserve disk space with `fallocate`.
 
 Build both writers into one headless binary from the repository root. Use a
 directory on the target filesystem, with at least the requested payload size
