@@ -39,6 +39,9 @@ source could safely remain in use after a write returned.
 4. **Retain through completion.** One ring has 16 slots and 16 MiB of registered
    staging memory. Submit in groups of four or on wait. Each slot owns its
    source until the matching completion, including across out-of-order writes.
+   On growth, retire old direct descriptors unless a live region or queued
+   request still needs them. Keep the current tail for spanning sections.
+   The mmap adapter still retains its own mappings and file descriptors.
    Only the final owner can return the frame to its pool. Shared source pages
    are not registered. This path still makes submission and wait syscalls.
 5. **Publish in order.** Drain pending writes before advancing the committed
@@ -166,23 +169,23 @@ The measurements cannot rule out controller throttling.
 ## Remaining implementation work
 
 1. **Make failures testable.** Extend the [pool and rollback tests](../../core/cu29_runtime/src/pool.rs)
-   with injected short, failed and reordered completions, interrupted submission,
-   cancellation, disk full, concurrent streams and shutdown under load. Verify
-   no early buffer reuse, commit past a gap or clean close after failure.
+   with cancellation, a full filesystem, concurrent streams and shutdown
+   under load. Unit tests cover short, failed and reordered completions and
+   interrupted submission. Kernel tests cover failed publication and growth.
+   Verify no early buffer reuse, commit past a gap or clean close after failure.
    Replace the emergency slot leak on indeterminate ring teardown only when
    kernel access has provably ended.
-2. **Bound resource use and latency.** Retire direct slab descriptors after
-   outstanding requests complete. The queue currently retains every descriptor
-   and a shared mutex covers waits. Measure contention, submission calls,
+2. **Bound resource use and latency.** Measure descriptor use on long recordings.
+   A shared mutex covers waits. Measure contention, submission calls,
    completion latency and pool occupancy. Test per-stream completion tracking
    against global drains while preserving [publication order](concurrent-logging.md).
 3. **Integrate capture.** Prove that a real camera buffer remains immutable
    until all readers and writes finish, including error and device shutdown
    paths. Measure alignment losses before changing payload layout. Test pool
    exhaustion and a slow drive. Keep copy and latency costs explicit.
-4. **Define supported modes.** Probe capabilities before replacing an existing
-   log. Provide clear diagnostics for unsupported page sizes, alignment, ring
-   access and memory limits. Keep append and rollover disabled until reuse,
+4. **Define supported modes.** Ring setup and the first direct open precede
+   log replacement. Later creation errors can still leave a partial log.
+   Improve diagnostics for ring access and locked memory limits. Keep append and rollover disabled until reuse,
    recovery and generation tests pass. Expose pending bytes and completions
    for [admission control](mmap-writeback.md) and distinguish sync from completion.
 5. **Qualify the backend.** Complete large readbacks under controlled thermal
