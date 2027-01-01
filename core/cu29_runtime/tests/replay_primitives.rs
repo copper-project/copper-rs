@@ -526,6 +526,15 @@ mod delayed {
     #[copper_runtime(config = "tests/replay_delayed.ron", sim_mode = true)]
     struct DelayedApp {}
 
+    #[test]
+    fn generated_indexers_only_parallelize_without_shared_log_codecs() {
+        use cu29::ErasedCuStampedDataSet;
+
+        assert!(default::CuStampedDataSet::supports_parallel_index());
+        // ReplayApp uses CountingCodec for its source output.
+        assert!(!super::default::CuStampedDataSet::supports_parallel_index());
+    }
+
     fn reader(path: &Path, kind: UnifiedLogType) -> CuResult<UnifiedLoggerIOReader> {
         let log = UnifiedLoggerRead::new(path)
             .map_err(|error| CuError::new_with_cause("Open delayed replay archive", error))?;

@@ -516,6 +516,16 @@ pub trait ErasedCuStampedData {
 /// Trait to get a vector of type-erased CuStampedDataSet
 /// This is used for generic serialization of the copperlists
 pub trait ErasedCuStampedDataSet {
+    /// Whether independent logs can be indexed without shared log codec state.
+    /// Handwritten datasets stay serial unless they explicitly opt in.
+    #[doc(hidden)]
+    fn supports_parallel_index() -> bool
+    where
+        Self: Sized,
+    {
+        false
+    }
+
     /// Optional in-place decoder for indexing large batches. Discard scratch on error.
     #[doc(hidden)]
     #[allow(clippy::type_complexity)]

@@ -662,6 +662,7 @@ pub struct DistributedReplayAppRegistration {
     pub app_type_name: &'static str,
     session_factory: DistributedReplaySessionFactory,
     debug_factory: navigation::DebugFactory,
+    parallel_index: bool,
     projection: Option<navigation::Projection>,
     #[cfg(feature = "remote-debug")]
     inspect_tasks: Option<crate::remote_debug::TaskInspector>,
@@ -1004,6 +1005,10 @@ impl DistributedReplayBuilder {
                 app_type_name: type_name::<App>(),
                 session_factory: build_distributed_replay_session::<App>,
                 debug_factory: navigation::index_participant::<App>,
+                parallel_index: <App as CuRecordedReplayApplication<
+                    NoopSectionStorage,
+                    NoopLogger,
+                >>::RecordedDataSet::supports_parallel_index(),
                 projection: None,
                 #[cfg(feature = "remote-debug")]
                 inspect_tasks: None,
@@ -2259,6 +2264,7 @@ pub(crate) mod tests {
             app_type_name: "fake",
             session_factory,
             debug_factory: navigation::index_participant::<PingRegisteredApp>,
+            parallel_index: false,
             projection: None,
             #[cfg(feature = "remote-debug")]
             inspect_tasks: None,
@@ -3239,6 +3245,128 @@ pub(crate) mod tests {
             Recovery::ReplayFromStart
         );
         assert_eq!(state(&mut session)?, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn parallel_index_preserves_navigation_progress_and_serial_fallback() -> CuResult<()> {
+        use std::thread::{self, ThreadId};
+
+        let dir = TempDir::new().unwrap();
+        let mut builder = inventory_builder(&[("ping", 6)])?
+            .project::<DummyRecordedDataSet, _>("ping", |_| Some(thread::current().id()))?;
+        builder
+            .registrations
+            .get_mut("ping")
+            .unwrap()
+            .parallel_index = true;
+        for log in &mut builder.catalog.as_mut().unwrap().logs {
+            log.base_path = dir.path().join(&log.base_path);
+            write_history(&log.base_path, &[0, 1, 2], &[0], |_, data| {
+                data.0.set_payload(u64::from(log.instance_id()));
+            })?;
+        }
+        let mut selection = builder
+            .inventory(Inventory::Declared)
+            .resolve(Coverage::Strict)?;
+        let caller = thread::current().id();
+        let run = |selection, available| -> CuResult<_> {
+            let mut updates = Vec::new();
+            let mut session =
+                DistributedDebugSession::open(selection, Coverage::Strict, available, |update| {
+                    assert_eq!(thread::current().id(), caller);
+                    updates.push(update);
+                })?;
+            let mut workers = std::collections::HashSet::new();
+            let mut frames = Vec::new();
+            for instance in 0..6 {
+                let peer = Participant::new("ping", instance);
+                session.goto_cl(&peer, 2)?;
+                frames.push(session.frontier().unwrap().clone());
+                workers.insert(*session.latest_projected::<ThreadId>(&peer, 0).unwrap());
+                let recorded = session.recorded::<DummyRecordedDataSet>(&peer)?;
+                assert_eq!(
+                    recorded.msgs.0.payload().copied(),
+                    Some(u64::from(instance))
+                );
+            }
+            Ok((updates, frames, workers))
+        };
+        let serial = run(selection.clone(), 1)?;
+        assert_eq!(serial.2.len(), 1);
+        assert!(serial.2.contains(&caller));
+        let (updates, frames, workers) = run(selection.clone(), 16)?;
+        assert_eq!(workers.len(), 4);
+        assert!(!workers.contains(&caller));
+        assert_eq!(updates, serial.0);
+        assert_eq!(frames, serial.1);
+        selection.plan.assignments[1].registration.parallel_index = false;
+        assert_eq!(run(selection, 4)?, serial);
+        Ok(())
+    }
+
+    #[test]
+    fn parallel_index_keeps_final_progress_for_many_sections() -> CuResult<()> {
+        let dir = TempDir::new().unwrap();
+        let mut builder = inventory_builder(&[("ping", 2)])?;
+        builder
+            .registrations
+            .get_mut("ping")
+            .unwrap()
+            .parallel_index = true;
+        // More than one channel of section updates per log.
+        let ids: Vec<_> = (0..256).collect();
+        for log in &mut builder.catalog.as_mut().unwrap().logs {
+            log.base_path = dir.path().join(&log.base_path);
+            write_history(&log.base_path, &ids, &[], |_, data| {
+                data.1.resize(1024, None);
+            })?;
+        }
+        let selection = builder
+            .inventory(Inventory::Declared)
+            .resolve(Coverage::AllowPartial)?;
+        let mut updates = Vec::new();
+        DistributedDebugSession::open(selection, Coverage::AllowPartial, 2, |u| updates.push(u))?;
+        let last = updates.last().unwrap();
+        assert_eq!(updates[0].scanned_bytes, 0);
+        assert_eq!(last.scanned_bytes, last.total_bytes);
+        assert_eq!(last.indexed_entries, 2 * ids.len());
+        assert!(updates.windows(2).all(|pair| {
+            pair[0].scanned_bytes <= pair[1].scanned_bytes
+                && pair[0].indexed_entries <= pair[1].indexed_entries
+                && pair[0].total_bytes == pair[1].total_bytes
+        }));
+        Ok(())
+    }
+
+    #[test]
+    fn parallel_index_returns_the_first_failure_in_log_order() -> CuResult<()> {
+        let dir = TempDir::new().unwrap();
+        let mut builder = inventory_builder(&[("ping", 3)])?;
+        builder
+            .registrations
+            .get_mut("ping")
+            .unwrap()
+            .parallel_index = true;
+        for log in &mut builder.catalog.as_mut().unwrap().logs {
+            log.base_path = dir.path().join(&log.base_path);
+            // The first log takes longer than its peers, and all three have
+            // duplicate IDs. The first assignment still determines the error.
+            let len = if log.instance_id() == 0 { 1024 } else { 2 };
+            write_history(&log.base_path, &vec![0; len], &[], |_, _| {})?;
+        }
+        let selection = builder
+            .inventory(Inventory::Declared)
+            .resolve(Coverage::Strict)?;
+        let error = |available| {
+            DistributedDebugSession::open(selection.clone(), Coverage::Strict, available, |_| {})
+                .err()
+                .expect("duplicate IDs")
+                .to_string()
+        };
+        let serial = error(1);
+        assert!(serial.contains("ping_0.copper"), "{serial}");
+        assert_eq!(error(3), serial);
         Ok(())
     }
 
