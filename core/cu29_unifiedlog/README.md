@@ -114,3 +114,35 @@ Under `Grow` and `StopWhenFull`, a section handle owns its commit block until
 flush or drop, so ordinary appends need no reclamation CAS. Explicit logger close
 requires live append-only handles to be flushed or dropped first. Dropping a
 handle best-effort seals it; any storage failure prevents a clean logger close.
+
+## Experimental Linux bulk writer
+
+See the [design and benchmark results](../../doc/design/io-uring.md) for
+buffer ownership, current limits and the cross-platform test plan.
+
+Enable `cu29/uring` on Linux. For a **new** grow-only log,
+`uring::create(path, slab_bytes)` returns the logger and a byte counter
+monitor. Pass the logger in an `Arc<Mutex<_>>` to the generated builder's
+`with_logger`. Creation replaces the target log family. Use the normal mmap
+reader after close. The writer needs 4 KiB pages, page-aligned slab sizes,
+io_uring, 16 MiB of registerable memory and a filesystem reporting compatible
+direct I/O alignment via statx. Setup failure is an error.
+
+The writer keeps the v3 format. For contiguous encoder writes of at least
+64 KiB it sends interior pages to direct I/O. Headers, short writes and
+partial pages use the mapped adapter. An exclusively owned
+`CuHandle<Vec<u8>>` can be consumed by `try_freeze_bytes()` before fan-out.
+The resulting `CuFrozenBytes` is cloneable and encodes like the original
+byte vector. Keep the handle mutable until capture has finished. The
+conversion returns the original handle on failure. Ordinary byte slices
+and misaligned sources go through registered staging buffers.
+
+The backend can hold up to 16 outstanding 1 MiB chunks. Size input pools
+for outstanding writes as well as live readers. CopperList sections publish
+committed lengths every eight records and on flush, so up to seven records
+can be absent from an interrupted recording. Commit waits for completions,
+including other streams on this ring. Queue pressure and section flushes
+can block. Use asynchronous CopperList logging and avoid forking while
+direct writes are in flight. Like normal mmap mode, a clean close does
+not guarantee power-loss durability. The [benchmark](../../examples/cu_log_stresstest/README.md#linux-io_uring-experiment)
+syncs every slab explicitly.

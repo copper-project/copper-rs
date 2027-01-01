@@ -9,6 +9,7 @@ publish = false
 [features]
 default = ["async-cl-io", "writeback-stats", "consolemon"]
 async-cl-io = ["cu29/async-cl-io"]
+uring = ["cu29/uring"]
 writeback-stats = ["cu29/mmap-writeback-stats"]
 consolemon = ["dep:cu-consolemon"]
 
@@ -24,3 +25,10 @@ tempfile = { workspace = true }
 
 [build-dependencies]
 cu29-build = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = { workspace = true }
+
+[[example]]
+name = "storage"
+required-features = ["uring"]
