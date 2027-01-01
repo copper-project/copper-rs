@@ -443,6 +443,16 @@ impl<W> ObservedWriter<W> {
 }
 
 impl<W: Writer> Writer for ObservedWriter<W> {
+    #[cfg(all(feature = "std", target_os = "linux"))]
+    fn write_shared(
+        &mut self,
+        bytes: &bincode::enc::write::SharedBytes,
+    ) -> Result<(), EncodeError> {
+        self.inner.write_shared(bytes)?;
+        record_observed_encode_bytes(bytes.as_ref().len());
+        Ok(())
+    }
+
     #[inline(always)]
     fn write(&mut self, bytes: &[u8]) -> Result<(), EncodeError> {
         self.inner.write(bytes)?;

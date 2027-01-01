@@ -128,6 +128,7 @@ mmap = ["std", "cu29-unifiedlog/mmap"]
 mmap-writeback-stats = ["mmap", "cu29-unifiedlog/mmap-writeback-stats"]
 ## Flush mapped ranges and synchronize files on section flush.
 mmap-fsync = ["mmap", "cu29-unifiedlog/mmap-fsync"]
+uring = ["std", "cu29-unifiedlog/uring"]
 remote-debug = [
   "cu29-traits/rerun",
   "dep:cu-rerun",

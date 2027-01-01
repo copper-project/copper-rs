@@ -110,6 +110,7 @@ reflect = [
 ]
 remote-debug = ["mmap", "reflect", "cu29-runtime/remote-debug"]
 async-cl-io = ["std", "cu29-derive/async-cl-io", "cu29-runtime/async-cl-io"]
+uring = ["std", "cu29-runtime/uring"]
 parallel-rt = ["std", "cu29-derive/parallel-rt", "cu29-runtime/parallel-rt"]
 rt-scheduling = ["std", "cu29-runtime/rt-scheduling"]
 ## Exchange pool buffers between processes using mapped temporary files.
