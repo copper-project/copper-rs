@@ -17,6 +17,10 @@ mod jacobian;
 pub use jacobian::Jacobian;
 mod kernel;
 mod layout;
+#[cfg(feature = "rerun")]
+mod representation;
+#[cfg(feature = "rerun")]
+pub use representation::PlotLabels;
 mod scalar;
 #[cfg(feature = "smooth")]
 mod smooth;

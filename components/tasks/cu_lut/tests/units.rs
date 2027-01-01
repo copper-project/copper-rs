@@ -108,3 +108,45 @@ fn cubic_coefficients_keep_their_scale() {
     let slope: Per<Force, Angle> = jac.partial::<0, 0>();
     assert_eq!(slope * x[1], out[0]);
 }
+
+#[cfg(feature = "rerun")]
+#[test]
+fn surface_and_query_share_a_native_view() {
+    let point = (Angle::new::<degree>(90.), Ratio::new::<ratio>(1.));
+    let bytes = Map::encode(Default::default(), point, [3, 2], |(a, t)| {
+        [Force::new::<newton>(a.raw() * t.raw())]
+    })
+    .unwrap();
+    let table = Map::from_bytes(&bytes).unwrap();
+    let mut output = Default::default();
+    assert!(table.sample(&point, &mut output));
+    let context = cu29::app::DebugRepresentationContext {
+        entity_path: "wing",
+        culistid: 12,
+        time_ns: 0,
+    };
+    let snapshot = table
+        .view("lift", Some(&point), Some(&output))
+        .snapshot(&context)
+        .unwrap();
+    assert!(snapshot.blueprint.is_some());
+    for name in ["surface", "grid", "nodes", "scale", "query", "guides"] {
+        assert!(
+            snapshot
+                .entities
+                .iter()
+                .any(|e| e.path == format!("wing/lift_{name}") && !e.bytes.is_empty())
+        );
+    }
+    let cleared = table
+        .view("lift", Some(&point), None)
+        .snapshot(&context)
+        .unwrap();
+    assert!(cleared.entities.iter().any(|e| e.path == "wing/lift_grid"));
+    assert!(
+        cleared
+            .entities
+            .iter()
+            .all(|e| !matches!(e.path.as_str(), "wing/lift_query" | "wing/lift_guides"))
+    );
+}

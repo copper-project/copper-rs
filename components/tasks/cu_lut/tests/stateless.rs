@@ -47,3 +47,37 @@ fn runtime_executes_stateless_lookup() -> CuResult<()> {
     running.stop()?;
     Ok(())
 }
+
+#[cfg(feature = "rerun")]
+#[test]
+fn task_view_clears_the_marker_when_the_sample_disappears() -> CuResult<()> {
+    use cu29::app::{CurrentRuntimeCopperList, DebugRepresentationContext};
+    let (clock, _) = RobotClock::mock();
+    let app = LutApp::builder().with_clock(clock).build()?;
+    assert!(default::LutApp::represented_task_type("gain").is_some());
+    let mut messages = default::CuStampedDataSet::default();
+    for (id, query, result) in [
+        (3, Some([0.25]), Some([0.5])),
+        (4, Some([-1.]), None),
+        (1, None, None),
+    ] {
+        *messages.0.0.payload_mut() = query;
+        *messages.0.1.payload_mut() = result;
+        let snapshot = app.inner().represent_task(
+            "gain",
+            &messages,
+            &DebugRepresentationContext {
+                entity_path: "gain",
+                culistid: id,
+                time_ns: 0,
+            },
+        )?;
+        assert!(snapshot.blueprint.is_some());
+        assert!(snapshot.entities.iter().any(|e| e.path == "gain/lut_curve"));
+        assert_eq!(
+            snapshot.entities.iter().any(|e| e.path == "gain/lut_query"),
+            result.is_some()
+        );
+    }
+    Ok(())
+}

@@ -21,8 +21,13 @@ pub struct Linear;
 pub struct Nearest;
 
 /// Marker for coordinate-based methods on a Copper task.
-pub trait Interpolation {}
-impl Interpolation for Linear {}
+pub trait Interpolation {
+    #[doc(hidden)]
+    const LINEAR: bool = false;
+}
+impl Interpolation for Linear {
+    const LINEAR: bool = true;
+}
 impl Interpolation for Nearest {}
 
 /// A rule for computing outputs from nearby samples and the query position.

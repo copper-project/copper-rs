@@ -18,6 +18,13 @@ pub trait TaskMethod<Table> {
     type Input: CuMsgPayload;
     type Output: CuMsgPayload;
 
+    #[cfg(feature = "rerun")]
+    fn view(
+        table: &Table,
+        input: Option<&Self::Input>,
+        output: Option<&Self::Output>,
+    ) -> cu_rerun::Composition<'static>;
+
     fn query(table: &Table, point: &Self::Input, output: &mut Self::Output) -> bool;
 }
 
@@ -29,6 +36,22 @@ where
 {
     type Input = [Q; D];
     type Output = [T; C];
+
+    #[cfg(feature = "rerun")]
+    fn view(
+        table: &Embedded<Q, T, D, C>,
+        input: Option<&Self::Input>,
+        output: Option<&Self::Output>,
+    ) -> cu_rerun::Composition<'static> {
+        crate::representation::plot::<_, _, M, D, C>(
+            "lut",
+            table,
+            input.copied(),
+            output.copied(),
+            [["", ""]; D],
+            [["", ""]; C],
+        )
+    }
 
     #[inline]
     fn query(table: &Embedded<Q, T, D, C>, point: &[Q; D], output: &mut [T; C]) -> bool {
@@ -43,6 +66,22 @@ where
 {
     type Input = [u32; D];
     type Output = [T; C];
+
+    #[cfg(feature = "rerun")]
+    fn view(
+        table: &Embedded<Q, T, D, C>,
+        input: Option<&Self::Input>,
+        output: Option<&Self::Output>,
+    ) -> cu_rerun::Composition<'static> {
+        crate::representation::plot::<_, _, crate::Nearest, D, C>(
+            "lut",
+            table,
+            input.and_then(|index| table.point(index)),
+            output.copied(),
+            [["", ""]; D],
+            [["", ""]; C],
+        )
+    }
 
     #[inline]
     fn query(table: &Embedded<Q, T, D, C>, indices: &[u32; D], output: &mut [T; C]) -> bool {
@@ -89,6 +128,12 @@ impl<S: LutSource, M: TaskMethod<S::Table> + 'static> CuStatelessTask for CuLut<
     type Input<'m> = input_msg!(M::Input);
     type Output<'m> = output_msg!(M::Output);
 
+    #[cfg(feature = "rerun")]
+    fn task_representation<'m>()
+    -> Option<TaskRepresentation<Self, Self::Input<'m>, Self::Output<'m>>> {
+        Some(|_, input, output| Ok(M::view(S::TABLE, input.payload(), output.payload())))
+    }
+
     fn new(_: Option<&ComponentConfig>, _: ()) -> CuResult<Self> {
         Ok(Self {
             marker: PhantomData,
@@ -123,6 +168,22 @@ where
 {
     type Input = I;
     type Output = O;
+    #[cfg(feature = "rerun")]
+    fn view(
+        table: &Table<'static, I, O, D, C, Q, T>,
+        input: Option<&Self::Input>,
+        output: Option<&Self::Output>,
+    ) -> cu_rerun::Composition<'static> {
+        crate::representation::plot::<_, _, M, D, C>(
+            "lut",
+            &table.image,
+            input.map(Row::coherent),
+            output.map(Row::coherent),
+            I::SYMBOLS,
+            O::SYMBOLS,
+        )
+    }
+
     #[inline]
     fn query(table: &Table<'static, I, O, D, C, Q, T>, point: &I, out: &mut O) -> bool {
         table.interpolate::<M>(point, out)
@@ -136,6 +197,22 @@ where
 {
     type Input = [u32; D];
     type Output = O;
+    #[cfg(feature = "rerun")]
+    fn view(
+        table: &Table<'static, I, O, D, C, Q, T>,
+        input: Option<&Self::Input>,
+        output: Option<&Self::Output>,
+    ) -> cu_rerun::Composition<'static> {
+        crate::representation::plot::<_, _, crate::Nearest, D, C>(
+            "lut",
+            &table.image,
+            input.and_then(|index| table.image.point(index)),
+            output.map(Row::coherent),
+            I::SYMBOLS,
+            O::SYMBOLS,
+        )
+    }
+
     #[inline]
     fn query(table: &Table<'static, I, O, D, C, Q, T>, point: &Self::Input, out: &mut O) -> bool {
         table.at(point, out)

@@ -89,3 +89,60 @@ cu_lut::embed!(Motor: ThrustMap<'static> = "thrust.lut");
 
 [CSV formats and multiple outputs](src/csv.rs) ·
 [Generate a table, compute slopes, or fit a smooth curve](tests/units.rs)
+
+## Inspect a calibration in Timetraveler
+
+Enable `cu-lut/rerun` on the debug host and click the task's **+**. Each
+output gets a panel. Linear tables show curves or triangulated surfaces.
+On surfaces, grid lines follow the knots and dashed guides project the query
+onto the input plane. Nearest and exact lookups show discrete samples.
+The orange point shows the selected input and output. It disappears when
+either message is missing.
+For three or more inputs the first two axes vary and the rest stay at the
+query coordinates, falling back to middle knots without a valid query.
+
+The axes are normalized for display. Labels show the ranges and query in
+coherent units for typed tables. Large plots sample up to 512 knots per
+curve or 64 per surface axis, including the endpoints. The surface is a
+visual approximation between knots.
+
+Tasks that use linear tables internally can compose `Table::view` and
+`UniformTable::view` directly. Give each table a distinct name. For example,
+`self.tires.gain.view("gain", None, None)` shows the calibration without
+claiming a particular wheel load was observed.
+
+Pass `PlotLabels { id: "front", title: "Front cornering", inputs: ["Load"],
+output: "Gain" }` in place of the name for a custom title and axis names.
+The table supplies the unit symbols. Use `channel::<0>()` to plot one output
+of a multichannel table independently.
+
+### Rerun gallery
+
+These Rerun captures use synthetic calibrations. Read across each row to
+compare one input (a 2D plot) with two inputs (a 3D view).
+
+| Lookup | 1D LUT | 2D LUT |
+| --- | --- | --- |
+| Linear | ![Interpolated gain curve](doc/linear1.png) | ![Triangulated gain surface](doc/linear2.png) |
+| Nearest | ![Query between knots at the nearest gain](doc/nearest1.png) | ![Nearest sample in a point cloud](doc/nearest2.png) |
+| Exact | ![Query on a knot](doc/exact1.png) | ![Indexed sample in a point cloud](doc/exact2.png) |
+
+At demand 0.64 the linear curve returns 0.70. Nearest returns 0.65
+from the knot at 0.60 while the orange marker stays at 0.64. Exact
+selects that same knot by index, so the marker sits at 0.60.
+
+| Uneven knots with typed axes | Linear curve without a query |
+| --- | --- |
+| ![Force in newtons against angle in radians](doc/typed.png) | ![Curve with the cursor cleared](doc/missing.png) |
+
+| 2D LUT with linear demand and nearest load | 4D LUT with bias fixed at 0.75 and trim at 0.40 |
+| --- | --- |
+| ![Mixed interpolation shown as discrete knots](doc/mixed.png) | ![Surface through two of four inputs](doc/four.png) |
+
+For this **3D LUT**, demand and load vary across both surfaces. Each panel
+shows one output. With no query, bias moves to its middle knot and the
+orange markers disappear.
+
+| Bias at the query (0.75) | Bias at the middle knot (0.50) |
+| --- | --- |
+| ![Two outputs at the selected bias](doc/slice.png) | ![Both outputs without a query](doc/middle.png) |

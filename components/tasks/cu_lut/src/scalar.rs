@@ -4,9 +4,12 @@ mod sealed {
 }
 
 /// Fixed-width primitive supported by the asset generator and reader.
-pub trait Scalar: sealed::Sealed + Copy + 'static {
+pub trait Scalar: sealed::Sealed + Default + Copy + 'static {
     #[doc(hidden)]
     const TAG: u8;
+    #[cfg(feature = "rerun")]
+    #[doc(hidden)]
+    fn display_value(self) -> f64;
     #[doc(hidden)]
     fn read(bytes: &[u8], index: usize) -> Self;
     #[doc(hidden)]
@@ -25,6 +28,8 @@ macro_rules! scalar {
         impl sealed::Sealed for $t {}
         impl Scalar for $t {
             const TAG: u8 = $tag;
+            #[cfg(feature = "rerun")]
+            fn display_value(self) -> f64 { self as f64 }
 
             #[inline]
             fn read(bytes: &[u8], index: usize) -> Self {

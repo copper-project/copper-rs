@@ -59,6 +59,20 @@ impl<'a, Q: Float, T: Scalar, const D: usize, const C: usize> Image<'a, Q, T, D,
     pub fn at(&self, index: &[u32; D], out: &mut [T; C]) -> bool {
         self.at_into(index, out)
     }
+    #[cfg(feature = "rerun")]
+    pub(crate) fn coordinate(&self, axis: usize, index: u32) -> Q {
+        let a = self.axes[axis];
+        if !a.knots.is_empty() {
+            Q::read(a.knots, index as usize)
+        } else if index == a.count - 1 {
+            a.max
+        } else {
+            a.min
+                + (a.max - a.min)
+                    * (Q::from_index(index as usize) / Q::from_index((a.count - 1) as usize))
+        }
+    }
+
     pub(crate) fn bounds(&self, i: usize) -> (Q, Q, u32) {
         let axis = self.axes[i];
         (axis.min, axis.max, axis.count)
@@ -228,7 +242,7 @@ impl<'a, const D: usize, const C: usize> Lut<'a, D, C> {
         self.image().sample_with_jacobian(point, out, jacobian)
     }
 
-    fn image(&self) -> Image<'a, f32, f32, D, C> {
+    pub(crate) fn image(&self) -> Image<'a, f32, f32, D, C> {
         Image {
             axes: self.axes.map(|a| AxisView {
                 min: a.min,
