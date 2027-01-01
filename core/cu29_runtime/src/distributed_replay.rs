@@ -108,7 +108,7 @@ impl DistributedReplayLog {
         let mut context = None;
         let mut config_source = RuntimeLifecycleConfigSource::BundledDefault;
         loop {
-            let (header, content) = cu29_unifiedlog::UnifiedLogRead::raw_read_section(&mut reader)?;
+            let (header, content) = reader.read_section_view()?;
             if header.entry_type == UnifiedLogType::LastEntry {
                 break;
             }
@@ -124,7 +124,7 @@ impl DistributedReplayLog {
                 )));
             }
             if header.entry_type == UnifiedLogType::RuntimeLifecycle {
-                let mut remaining = content.as_slice();
+                let mut remaining = content.as_ref();
                 while !remaining.is_empty() {
                     let (record, used) = bincode::decode_from_slice::<RuntimeLifecycleRecord, _>(
                         remaining,
