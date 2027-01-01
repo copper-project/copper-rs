@@ -112,6 +112,13 @@ fn encode_timestamp<E: Encoder>(
 }
 
 fn decode_timestamp<D: Decoder>(decoder: &mut D, anchor: CuTime) -> Result<CuTime, DecodeError> {
+    // Equal timestamps have a single zero byte. Match Uleb128<i128>'s decode
+    // budget before consuming it, including for readers with a byte limit.
+    if anchor <= CuTime::MAX && matches!(decoder.reader().peek_read(1), Some([0])) {
+        decoder.claim_bytes_read(core::mem::size_of::<i128>())?;
+        decoder.reader().consume(1);
+        return Ok(anchor);
+    }
     let Uleb128(delta) = Uleb128::<i128>::decode(decoder)?;
     let nanos = i128::from(anchor.as_nanos())
         .checked_add(delta)
@@ -644,5 +651,79 @@ mod tests {
         );
         let decoded = decode_common_metadata::<1, _>(&mut decoder).unwrap();
         assert_eq!(decoded.slots[0].tov, tovs[0]);
+    }
+
+    #[test]
+    fn timestamp_deltas_consume_the_same_bytes_with_and_without_peeking() {
+        use bincode::de::read::SliceReader;
+
+        struct Streaming<'a>(SliceReader<'a>);
+        impl Reader for Streaming<'_> {
+            fn read(&mut self, bytes: &mut [u8]) -> Result<(), DecodeError> {
+                self.0.read(bytes)
+            }
+        }
+
+        fn check(reader: impl Reader) {
+            let mut decoder = bincode::de::DecoderImpl::new(reader, standard(), ());
+            let before_max = CuTime::from_nanos(CuTime::MAX.as_nanos() - 1);
+            assert_eq!(
+                decode_timestamp(&mut decoder, CuTime::MAX).unwrap(),
+                CuTime::MAX
+            );
+            assert_eq!(
+                decode_timestamp(&mut decoder, CuTime::MAX).unwrap(),
+                before_max
+            );
+            assert_eq!(
+                decode_timestamp(&mut decoder, before_max).unwrap(),
+                CuTime::MAX
+            );
+            assert!(matches!(
+                decode_timestamp(&mut decoder, CuTime::MAX),
+                Err(DecodeError::UnexpectedEnd { .. })
+            ));
+        }
+
+        // Zigzag deltas in nanoseconds: zero, -1, +1 and a truncated continuation.
+        let bytes = [0, 1, 2, 0x80];
+        check(SliceReader::new(&bytes));
+        check(Streaming(SliceReader::new(&bytes)));
+    }
+
+    #[test]
+    fn zero_timestamp_delta_respects_decode_limit_before_consuming() {
+        let mut decoder = bincode::de::DecoderImpl::new(
+            bincode::de::read::SliceReader::new(&[0, 0]),
+            standard().with_limit::<16>(),
+            (),
+        );
+        assert_eq!(
+            decode_timestamp(&mut decoder, CuTime::MAX).unwrap(),
+            CuTime::MAX
+        );
+        assert!(matches!(
+            decode_timestamp(&mut decoder, CuTime::MAX),
+            Err(DecodeError::LimitExceeded)
+        ));
+        assert!(matches!(decoder.reader().peek_read(1), Some([0])));
+    }
+
+    #[test]
+    fn timestamp_deltas_reject_values_outside_the_clock_range() {
+        for (anchor, byte) in [(CuTime(u64::MAX), 0), (CuTime::MAX, 2), (CuTime::MIN, 1)] {
+            let bytes = [byte];
+            let mut decoder = bincode::de::DecoderImpl::new(
+                bincode::de::read::SliceReader::new(&bytes),
+                standard(),
+                (),
+            );
+            assert!(matches!(
+                decode_timestamp(&mut decoder, anchor),
+                Err(DecodeError::Other(
+                    "CopperList timestamp is outside CuTime range"
+                ))
+            ));
+        }
     }
 }
