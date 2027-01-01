@@ -14,9 +14,9 @@ valid. A record can cross any number of growth increments.
 
 The writer reports the exclusive end offset of each new section. This
 includes headers, padding and small records. A worker samples that offset
-every 100 ms and measures its increase over the last ten samples, or the
-elapsed time since startup if shorter. A large section can cause a burst
-in this estimate. The worker projects four seconds of growth, caps the
+every 20 ms and estimates demand over the last 50 samples. During startup
+it uses at least 100 ms as the divisor to limit the effect of the first
+few sections. The worker projects four seconds of growth, caps the
 projection at 8 GiB and uses at least one increment. When the remaining
 length drops below half the target, the worker restores the full lead.
 
