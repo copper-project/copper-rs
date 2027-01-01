@@ -1108,7 +1108,7 @@ mod frozen {
     #[doc(hidden)]
     #[derive(Clone)]
     #[cfg_attr(feature = "reflect", derive(bevy_reflect::Reflect))]
-    #[cfg_attr(feature = "reflect", reflect(opaque, from_reflect = false))]
+    #[cfg_attr(feature = "reflect", reflect(opaque))]
     pub struct CuFrozenBytes(SharedBytes);
 
     impl Debug for CuFrozenBytes {
@@ -2036,6 +2036,16 @@ mod tests {
         let (decoded, _) =
             bincode::decode_from_slice::<CuFrozenBytes, _>(&encoded, config).unwrap();
         assert_eq!(decoded.as_ref(), frame.as_ref());
+        #[cfg(feature = "reflect")]
+        let pending = {
+            use bevy_reflect::FromReflect;
+            let reflected = Option::<CuFrozenBytes>::from_reflect(&Some(frame.clone()))
+                .unwrap()
+                .unwrap();
+            assert_eq!(reflected.as_ref().as_ptr(), ptr);
+            reflected
+        };
+        #[cfg(not(feature = "reflect"))]
         let pending = frame.clone();
         drop(frame);
         assert!(pool.acquire().is_none());
