@@ -2,7 +2,8 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub(crate) fn slab_path(path: &Path, index: usize) -> io::Result<PathBuf> {
+/// Resolve a numbered slab from a unified log base path.
+pub fn slab_path(path: &Path, index: usize) -> io::Result<PathBuf> {
     let stem = path
         .file_stem()
         .and_then(|s| s.to_str())

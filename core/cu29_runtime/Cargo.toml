@@ -68,6 +68,7 @@ minicbor-serde = { workspace = true, default-features = false, features = [
 serde_bytes = { workspace = true, optional = true }
 
 # std only dependencies
+blake3 = { workspace = true, optional = true, features = ["std"] }
 clap = { workspace = true, optional = true }
 rayon = { workspace = true, optional = true }                         # Used for async tasks
 tempfile = { workspace = true, optional = true }
@@ -123,7 +124,13 @@ rt-scheduling = ["std", "dep:core_affinity", "dep:libc"]
 ## Exchange pool buffers between processes using mapped temporary files.
 shared-memory = ["std", "dep:memmap2", "dep:tempfile"]
 ## Enable the memory-mapped log reader and writer.
-mmap = ["std", "cu29-unifiedlog/mmap"]
+mmap = [
+  "std",
+  "cu29-unifiedlog/mmap",
+  "dep:blake3",
+  "dep:memmap2",
+  "dep:tempfile",
+]
 ## Sample Linux page-cache writeback for mapped logs.
 mmap-writeback-stats = ["mmap", "cu29-unifiedlog/mmap-writeback-stats"]
 ## Flush mapped ranges and synchronize files on section flush.
