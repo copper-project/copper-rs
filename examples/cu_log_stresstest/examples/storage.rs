@@ -240,6 +240,14 @@ mod linux {
             stats.shared_bytes as f64 / 1048576.,
             stats.staged_bytes as f64 / 1048576.
         );
+        if !matches!(args.backend, Backend::Mmap) {
+            println!(
+                "Extensions  background {}  synchronous {}  errors {}",
+                stats.growth.background_extensions,
+                stats.growth.catch_up_extensions,
+                stats.growth.background_errors,
+            );
+        }
         verify(&path, &frames, count)?;
         println!("{count} verified frames");
         Ok(())

@@ -128,12 +128,16 @@ reader after close. The writer needs 4 KiB pages, a page-aligned growth incremen
 io_uring, 16 MiB of registerable memory and a filesystem reporting compatible
 direct I/O alignment via statx. Setup failure is an error.
 
-The writer grows a single `_0.copper` file using `fallocate`. The increment
-sets both the initial reservation and the growth step in bytes. To reserve
-ahead of recording, call `monitor.reserve_through(end_bytes)` off the writer
-thread with an exclusive absolute file offset. The writer grows synchronously
-if the next section exceeds the reservation. On drop it trims unused space
-when no mmap reader holds a shared lock.
+The writer automatically extends a sparse `_0.copper` file. The increment
+sets its initial length and rounds up subsequent extensions. A background
+worker targets four seconds of recent section growth, with an 8 GiB cap
+on the projection and a minimum target of one increment. The writer can
+extend synchronously during a burst. Check `monitor.stats()?.growth` for
+background extensions, synchronous extensions and background errors.
+
+Sparse growth does not reserve disk blocks. Monitor free space throughout
+recording. A failed data write prevents clean close. On drop, the writer
+trims unused length unless a live mmap reader holds a shared lock.
 
 The writer keeps the v3 format. For contiguous encoder writes of at least
 64 KiB it sends interior pages to direct I/O. Headers, short writes and

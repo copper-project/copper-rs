@@ -60,7 +60,7 @@ target in milliseconds. The shutdown summary compares the prediction at producer
 stop with elapsed time through final sync. Run `cargo run --release -p cu-log-stresstest -- --help` for all parameters.
 
 Each scheduled iteration offers one payload. The graph has eight
-CopperList slots. The default slab holds 10 seconds of offered payload, rounded
+CopperList slots. The default mmap slab holds 10 seconds of offered payload, rounded
 up to a whole MiB. Use `--slab-mib` to set its size directly.
 CopperList sections normally batch four payloads and the startup
 summary prints both sizes. The payload is mostly
@@ -107,8 +107,12 @@ Times include decoding. The file cache stays warm and no RPC transport runs.
 The [design note](../../doc/design/io-uring.md) records the first NVMe
 measurements from the multi-file prototype. The current `staged` and
 `uring` modes grow a single `_0.copper` file in 256 MiB increments. The
-paced application uses `--slab-mib` as its growth increment with `--uring`.
-These increments reserve disk space with `fallocate`.
+paced application also defaults to 256 MiB with `--uring`. Use `--slab-mib`
+to change the initial length and rounding increment. The writer automatically
+extends the sparse file ahead of recent demand. Check the background and
+synchronous extension counts when comparing runs. A synchronous extension
+means that a section exceeded the file length before the worker extended it.
+Physical space can still run out during writes.
 
 Build both writers into one headless binary from the repository root. Use a
 directory on the target filesystem, with at least the requested payload size

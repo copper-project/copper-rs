@@ -7,21 +7,34 @@ three-way comparison before drawing conclusions about single-file performance.
 
 ## File growth
 
-`uring::create(path, growth_bytes)` reserves the first increment with
-`fallocate`. Both descriptors point at the same inode. Section offsets stay
-valid during extensions, even for an older section with outstanding writes.
-A record can cross any number of growth increments.
+`uring::create(path, growth_bytes)` starts a single sparse file. Both
+descriptors point at the same inode. The initial length and rounding
+increment are in bytes. Extending the file leaves all section offsets
+valid. A record can cross any number of growth increments.
 
-To pace allocations, call `monitor.reserve_through(end_bytes)` from outside
-the recording thread. The argument is an exclusive file offset including
-headers and section space. The method rounds up to the next increment and
-returns the reserved size in bytes. Smaller requests leave the file alone.
-If an allocation reaches the reservation first, the writer extends the file
-synchronously. Reservation and submission use separate locks.
+The writer reports the exclusive end offset of each new section. This
+includes headers, padding and small records. A worker samples that offset
+every 100 ms and measures its increase over the last ten samples, or the
+elapsed time since startup if shorter. A large section can cause a burst
+in this estimate. The worker projects four seconds of growth, caps the
+projection at 8 GiB and uses at least one increment. When the remaining
+length drops below half the target, the worker restores the full lead.
 
-On drop, the writer publishes compact bounds before trimming spare capacity.
-An existing mmap reader holds a shared lock and prevents trimming. The base
-path still points to `_0.copper` and the standard reader opens the v3 file.
+Only extensions share a resize lock. The writer checks length before
+publishing each section and extends synchronously if demand gets ahead
+of the worker. Each extension rechecks length under the lock so a stale
+target cannot shrink the file. A speculative extension error increments
+a counter. Failure to cover a required section stops publication.
+
+Sparse extension with `set_len` leaves allocation of disk blocks to writes.
+Free space can run out inside an existing section. Buffered write failures
+and failed direct completions fault the queue. Inspect `monitor.stats()?.growth`
+to measure background extensions, synchronous catch-up and background errors.
+
+On drop, the writer joins the worker and publishes compact bounds before
+trimming spare length. An existing mmap reader holds a shared lock and
+prevents trimming. The base path points to `_0.copper` and the standard
+reader opens the v3 file.
 
 ## Ownership and storage design
 
@@ -65,7 +78,7 @@ source could safely remain in use after a write returned.
 `cu29/uring` enables `uring::create(path, growth_bytes)` and the generated
 builder accepts the logger via `with_logger`. Use a fresh path because creation
 replaces the log family. The prototype requires Linux, 4 KiB pages, page-aligned
-growth, fallocate, compatible direct I/O and sufficient locked memory. See the
+growth, compatible direct I/O and sufficient locked memory. See the
 [writer requirements](../../core/cu29_unifiedlog/README.md#experimental-linux-bulk-writer).
 
 ## Earlier multi-file prototype · XPG MARS 970 PLUS

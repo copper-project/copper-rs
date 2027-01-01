@@ -136,6 +136,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let record_bytes = bytes + 4096;
     let slab_mib = match args.slab_mib {
         Some(mib) => mib,
+        #[cfg(all(feature = "uring", target_os = "linux"))]
+        None if args.uring => 256,
         None => target
             .checked_mul(10)
             .ok_or("ten-second slab size overflow")?
