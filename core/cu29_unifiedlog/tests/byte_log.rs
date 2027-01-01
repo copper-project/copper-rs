@@ -65,6 +65,49 @@ fn values(path: &std::path::Path) -> Vec<(SectionContext, u32)> {
     values
 }
 #[test]
+fn section_views_match_owned_reads_and_only_borrow_stable_contiguous_payloads() {
+    use std::borrow::Cow;
+    let dir = test_dir();
+    for slab in [2048, 16384] {
+        let path = dir.path().join(format!("view-{slab}.copper"));
+        let mut logger = writer(&path, slab, 16384, false, CapacityPolicy::Grow);
+        logger.seal_metadata::<()>(&metadata(), None).unwrap();
+        let mut section = logger
+            .add_section(UnifiedLogType::CopperList, 4096)
+            .unwrap();
+        section.append([42u8; 3000]).unwrap();
+        logger.try_flush_section(&mut section).unwrap();
+        let mut live = UnifiedLoggerRead::new(&path).unwrap();
+        assert!(matches!(live.read_section_view().unwrap().1, Cow::Owned(_)));
+        drop(live);
+        drop(logger);
+
+        let mut reader = UnifiedLoggerRead::new(&path).unwrap();
+        let mut owned = UnifiedLoggerRead::new(&path).unwrap();
+        let mut found = false;
+        loop {
+            let pos = reader.position();
+            let (expected, bytes) = owned.raw_read_section().unwrap();
+            let (header, view) = reader.read_section_view().unwrap();
+            assert_eq!(header.entry_type, expected.entry_type);
+            assert_eq!(&*view, bytes);
+            if header.entry_type == UnifiedLogType::LastEntry {
+                assert!(view.is_empty());
+                break;
+            }
+            if header.entry_type == UnifiedLogType::CopperList {
+                assert_eq!(matches!(view, Cow::Borrowed(_)), slab == 16384);
+                reader.seek(pos).unwrap();
+                assert_eq!(&*reader.read_section_view().unwrap().1, bytes);
+                found = true;
+            }
+            assert_eq!(reader.position(), owned.position());
+        }
+        assert!(found);
+    }
+}
+
+#[test]
 fn sections_cross_backing_files_with_direct_native_encoding() {
     let dir = test_dir();
     let path = dir.path().join("cross.copper");

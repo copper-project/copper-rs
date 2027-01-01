@@ -96,6 +96,13 @@ Native entries retain one encoding pass. Failed entries leave committed `used`
 and the writer cursor unchanged. Inspection reads committed bytes of incomplete
 logs; an open section or unclean main header prevents append.
 
+Debug indexing and cache misses can decode directly from a read-only mapping
+when the log closed cleanly and the committed payload fits in one slab.
+Keep the recording unchanged throughout replay. Cross-slab payloads, open
+sections and unclean recordings use an owned buffer. The decoded CopperLists
+remain owned by the session cache. `UnifiedLogRead::raw_read_section` continues
+to return owned bytes.
+
 Under `Grow` and `StopWhenFull`, a section handle owns its commit block until
 flush or drop, so ordinary appends need no reclamation CAS. Explicit logger close
 requires live append-only handles to be flushed or dropped first. Dropping a
