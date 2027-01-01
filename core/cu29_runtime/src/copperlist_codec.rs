@@ -31,12 +31,30 @@ impl<'a> CommonMetadataRef<'a> {
 
 /// Decoded common metadata for one generated CopperList slot.
 #[doc(hidden)]
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct DecodedCommonMetadataSlot {
     pub tov: Tov,
     pub metadata: CuMsgMetadata,
     pub original_payload_present: bool,
     pub captured_payload_present: bool,
+}
+
+impl Default for DecodedCommonMetadataSlot {
+    #[inline]
+    fn default() -> Self {
+        // Both array initialization and take_slot create empty slots. Decoding
+        // replaces status text wholesale, so skip the writer's capacity setup.
+        Self {
+            tov: Tov::None,
+            metadata: CuMsgMetadata {
+                process_time: PartialCuTimeRange::default(),
+                status_txt: CuCompactString::default(),
+                origin: None,
+            },
+            original_payload_present: false,
+            captured_payload_present: false,
+        }
+    }
 }
 
 /// Fixed-capacity decoded metadata used while generated payload fields are decoded.
@@ -435,6 +453,36 @@ mod tests {
     use super::*;
     use bincode::config::standard;
     use bincode::encode_to_vec;
+
+    #[test]
+    fn taking_a_slot_restores_empty_message_defaults() {
+        let status = "long enough to require heap storage";
+        let mut decoded = DecodedCommonMetadata {
+            slots: [DecodedCommonMetadataSlot {
+                tov: Tov::Time(CuTime::from_nanos(1)),
+                metadata: metadata(
+                    Some(1),
+                    Some(2),
+                    status,
+                    Some(CuMsgOrigin {
+                        subsystem_code: 3,
+                        instance_id: 4,
+                        cl_id: 5,
+                    }),
+                ),
+                original_payload_present: true,
+                captured_payload_present: true,
+            }],
+        };
+        let taken = decoded.take_slot(0);
+        assert_eq!(taken.metadata.status_txt.0.as_str(), status);
+        let empty = decoded.take_slot(0);
+        assert_eq!(empty.tov, Tov::default());
+        assert_metadata_eq(&CuMsgMetadata::default(), &empty.metadata);
+        assert!(!empty.metadata.status_txt.0.is_heap_allocated());
+        assert!(!empty.original_payload_present);
+        assert!(!empty.captured_payload_present);
+    }
 
     fn metadata(
         start: Option<u64>,
