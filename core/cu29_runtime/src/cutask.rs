@@ -564,12 +564,29 @@ pub trait CuSrcTask: Freezable + Reflect {
     }
 }
 
+/// On-demand view of one task and its wired messages at a debug cursor.
+/// Only the composition lives beyond the callback, borrowing the same messages.
+#[cfg(feature = "remote-debug")]
+pub type TaskRepresentation<T, I, O> =
+    for<'a> fn(&'a T, &'a I, &'a O) -> CuResult<cu_rerun::Composition<'a>>;
+
 /// This is the most generic Task of copper. It is a "transform" task deriving an output from an input.
 pub trait CuTask: Freezable + Reflect {
     type Input<'m>: CuMsgPack;
     type Output<'m>: CuMsgPayload;
     /// Resources required by the task.
     type Resources<'r>;
+
+    /// Optionally compose a view from the task and this CopperList's typed messages.
+    /// Called by the debugger only. Missing payloads are passed through unchanged.
+    #[cfg(feature = "remote-debug")]
+    fn task_representation<'m>()
+    -> Option<TaskRepresentation<Self, Self::Input<'m>, Self::Output<'m>>>
+    where
+        Self: Sized,
+    {
+        None
+    }
 
     /// Registers the reflected type used as this task's debug-state contract.
     ///
@@ -660,6 +677,17 @@ pub trait CuStatelessTask: Reflect + Send + Sync {
     type Output<'m>: CuMsgPayload;
     /// Resources required by the task.
     type Resources<'r>;
+
+    /// Optionally compose a view from the task and this CopperList's typed messages.
+    /// Called by the debugger only. Missing payloads are passed through unchanged.
+    #[cfg(feature = "remote-debug")]
+    fn task_representation<'m>()
+    -> Option<TaskRepresentation<Self, Self::Input<'m>, Self::Output<'m>>>
+    where
+        Self: Sized,
+    {
+        None
+    }
 
     /// Registers the reflected type used as this task's debug-state contract.
     fn register_debug_state_types(registry: &mut TypeRegistry)

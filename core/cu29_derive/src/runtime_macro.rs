@@ -4842,10 +4842,76 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
             }
         };
 
+        // Use the process binding generator so port ordering and absent mission
+        // inputs agree with execution. Only synchronous transform tasks opt in.
+        let mut represented_types = Vec::new();
+        let mut represented_tasks = Vec::new();
+        for unit in &culist_plan.steps {
+            let CuExecutionUnit::Step(step) = unit else {
+                continue;
+            };
+            let ExecutionEntityKind::Task { task_index: i } =
+                &culist_exec_entities[step.node_id as usize].kind
+            else {
+                continue;
+            };
+            let i = *i;
+            if step.task_type != CuTaskType::Regular
+                || task_specs.background_flags[i]
+                || task_specs.anytime_configs[i].is_some()
+            {
+                continue;
+            }
+            let id = &task_specs.ids[i];
+            let ty = &runtime_task_types[i];
+            let task_trait = task_trait_for_specs(&task_specs, i);
+            let index = syn::Index::from(i);
+            let value = distributed_selected.then(|| quote!(.value));
+            let GeneratedTaskInput { setup, expr } = generate_task_input_binding(
+                step, mission.as_str(), &output_pack_sizes, &task_input_layouts,
+            );
+            let output = int2sliceindex(step.output_msg_pack.as_ref().expect("regular task output").culist_index);
+            let hook = quote!(<#ty as #task_trait>::task_representation());
+            represented_types.push(quote! {
+                #id => #hook.map(|_| core::any::type_name::<#ty>()),
+            });
+            represented_tasks.push(quote! {
+                #id => {
+                    #setup
+                    let compose = #hook.ok_or("task has no representation")?;
+                    compose(&self.copper_runtime.tasks.#index #value, #expr, &msgs.#output)?.snapshot(context)
+                }
+            });
+        }
         let app_runtime_copperlist_impl = quote! {
             impl cu29::app::CurrentRuntimeCopperList<#mission_mod::CuStampedDataSet>
                 for #application_name
             {
+                cu29::app::__cu_debug_methods! {
+                    fn represented_task_type(task_id: &str) -> Option<&'static str> {
+                        match task_id {
+                            #(#represented_types)*
+                            _ => None,
+                        }
+                    }
+                    fn represent_task(&self, task_id: &str, messages: &#mission_mod::CuStampedDataSet,
+                        context: &cu29::app::DebugRepresentationContext<'_>,
+                    ) -> cu29::prelude::CuResult<cu29::app::CompositionSnapshot> {
+                        #[allow(unused_variables)]
+                        let msgs = &messages.0;
+                        #[allow(unused_macros)]
+                        macro_rules! __cu_input {
+                            #serial_reads
+                            ($field:tt) => { &msgs.$field };
+                            ($field:tt, $port:tt) => { &msgs.$field.$port };
+                        }
+                        match task_id {
+                            #(#represented_tasks)*
+                            _ => Err("unknown task representation".into()),
+                        }
+                    }
+                }
+
                 fn current_runtime_copperlist_bytes(&self) -> Option<&[u8]> {
                     self.copper_runtime.copperlists_manager.last_completed_encoded()
                 }

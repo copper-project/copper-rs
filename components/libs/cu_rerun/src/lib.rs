@@ -35,7 +35,7 @@ use cu29_traits::CuResult;
 use cu29_traits::debug_representation::{DebugRepresentation, DebugRepresentationContext};
 pub use rerun;
 use rerun::external::re_sdk_types::View;
-pub use rerun::external::re_sdk_types::blueprint::views;
+pub use rerun::external::re_sdk_types::blueprint::{components::ContainerKind, views};
 
 /// Attaches a standard `AsComponents` implementation to Copper reflection.
 pub fn representation<T: Reflect + rerun::AsComponents, V: View>() -> DebugRepresentation {
@@ -82,7 +82,8 @@ fn encode_components(
 
 mod composition;
 pub use composition::{
-    Composition, composite, container, entity, field, horizontal, overlay, represent, vertical,
+    Composition, composite, container, entity, field, horizontal, named_container, named_overlay,
+    overlay, plot_2d, represent, vertical,
 };
 
 /// Encode a complete scene on its own stream. Log geometry at the supplied

@@ -46,6 +46,16 @@ impl CuSrcTask for Source {
 struct Double;
 
 impl CuStatelessTask for Double {
+    #[cfg(feature = "remote-debug")]
+    fn task_representation<'m>()
+    -> Option<cu29::cutask::TaskRepresentation<Self, Self::Input<'m>, Self::Output<'m>>> {
+        // Report the selected pair via the callback error to test dispatch without
+        // adding the viewer SDK to the core test dependencies.
+        Some(|_, input, output| {
+            Err(format!("pair {:?} {:?}", input.payload(), output.payload()).into())
+        })
+    }
+
     type Resources<'r> = ();
     type Input<'m> = input_msg!(u32);
     type Output<'m> = output_msg!(u32);
@@ -159,5 +169,35 @@ fn stateless_task_executes_and_preserves_keyframe_restore_order() -> CuResult<()
 
     assert_eq!(PROCESS_CALLS.load(Ordering::Relaxed), 3);
     assert_eq!(SINK_VALUE.load(Ordering::Relaxed), 42);
+    Ok(())
+}
+
+#[cfg(feature = "remote-debug")]
+#[test]
+fn debug_view_borrows_the_selected_list() -> CuResult<()> {
+    use cu29::app::{CurrentRuntimeCopperList, DebugRepresentationContext};
+    let (clock, _) = RobotClock::mock();
+    let app = StatelessTaskApp::builder().with_clock(clock).build()?;
+    assert!(default::StatelessTaskApp::represented_task_type("double").is_some());
+    assert!(default::StatelessTaskApp::represented_task_type("src").is_none());
+    let mut messages = default::CuStampedDataSet::default();
+    for (id, value) in [(7, 4), (2, 9)] {
+        messages.0.0.set_payload(value);
+        messages.0.1.set_payload(value + 1);
+        let context = DebugRepresentationContext {
+            entity_path: "double",
+            culistid: id,
+            time_ns: 0,
+        };
+        let error = app
+            .inner()
+            .represent_task("double", &messages, &context)
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("pair Some({value}) Some({})", value + 1))
+        );
+    }
     Ok(())
 }

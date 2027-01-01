@@ -27,6 +27,12 @@ do not silently install skills.
 
 ## Always apply
 
+- Never put explanatory prose or instructions in a UI. Use symbols, layout,
+  hierarchy, and interaction first. Give every plot a readable title, axis
+  labels, and units. Keep text to concise names, values, and actionable
+  errors. Put explanations in documentation. Check the rendered UI at its
+  intended size for clipping, overlap, and unreadable labels.
+
 - Never pair gold and cyan anywhere in Copper unless the user explicitly requests
   this combination. This includes examples, twins, web pages, apps, terminal UI,
   charts, diagrams, documentation, and generated assets.
