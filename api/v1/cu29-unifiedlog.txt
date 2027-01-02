@@ -58,6 +58,7 @@ pub fn cu29_unifiedlog::memmap::UnifiedLoggerIOReader::for_run(logger: cu29_unif
 pub fn cu29_unifiedlog::memmap::UnifiedLoggerIOReader::new(logger: cu29_unifiedlog::memmap::MmapUnifiedLoggerRead, log_type: cu29_traits::UnifiedLogType) -> Self
 impl std::io::Read for cu29_unifiedlog::memmap::UnifiedLoggerIOReader
 pub fn cu29_unifiedlog::memmap::UnifiedLoggerIOReader::read(&mut self, bytes: &mut [u8]) -> std::io::error::Result<usize>
+pub fn cu29_unifiedlog::memmap::slab_path(path: &std::path::Path, index: usize) -> std::io::error::Result<std::path::PathBuf>
 pub type cu29_unifiedlog::memmap::MmapSectionStorage = crate::byte_log::ByteSection<cu29_unifiedlog::memmap::MmapRegion>
 pub type cu29_unifiedlog::memmap::MmapUnifiedLoggerWrite = crate::byte_log::ByteLogger<MmapStorage>
 pub mod cu29_unifiedlog::noop

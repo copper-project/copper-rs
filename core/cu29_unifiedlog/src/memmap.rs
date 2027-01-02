@@ -2,7 +2,8 @@
 use crate::byte_log::{
     ByteLogger, ByteRegion, ByteSection, ByteStorage, publish_main, read_main, read_section_header,
 };
-use crate::slab::{publish_slab_family, slab_path};
+use crate::slab::publish_slab_family;
+pub use crate::slab::slab_path;
 use crate::{ApplicationMetadata, CapacityPolicy, MainHeader, SectionHeader, UnifiedLogRead};
 use alloc::borrow::Cow;
 use alloc::sync::Arc;

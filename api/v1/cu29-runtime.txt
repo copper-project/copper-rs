@@ -1445,6 +1445,7 @@ pub cu29_runtime::debug::SectionCacheStats::entries: usize
 pub cu29_runtime::debug::SectionCacheStats::evictions: u64
 pub cu29_runtime::debug::SectionCacheStats::hits: u64
 pub cu29_runtime::debug::SectionCacheStats::misses: u64
+pub fn cu29_runtime::debug::build_replay_index<P: cu29_traits::CopperListTuple>(base: &std::path::Path, run: core::option::Option<usize>) -> cu29_traits::CuResult<std::path::PathBuf>
 pub mod cu29_runtime::distributed_replay
 pub enum cu29_runtime::distributed_replay::Coverage
 pub cu29_runtime::distributed_replay::Coverage::AllowPartial

@@ -7,6 +7,9 @@
 //!   with a tiny LRU cache for snappy stepping.
 //! - Reuse the public `CuSimApplication` API and user-provided sim callbacks.
 
+pub(crate) mod sidecar;
+pub use sidecar::build_replay_index;
+
 use crate::app::{CuSimApplication, CurrentRuntimeCopperList};
 use crate::curuntime::KeyFrame;
 use crate::reflect::{ReflectTaskIntrospection, TypeRegistry, dump_type_registry_schema};
@@ -924,11 +927,12 @@ fn scan_copperlist_section<
     let mut last_id = None;
     let mut first_ts = None;
     let mut last_ts = None;
+    let mut missing_time = false;
     let result = visit_index_entries::<P>(section, |cl| {
         recovery.record(cl.id);
         let ts = time_of(cl);
-        if ts.is_none() {
-            #[cfg(feature = "std")]
+        if ts.is_none() && !missing_time {
+            missing_time = true;
             eprintln!(
                 "CuDebug index warning: missing timestamp on culistid {}; time-based seek may be less accurate",
                 cl.id
@@ -1018,6 +1022,8 @@ pub(crate) struct RecordedRun {
 }
 
 pub(crate) struct LogInventory {
+    closed: bool,
+    layout: Vec<(LogPosition, UnifiedLogType, u64)>,
     total_bytes: u64,
     pub runs: Vec<RecordedRun>,
 }
@@ -1028,6 +1034,8 @@ impl LogInventory {
         let mut metadata = reader.application_metadata()?;
         let mut total_bytes = 0u64;
         let mut runs = Vec::<RecordedRun>::new();
+        let mut closed = true;
+        let mut layout = Vec::new();
         let mut remaining = reader.raw_main_header().sections_end / 512 + 1;
         loop {
             remaining = remaining
@@ -1035,6 +1043,13 @@ impl LogInventory {
                 .ok_or_else(|| CuError::from("Cyclic section links"))?;
             let position = reader.position();
             let header = reader.raw_skip_section()?;
+            closed &= !header.is_open;
+            if matches!(
+                header.entry_type,
+                UnifiedLogType::CopperList | UnifiedLogType::FrozenTasks
+            ) {
+                layout.push((position, header.entry_type, header.context.run_id));
+            }
             total_bytes = total_bytes.saturating_add(header.used as u64);
             match header.entry_type {
                 UnifiedLogType::LastEntry => break,
@@ -1108,10 +1123,15 @@ impl LogInventory {
                 _ => {}
             }
         }
-        Ok(Self { total_bytes, runs })
+        Ok(Self {
+            total_bytes,
+            runs,
+            closed,
+            layout,
+        })
     }
 
-    pub fn plan(&self, selection: RunSelection) -> CuResult<LogIndexPlan> {
+    pub fn plan(mut self, selection: RunSelection) -> CuResult<LogIndexPlan> {
         let run_id = match selection {
             RunSelection::All => None,
             RunSelection::Index(None) if self.runs.is_empty() => None,
@@ -1136,7 +1156,12 @@ impl LogInventory {
                 )
             }
         };
+        self.layout
+            .retain(|(_, _, id)| run_id.is_none_or(|run| *id == run));
         Ok(LogIndexPlan {
+            multiple_runs: self.runs.len() > 1,
+            closed: self.closed,
+            layout: self.layout,
             total_bytes: self.total_bytes,
             run_id,
         })
@@ -1162,6 +1187,10 @@ where
 pub(crate) struct LogIndexPlan {
     pub(crate) total_bytes: u64,
     pub(crate) run_id: Option<u64>,
+    multiple_runs: bool,
+    closed: bool,
+    // Positions are always taken from the log, even on a cache hit.
+    layout: Vec<(LogPosition, UnifiedLogType, u64)>,
 }
 
 /// Read section headers once so a group can report a single byte total before decoding.
@@ -1183,6 +1212,7 @@ where
     let LogIndexPlan {
         total_bytes,
         run_id,
+        ..
     } = plan;
     let logger = UnifiedLoggerBuilder::new()
         .file_base_name(log_base)
@@ -1226,25 +1256,7 @@ where
                 }
             }
             UnifiedLogType::FrozenTasks if in_selected_run => {
-                // Read all keyframes in this section
-                let mut cursor = std::io::Cursor::new(&data);
-                loop {
-                    match decode_from_std_read::<KeyFrame, _, _>(&mut cursor, standard()) {
-                        Ok(kf) => recovery.keyframes.push(Arc::new(kf)),
-                        Err(DecodeError::UnexpectedEnd { .. }) => break,
-                        Err(DecodeError::Io { inner, .. })
-                            if inner.kind() == io::ErrorKind::UnexpectedEof =>
-                        {
-                            break;
-                        }
-                        Err(e) => {
-                            return Err(CuError::new_with_cause(
-                                "Failed to decode keyframe section",
-                                e,
-                            ));
-                        }
-                    }
-                }
+                read_keyframes(&data, &mut recovery)?;
             }
             _ => {
                 // ignore other sections
@@ -1260,6 +1272,27 @@ where
 
     recovery.keyframes.sort_by_key(|frame| frame.culistid);
     Ok((sections, recovery))
+}
+
+fn read_keyframes(data: &[u8], recovery: &mut ReplayRecovery) -> CuResult<()> {
+    // Read all keyframes in this section
+    let mut cursor = std::io::Cursor::new(data);
+    loop {
+        match decode_from_std_read::<KeyFrame, _, _>(&mut cursor, standard()) {
+            Ok(kf) => recovery.keyframes.push(Arc::new(kf)),
+            Err(DecodeError::UnexpectedEnd { .. }) => break,
+            Err(DecodeError::Io { inner, .. }) if inner.kind() == io::ErrorKind::UnexpectedEof => {
+                break;
+            }
+            Err(e) => {
+                return Err(CuError::new_with_cause(
+                    "Failed to decode keyframe section",
+                    e,
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// One entry per continuous stretch of recorded history, including a retained
@@ -1533,6 +1566,42 @@ mod tests {
             runs.iter()
                 .all(|run| run.copperlist_bytes > 0 && run.keyframe_bytes > 0)
         );
+    }
+
+    #[test]
+    fn sidecars_are_scoped_to_a_run_and_recover_keyframes() {
+        use std::fs;
+        let dir = tempfile::tempdir().unwrap();
+        let base = two_run_log(dir.path());
+        assert!(build_replay_index::<RunTestList>(&base, None).is_err());
+        let first = build_replay_index::<RunTestList>(&base, Some(0)).unwrap();
+        let second = build_replay_index::<RunTestList>(&base, Some(1)).unwrap();
+        assert_ne!(first, second);
+        let plan = plan_log_index(&base, RunSelection::Index(Some(1))).unwrap();
+        let cache = sidecar::Sidecar::new::<RunTestList>(&base, &plan).unwrap();
+        let load = || cache.load(&base, &plan);
+        let (index, _) = load().unwrap();
+        assert_eq!(index.ids, [0, 1, 2]);
+        assert_eq!(index.times, [None; 3]);
+        assert_eq!(index.recovery.keyframes[0].serialized_tasks, [1]);
+        assert_eq!(index.recovery.spans, [(0, 0)]);
+        assert_eq!(index.sections[0].len, 3);
+        fs::copy(&first, &second).unwrap();
+        assert!(load().is_none());
+        build_replay_index::<RunTestList>(&base, Some(1)).unwrap();
+        let mut bytes = fs::read(&second).unwrap();
+        *bytes.last_mut().unwrap() ^= 1;
+        fs::write(&second, &bytes).unwrap();
+        assert!(load().is_none());
+        fs::write(&second, &bytes[..24]).unwrap();
+        assert!(load().is_none());
+        build_replay_index::<RunTestList>(&base, Some(1)).unwrap();
+        assert!(load().is_some());
+        let slab = cu29_unifiedlog::memmap::slab_path(&base, 0).unwrap();
+        let file = fs::OpenOptions::new().write(true).open(slab).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH).unwrap();
+        let stale = sidecar::Sidecar::new::<RunTestList>(&base, &plan).unwrap();
+        assert!(stale.load(&base, &plan).is_none());
     }
 
     #[test]
