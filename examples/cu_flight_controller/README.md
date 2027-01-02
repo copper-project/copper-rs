@@ -143,6 +143,37 @@ just fsck log=logs/embedded.copper
 just textlogs log=logs/embedded.copper
 ```
 
+### Headless compute logging on Linux
+
+From the repository root, run the compute subsystem with deterministic
+320 × 240 stereo, depth and confidence inputs. The simulation callback
+replaces ZED capture and MCU communication. The rate limiter, ViTFly CPU
+inference and command adapter run in the generated graph. No Bevy window,
+camera, flight hardware or network peer is required.
+
+```sh
+cargo build -r -p cu-flight-controller --no-default-features --features compute-logging --example compute_logging
+for backend in mmap uring; do
+    RAYON_NUM_THREADS=4 target/release/examples/compute_logging "$backend" 180 paced
+done
+```
+
+Omit `paced` to run without wall-clock sleeps. The simulation clock still
+advances at 30 Hz. Both backends use the same binary, 64 MiB slab or growth
+size and 8 MiB sections. Allow about 1.4 MiB per frame in the working
+directory's `logs/`. The example removes each temporary log after readback.
+
+Timing begins after task startup and includes shutdown and final file sync.
+The per-iteration percentiles exclude pacing sleeps and final sync. Linux
+process counters cover user and system CPU seconds, minor and major faults,
+output in 512-byte blocks and `/proc/self/io` write calls. The latter does
+not count individual ring submissions. After timing, the example checks
+clean close, frame order, every stereo byte, depth and confidence sample,
+and the presence of a prediction for every frame.
+
+See [image ownership and codec paths](../../doc/design/io-uring.md#image-ownership-and-log-codecs)
+and [measurements](../../doc/design/io-uring.md#headless-flight-compute).
+
 ### Record and debug a flight
 
 From `examples/cu_flight_controller`, run `just run` or `cargo run -r` to fly without recording.

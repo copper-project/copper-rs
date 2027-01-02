@@ -4,12 +4,13 @@ use serde::{Deserialize, Serialize};
 use std::hint::black_box;
 
 #[derive(Default, Debug, Clone, Encode, Decode, Serialize, Deserialize, Reflect)]
+#[bincode(decode_context = "()")]
 pub struct BenchPayload {
     pub marker: u64,
     pub bytes: Vec<u8>,
     pub samples: Vec<f32>,
     #[cfg(all(feature = "uring", target_os = "linux"))]
-    pub frozen: Option<CuFrozenBytes>,
+    pub handle: Option<CuHandle<Vec<u8>>>,
 }
 
 #[derive(Reflect)]
@@ -19,7 +20,7 @@ pub struct BenchSource {
     next_marker: u64,
     #[cfg(all(feature = "uring", target_os = "linux"))]
     #[reflect(ignore)]
-    frozen: Option<CuFrozenBytes>,
+    handle: Option<CuHandle<Vec<u8>>>,
 }
 
 impl Freezable for BenchSource {
@@ -59,19 +60,11 @@ impl CuSrcTask for BenchSource {
                 .unwrap_or(0) as usize,
             next_marker: 0,
             #[cfg(all(feature = "uring", target_os = "linux"))]
-            frozen: if let Some(n) = config
-                .map(|cfg| cfg.get::<u64>("frozen_bytes"))
+            handle: config
+                .map(|cfg| cfg.get::<u64>("handle_bytes"))
                 .transpose()?
                 .flatten()
-            {
-                Some(
-                    CuHandle::new_detached(vec![0x5a; n as usize])
-                        .try_freeze_bytes()
-                        .map_err(|_| CuError::from("Cannot freeze benchmark frame"))?,
-                )
-            } else {
-                None
-            },
+                .map(|n| CuHandle::new_detached(vec![0x5a; n as usize])),
         })
     }
 
@@ -82,8 +75,8 @@ impl CuSrcTask for BenchSource {
             .get_or_insert_with(BenchPayload::default);
         payload.marker = self.next_marker;
         #[cfg(all(feature = "uring", target_os = "linux"))]
-        if let Some(frame) = &self.frozen {
-            payload.frozen = Some(frame.clone());
+        if let Some(frame) = &self.handle {
+            payload.handle = Some(frame.clone());
             self.next_marker = self.next_marker.wrapping_add(1);
             return Ok(());
         }

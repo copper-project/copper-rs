@@ -264,6 +264,7 @@ firmware = [
   "cu-ahrs/defmt",
   "cu-ahrs/firmware",
 ]
+compute-logging = ["end2end", "cu29/uring"]
 end2end = [
   "cu29/log-level-debug",
   "self-describing-logs",
@@ -419,3 +420,11 @@ cu29-build = { workspace = true }
 name = "quad-system-resim"
 path = "src/system_resim.rs"
 required-features = ["rerun"]
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+libc = { workspace = true }
+
+[[example]]
+name = "compute_logging"
+path = "src/compute_logging.rs"
+required-features = ["compute-logging"]

@@ -151,13 +151,13 @@ To measure runtime drops, deadline misses and keyframe replay, run the
 regular application twice, adding `--uring` to the second command.
 
 ```sh
-target/release/cu-log-stresstest target/log-volume --frozen --hz 2048 \
+target/release/cu-log-stresstest target/log-volume --handle --hz 2048 \
     --mib-per-second 2048 --slab-mib 512 --seconds 3 --shedding-lag-target-ms 0
 ```
 
-`--frozen` reuses one immutable byte payload. Omit it to benchmark ordinary
+`--handle` reuses one immutable byte payload. Omit it to benchmark ordinary
 borrowed encoder slices. CopperList metadata changes the alignment of frame
-data, so check the reported shared and staged byte totals. Writeback-based
+data. The buffered count is the misaligned subset of shared bytes. Writeback-based
 shedding is unavailable on this experimental backend.
 
 ### Independent fio reference

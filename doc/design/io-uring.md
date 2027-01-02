@@ -1,9 +1,58 @@
 # Linux io_uring log writer
 
 **Experimental, opt-in, grow-only.** The Linux writer grows one
-`_0.copper` file. The default mmap writer still rotates slabs. The NVMe
-measurements below describe the earlier multi-file prototype. Repeat the
-three-way comparison before drawing conclusions about single-file performance.
+`_0.copper` file. The default mmap writer still rotates slabs. The [headless compute measurements](#headless-flight-compute)
+use the single-file writer. A separate section records the earlier
+multi-file prototype results.
+
+## Image ownership and log codecs
+
+A camera fills a unique buffer. Publishing a `CuImage<Vec<u8>>` shares its
+lease with tasks and logging. Each output slot has its own recording policy.
+The [codec demo](../../examples/cu_image_codec_demo/copperconfig.ron) routes
+the same RGB image to two outputs with different codecs.
+
+```mermaid
+flowchart TD
+    P[Camera pool] -->|unique handle| C[Capture]
+    C --> I["CuImage · shared CuHandle"]
+    I --> T[Live tasks]
+    I --> S{Logged slot}
+    S -->|payload skipped| M[Metadata only]
+    S -->|raw| R["CuHandle.encode"]
+    S -->|codec| K["CuLogCodec.encode_payload"]
+    R -->|original lease| W[write_shared]
+    K --> PNG[PNG stream]
+    K --> FF[FFV1 packet]
+    PNG -->|borrowed chunks| B[write]
+    FF -->|packet copied to Vec| B
+    K -.->|possible pooled output| X[Compressed byte handle]
+    X -.->|separate lease| W
+    W -->|whole interior pages| Q[io_uring submission]
+    B -->|bulk copy| A[Registered staging]
+    A --> Q
+    W -->|small writes and edges| F[Buffered file writes]
+    B -->|small writes and edges| F
+    Q --> D[Completion releases writer ownership]
+    D -->|last raw owner| P
+```
+
+The solid paths show the Linux writer. A shared write can still use the page
+cache when its memory alignment requires it. With mmap, the writer consumes
+the same bytes synchronously. The task graph sees the original image in
+either case. Replay runs the slot's decoder to reconstruct that image.
+
+[PNG](../../components/codecs/cu_png_codec/src/lib.rs) streams compressed
+chunks directly to a writer adapter. [FFV1](../../components/codecs/cu_ffv1_codec/src/lib.rs)
+copies the FFmpeg packet into a vector and encodes that vector. Both borrow
+the original pixels without a handle mutex. Neither hands the camera lease
+to the kernel for compressed output. Codec state has its own synchronization.
+
+The dashed path is a possible codec optimization. A codec producing one
+length-prefixed byte vector could encode a separate `CuHandle<Vec<u8>>`
+containing exactly the compressed bytes. The writer would retain that
+output pool slot. PNG's current stream has no such vector prefix, so
+adding one would change its wire format.
 
 ## File growth
 
@@ -51,12 +100,12 @@ already uses positional writes for contiguous slab spans of at least 64 KiB.
 The missing information at the storage boundary was how long an encoder's
 source could safely remain in use after a write returned.
 
-1. **Capture and freeze.** Finish producer DMA before calling
-   [`CuHandle<Vec<u8>>::try_freeze_bytes`](../../core/cu29_runtime/src/pool.rs).
-   A cloned mutable handle keeps a pool slot alive but permits mutation.
-   Freezing consumes exclusive ownership before fan-out, or returns the handle
-   on failure. Clones of `CuFrozenBytes` share immutable storage and preserve
-   the byte vector encoding. Real camera drivers still need integration.
+1. **Capture and share.** Finish producer DMA before sharing a
+   [`CuHandle<Vec<u8>>`](../../core/cu29_runtime/src/pool.rs).
+   Native-endian `Vec<f32>` handles also share their bytes.
+   Mutation requires exclusive ownership. Each cloned reader and pending
+   write keeps the pool lease alive. The wire format stays identical.
+   `CuHandleMut` explicitly allows shared writes and uses borrowed encoding.
 2. **Pass ownership through encoding.** [`Writer::write_shared`](../../core/cu_bincode/src/enc/write.rs)
    carries an immutable slice and its owner through
    [`ObservedWriter`](../../core/cu29_traits/src/lib.rs) and
@@ -64,12 +113,12 @@ source could safely remain in use after a write returned.
    Default implementations write the borrowed bytes synchronously. Keep this
    extension optional for mmap, SD/eMMC and other encoders.
 3. **Choose the data path.** [`UringStorage`](../../core/cu29_unifiedlog/src/uring.rs)
-   uses buffered positional writes for headers, small writes and partial pages.
-   For contiguous writes of at least 64 KiB, send whole interior pages through
-   one `O_DIRECT` descriptor in chunks of at most 1 MiB.
-   Check memory and offset alignment with `statx`. An aligned shared
-   slice supplies the pointer for `Write`. Borrowed or misaligned data gets
-   one copy into a registered staging slot for `WriteFixed`.
+   batches small scalar writes in one fixed 4 KiB page per region. Headers,
+   small writes and partial pages use buffered positional writes.
+   For contiguous writes of at least 64 KiB, submit interior pages in chunks
+   of at most 1 MiB. Shared slices supply the pointer for `Write` through
+   the direct descriptor when aligned or the buffered descriptor otherwise.
+   Borrowed data gets one copy into a registered slot for direct `WriteFixed`.
 4. **Retain through completion.** One ring has 16 slots and 16 MiB of registered
    staging memory. Submit in groups of four or on wait. Each slot owns its
    source until the matching completion, including across out-of-order writes.
@@ -87,6 +136,64 @@ builder accepts the logger via `with_logger`. Use a fresh path because creation
 replaces the log family. The prototype requires Linux, 4 KiB pages, page-aligned
 growth, compatible direct I/O and sufficient locked memory. See the
 [writer requirements](../../core/cu29_unifiedlog/README.md#experimental-linux-bulk-writer).
+
+## Headless flight compute
+
+On January 2, 2027, the [headless example](../../examples/cu_flight_controller/README.md#headless-compute-logging-on-linux)
+ran the generated compute graph on a Ryzen 9 9950X3D2 with four Rayon threads
+and an ext4 volume on a WD Black SN8100. The simulated ZED supplied 320 × 240
+RGBA stereo frames, millimeter depth and float confidence. ViTFly ran on CPU.
+The two backends used the same release binary. The mock clock advanced at
+30 Hz. Each paced run wrote 180 frames and 237.34 MiB of CopperLists.
+Every frame and prediction was recovered. Readback followed final sync
+and was excluded from the measurements.
+
+Medians of three runs per writer, in pair order io_uring first, mmap first,
+then io_uring first. CPU is process user plus system time. External kernel
+workers are excluded. Each column is summarized independently.
+
+| Metric | mmap | io_uring |
+| --- | ---: | ---: |
+| Wall time through sync (s) | 6.206 | 6.036 |
+| Process CPU (s) | 3.012 | 3.003 |
+| Process output (MiB) | 237.55 | 237.55 |
+| CopperLists through sync (MiB/s) | 38.24 | 39.32 |
+| Minor faults | 1,430 | 1,556 |
+| Major faults | 20,312 | 0 |
+| Median iteration (ms) | 8.27 | 8.30 |
+| P99 iteration (ms) | 9.73 | 19.51 |
+| Final file sync (ms) | 228.11 | 60.37 |
+
+The clear improvement here was major faults. CPU was essentially flat.
+The individual p99 values were 9.69, 21.75 and 9.73 ms for mmap and
+9.47, 375.25 and 19.51 ms for io_uring. The slow io_uring run took
+8.62 s including 773 ms of final sync. These short runs on a shared host
+do not establish a latency or sustained throughput advantage.
+
+The Linux writer submitted 156.09 MiB from retained owners per run, with
+115.63 MiB via the buffered descriptor at the median and zero bytes in
+registered staging. Small scalar writes still use a 4 KiB scratch page.
+The AMD memory controller PMU was unavailable, so these counters measure
+the writer's data paths only. They cannot establish DRAM bandwidth.
+
+In a separate unpaced 90-frame comparison, batching scalar writes and
+forwarding native float handles reduced Linux `syscw` from 34,570,575 to
+10,995 and median iteration time from 62.57 ms to 7.73 ms. Both io_uring
+runs recovered 118.67 MiB. The corresponding mmap median was 7.76 ms.
+
+### Storage-only check
+
+Three rotating passes of the [storage example](../../examples/cu_log_stresstest/README.md#linux-io_uring-experiment)
+wrote and verified 1,024 frames of 1 MiB per backend per pass. Each shared
+run avoided 1,020 MiB of staging copies. The remaining 4 MiB went through
+buffered edges. Sync times varied substantially, including a 5.45 s mmap
+sync. The rates below are short bursts.
+
+| Writer | Median process CPU (s/GiB) | Synced payload range (MiB/s) |
+| --- | ---: | ---: |
+| mmap | 0.105 | 185–2,222 |
+| Staged io_uring | 0.054 | 235–669 |
+| Shared io_uring | 0.054 | 216–758 |
 
 ## Earlier multi-file prototype · XPG MARS 970 PLUS
 
@@ -163,7 +270,7 @@ The measurements cannot rule out controller throttling.
 - Before TRIM, io_uring ran first in a 192 GiB pair. It synced at 3,026 MiB/s
   and verified. Mmap synced at 2,107 MiB/s and readback was interrupted.
   Conditions differed from the 96 GiB pair. Keep these results separate.
-- In the paced graph, variable metadata changed alignment. Only 20–21% of
+- In the earlier prototype, variable metadata changed alignment. Only 20–21% of
   direct bytes came from shared frames in two 3 s runs at 2,048 Hz and
   2,048 MiB/s. Both backends replayed all 21 keyframes per run. Drops varied
   and concurrent activity makes these runs unsuitable for ranking writers.

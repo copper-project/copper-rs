@@ -146,14 +146,16 @@ Sparse growth does not reserve disk blocks. Monitor free space throughout
 recording. A failed data write prevents clean close. On drop, the writer
 trims unused length unless a live mmap reader holds a shared lock.
 
-The writer keeps the v3 format. For contiguous encoder writes of at least
-64 KiB it sends interior pages to direct I/O. Headers, short writes and
-partial pages use buffered positional writes. An exclusively owned
-`CuHandle<Vec<u8>>` can be consumed by `try_freeze_bytes()` before fan-out.
-The resulting `CuFrozenBytes` is cloneable and encodes like the original
-byte vector. Keep the handle mutable until capture has finished. The
-conversion returns the original handle on failure. Ordinary byte slices
-and misaligned sources go through registered staging buffers.
+The writer keeps the v3 format. Finish capture before sharing a
+`CuHandle<Vec<u8>>`. Encoding forwards the same lease automatically, even
+through `CuImage`. Host `Vec<f32>` handles follow the same path when
+the encoder uses native byte order. Variable-length depth samples still
+need scalar encoding. Each region coalesces small writes in one fixed
+4 KiB page. Headers, short writes and partial pages use buffered
+positional writes. For writes of at least 64 KiB, aligned shared interior
+pages use direct I/O. Misaligned shared pages use buffered io_uring from
+the original pointer. Only borrowed bulk data needs registered staging.
+`buffered_shared_bytes` is a subset of `shared_bytes`.
 
 The backend can hold up to 16 outstanding 1 MiB chunks. Size input pools
 for outstanding writes as well as live readers. CopperList sections publish

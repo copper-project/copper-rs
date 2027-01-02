@@ -18,7 +18,7 @@ struct Args {
     #[cfg(all(feature = "uring", target_os = "linux"))]
     #[arg(long,conflicts_with_all=["calibrate_gib","f32_payload"])]
     /// Reuse an immutable handle-backed byte payload.
-    frozen: bool,
+    handle: bool,
     /// Directory for Copper slab files
     #[arg(default_value = "logs")]
     directory: PathBuf,
@@ -171,15 +171,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     #[cfg(all(feature = "uring", target_os = "linux"))]
-    if args.frozen {
-        source.set_param("frozen_bytes", bytes);
+    if args.handle {
+        source.set_param("handle_bytes", bytes);
     }
     #[cfg(all(feature = "uring", target_os = "linux"))]
     if args.uring {
         println!("Log growth {slab_mib} MiB, CopperList sections {section_mib} MiB");
         let (logger, stats) = uring::create(&path, slab_bytes)?;
         let result = run(args, path, clock, config, logger);
-        println!("Direct I/O {:?}", stats.stats()?);
+        println!("Writer {:?}", stats.stats()?);
         return result;
     }
     println!("Log geometry: {slab_mib} MiB slabs, {section_mib} MiB CopperList sections");

@@ -108,7 +108,7 @@ mod linux {
 
     fn write<S: SectionStorage, L: UnifiedLogWrite<S>>(
         logger: L,
-        frames: &[CuFrozenBytes],
+        frames: &[CuHandle<Vec<u8>>],
         count: u64,
         backend: Backend,
         windows: &mut Windows,
@@ -124,11 +124,11 @@ mod linux {
             // gives a 16-byte prefix and preserves 4-byte memory alignment.
             let header = (id.to_le_bytes(), *b"raw");
             if matches!(backend, Backend::Staged) {
-                stream.log(&(header, frame.as_ref()))?;
+                stream.log(&(header, &frame[..]))?;
             } else {
                 stream.log(&(header, frame))?;
             }
-            let bytes = (id + 1) * frame.as_ref().len() as u64;
+            let bytes = (id + 1) * frame.len() as u64;
             if bytes - windows.bytes >= windows.step && id + 1 < count {
                 windows.report(bytes);
             }
@@ -138,7 +138,7 @@ mod linux {
 
     fn verify(
         path: &Path,
-        frames: &[CuFrozenBytes],
+        frames: &[CuHandle<Vec<u8>>],
         count: u64,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let mut reader = UnifiedLoggerRead::new(path)?;
@@ -155,7 +155,7 @@ mod linux {
                 assert_eq!(seq, id.to_le_bytes());
                 assert_eq!(&tag, b"raw");
                 assert!(
-                    frame == frames[id as usize % frames.len()].as_ref(),
+                    frame == &frames[id as usize % frames.len()][..],
                     "bad frame {id}"
                 );
                 rest = &rest[used..];
@@ -181,7 +181,7 @@ mod linux {
         let mut frames = Vec::new();
         let mut state = 12345u64;
         for _ in 0..16 {
-            let frame = pool.acquire().ok_or("Pool exhausted")?;
+            let mut frame = pool.acquire().ok_or("Pool exhausted")?;
             frame.with_inner_mut(|bytes| {
                 for chunk in bytes.as_chunks_mut::<8>().0 {
                     state ^= state << 13;
@@ -190,7 +190,7 @@ mod linux {
                     chunk.copy_from_slice(&state.to_le_bytes());
                 }
             });
-            frames.push(frame.try_freeze_bytes().map_err(|_| "Shared frame")?);
+            frames.push(frame);
         }
         let mut windows = Windows::new(dir.path(), args.window_mib)?;
         let before = usage()?;
@@ -230,7 +230,7 @@ mod linux {
         }
         let mib = count as f64 * size as f64 / 1048576.;
         println!(
-            "{:?} {} KiB {mib:.1} MiB synced {:.1} MiB/s CPU {:.3} s/GiB faults {:.0}/GiB sync {:.2} ms shared {:.1} MiB staged {:.1} MiB",
+            "{:?} {} KiB {mib:.1} MiB synced {:.1} MiB/s CPU {:.3} s/GiB faults {:.0}/GiB sync {:.2} ms shared {:.1} MiB (buffered {:.1} MiB) staged {:.1} MiB",
             args.backend,
             args.frame_kib,
             mib / elapsed.as_secs_f64(),
@@ -238,6 +238,7 @@ mod linux {
             (after.1 - before.1) as f64 * 1024. / mib,
             (elapsed - stop).as_secs_f64() * 1000.,
             stats.shared_bytes as f64 / 1048576.,
+            stats.buffered_shared_bytes as f64 / 1048576.,
             stats.staged_bytes as f64 / 1048576.
         );
         if !matches!(args.backend, Backend::Mmap) {
