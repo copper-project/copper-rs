@@ -60,6 +60,28 @@ the standalone decoder when built with `self-describing-logs`. Read the
 [self-describing log design](../../doc/design/self-describing-logs.md) for wire recipes,
 feature boundaries, and decoder pointers. Try `just` in `examples/cu_self_describing_logs`.
 
+## Preparing a replay index
+
+After recording stops, use the application's typed logreader to build a replay
+index before opening the debugger. Pass the base path for one participant's log family.
+For example, use `robot.copper` for slabs `robot_0.copper` and `robot_1.copper`.
+
+```sh
+logreader logs/robot.copper index
+```
+
+For a log with multiple runs, select one by its zero-based position in `list-runs`.
+
+```sh
+logreader logs/robot.copper list-runs
+logreader logs/robot.copper --run 1 index
+```
+
+The command reuses a valid index and prints its path. Creating or replacing a
+`.cuidx` file requires write access to the log directory. The recording stays
+unchanged, so you can delete the index and regenerate it later. Use the logreader
+built with the same message types and mission as the recording.
+
 ## Profile-Guided Scheduling
 
 The typed logreader also turns a representative run into ranked, exact `CuPlan`

@@ -166,6 +166,8 @@ pub struct LogReaderCli {
 pub enum Command {
     /// List recorded runs announced by Instantiated lifecycle records.
     ListRuns,
+    /// Write the selected run's replay index beside the log and print its path.
+    Index,
     /// Inspect the embedded payload catalog.
     #[cfg(feature = "self-describing-logs")]
     Catalog {
@@ -371,10 +373,15 @@ where
     if needs_typed_config && let Some(config) = &run.config {
         cu29::logcodec::set_effective_config_ron::<P>(config);
     }
+    if matches!(args.command, Command::Index) {
+        let index = cu29::debug::build_replay_index::<P>(&unifiedlog_base, args.run)?;
+        println!("{}", index.display());
+        return Ok(());
+    }
     let mut dl = run.reader(&unifiedlog_base)?;
 
     match args.command {
-        Command::ListRuns => unreachable!("run listing handled before selection"),
+        Command::ListRuns | Command::Index => unreachable!("handled before opening the run reader"),
         Command::ExtractTextLog { log_index } => {
             let reader = dl.stream(UnifiedLogType::StructuredLogLine);
             textlog_dump(reader, &log_index)?;
@@ -1878,6 +1885,57 @@ mod tests {
         fn get_all_task_ids() -> &'static [&'static str] {
             &[]
         }
+    }
+
+    impl CuPayloadRawBytes for MyMsgs {
+        fn payload_raw_bytes(&self) -> Vec<Option<u64>> {
+            Vec::new()
+        }
+
+        fn payload_encoded_bytes(&self) -> Vec<Option<u64>> {
+            Vec::new()
+        }
+    }
+
+    #[test]
+    fn index_command_checks_run_selection_before_writing() {
+        let dir = tempdir().unwrap();
+        let base = dir.path().join("robot.copper");
+        {
+            let UnifiedLogger::Write(logger) = UnifiedLoggerBuilder::new()
+                .file_base_name(&base)
+                .write(true)
+                .create(true)
+                .preallocated_size(64 * 1024)
+                .build()
+                .unwrap()
+            else {
+                unreachable!()
+            };
+            let mut stream = stream_write(
+                Arc::new(Mutex::new(logger)),
+                UnifiedLogType::CopperList,
+                4096,
+            )
+            .unwrap();
+            stream.log(&CopperList::new(0, MyMsgs::default())).unwrap();
+        }
+        let index = |run| {
+            let args = LogReaderCli::try_parse_from([
+                "logreader",
+                base.to_str().unwrap(),
+                "index",
+                "--run",
+                run,
+            ])
+            .unwrap();
+            run_cli_with_args::<MyMsgs>(args)
+        };
+        let sidecar = base.with_added_extension("cuidx");
+        assert!(index("1").unwrap_err().to_string().contains("list-runs"));
+        assert!(!sidecar.exists());
+        index("0").unwrap();
+        assert!(sidecar.metadata().unwrap().len() > 0);
     }
 
     /// Checks if we can recover the copper lists from a binary representation.
