@@ -17,7 +17,7 @@ use bincode::error::DecodeError;
 use cu29_clock::{CuTime, RobotClock, RobotClockMock};
 use cu29_traits::{CopperListTuple, CuError, CuResult, UnifiedLogType};
 use cu29_unifiedlog::{
-    LogPosition, SectionHeader, SectionStorage, UnifiedLogWrite, UnifiedLogger,
+    LogPosition, SectionHeader, SectionStorage, UnifiedLogRead, UnifiedLogWrite, UnifiedLogger,
     UnifiedLoggerBuilder, UnifiedLoggerRead,
 };
 use std::borrow::Cow;
