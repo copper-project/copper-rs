@@ -24,6 +24,7 @@
 //! ```text
 //! std
 //! ├── mmap (default)     file logging and replay, via memmap2
+//! ├── uring              Linux direct I/O and immutable host buffers
 //! └── shared-memory      interprocess buffer pools, via memmap2 and tempfile
 //! ```
 //!
@@ -31,6 +32,11 @@
 //! `with_log_path` and the mapped reader. Select `shared-memory` to use
 //! `CuSharedMemoryPool` or `CuSharedMemoryBuffer`. The Python task enables it
 //! automatically. Ordinary host pools require only `std`.
+//!
+//! For a Linux writer without the mmap backend, use `default-features = false`
+//! and `features = ["uring"]`. Wrap the logger returned by `uring::create` in
+//! `Arc<Mutex<_>>` and pass it to the generated builder with `with_logger`.
+//! Other dependencies can enable `mmap` or `shared-memory` independently.
 //!
 //! - `default` = `["mmap", "signal-handler", "textlogs", "units"]`
 //! - `mmap-fsync` synchronizes mapped files when flushing sections.

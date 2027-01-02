@@ -1104,8 +1104,7 @@ mod frozen {
     use super::*;
     use bincode::enc::write::SharedBytes;
 
-    /// Read-only host handle with the wire format of Vec<u8>.
-    #[doc(hidden)]
+    /// Read-only host handle with the wire format of `Vec<u8>`.
     #[derive(Clone)]
     #[cfg_attr(feature = "reflect", derive(bevy_reflect::Reflect))]
     #[cfg_attr(feature = "reflect", reflect(opaque))]
@@ -1156,7 +1155,6 @@ mod frozen {
     impl CuHandle<Vec<u8>> {
         /// Consume exclusive access before sharing an immutable payload with storage.
         /// The same pool slot is returned when the last reader or write completes.
-        #[doc(hidden)]
         pub fn try_freeze_bytes(mut self) -> Result<CuFrozenBytes, Self> {
             let Some(cell) = Arc::get_mut(&mut self.0) else {
                 return Err(self);
@@ -1173,7 +1171,6 @@ mod frozen {
     }
 }
 #[cfg(all(feature = "uring", target_os = "linux"))]
-#[doc(hidden)]
 pub use frozen::CuFrozenBytes;
 
 impl<T: ArrayLike + Encode> Encode for CuHandle<T>
@@ -2068,7 +2065,8 @@ mod tests {
             }
         }
 
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/uring-tests");
+        let root =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/uring-tests");
         std::fs::create_dir_all(&root).unwrap();
         let dir = tempfile::tempdir_in(root).unwrap();
         let path = dir.path().join("pool.copper");
