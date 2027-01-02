@@ -1,4 +1,4 @@
-#![cfg(feature = "std")]
+#![cfg(feature = "mmap")]
 use bincode::{config::standard, decode_from_slice, encode_into_slice};
 use cu29_traits::{UnifiedLogType, WriteStream};
 use cu29_unifiedlog::*;

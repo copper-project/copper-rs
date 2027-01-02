@@ -33,6 +33,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
 
     #[cfg(not(feature = "std"))]
     let std = false;
+    let mmap = cfg!(feature = "mmap");
     let signal_handler = cfg!(feature = "signal-handler");
     let parallel_rt_enabled = cfg!(feature = "parallel-rt");
     let logstream_enabled = cfg!(feature = "logstream");
@@ -5348,7 +5349,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
             None
         };
 
-        let builder_with_log_path_method = if std {
+        let builder_with_log_path_method = if mmap {
             Some(quote! {
                 #[allow(dead_code)]
                 pub fn with_log_path(
@@ -5363,7 +5364,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
             None
         };
 
-        let builder_with_unified_logger_method = if std {
+        let builder_with_unified_logger_method = if mmap {
             Some(quote! {
                 #[allow(dead_code)]
                 pub fn with_unified_logger(
@@ -5378,7 +5379,9 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
         };
 
         // backward compat on std non-parameterized impl.
-        let std_application_impl = if sim_mode {
+        let std_application_impl = if !mmap {
+            None
+        } else if sim_mode {
             // sim mode
             Some(quote! {
                         impl #application_name {
@@ -5429,8 +5432,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                             }
                         }
             })
-        } else if std {
-            // std and normal mode, we use the memory mapped starage for those
+        } else {
             Some(quote! {
                         impl #application_name {
                             #[deprecated(
@@ -5467,8 +5469,6 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                             }
                         }
             })
-        } else {
-            None // if no-std, let the user figure our the correct logger type they need to provide anyway.
         };
 
         let (builder_build_app_return, builder_build_app_wrap) = if sim_mode {
@@ -5732,6 +5732,10 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
             quote! {}
         };
 
+        let mmap_imports = mmap.then(|| quote! {
+            use cu29::prelude::UnifiedLoggerWrite;
+            use cu29::prelude::memmap::MmapSectionStorage;
+        });
         let imports = if std {
             quote! {
                 use cu29::rayon::ThreadPool;
@@ -5739,8 +5743,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 use cu29::cuasynctask::CuAsyncTask;
                 use cu29::resource::{ResourceBindings, ResourceManager};
                 use cu29::prelude::SectionStorage;
-                use cu29::prelude::UnifiedLoggerWrite;
-                use cu29::prelude::memmap::MmapSectionStorage;
+                #mmap_imports
                 use cu29::__private::sync::{Arc, Mutex};
                 use std::fmt::{Debug, Formatter};
                 use std::fmt::Result as FmtResult;

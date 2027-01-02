@@ -16,10 +16,10 @@ use cu29_traits::{CuError, CuResult, observed_encode_bytes};
 use hashbrown::HashMap;
 use portable_atomic::{AtomicU64, Ordering};
 use serde::de::DeserializeOwned;
-#[cfg(feature = "std")]
+#[cfg(feature = "mmap")]
 use std::path::Path;
 
-#[cfg(feature = "std")]
+#[cfg(feature = "mmap")]
 use cu29_unifiedlog::{UnifiedLogger, UnifiedLoggerBuilder};
 
 pub trait CuLogCodec<P: CuMsgPayload>: 'static {
@@ -385,7 +385,7 @@ where
     codec.decode_payload(decoder)
 }
 
-#[cfg(feature = "std")]
+#[cfg(feature = "mmap")]
 pub fn read_effective_config_ron_from_log(log_base: &Path) -> CuResult<Option<String>> {
     let logger = UnifiedLoggerBuilder::new()
         .file_base_name(log_base)
@@ -411,7 +411,7 @@ pub fn read_effective_config_ron_from_log(log_base: &Path) -> CuResult<Option<St
         .filter(|ron| !ron.is_empty()))
 }
 
-#[cfg(feature = "std")]
+#[cfg(feature = "mmap")]
 pub fn seed_effective_config_from_log<T: 'static>(log_base: &Path) -> CuResult<Option<String>> {
     let effective_config_ron = read_effective_config_ron_from_log(log_base)?;
     if let Some(ref ron) = effective_config_ron {

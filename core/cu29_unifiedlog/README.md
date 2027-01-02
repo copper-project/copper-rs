@@ -8,8 +8,12 @@ the same log container format in another project.
 
 ## Features
 
-- `std` (default): enables memory-mapped file logging backend.
-- `compact` (default): favors compact log layout.
+- `std` enables standard library support without selecting a file backend.
+- `mmap` (default) enables `std` and the memory-mapped reader and writer.
+- `mmap-fsync` enables `mmap` and synchronizes mapped files on section flush.
+- `mmap-writeback-stats` enables `mmap` and samples Linux page-cache writeback.
+- `multi-build-log-append` records new boot metadata when appending across builds after reset.
+- `compact` (default) is retained for compatibility. The v3 layout uses 512-byte blocks.
 
 ## Measuring sustained write bandwidth
 

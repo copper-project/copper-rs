@@ -47,8 +47,8 @@ cu29-export = { workspace = true, features = [
 ], optional = true }
 
 [features]
-default = ["std"]                                     # Compile with --no-default-features to target no_std
-std = ["dep:cu29-export", "bincode/std", "serde/std"]
+default = ["std"]                                                  # Compile with --no-default-features to target no_std
+std = ["cu29/mmap", "dep:cu29-export", "bincode/std", "serde/std"]
 
 [build-dependencies]
 cu29-build = { workspace = true }

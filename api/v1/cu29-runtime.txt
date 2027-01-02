@@ -2295,12 +2295,8 @@ pub fn cu29_runtime::pool::CuHandle<T>::with_inner_mut<R>(&mut self, f: impl cor
 pub fn cu29_runtime::pool::CuHandle<T>::with_touched_inner<R>(&self, f: impl core::ops::function::FnOnce(&cu29_runtime::pool::CuHandleInner<T>) -> R) -> R
 impl<'de, U: cu29_runtime::pool::ElementType + cu_bincode::de::Decode<()> + 'static> cu_bincode::de::BorrowDecode<'de, ()> for cu29_runtime::pool::CuHandle<alloc::vec::Vec<U>>
 pub fn cu29_runtime::pool::CuHandle<alloc::vec::Vec<U>>::borrow_decode<D: cu_bincode::de::BorrowDecoder<'de, Context = ()>>(decoder: &mut D) -> core::result::Result<Self, cu_bincode::error::DecodeError>
-impl<'de, U: cu29_runtime::pool::ElementType + cu_bincode::de::Decode<()> + 'static> cu_bincode::de::BorrowDecode<'de, ()> for cu29_runtime::pool::CuHandle<cu29_runtime::pool::CuSharedMemoryBuffer<U>>
-pub fn cu29_runtime::pool::CuHandle<cu29_runtime::pool::CuSharedMemoryBuffer<U>>::borrow_decode<D: cu_bincode::de::BorrowDecoder<'de, Context = ()>>(decoder: &mut D) -> core::result::Result<Self, cu_bincode::error::DecodeError>
 impl<'de, U> serde_core::de::Deserialize<'de> for cu29_runtime::pool::CuHandle<alloc::vec::Vec<U>> where U: cu29_runtime::pool::ElementType + serde_core::de::Deserialize<'de> + 'static
 pub fn cu29_runtime::pool::CuHandle<alloc::vec::Vec<U>>::deserialize<D: serde_core::de::Deserializer<'de>>(deserializer: D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
-impl<'de, U> serde_core::de::Deserialize<'de> for cu29_runtime::pool::CuHandle<cu29_runtime::pool::CuSharedMemoryBuffer<U>> where U: cu29_runtime::pool::ElementType + serde_core::de::Deserialize<'de> + 'static
-pub fn cu29_runtime::pool::CuHandle<cu29_runtime::pool::CuSharedMemoryBuffer<U>>::deserialize<D: serde_core::de::Deserializer<'de>>(deserializer: D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
 impl<T: core::fmt::Debug + core::marker::Send + core::marker::Sync + cu_bincode::value_decode::ValueDecode> cu_bincode::value_decode::ValueDecode for cu29_runtime::pool::CuHandle<T>
 pub const cu29_runtime::pool::CuHandle<T>::DECODE: &'static cu_bincode::value_decode::ValueDecodeSpec
 impl<T: core::fmt::Debug + core::marker::Send + core::marker::Sync> core::clone::Clone for cu29_runtime::pool::CuHandle<T>
@@ -2315,12 +2311,8 @@ impl<T: cu29_runtime::pool::ArrayLike + cu_bincode::enc::Encode> cu_bincode::enc
 pub fn cu29_runtime::pool::CuHandle<T>::encode<E: cu_bincode::enc::Encoder>(&self, encoder: &mut E) -> core::result::Result<(), cu_bincode::error::EncodeError>
 impl<U: cu29_runtime::pool::ElementType + cu_bincode::de::Decode<()> + 'static> cu_bincode::de::Decode<()> for cu29_runtime::pool::CuHandle<alloc::vec::Vec<U>>
 pub fn cu29_runtime::pool::CuHandle<alloc::vec::Vec<U>>::decode<D: cu_bincode::de::Decoder<Context = ()>>(decoder: &mut D) -> core::result::Result<Self, cu_bincode::error::DecodeError>
-impl<U: cu29_runtime::pool::ElementType + cu_bincode::de::Decode<()> + 'static> cu_bincode::de::Decode<()> for cu29_runtime::pool::CuHandle<cu29_runtime::pool::CuSharedMemoryBuffer<U>>
-pub fn cu29_runtime::pool::CuHandle<cu29_runtime::pool::CuSharedMemoryBuffer<U>>::decode<D: cu_bincode::de::Decoder<Context = ()>>(decoder: &mut D) -> core::result::Result<Self, cu_bincode::error::DecodeError>
 impl<U> serde_core::ser::Serialize for cu29_runtime::pool::CuHandle<alloc::vec::Vec<U>> where U: cu29_runtime::pool::ElementType + serde_core::ser::Serialize + 'static
 pub fn cu29_runtime::pool::CuHandle<alloc::vec::Vec<U>>::serialize<S: serde_core::ser::Serializer>(&self, serializer: S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
-impl<U> serde_core::ser::Serialize for cu29_runtime::pool::CuHandle<cu29_runtime::pool::CuSharedMemoryBuffer<U>> where U: cu29_runtime::pool::ElementType + serde_core::ser::Serialize + 'static
-pub fn cu29_runtime::pool::CuHandle<cu29_runtime::pool::CuSharedMemoryBuffer<U>>::serialize<S: serde_core::ser::Serializer>(&self, serializer: S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
 pub struct cu29_runtime::pool::CuHandleMut<T: core::fmt::Debug + core::marker::Send + core::marker::Sync>(_)
 impl<T: core::fmt::Debug + core::marker::Send + core::marker::Sync> cu29_runtime::pool::CuHandleMut<T>
 pub fn cu29_runtime::pool::CuHandleMut<T>::new_detached(inner: T) -> Self
@@ -2345,57 +2337,13 @@ pub fn cu29_runtime::pool::CuHostMemoryPool<T>::buffer_size(&self) -> usize
 pub fn cu29_runtime::pool::CuHostMemoryPool<T>::id(&self) -> arrayvec::array_string::ArrayString<64>
 pub fn cu29_runtime::pool::CuHostMemoryPool<T>::space_left(&self) -> usize
 pub fn cu29_runtime::pool::CuHostMemoryPool<T>::total_size(&self) -> usize
-pub struct cu29_runtime::pool::CuSharedMemoryBuffer<E: cu29_runtime::pool::ElementType>
-impl<E: cu29_runtime::pool::ElementType + 'static> cu29_runtime::pool::CuSharedMemoryBuffer<E>
-pub fn cu29_runtime::pool::CuSharedMemoryBuffer<E>::descriptor(&self) -> core::option::Option<cu29_runtime::pool::CuSharedMemoryHandleDescriptor> where E: 'static
-pub fn cu29_runtime::pool::CuSharedMemoryBuffer<E>::from_descriptor(descriptor: &cu29_runtime::pool::CuSharedMemoryHandleDescriptor) -> cu29_traits::CuResult<Self>
-pub fn cu29_runtime::pool::CuSharedMemoryBuffer<E>::from_vec_detached(data: alloc::vec::Vec<E>) -> cu29_traits::CuResult<Self>
-impl<E: cu29_runtime::pool::ElementType + 'static> cu_bincode::de::Decode<()> for cu29_runtime::pool::CuSharedMemoryBuffer<E>
-pub fn cu29_runtime::pool::CuSharedMemoryBuffer<E>::decode<D: cu_bincode::de::Decoder<Context = ()>>(decoder: &mut D) -> core::result::Result<Self, cu_bincode::error::DecodeError>
-impl<E: cu29_runtime::pool::ElementType> core::ops::deref::Deref for cu29_runtime::pool::CuSharedMemoryBuffer<E>
-pub type cu29_runtime::pool::CuSharedMemoryBuffer<E>::Target = [E]
-pub fn cu29_runtime::pool::CuSharedMemoryBuffer<E>::deref(&self) -> &Self::Target
-impl<E: cu29_runtime::pool::ElementType> core::ops::deref::DerefMut for cu29_runtime::pool::CuSharedMemoryBuffer<E>
-pub fn cu29_runtime::pool::CuSharedMemoryBuffer<E>::deref_mut(&mut self) -> &mut Self::Target
-impl<E: cu29_runtime::pool::ElementType> cu29_runtime::pool::ArrayLike for cu29_runtime::pool::CuSharedMemoryBuffer<E>
-pub type cu29_runtime::pool::CuSharedMemoryBuffer<E>::Element = E
-impl<E: cu29_runtime::pool::ElementType> cu29_runtime::pool::CuPool<cu29_runtime::pool::CuSharedMemoryBuffer<E>> for cu29_runtime::pool::CuSharedMemoryPool<E>
-pub fn cu29_runtime::pool::CuSharedMemoryPool<E>::acquire(&self) -> core::option::Option<cu29_runtime::pool::CuHandle<cu29_runtime::pool::CuSharedMemoryBuffer<E>>>
-pub fn cu29_runtime::pool::CuSharedMemoryPool<E>::copy_from<O>(&self, from: &mut cu29_runtime::pool::CuHandle<O>) -> cu29_runtime::pool::CuHandle<cu29_runtime::pool::CuSharedMemoryBuffer<E>> where O: cu29_runtime::pool::ArrayLike<Element = E>
-impl<E: cu29_runtime::pool::ElementType> cu_bincode::enc::Encode for cu29_runtime::pool::CuSharedMemoryBuffer<E>
-pub fn cu29_runtime::pool::CuSharedMemoryBuffer<E>::encode<Enc: cu_bincode::enc::Encoder>(&self, encoder: &mut Enc) -> core::result::Result<(), cu_bincode::error::EncodeError>
-pub struct cu29_runtime::pool::CuSharedMemoryHandleDescriptor
-pub cu29_runtime::pool::CuSharedMemoryHandleDescriptor::element_type: cu29_runtime::pool::CuSharedMemoryElementType
-pub cu29_runtime::pool::CuSharedMemoryHandleDescriptor::len_elements: usize
-pub cu29_runtime::pool::CuSharedMemoryHandleDescriptor::marker: bool
-pub cu29_runtime::pool::CuSharedMemoryHandleDescriptor::offset_bytes: usize
-pub cu29_runtime::pool::CuSharedMemoryHandleDescriptor::path: alloc::string::String
-pub struct cu29_runtime::pool::CuSharedMemoryPool<E: cu29_runtime::pool::ElementType>
-impl<E: cu29_runtime::pool::ElementType + 'static> cu29_runtime::pool::CuSharedMemoryPool<E>
-pub fn cu29_runtime::pool::CuSharedMemoryPool<E>::new(id: &str, size: usize, elements_per_buffer: usize) -> cu29_traits::CuResult<alloc::sync::Arc<Self>>
-impl<E: cu29_runtime::pool::ElementType> cu29_runtime::pool::CuPool<cu29_runtime::pool::CuSharedMemoryBuffer<E>> for cu29_runtime::pool::CuSharedMemoryPool<E>
-pub fn cu29_runtime::pool::CuSharedMemoryPool<E>::acquire(&self) -> core::option::Option<cu29_runtime::pool::CuHandle<cu29_runtime::pool::CuSharedMemoryBuffer<E>>>
-pub fn cu29_runtime::pool::CuSharedMemoryPool<E>::copy_from<O>(&self, from: &mut cu29_runtime::pool::CuHandle<O>) -> cu29_runtime::pool::CuHandle<cu29_runtime::pool::CuSharedMemoryBuffer<E>> where O: cu29_runtime::pool::ArrayLike<Element = E>
-impl<E: cu29_runtime::pool::ElementType> cu29_runtime::pool::PoolMonitor for cu29_runtime::pool::CuSharedMemoryPool<E>
-pub fn cu29_runtime::pool::CuSharedMemoryPool<E>::buffer_size(&self) -> usize
-pub fn cu29_runtime::pool::CuSharedMemoryPool<E>::id(&self) -> arrayvec::array_string::ArrayString<64>
-pub fn cu29_runtime::pool::CuSharedMemoryPool<E>::space_left(&self) -> usize
-pub fn cu29_runtime::pool::CuSharedMemoryPool<E>::total_size(&self) -> usize
-pub struct cu29_runtime::pool::SharedHandleSerializationGuard
-impl core::ops::drop::Drop for cu29_runtime::pool::SharedHandleSerializationGuard
-pub fn cu29_runtime::pool::SharedHandleSerializationGuard::drop(&mut self)
 pub trait cu29_runtime::pool::ArrayLike: core::ops::deref::Deref<Target = [Self::Element]> + core::ops::deref::DerefMut + core::fmt::Debug + core::marker::Sync + core::marker::Send
 pub type cu29_runtime::pool::ArrayLike::Element: cu29_runtime::pool::ElementType
 impl<E: cu29_runtime::pool::ElementType + 'static> cu29_runtime::pool::ArrayLike for alloc::vec::Vec<E>
 pub type alloc::vec::Vec<E>::Element = E
-impl<E: cu29_runtime::pool::ElementType> cu29_runtime::pool::ArrayLike for cu29_runtime::pool::CuSharedMemoryBuffer<E>
-pub type cu29_runtime::pool::CuSharedMemoryBuffer<E>::Element = E
 pub trait cu29_runtime::pool::CuPool<T: cu29_runtime::pool::ArrayLike>: cu29_runtime::pool::PoolMonitor
 pub fn cu29_runtime::pool::CuPool::acquire(&self) -> core::option::Option<cu29_runtime::pool::CuHandle<T>>
 pub fn cu29_runtime::pool::CuPool::copy_from<O>(&self, from: &mut cu29_runtime::pool::CuHandle<O>) -> cu29_runtime::pool::CuHandle<T> where O: cu29_runtime::pool::ArrayLike<Element = <T as cu29_runtime::pool::ArrayLike>::Element>
-impl<E: cu29_runtime::pool::ElementType> cu29_runtime::pool::CuPool<cu29_runtime::pool::CuSharedMemoryBuffer<E>> for cu29_runtime::pool::CuSharedMemoryPool<E>
-pub fn cu29_runtime::pool::CuSharedMemoryPool<E>::acquire(&self) -> core::option::Option<cu29_runtime::pool::CuHandle<cu29_runtime::pool::CuSharedMemoryBuffer<E>>>
-pub fn cu29_runtime::pool::CuSharedMemoryPool<E>::copy_from<O>(&self, from: &mut cu29_runtime::pool::CuHandle<O>) -> cu29_runtime::pool::CuHandle<cu29_runtime::pool::CuSharedMemoryBuffer<E>> where O: cu29_runtime::pool::ArrayLike<Element = E>
 impl<T: cu29_runtime::pool::ArrayLike> cu29_runtime::pool::CuPool<T> for cu29_runtime::pool::CuHostMemoryPool<T>
 pub fn cu29_runtime::pool::CuHostMemoryPool<T>::acquire(&self) -> core::option::Option<cu29_runtime::pool::CuHandle<T>>
 pub fn cu29_runtime::pool::CuHostMemoryPool<T>::copy_from<O: cu29_runtime::pool::ArrayLike<Element = <T as cu29_runtime::pool::ArrayLike>::Element>>(&self, from: &mut cu29_runtime::pool::CuHandle<O>) -> cu29_runtime::pool::CuHandle<T>
@@ -2422,17 +2370,11 @@ pub fn cu29_runtime::pool::PoolMonitor::buffer_size(&self) -> usize
 pub fn cu29_runtime::pool::PoolMonitor::id(&self) -> arrayvec::array_string::ArrayString<64>
 pub fn cu29_runtime::pool::PoolMonitor::space_left(&self) -> usize
 pub fn cu29_runtime::pool::PoolMonitor::total_size(&self) -> usize
-impl<E: cu29_runtime::pool::ElementType> cu29_runtime::pool::PoolMonitor for cu29_runtime::pool::CuSharedMemoryPool<E>
-pub fn cu29_runtime::pool::CuSharedMemoryPool<E>::buffer_size(&self) -> usize
-pub fn cu29_runtime::pool::CuSharedMemoryPool<E>::id(&self) -> arrayvec::array_string::ArrayString<64>
-pub fn cu29_runtime::pool::CuSharedMemoryPool<E>::space_left(&self) -> usize
-pub fn cu29_runtime::pool::CuSharedMemoryPool<E>::total_size(&self) -> usize
 impl<T: cu29_runtime::pool::ArrayLike> cu29_runtime::pool::PoolMonitor for cu29_runtime::pool::CuHostMemoryPool<T>
 pub fn cu29_runtime::pool::CuHostMemoryPool<T>::buffer_size(&self) -> usize
 pub fn cu29_runtime::pool::CuHostMemoryPool<T>::id(&self) -> arrayvec::array_string::ArrayString<64>
 pub fn cu29_runtime::pool::CuHostMemoryPool<T>::space_left(&self) -> usize
 pub fn cu29_runtime::pool::CuHostMemoryPool<T>::total_size(&self) -> usize
-pub fn cu29_runtime::pool::enable_shared_handle_serialization() -> cu29_runtime::pool::SharedHandleSerializationGuard
 pub fn cu29_runtime::pool::pools_statistics() -> smallvec::SmallVec<[(arrayvec::array_string::ArrayString<64>, usize, usize, usize); 16]>
 pub mod cu29_runtime::reflect
 pub use cu29_runtime::reflect::Reflect

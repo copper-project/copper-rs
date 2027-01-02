@@ -24,6 +24,9 @@ cu-linux-resources = { workspace = true, optional = true }
 embedded-io = "0.7.1"
 
 [dev-dependencies]
+cu29 = { path = "../../../core/cu29", version = "~1.5.0-dev", default-features = false, features = [
+  "mmap",
+] }
 clap = { workspace = true }
 ctrlc = { workspace = true }
 rerun = { workspace = true }

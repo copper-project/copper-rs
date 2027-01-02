@@ -6,24 +6,32 @@ use bincode::{BorrowDecode, Decode, Encode};
 use cu29_traits::CuResult;
 use hashbrown::HashMap;
 use object_pool::{Pool, ReusableOwned};
+#[cfg(feature = "shared-memory")]
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use smallvec::SmallVec;
 use std::alloc::{Layout, alloc, dealloc};
+#[cfg(feature = "shared-memory")]
 use std::cell::Cell;
 #[cfg(feature = "remote-debug")]
 use std::cell::RefCell;
+#[cfg(feature = "shared-memory")]
 use std::cell::UnsafeCell;
 use std::fmt::Debug;
+#[cfg(feature = "shared-memory")]
 use std::fs::OpenOptions;
+#[cfg(feature = "shared-memory")]
 use std::marker::PhantomData;
 use std::mem::{align_of, size_of};
 use std::ops::{Deref, DerefMut};
+#[cfg(feature = "shared-memory")]
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
+#[cfg(feature = "shared-memory")]
 use memmap2::{MmapMut, MmapOptions};
+#[cfg(feature = "shared-memory")]
 use tempfile::NamedTempFile;
 
 type PoolID = ArrayString<64>;
@@ -110,20 +118,24 @@ pub trait ArrayLike: Deref<Target = [Self::Element]> + DerefMut + Debug + Sync +
     type Element: ElementType;
 }
 
+#[cfg(feature = "shared-memory")]
 thread_local! {
     static SHARED_HANDLE_SERIALIZATION_ENABLED: Cell<bool> = const { Cell::new(false) };
 }
 
+#[cfg(feature = "shared-memory")]
 pub struct SharedHandleSerializationGuard {
     previous: bool,
 }
 
+#[cfg(feature = "shared-memory")]
 impl Drop for SharedHandleSerializationGuard {
     fn drop(&mut self) {
         SHARED_HANDLE_SERIALIZATION_ENABLED.with(|enabled| enabled.set(self.previous));
     }
 }
 
+#[cfg(feature = "shared-memory")]
 pub fn enable_shared_handle_serialization() -> SharedHandleSerializationGuard {
     let previous = SHARED_HANDLE_SERIALIZATION_ENABLED.with(|enabled| {
         let previous = enabled.get();
@@ -133,6 +145,7 @@ pub fn enable_shared_handle_serialization() -> SharedHandleSerializationGuard {
     SharedHandleSerializationGuard { previous }
 }
 
+#[cfg(feature = "shared-memory")]
 fn shared_handle_serialization_enabled() -> bool {
     SHARED_HANDLE_SERIALIZATION_ENABLED.with(Cell::get)
 }
@@ -406,6 +419,7 @@ impl CuSharedMemoryElementType {
     }
 }
 
+#[cfg(feature = "shared-memory")]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CuSharedMemoryHandleDescriptor {
     #[serde(rename = "__cu_shm_handle__")]
@@ -416,6 +430,7 @@ pub struct CuSharedMemoryHandleDescriptor {
     pub element_type: CuSharedMemoryElementType,
 }
 
+#[cfg(feature = "shared-memory")]
 impl CuSharedMemoryHandleDescriptor {
     fn new(
         path: String,
@@ -433,12 +448,14 @@ impl CuSharedMemoryHandleDescriptor {
     }
 }
 
+#[cfg(feature = "shared-memory")]
 struct CuSharedMemoryRegion {
     path: PathBuf,
     mmap: UnsafeCell<MmapMut>,
     _backing_file: Option<NamedTempFile>,
 }
 
+#[cfg(feature = "shared-memory")]
 impl CuSharedMemoryRegion {
     fn create(byte_len: usize) -> CuResult<Arc<Self>> {
         let file = NamedTempFile::new()
@@ -491,6 +508,7 @@ impl CuSharedMemoryRegion {
     }
 }
 
+#[cfg(feature = "shared-memory")]
 impl Debug for CuSharedMemoryRegion {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CuSharedMemoryRegion")
@@ -503,11 +521,14 @@ impl Debug for CuSharedMemoryRegion {
 // Access to the mapped bytes is mediated through Copper handles and pool slot
 // leasing, so cross-thread aliasing follows the same external synchronization as
 // other mutable payload buffers.
+#[cfg(feature = "shared-memory")]
 unsafe impl Send for CuSharedMemoryRegion {}
 // SAFETY:
 // See `Send` rationale above.
+#[cfg(feature = "shared-memory")]
 unsafe impl Sync for CuSharedMemoryRegion {}
 
+#[cfg(feature = "shared-memory")]
 fn shared_region_cache() -> &'static Mutex<HashMap<PathBuf, std::sync::Weak<CuSharedMemoryRegion>>>
 {
     static CACHE: OnceLock<Mutex<HashMap<PathBuf, std::sync::Weak<CuSharedMemoryRegion>>>> =
@@ -515,16 +536,19 @@ fn shared_region_cache() -> &'static Mutex<HashMap<PathBuf, std::sync::Weak<CuSh
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+#[cfg(feature = "shared-memory")]
 fn cache_shared_region(region: Arc<CuSharedMemoryRegion>) {
     lock_unpoison(shared_region_cache()).insert(region.path.clone(), Arc::downgrade(&region));
 }
 
+#[cfg(feature = "shared-memory")]
 fn cached_shared_region(path: &Path) -> Option<Arc<CuSharedMemoryRegion>> {
     lock_unpoison(shared_region_cache())
         .get(path)
         .and_then(std::sync::Weak::upgrade)
 }
 
+#[cfg(feature = "shared-memory")]
 fn shared_slot_stride<E: ElementType>(len_elements: usize) -> usize {
     let raw_bytes = len_elements
         .checked_mul(size_of::<E>())
@@ -533,6 +557,7 @@ fn shared_slot_stride<E: ElementType>(len_elements: usize) -> usize {
     raw_bytes.div_ceil(alignment) * alignment
 }
 
+#[cfg(feature = "shared-memory")]
 #[derive(Debug)]
 pub struct CuSharedMemoryBuffer<E: ElementType> {
     region: Arc<CuSharedMemoryRegion>,
@@ -541,6 +566,7 @@ pub struct CuSharedMemoryBuffer<E: ElementType> {
     _marker: PhantomData<E>,
 }
 
+#[cfg(feature = "shared-memory")]
 impl<E: ElementType + 'static> CuSharedMemoryBuffer<E> {
     fn from_region(
         region: Arc<CuSharedMemoryRegion>,
@@ -597,6 +623,7 @@ impl<E: ElementType + 'static> CuSharedMemoryBuffer<E> {
     }
 }
 
+#[cfg(feature = "shared-memory")]
 impl<E: ElementType> Deref for CuSharedMemoryBuffer<E> {
     type Target = [E];
 
@@ -606,6 +633,7 @@ impl<E: ElementType> Deref for CuSharedMemoryBuffer<E> {
     }
 }
 
+#[cfg(feature = "shared-memory")]
 impl<E: ElementType> DerefMut for CuSharedMemoryBuffer<E> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         let ptr = unsafe {
@@ -617,10 +645,12 @@ impl<E: ElementType> DerefMut for CuSharedMemoryBuffer<E> {
     }
 }
 
+#[cfg(feature = "shared-memory")]
 impl<E: ElementType> ArrayLike for CuSharedMemoryBuffer<E> {
     type Element = E;
 }
 
+#[cfg(feature = "shared-memory")]
 impl<E: ElementType> Encode for CuSharedMemoryBuffer<E> {
     fn encode<Enc: Encoder>(&self, encoder: &mut Enc) -> Result<(), EncodeError> {
         let len = self.len_elements as u64;
@@ -632,6 +662,7 @@ impl<E: ElementType> Encode for CuSharedMemoryBuffer<E> {
     }
 }
 
+#[cfg(feature = "shared-memory")]
 impl<E: ElementType + 'static> Decode<()> for CuSharedMemoryBuffer<E> {
     fn decode<D: Decoder<Context = ()>>(decoder: &mut D) -> Result<Self, DecodeError> {
         let len = <u64 as Decode<()>>::decode(decoder)? as usize;
@@ -981,6 +1012,7 @@ where
     }
 }
 
+#[cfg(feature = "shared-memory")]
 impl<U> Serialize for CuHandle<CuSharedMemoryBuffer<U>>
 where
     U: ElementType + Serialize + 'static,
@@ -1006,6 +1038,7 @@ where
     }
 }
 
+#[cfg(feature = "shared-memory")]
 impl<'de, U> Deserialize<'de> for CuHandle<CuSharedMemoryBuffer<U>>
 where
     U: ElementType + Deserialize<'de> + 'static,
@@ -1153,6 +1186,7 @@ impl<'de, U: ElementType + Decode<()> + 'static> BorrowDecode<'de, ()> for CuHan
     }
 }
 
+#[cfg(feature = "shared-memory")]
 impl<U: ElementType + Decode<()> + 'static> Decode<()> for CuHandle<CuSharedMemoryBuffer<U>> {
     fn decode<D: Decoder<Context = ()>>(decoder: &mut D) -> Result<Self, DecodeError> {
         let buffer = CuSharedMemoryBuffer::<U>::decode(decoder)?;
@@ -1160,6 +1194,7 @@ impl<U: ElementType + Decode<()> + 'static> Decode<()> for CuHandle<CuSharedMemo
     }
 }
 
+#[cfg(feature = "shared-memory")]
 impl<'de, U: ElementType + Decode<()> + 'static> BorrowDecode<'de, ()>
     for CuHandle<CuSharedMemoryBuffer<U>>
 {
@@ -1266,6 +1301,7 @@ impl<T: ArrayLike> CuPool<T> for CuHostMemoryPool<T> {
     }
 }
 
+#[cfg(feature = "shared-memory")]
 /// A pool of fixed-size shared-memory buffers that can be leased to a child
 /// process without copying the underlying bytes.
 pub struct CuSharedMemoryPool<E: ElementType> {
@@ -1275,6 +1311,7 @@ pub struct CuSharedMemoryPool<E: ElementType> {
     buffer_size: usize,
 }
 
+#[cfg(feature = "shared-memory")]
 impl<E: ElementType + 'static> CuSharedMemoryPool<E> {
     pub fn new(id: &str, size: usize, elements_per_buffer: usize) -> CuResult<Arc<Self>> {
         let slot_stride = shared_slot_stride::<E>(elements_per_buffer.max(1));
@@ -1307,6 +1344,7 @@ impl<E: ElementType + 'static> CuSharedMemoryPool<E> {
     }
 }
 
+#[cfg(feature = "shared-memory")]
 impl<E: ElementType> PoolMonitor for CuSharedMemoryPool<E> {
     fn id(&self) -> PoolID {
         self.id
@@ -1325,6 +1363,7 @@ impl<E: ElementType> PoolMonitor for CuSharedMemoryPool<E> {
     }
 }
 
+#[cfg(feature = "shared-memory")]
 impl<E: ElementType> CuPool<CuSharedMemoryBuffer<E>> for CuSharedMemoryPool<E> {
     fn acquire(&self) -> Option<CuHandle<CuSharedMemoryBuffer<E>>> {
         self.pool.try_pull_owned().map(|reusable| {

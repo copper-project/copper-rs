@@ -1,3 +1,8 @@
+//! Runtime generation for Copper applications. Select features through `cu29`.
+//! The `std` feature generates host support. The default `mmap` feature adds
+//! `with_log_path` and `with_unified_logger` to the generated builder.
+//! Use `with_logger` for a custom backend.
+
 #[cfg(feature = "clock-sync")]
 mod clock_sync;
 mod delivery;
@@ -43,7 +48,7 @@ mod constants;
 mod critical_updates;
 // The opt-out skips the checker, but Cargo still includes its dependencies.
 #[cfg(feature = "disable-critical-update-checks")]
-use {dirs as _, ureq as _};
+use {dirs as _, tempfile as _, ureq as _};
 mod resources;
 mod safety;
 mod static_config;

@@ -33,6 +33,7 @@ spin = { workspace = true }
 [dev-dependencies]
 log = { workspace = true }
 cu29 = { path = "../../../core/cu29", version = "~1.5.0-dev", default-features = false, features = [
+  "mmap",
   "log-level-info",
 ] }
 serde = { workspace = true }

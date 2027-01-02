@@ -39,7 +39,7 @@ unsafe impl Sync for Lease {}
 impl Lease {
     fn load(&self, ordering: Ordering) -> usize {
         let state = self.state.load(ordering);
-        #[cfg(all(test, feature = "std"))]
+        #[cfg(all(test, feature = "mmap"))]
         tests::lease_event(self, tests::LeaseEvent::Loaded(state));
         state
     }
@@ -53,10 +53,10 @@ impl Lease {
         success: Ordering,
         failure: Ordering,
     ) -> Result<usize, usize> {
-        #[cfg(all(test, feature = "std"))]
+        #[cfg(all(test, feature = "mmap"))]
         tests::lease_event(self, tests::LeaseEvent::BeforeCompareExchange);
         let result = self.state.compare_exchange(current, new, success, failure);
-        #[cfg(all(test, feature = "std"))]
+        #[cfg(all(test, feature = "mmap"))]
         tests::lease_event(self, tests::LeaseEvent::AfterCompareExchange);
         result
     }
@@ -1665,7 +1665,7 @@ impl<B: ByteStorage> Drop for ByteLogger<B> {
     }
 }
 
-#[cfg(all(test, feature = "std"))]
+#[cfg(all(test, feature = "mmap"))]
 mod tests {
     use super::*;
     use crate::{

@@ -131,7 +131,7 @@ impl<'a, M: ConfiguredMission, S: SectionStorage + 'static, L: UnifiedLogWrite<S
         }
     }
 
-    #[cfg(feature = "std")]
+    #[cfg(feature = "mmap")]
     pub fn with_unified_logger(
         self,
         logger: Arc<Mutex<cu29_unifiedlog::UnifiedLoggerWrite>>,
@@ -144,7 +144,7 @@ impl<'a, M: ConfiguredMission, S: SectionStorage + 'static, L: UnifiedLogWrite<S
         self.with_logger(logger)
     }
 
-    #[cfg(feature = "std")]
+    #[cfg(feature = "mmap")]
     /// Open one archive shared by all mission runs, using the app builder's slab size default.
     pub fn with_log_path(
         self,
@@ -349,7 +349,7 @@ impl<M: ConfiguredMission, S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 
     }
 }
 
-#[cfg(feature = "std")]
+#[cfg(feature = "mmap")]
 #[doc(hidden)]
 pub fn open_log(
     path: &std::path::Path,

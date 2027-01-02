@@ -21,7 +21,7 @@ debug = ["app", "cu29/rerun"]
 
 [dependencies]
 cu29 = { path = "../../core/cu29", version = "~1.5.0-dev", default-features = false, features = [
-  "std",
+  "mmap",
   "units",
 ] }
 bincode = { workspace = true }

@@ -22,6 +22,10 @@ required-features = ["safety-ids"]
 [package.metadata.copper-safety]
 scope = "bare-metal-no-std"
 
+[package.metadata.docs.rs]
+features = ["shared-memory", "mmap-writeback-stats", "mmap-fsync"]
+rustdoc-args = ["--cfg", "docsrs"]
+
 [dependencies]
 cu29-clock = { workspace = true }
 cu29-derive = { workspace = true }
@@ -70,7 +74,7 @@ self-describing-logs = [
 ]
 decode-catalog = ["std", "reflect", "cu29-value/decode-catalog"]
 logstream-verify = ["logstream", "cu29-logstream/verify-reconstruction"]
-default = ["std", "signal-handler", "textlogs", "units"]
+default = ["mmap", "signal-handler", "textlogs", "units"]
 defmt = [
   "dep:defmt",
   "cu29-log/defmt",
@@ -86,7 +90,7 @@ flat-copperlist-encoding = ["cu29-derive/flat-copperlist-encoding"]
 sysclock-perf = ["std", "cu29-runtime/sysclock-perf"]
 high-precision-limiter = ["std", "cu29-runtime/high-precision-limiter"]
 logstream = [
-  "std",
+  "mmap",
   "async-cl-io",
   "cu29-logstream/std",
   "cu29-derive/logstream",
@@ -104,12 +108,18 @@ reflect = [
   "cu29-traits/reflect",
   "cu29-units?/reflect",
 ]
-remote-debug = ["reflect", "cu29-runtime/remote-debug"]
+remote-debug = ["mmap", "reflect", "cu29-runtime/remote-debug"]
 async-cl-io = ["std", "cu29-derive/async-cl-io", "cu29-runtime/async-cl-io"]
 parallel-rt = ["std", "cu29-derive/parallel-rt", "cu29-runtime/parallel-rt"]
 rt-scheduling = ["std", "cu29-runtime/rt-scheduling"]
-mmap-writeback-stats = ["std", "cu29-runtime/mmap-writeback-stats"]
-mmap-fsync = ["std", "cu29-runtime/mmap-fsync", "cu29-unifiedlog/mmap-fsync"]
+## Exchange pool buffers between processes using mapped temporary files.
+shared-memory = ["std", "cu29-runtime/shared-memory"]
+## Enable the memory-mapped log reader and writer.
+mmap = ["std", "cu29-runtime/mmap", "cu29-derive/mmap", "cu29-unifiedlog/mmap"]
+## Sample Linux page-cache writeback for mapped logs.
+mmap-writeback-stats = ["mmap", "cu29-runtime/mmap-writeback-stats"]
+## Flush mapped ranges and synchronize files on section flush.
+mmap-fsync = ["mmap", "cu29-runtime/mmap-fsync", "cu29-unifiedlog/mmap-fsync"]
 # Install a heap-allocation-counting global allocator (cu29-runtime side) and
 # emit per-task allocation scopes around every lifecycle step (cu29-derive
 # side). With this feature off, `cu29-derive` skips the scope codegen entirely,
@@ -120,6 +130,7 @@ memory_monitoring = [
   "cu29-runtime/memory_monitoring",
   "cu29-derive/memory_monitoring",
 ]
+## Enable standard library support without choosing a file backend.
 std = [
   "cu29-logstream?/std",
   "rayon",

@@ -30,6 +30,9 @@ std = ["cu29/std", "cu-serial/std"]
 cu29-build = { workspace = true }
 
 [dev-dependencies]
+cu29 = { path = "../../../core/cu29", version = "~1.5.0-dev", default-features = false, features = [
+  "mmap",
+] }
 cu-linux-resources = { workspace = true, features = ["serial-rts"] }
 cu-serial-bridge = { workspace = true }
 bincode = { workspace = true }
