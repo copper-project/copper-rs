@@ -29,8 +29,8 @@ impl<const S: usize> CuSrcTask for DoraSource<S> {
 
     fn process(&mut self, ctx: &CuContext, new_msg: &mut Self::Output<'_>) -> CuResult<()> {
         new_msg.tov = Tov::Time(ctx.now());
-        let buffer = self.pool.acquire().unwrap();
-        buffer.lock().unwrap()[42] = 42;
+        let mut buffer = self.pool.acquire().unwrap();
+        buffer.with_inner_mut(|bytes| bytes[42] = 42);
         new_msg.set_payload(DoraPayload(buffer));
         Ok(())
     }
@@ -55,7 +55,7 @@ impl<const S: usize> CuSinkTask for DoraSink<S> {
 
     fn process(&mut self, _ctx: &CuContext, input: &Self::Input<'_>) -> CuResult<()> {
         let incoming = input.payload().unwrap();
-        assert_eq!(incoming.0.lock().unwrap()[42], 42);
+        assert_eq!(incoming.0[42], 42);
         Ok(())
     }
 }

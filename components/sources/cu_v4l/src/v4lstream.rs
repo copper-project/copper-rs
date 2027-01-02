@@ -226,20 +226,24 @@ impl Stream for CuV4LStream {
 
 impl CaptureStream<'_> for CuV4LStream {
     fn queue(&mut self, index: usize) -> io::Result<()> {
-        let buffer_handle = self.pool.acquire().unwrap();
-        self.arena[index] = (Metadata::default(), Some(buffer_handle.clone()));
+        self.arena[index].1 = None;
+        let mut buffer_handle = self
+            .pool
+            .acquire()
+            .ok_or_else(|| io::Error::other("V4L capture pool exhausted"))?;
         let mut v4l2_buf = buffer_handle.with_inner_mut(|inner| {
             let destination: &mut [u8] = inner;
 
             v4l2_buffer {
                 index: index as u32,
                 m: v4l2_buffer__bindgen_ty_1 {
-                    userptr: destination.as_ptr() as std::os::raw::c_ulong,
+                    userptr: destination.as_mut_ptr() as std::os::raw::c_ulong,
                 },
                 length: destination.len() as u32,
                 ..self.buffer_desc()
             }
         });
+        self.arena[index] = (Metadata::default(), Some(buffer_handle));
         // SAFETY: ioctl expects a valid fd and a mutable v4l2_buffer pointer.
         unsafe {
             v4l2::ioctl(

@@ -92,7 +92,7 @@ impl CuSrcTask for ImageSrcTask {
     }
 
     fn process(&mut self, ctx: &CuContext, output: &mut Self::Output<'_>) -> CuResult<()> {
-        let handle = self
+        let mut handle = self
             .pool
             .acquire()
             .ok_or(CuError::from("Failed to acquire buffer from pool"))?;

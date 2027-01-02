@@ -696,19 +696,19 @@ impl CuSrcTask for MandelbrotStripeSource {
 
         let z_re = self
             .z_re_pool
-            .acquire()
+            .acquire_mutable()
             .ok_or_else(|| CuError::from("mandelbrot z_re pool exhausted"))?;
         let z_im = self
             .z_im_pool
-            .acquire()
+            .acquire_mutable()
             .ok_or_else(|| CuError::from("mandelbrot z_im pool exhausted"))?;
         let escape_iter = self
             .escape_pool
-            .acquire()
+            .acquire_mutable()
             .ok_or_else(|| CuError::from("mandelbrot escape pool exhausted"))?;
         let pixels_rgb = self
             .pixels_pool
-            .acquire()
+            .acquire_mutable()
             .ok_or_else(|| CuError::from("mandelbrot rgb pool exhausted"))?;
 
         z_re.with_inner_mut(|inner| inner.fill(0.0));
