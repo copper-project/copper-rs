@@ -1617,6 +1617,15 @@ type OpenMission = Box<
     ) -> (DebugRpcResponse, distributed::Dispatch),
 >;
 
+// Compare function item types, never function addresses. Only the standard
+// extractor has the timestamp semantics stored by the log reader.
+fn recorded_index_policy<P: CopperListTuple + 'static, TF: 'static>(
+    create_index: bool,
+) -> Option<bool> {
+    let standard = crate::simulation::recorded_copperlist_timestamp::<P>;
+    (std::any::TypeId::of::<TF>() == std::any::Any::type_id(&standard)).then_some(create_index)
+}
+
 struct ReplayHandler<App, P, CB, TF, S, L>
 where
     App: CuSimApplication<S, L> + ReflectTaskIntrospection + CurrentRuntimeCopperList<P>,
@@ -1636,6 +1645,7 @@ where
     event_publishers: Arc<EventPublishers>,
     build_callback: CB,
     time_of: TF,
+    recorded_index: Option<bool>,
     sessions: HashMap<String, SessionState<App, P, CB, TF, S, L>>,
     groups: distributed::Groups,
     missions: HashMap<&'static str, OpenMission>,
@@ -1791,6 +1801,22 @@ where
         })
     }
 
+    /// Reuse replay indexes and optionally save them beside the logs on open.
+    ///
+    /// The server operator controls writes. Clients cannot request them over RPC.
+    /// This setting overrides the distributed builder and applies to single-log
+    /// sessions using [`crate::simulation::recorded_copperlist_timestamp`] directly.
+    /// Custom timestamp extractors, including wrappers and function pointers,
+    /// continue to scan the log to preserve their time semantics.
+    pub fn with_recorded_index(mut self, create_index: bool) -> Self
+    where
+        TF: 'static,
+    {
+        self.handler.groups.create_index = Some(create_index);
+        self.handler.recorded_index = recorded_index_policy::<P, TF>(create_index);
+        self
+    }
+
     /// Enable distributed.* requests. The factory maps a client-supplied log root
     /// to a builder with the server's manifest, inventory and registered app types.
     /// Validate the root here if access should be restricted.
@@ -1913,7 +1939,7 @@ where
             .insert(subsystem.to_owned(), paths.base.clone());
         self.handler.groups.local.insert(
             subsystem.to_owned(),
-            Box::new(move |participant, request, next| {
+            Box::new(move |participant, request, next, create_index| {
                 let mut handler = ReplayHandler::<A, T, C, F, Storage, Log>::new(
                     paths.clone(),
                     info.clone(),
@@ -1921,6 +1947,7 @@ where
                     callback.clone(),
                     time_of.clone(),
                 );
+                handler.recorded_index = recorded_index_policy::<T, F>(create_index);
                 handler.next_session_id = next;
                 let response = handler.handle_session_open(
                     request.request_id.clone(),
@@ -2237,6 +2264,7 @@ where
             event_publishers,
             build_callback,
             time_of,
+            recorded_index: None,
             sessions: HashMap::new(),
             groups: distributed::Groups::default(),
             missions: HashMap::new(),
@@ -2500,7 +2528,10 @@ where
             clock_mock,
             self.build_callback.clone(),
             self.time_of.clone(),
-            parsed.cache_cap,
+            crate::debug::DebugLogOptions {
+                cache_cap: parsed.cache_cap,
+                recorded_index: self.recorded_index,
+            },
             &mut report_progress,
         );
 

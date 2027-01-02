@@ -22,18 +22,18 @@ pub(super) fn plan(root: &Path) -> CuResult<DistributedReplayBuilder> {
     Ok(DistributedReplayPlan::builder("multi_copper.ron")?
         .discover_logs_under(root)?
         .register_debug::<Controller>(drones)?
-        .project::<default::CuStampedDataSet, _>(drones, |cl| {
+        .project_cached::<default::CuStampedDataSet, _>(drones, "drone-show/sighting/v1", |cl| {
             let obs = cl.msgs.get_traffic_output_1().payload()?;
             let election = cl.msgs.get_consensus_output_2().payload();
             Some(Sighting {
-                position: obs.motion.metres(),
+                position_m: obs.motion.metres().to_array(),
                 tick: obs.tick,
                 term: election.map_or(0, |vote| vote.term),
                 leader: election.and_then(|vote| vote.leader),
             })
         })?
         .register_debug::<crate::link::GroundReplay>(ground)?
-        .project::<crate::link::GroundData, _>(ground, |cl| {
+        .project_cached::<crate::link::GroundData, _>(ground, "drone-show/membership/v1", |cl| {
             cl.msgs.get_zenoh_rx_membership().payload().copied()
         })?
         .inventory(Inventory::Declared))
@@ -50,7 +50,7 @@ fn drone_replay(id: u32) -> CuResult<(Controller, RobotClock, RobotClockMock)> {
     Ok((app, clock, mock))
 }
 
-pub fn serve() -> CuResult<()> {
+pub fn serve(create_index: bool) -> CuResult<()> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("logs");
     cu29::replay::ensure_log_family_exists(&dir.join("ground-0.copper"))
         .map_err(|err| err.add_cause("Run `just record` first"))?;
@@ -72,6 +72,7 @@ pub fn serve() -> CuResult<()> {
             callback,
             cu29::simulation::recorded_copperlist_timestamp,
         )?
+        .with_recorded_index(create_index)
         .with_distributed_log_root(&root)
         .with_local_replay::<Controller, _, _, _, NoopSectionStorage, NoopLogger, _>(
             |participant, _| drone_replay(participant.instance_id),
@@ -103,9 +104,10 @@ pub fn serve() -> CuResult<()> {
     server.serve_until_stopped()
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, cu29::bincode::Encode, cu29::bincode::Decode)]
+#[bincode(crate = "cu29::bincode")]
 struct Sighting {
-    position: Vec3,
+    position_m: [f32; 3],
     tick: u64,
     term: u64,
     leader: Option<u8>,
@@ -156,7 +158,7 @@ impl Formation {
         } else {
             [185, 194, 245]
         };
-        Some((sample.position - Vec3::Y * PAD_Y, color))
+        Some((Vec3::from_array(sample.position_m) - Vec3::Y * PAD_Y, color))
     }
 }
 
@@ -213,7 +215,7 @@ mod tests {
     fn departures_override_leadership_and_keep_separate_ground_slots() {
         let mut frame = Formation::new();
         let leader = Sighting {
-            position: Vec3::ZERO,
+            position_m: [0.; 3],
             tick: 12,
             term: 1,
             leader: Some(3),
@@ -242,7 +244,7 @@ mod tests {
     fn stopped_cursor_expires_against_the_show_and_a_new_term_supersedes_it() {
         let mut frame = Formation::new();
         let old = Sighting {
-            position: Vec3::ZERO,
+            position_m: [0.; 3],
             tick: 1,
             term: 1,
             leader: Some(3),

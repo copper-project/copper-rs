@@ -189,6 +189,7 @@ fn navigate_show() -> CuResult<()> {
 }
 
 /// Run with `cargo test -r -p cu-drone-show --features resim profile_show_index -- --ignored --nocapture`.
+/// Set `CU_SHOW_LOGS` to select a recording and `CU_SHOW_CREATE_INDEX=1` to persist indexes.
 #[cfg(feature = "resim")]
 #[test]
 #[ignore = "requires a complete show in logs/"]
@@ -196,17 +197,23 @@ fn profile_show_index() -> CuResult<()> {
     use std::time::Instant;
 
     with_radio_stack(|| {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("logs");
+        let root = std::env::var_os("CU_SHOW_LOGS")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("logs"));
+        let create = std::env::var("CU_SHOW_CREATE_INDEX").as_deref() == Ok("1");
         let start = Instant::now();
-        let builder = resim::plan(&root)?;
+        let builder = resim::plan(&root)?.create_index(create);
         let discovered = Instant::now();
-        let session = builder.open_debug(Coverage::Strict)?;
+        let mut session = builder.open_debug(Coverage::Strict)?;
+        let opened = Instant::now();
         eprintln!(
-            "Discovery {:?}, indexing {:?}",
+            "Discovery {:?}, indexing {:?}, open {:?}",
             discovered - start,
-            discovered.elapsed()
+            opened - discovered,
+            opened - start
         );
-        std::hint::black_box(&session);
+        session.goto_cl(&Participant::new("drone", 42), 3)?;
+        assert_eq!(session.frontier().unwrap().participants.len(), COUNT + 1);
         Ok(())
     })
 }
