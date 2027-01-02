@@ -84,16 +84,18 @@ pub fn decode_telemetry_packet(payload: u16) -> DShotTelemetry {
         return DShotTelemetry::Erpm(0);
     }
 
-    let t = ((payload >> 8) & 0xF) as u8; // EDT type (if any)
+    // EDT type (if any). An odd type is always an eRPM frame, see
+    // https://github.com/bird-sanctuary/extended-dshot-telemetry
+    let t = ((payload >> 8) & 0xF) as u8;
     let value = (payload & 0xFF) as u8;
 
     match t {
         0x02 => DShotTelemetry::Temp(value),
         0x04 => DShotTelemetry::Voltage(value),
-        0x08 => DShotTelemetry::Amps(value),
-        0x0a => DShotTelemetry::Debug1(value),
-        0x0c => DShotTelemetry::Debug2(value),
-        0x0d => DShotTelemetry::Debug3(value),
+        0x06 => DShotTelemetry::Amps(value),
+        0x08 => DShotTelemetry::Debug1(value),
+        0x0a => DShotTelemetry::Debug2(value),
+        0x0c => DShotTelemetry::Debug3(value),
         0x0e => DShotTelemetry::Event(value),
         _ => {
             // This is a regular eRPM response
@@ -138,5 +140,40 @@ mod tests {
 
         let decoded = decode_telemetry_packet(payload.unwrap());
         assert_eq!(decoded, DShotTelemetry::Erpm(0))
+    }
+
+    #[test]
+    fn test_edt_frames_decode_by_prefix() {
+        for (payload, expected) in [
+            (0x219, DShotTelemetry::Temp(25)),
+            (0x440, DShotTelemetry::Voltage(64)),
+            (0x60A, DShotTelemetry::Amps(10)),
+            (0x801, DShotTelemetry::Debug1(1)),
+            (0xA02, DShotTelemetry::Debug2(2)),
+            (0xC03, DShotTelemetry::Debug3(3)),
+            (0xE04, DShotTelemetry::Event(4)),
+        ] {
+            assert_eq!(decode_telemetry_packet(payload), expected, "{payload:#05x}");
+        }
+    }
+
+    #[test]
+    fn test_normalized_erpm_frames_decode_for_every_exponent() {
+        // A normalized eRPM frame has the top mantissa bit set, here a mantissa of 300.
+        for (exp, erpm) in [
+            (1, 65535),
+            (2, 50000),
+            (3, 25000),
+            (4, 12500),
+            (5, 6250),
+            (6, 3125),
+            (7, 1563),
+        ] {
+            assert_eq!(
+                decode_telemetry_packet((exp << 9) | 300),
+                DShotTelemetry::Erpm(erpm),
+                "exponent {exp}"
+            );
+        }
     }
 }
