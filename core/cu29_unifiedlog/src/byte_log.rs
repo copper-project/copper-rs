@@ -169,6 +169,14 @@ pub trait ByteRegion: Send + Sync {
     }
     fn read(&self, offset: u64, bytes: &mut [u8]) -> CuResult<()>;
     fn write(&mut self, offset: u64, bytes: &[u8]) -> CuResult<()>;
+    #[cfg(all(feature = "uring", target_os = "linux"))]
+    fn write_shared(
+        &mut self,
+        offset: u64,
+        bytes: &bincode::enc::write::SharedBytes,
+    ) -> CuResult<()> {
+        self.write(offset, bytes.as_ref())
+    }
     fn flush(&mut self) -> CuResult<()>;
     fn commit(&mut self) -> CuResult<()> {
         self.flush()
@@ -221,6 +229,23 @@ struct RegionWriter<'a, R> {
     limit: u64,
 }
 impl<R: ByteRegion> Writer for RegionWriter<'_, R> {
+    #[cfg(all(feature = "uring", target_os = "linux"))]
+    fn write_shared(
+        &mut self,
+        bytes: &bincode::enc::write::SharedBytes,
+    ) -> Result<(), EncodeError> {
+        let end = self
+            .position
+            .checked_add(bytes.as_ref().len() as u64)
+            .filter(|end| *end <= self.limit)
+            .ok_or(EncodeError::UnexpectedEnd)?;
+        self.region
+            .write_shared(self.position, bytes)
+            .map_err(encode_error)?;
+        self.position = end;
+        Ok(())
+    }
+
     fn write(&mut self, bytes: &[u8]) -> Result<(), EncodeError> {
         let end = self
             .position

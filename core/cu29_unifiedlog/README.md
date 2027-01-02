@@ -10,6 +10,9 @@ the same log container format in another project.
 
 - `std` enables standard library support without selecting a file backend.
 - `mmap` (default) enables `std` and the memory-mapped reader and writer.
+- `uring` enables the experimental Linux io_uring writer. Select
+  `--no-default-features --features uring` to write without `memmap2`.
+  Keep `mmap` enabled to read the file in the same application.
 - `mmap-fsync` enables `mmap` and synchronizes mapped files on section flush.
 - `mmap-writeback-stats` enables `mmap` and samples Linux page-cache writeback.
 - `multi-build-log-append` records new boot metadata when appending across builds after reset.

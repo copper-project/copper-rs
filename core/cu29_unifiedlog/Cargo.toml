@@ -14,7 +14,7 @@ homepage.workspace = true
 repository.workspace = true
 
 [package.metadata.docs.rs]
-features = ["mmap-writeback-stats", "mmap-fsync"]
+features = ["uring", "mmap-writeback-stats", "mmap-fsync"]
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
@@ -31,6 +31,7 @@ portable-atomic = { version = "1.11", default-features = false, features = [
 libc = { workspace = true, optional = true }
 heapless = { workspace = true, optional = true }
 linux-raw-sys = { version = "0.12", optional = true }
+io-uring = { version = "0.7.17", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", optional = true, features = [
@@ -60,3 +61,5 @@ mmap = ["std", "dep:memmap2", "dep:windows-sys"]
 mmap-writeback-stats = ["mmap", "dep:libc", "dep:linux-raw-sys", "dep:heapless"]
 ## Flush mapped ranges and synchronize files on section flush.
 mmap-fsync = ["mmap"]
+## Write a growing file with Linux io_uring and direct I/O.
+uring = ["std", "dep:io-uring", "dep:libc"]
