@@ -1,6 +1,6 @@
-//! Experimental Linux grow-only writer. Full pages of bulk encoder output
-//! bypass the page cache. Headers, short writes and partial pages use buffered
-//! positional writes to the same growing file. All offsets are absolute.
+//! Experimental Linux grow-only writer. Aligned bulk writes bypass the page
+//! cache. Misaligned shared pages use buffered io_uring without staging.
+//! Headers, short writes and partial pages use buffered positional writes.
 
 use crate::byte_log::{ByteLogger, ByteRegion, ByteStorage, publish_main};
 use crate::slab::{publish_slab_family, slab_path};
@@ -129,7 +129,10 @@ impl DirectFile {
 
 #[derive(Default, Clone, Copy, Debug)]
 pub struct WriteStats {
+    /// Bytes submitted directly from retained owners across both descriptors.
     pub shared_bytes: u64,
+    /// Subset of shared bytes that used the page cache due to memory alignment.
+    pub buffered_shared_bytes: u64,
     pub staged_bytes: u64,
     pub growth: GrowthStats,
 }
@@ -238,6 +241,7 @@ impl Queue {
 
     fn push(
         &mut self,
+        buffered: &File,
         offset: u64,
         source: Source<'_>,
         range: std::ops::Range<usize>,
@@ -255,9 +259,15 @@ impl Queue {
         let fd = types::Fd(direct.file.as_raw_fd());
         let bytes = &source.bytes()[range];
         let len = bytes.len() as u32;
-        let entry = if let Source::Shared(owner) = source
-            && (bytes.as_ptr() as usize).is_multiple_of(direct.memory_alignment)
-        {
+        let entry = if let Source::Shared(owner) = source {
+            // A variable-length record prefix can put the first full file page
+            // at an unaligned address even for a page-aligned camera buffer.
+            let fd = if (bytes.as_ptr() as usize).is_multiple_of(direct.memory_alignment) {
+                fd
+            } else {
+                self.stats.buffered_shared_bytes += u64::from(len);
+                types::Fd(buffered.as_raw_fd())
+            };
             slot.owner = Some(owner.clone());
             self.stats.shared_bytes += u64::from(len);
             opcode::Write::new(fd, bytes.as_ptr(), len)
@@ -272,7 +282,7 @@ impl Queue {
         }
         .user_data(id as u64);
         // SAFETY: the slot owns the immutable source or registered staging
-        // buffer up to the matching CQE. The queue owns the direct descriptor.
+        // buffer up to the matching CQE. Both descriptors outlive all submissions.
         unsafe { self.ring.submission().push(&entry) }
             .map_err(|_| io::Error::other("io_uring submission queue full"))?;
         slot.expected = len;
@@ -300,8 +310,9 @@ impl Drop for Queue {
 }
 
 struct LogFile {
-    buffered: File,
+    // Drain queued writes before closing the buffered descriptor.
     queue: Mutex<Queue>,
+    buffered: File,
 }
 
 pub struct UringStorage {
@@ -463,7 +474,12 @@ impl UringRegion {
             let mut pos = head;
             while pos < end {
                 let n = (end - pos).min(CHUNK);
-                queue.push(absolute + pos as u64, source, pos..pos + n)?;
+                queue.push(
+                    &self.file.buffered,
+                    absolute + pos as u64,
+                    source,
+                    pos..pos + n,
+                )?;
                 pos += n;
             }
             Ok(())
@@ -680,7 +696,12 @@ mod tests {
             // Force EBADF at completion without touching the mapped header.
             queue.direct.file = File::open(&path).unwrap();
             queue
-                .push(PAGE as u64, Source::Borrowed(&[0; PAGE]), 0..PAGE)
+                .push(
+                    &monitor.0.buffered,
+                    PAGE as u64,
+                    Source::Borrowed(&[0; PAGE]),
+                    0..PAGE,
+                )
                 .unwrap();
         }
         assert!(logger.close().is_err());
