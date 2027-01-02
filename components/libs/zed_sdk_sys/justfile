@@ -7,15 +7,13 @@ _require-sdk:
 	#!/usr/bin/env bash
 	set -euo pipefail
 
-	if [[ -d /usr/local/zed/include && -d /usr/local/zed/lib ]]; then
-		exit 0
-	fi
+	for root in /usr/local/zed /opt/zed-sdk /opt/zed; do
+		if [[ -d "$root/include" && -d "$root/lib" ]]; then
+			exit 0
+		fi
+	done
 
-	if [[ -d /opt/zed-sdk/include && -d /opt/zed-sdk/lib ]]; then
-		exit 0
-	fi
-
-	echo "Missing ZED SDK install under /usr/local/zed or /opt/zed-sdk" >&2
+	echo "Missing ZED SDK install under /usr/local/zed, /opt/zed-sdk, or /opt/zed" >&2
 	exit 1
 
 build:
