@@ -7,6 +7,8 @@ use crate::debug::{
 use cu29_clock::CuTime;
 use cu29_traits::CuMsgOrigin;
 use std::any::{Any, TypeId};
+use std::sync::mpsc;
+use std::thread;
 
 /// How a positioned participant can reconstruct task state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,11 +89,14 @@ struct Delivery {
 
 type ProjectionExtractor = dyn Fn(&dyn Any) -> Option<Box<dyn Any + Send + Sync>> + Send + Sync;
 type StartReplay = fn(&Track) -> CuResult<Box<dyn LocalReplay>>;
+// The live replay app in Track can be !Send. Move just the decoded index
+// across threads and attach the empty replay slot on the caller.
+type FinishTrack = Box<dyn FnOnce() -> Track + Send>;
 pub(super) type DebugFactory = fn(
     DistributedReplayAssignment,
     LogIndexPlan,
     &mut dyn FnMut(LogIndexProgress),
-) -> CuResult<Track>;
+) -> CuResult<FinishTrack>;
 
 #[derive(Clone)]
 pub(super) struct Projection {
@@ -160,7 +165,7 @@ pub(super) fn index_participant<App>(
     assignment: DistributedReplayAssignment,
     plan: LogIndexPlan,
     progress: &mut dyn FnMut(LogIndexProgress),
-) -> CuResult<Track>
+) -> CuResult<FinishTrack>
 where
     App: CuDistributedReplayApplication<NoopSectionStorage, NoopLogger> + 'static,
 {
@@ -173,7 +178,9 @@ where
     {
         return Err("Projection dataset does not match registered subsystem".into());
     }
-    if !assignment.log.effective_config_ron.is_empty() {
+    // Only registered log codecs consume the global configuration. Those
+    // registrations always use the serial path.
+    if !assignment.registration.parallel_index && !assignment.log.effective_config_ron.is_empty() {
         crate::logcodec::set_effective_config_ron::<App::RecordedDataSet>(
             &assignment.log.effective_config_ron,
         );
@@ -220,10 +227,12 @@ where
         )
         .into());
     }
-    Ok(Track {
+    #[cfg(feature = "clock-sync")]
+    let clocks = crate::clock_sync::load_clock_sync_records(&assignment.log.base_path)?;
+    Ok(Box::new(move || Track {
         projected,
         #[cfg(feature = "clock-sync")]
-        clocks: crate::clock_sync::load_clock_sync_records(&assignment.log.base_path)?,
+        clocks,
         assignment,
         sections: sections.into(),
         recovery: Arc::new(recovery),
@@ -236,7 +245,7 @@ where
         inspect_recorded: crate::remote_debug::inspect_recorded::<App::RecordedDataSet>,
         start: start::<App>,
         replay: None,
-    })
+    }))
 }
 
 impl Track {
@@ -408,6 +417,8 @@ pub struct DistributedDebugSession {
 
 impl DistributedReplayBuilder {
     /// Validate the inventory and index local times and deliveries in log order.
+    /// Independent participants can be indexed by up to four workers. Any
+    /// registration with a custom log codec keeps the entire scan serial.
     pub fn open_debug(self, coverage: Coverage) -> CuResult<DistributedDebugSession> {
         self.open_debug_with_progress(coverage, |_| {})
     }
@@ -417,7 +428,9 @@ impl DistributedReplayBuilder {
         coverage: Coverage,
         progress: impl FnMut(LogIndexProgress),
     ) -> CuResult<DistributedDebugSession> {
-        let session = DistributedDebugSession::open(self.resolve(coverage)?, coverage, progress)?;
+        let available = thread::available_parallelism().map_or(1, usize::from);
+        let session =
+            DistributedDebugSession::open(self.resolve(coverage)?, coverage, available, progress)?;
         if coverage == Coverage::Strict
             && let Some(delivery) = session.unresolved().next()
         {
@@ -427,38 +440,134 @@ impl DistributedReplayBuilder {
     }
 }
 
-impl DistributedDebugSession {
-    fn open(
-        selection: DistributedReplaySelection,
-        _coverage: Coverage,
-        mut progress: impl FnMut(LogIndexProgress),
-    ) -> CuResult<Self> {
-        let mut tracks = BTreeMap::new();
-        let mut senders = BTreeMap::new();
-        let assignments = selection.plan.assignments;
-        let plans = assignments
-            .iter()
-            .map(|a| plan_log_index(&a.log.base_path, RunSelection::All))
-            .collect::<CuResult<Vec<_>>>()?;
-        let total_bytes = plans
-            .iter()
-            .fold(0u64, |sum, p| sum.saturating_add(p.total_bytes));
-        let mut bytes = 0u64;
-        let mut entries = 0;
-        for (assignment, plan) in assignments.into_iter().zip(plans) {
-            let name = Participant::new(&assignment.subsystem_id, assignment.instance_id);
-            let key = (assignment.log.subsystem_code(), assignment.instance_id);
-            senders.insert(key, name.clone());
-            let size = plan.total_bytes;
-            let track = (assignment.registration.debug_factory)(assignment, plan, &mut |local| {
+fn index_workers(assignments: &[DistributedReplayAssignment], available: usize) -> usize {
+    if assignments.iter().all(|a| a.registration.parallel_index) {
+        available.min(assignments.len()).clamp(1, 4)
+    } else {
+        1
+    }
+}
+
+enum IndexEvent {
+    Progress(LogIndexProgress),
+    Finished(CuResult<FinishTrack>),
+}
+
+fn index_queue(
+    queue: Vec<(DistributedReplayAssignment, LogIndexPlan)>,
+    tx: mpsc::SyncSender<IndexEvent>,
+) {
+    for (assignment, plan) in queue {
+        // A later log can have thousands of sections while the caller is
+        // reading an earlier log. Coalesce updates under pressure, retaining
+        // the final one before delivering this participant's result.
+        let mut pending = None;
+        let result = (assignment.registration.debug_factory)(assignment, plan, &mut |local| {
+            pending = tx
+                .try_send(IndexEvent::Progress(local))
+                .err()
+                .map(|_| local);
+        });
+        if let Some(last) = pending
+            && tx.send(IndexEvent::Progress(last)).is_err()
+        {
+            return;
+        }
+        let failed = result.is_err();
+        if tx.send(IndexEvent::Finished(result)).is_err() || failed {
+            return;
+        }
+    }
+}
+
+fn index_tracks(
+    assignments: Vec<DistributedReplayAssignment>,
+    workers: usize,
+    mut progress: impl FnMut(LogIndexProgress),
+) -> CuResult<Vec<Track>> {
+    let plans = assignments
+        .iter()
+        .map(|a| plan_log_index(&a.log.base_path, RunSelection::All))
+        .collect::<CuResult<Vec<_>>>()?;
+    let total_bytes = plans
+        .iter()
+        .fold(0u64, |sum, p| sum.saturating_add(p.total_bytes));
+    let mut bytes = 0u64;
+    let mut entries = 0;
+    let mut tracks = Vec::with_capacity(assignments.len());
+    let mut jobs = assignments.into_iter().zip(plans);
+    thread::scope(|scope| {
+        let mut receivers = Vec::new();
+        let count = jobs.len();
+        if workers > 1 {
+            // Each worker owns its queue. Even when later participants fill their
+            // channels the next expected participant can always make progress.
+            let mut queues: Vec<Vec<_>> = (0..workers).map(|_| Vec::new()).collect();
+            for (i, job) in jobs.by_ref().enumerate() {
+                queues[i % workers].push(job);
+            }
+            for queue in queues {
+                let (tx, rx) = mpsc::sync_channel(64);
+                receivers.push(rx);
+                thread::Builder::new()
+                    .name("cu-log-index".into())
+                    // Generated radio batches can exceed the default thread stack.
+                    .stack_size(32 * 1024 * 1024)
+                    .spawn_scoped(scope, move || index_queue(queue, tx))
+                    .map_err(|err| CuError::new_with_cause("Cannot start log index worker", err))?;
+            }
+        }
+        // Consume section updates and errors in the same order as a serial scan.
+        // The progress callback stays on the caller and need not be Send.
+        for i in 0..count {
+            let mut size = 0;
+            let mut report = |local: LogIndexProgress| {
+                size = local.total_bytes;
                 progress(LogIndexProgress {
                     scanned_bytes: bytes.saturating_add(local.scanned_bytes),
                     total_bytes,
                     indexed_entries: entries + local.indexed_entries,
                 });
-            })?;
+            };
+            let finish = if workers == 1 {
+                let (assignment, plan) = jobs.next().expect("one job per participant");
+                (assignment.registration.debug_factory)(assignment, plan, &mut report)?
+            } else {
+                loop {
+                    match receivers[i % workers]
+                        .recv()
+                        .map_err(|_| CuError::from("Log index worker stopped"))?
+                    {
+                        IndexEvent::Progress(local) => report(local),
+                        IndexEvent::Finished(result) => break result?,
+                    }
+                }
+            };
+            let track = finish();
             bytes = bytes.saturating_add(size);
             entries += track.ids.len();
+            tracks.push(track);
+        }
+        Ok(tracks)
+    })
+}
+
+impl DistributedDebugSession {
+    pub(super) fn open(
+        selection: DistributedReplaySelection,
+        _coverage: Coverage,
+        available: usize,
+        progress: impl FnMut(LogIndexProgress),
+    ) -> CuResult<Self> {
+        let mut tracks = BTreeMap::new();
+        let mut senders = BTreeMap::new();
+        let assignments = selection.plan.assignments;
+        let workers = index_workers(&assignments, available);
+        for track in index_tracks(assignments, workers, progress)? {
+            let assignment = &track.assignment;
+            let name = Participant::new(&assignment.subsystem_id, assignment.instance_id);
+            let key = (assignment.log.subsystem_code(), assignment.instance_id);
+            senders.insert(key, name.clone());
             tracks.insert(name, track);
         }
         Ok(Self {
@@ -947,6 +1056,8 @@ impl DistributedDebugSession {
 impl DistributedReplayBuilder {
     /// Extract a compact, application-defined value per recorded sample during
     /// offline indexing. A subsystem can project a struct of several signals.
+    /// Different participants may call the extractor concurrently. Each log is
+    /// visited in order, so keep the projection independent of other logs.
     pub fn project<P: CopperListTuple + 'static, T: Send + Sync + 'static>(
         mut self,
         subsystem: &str,

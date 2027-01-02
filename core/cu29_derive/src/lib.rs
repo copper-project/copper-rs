@@ -3481,9 +3481,14 @@ fn build_culist_erasedcumsgs(
         }
     }
     let refill = build_index_decoder(output_packs, distributed, decode_helpers, &batch_outputs);
+    // Generated codec helpers share state across instances of the same dataset.
+    let parallel_index = decode_helpers.iter().all(Option::is_none);
 
     parse_quote! {
         impl ErasedCuStampedDataSet for CuStampedDataSet {
+            fn supports_parallel_index() -> bool {
+                #parallel_index
+            }
             #refill
             fn visit_batch_samples(&self, visit: &mut dyn FnMut(usize, usize, Option<&cu29::CuMsgOrigin>)) {
                 #(#batches)*
