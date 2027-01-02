@@ -13,7 +13,7 @@ path = "../src/browser.rs"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = [
-  'cfg(feature, values("twin", "pursuit"))',
+  'cfg(feature, values("twin", "pursuit", "debug"))',
 ] }
 
 [lib]

@@ -31,3 +31,7 @@ web-dist start="keyframe":
 # Open the browser preview and serve it until Ctrl+C.
 web port="8084" start="keyframe": (web-dist start)
     python3 web/serve.py "{{port}}" "{{web_bundle}}"
+
+# Inspect the recorded race in Timetraveler.
+debug:
+    cargo run --features debug --bin cu-racing -- --debug-base copper/examples/cu_racing/debug/v1 --log-base "{{justfile_directory()}}/logs/racer.copper"

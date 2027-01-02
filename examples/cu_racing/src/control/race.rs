@@ -143,6 +143,47 @@ mod mpcc {
         }
     }
     impl Mpcc {
+        #[cfg(feature = "debug")]
+        pub(super) fn calibrations(
+            &self,
+            pose: Option<&VehicleState>,
+        ) -> CuResult<cu_rerun::Composition<'static>> {
+            use cu_rerun::{ContainerKind, horizontal, named_container};
+            use cu29::units::si::{f32::Velocity, velocity::meter_per_second};
+            let speed = pose.map(|p| {
+                [Velocity::new::<meter_per_second>(
+                    p.velocity.dot(p.rotation * bevy::math::Vec3::NEG_Z),
+                )]
+            });
+            let curves = crate::calibration::longitudinal_curves(crate::Responses::TABLE);
+            let curve = |id: &str, title: &str, pedal: usize| {
+                let line = &curves[pedal];
+                let mut value = Default::default();
+                let point = speed.as_ref().filter(|x| line.sample(x, &mut value));
+                line.view(
+                    cu_lut::PlotLabels {
+                        id,
+                        title,
+                        inputs: ["Speed"],
+                        output: "a",
+                    },
+                    speed.as_ref(),
+                    point.map(|_| &value),
+                )
+            };
+            Ok(named_container(
+                ContainerKind::Vertical,
+                "Race · Calibrations",
+                [
+                    self.model.tire_view(),
+                    horizontal([
+                        curve("braking", "Braking", 0),
+                        curve("acceleration", "Acceleration", 1),
+                    ]),
+                ],
+            ))
+        }
+
         #[cfg(any(feature = "twin", target_arch = "wasm32"))]
         pub(crate) fn predict_into(&self, prediction: &mut crate::optimizer::Prediction) {
             if let (Some(road), Some(line)) = (&self.road, &self.line) {
@@ -205,6 +246,12 @@ use Mpcc as Controller;
 use PurePursuit as Controller;
 
 impl CuTask for Controller {
+    #[cfg(all(feature = "debug", not(feature = "pursuit")))]
+    fn task_representation<'m>()
+    -> Option<TaskRepresentation<Self, Self::Input<'m>, Self::Output<'m>>> {
+        Some(|task, (pose, _, _), _| task.calibrations(pose.payload()))
+    }
+
     type Resources<'r> = ();
     type Input<'m> = input_msg!('m, VehicleState, CompletedTrack, RacingLine);
     type Output<'m> = output_msg!(Controls);

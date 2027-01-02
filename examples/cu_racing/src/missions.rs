@@ -17,6 +17,17 @@ use std::sync::{Arc, Mutex};
 #[copper_runtime(config = "copperconfig.ron", sim_mode = true, ignore_resources = true)]
 struct RacingApp {}
 
+#[cfg(all(feature = "debug", not(any(test, feature = "pursuit"))))]
+pub(crate) use race::{
+    CuStampedDataSet as RecordedRace, RacingApp as RaceApp, SimStep as RaceStep,
+    recorded_debug_replay_step, recorded_replay_step,
+};
+#[cfg(all(feature = "debug", not(any(test, feature = "pursuit"))))]
+pub(crate) use survey::{
+    CuStampedDataSet as RecordedSurvey, RacingApp as SurveyApp, SimStep as SurveyStep,
+    recorded_debug_replay_step as survey_step,
+};
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use skidpad::{
     CuStampedDataSet as SkidpadData, RacingApp as SkidpadApp, SimStep as SkidpadStep,
@@ -80,15 +91,16 @@ fn prepare<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static>(
     frame: Option<&KeyFrame>,
     logger: Arc<Mutex<L>>,
 ) -> CuResult<Driver<S, L>> {
-    let next = race::RacingApp::builder()
+    // Construct in driving order so log indices follow survey, then race, on each reset.
+    let mut survey = survey::RacingApp::builder()
         .with_clock(clock.clone())
         .with_logger::<S, L>(logger.clone())
-        .with_sim_callback(lifecycle!(race, tx))
+        .with_sim_callback(lifecycle!(survey, tx))
         .build()?;
-    let mut survey = survey::RacingApp::builder()
+    let next = race::RacingApp::builder()
         .with_clock(clock)
         .with_logger::<S, L>(logger)
-        .with_sim_callback(lifecycle!(survey, tx))
+        .with_sim_callback(lifecycle!(race, tx))
         .build()?;
     if let Some(frame) = frame {
         // This is a fresh recording. Both the sender and Twin start at list zero.
@@ -440,7 +452,7 @@ fn fixed_sensor_sequence_holds_then_latches_the_brake() {
     let mut sensors = Sensors::new(
         Vec3::ZERO,
         None,
-        cu29::supervisor::open_log(&log, Some(16 << 20)).unwrap(),
+        cu29::supervisor::open_log(&log, Some(32 << 20)).unwrap(),
         #[cfg(feature = "twin")]
         None,
     )
@@ -479,10 +491,25 @@ fn fixed_sensor_sequence_holds_then_latches_the_brake() {
         panic!("expected log reader");
     };
     assert!(reader.raw_main_header().clean_close);
+    let metadata = reader.application_metadata().unwrap().unwrap();
+    let mut runs = Vec::new();
+    let mut lists = false;
+    let mut frames = false;
+    for header in std::iter::from_fn(|| reader.raw_skip_section().ok())
+        .take_while(|header| header.entry_type != UnifiedLogType::LastEntry)
+        .filter(|header| header.used > 0)
+    {
+        if header.context.run_id != 0 && !runs.contains(&header.context) {
+            runs.push(header.context);
+        }
+        lists |= header.entry_type == UnifiedLogType::CopperList;
+        frames |= header.entry_type == UnifiedLogType::FrozenTasks;
+    }
+    assert_eq!(metadata.missions[runs[0].mission_index as usize], "survey");
+    assert_eq!(metadata.missions[runs[1].mission_index as usize], "race");
     assert!(
-        std::iter::from_fn(|| reader.raw_skip_section().ok())
-            .take_while(|header| header.entry_type != UnifiedLogType::LastEntry)
-            .any(|header| header.entry_type == UnifiedLogType::CopperList)
+        lists && frames,
+        "expected recorded CopperLists and keyframes"
     );
 }
 

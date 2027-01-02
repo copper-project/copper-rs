@@ -27,6 +27,47 @@ pub(crate) struct Model {
     aero: Aerodynamics,
     alignment: Alignment,
 }
+#[cfg(feature = "debug")]
+impl Model {
+    pub(crate) fn tire_view(&self) -> cu_rerun::Composition<'static> {
+        use cu_lut::PlotLabels;
+        use cu_rerun::{ContainerKind, container, horizontal};
+        let gain = |id, title| PlotLabels {
+            id,
+            title,
+            inputs: ["Load"],
+            output: "Gain",
+        };
+        horizontal([
+            container(
+                ContainerKind::Tabs,
+                [
+                    self.tires.gain.channel::<0>().view(
+                        gain("front_gain", "Front cornering"),
+                        None,
+                        None,
+                    ),
+                    self.tires.gain.channel::<1>().view(
+                        gain("rear_gain", "Rear cornering"),
+                        None,
+                        None,
+                    ),
+                ],
+            ),
+            self.tires.traction.view(
+                PlotLabels {
+                    id: "traction",
+                    title: "Traction",
+                    inputs: ["Demand"],
+                    output: "Ratio",
+                },
+                None,
+                None,
+            ),
+        ])
+    }
+}
+
 impl Default for Model {
     fn default() -> Self {
         Self {

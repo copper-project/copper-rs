@@ -33,6 +33,23 @@ Hold **I** for wheel loads, slip angles and motor readings during a race.
 Try `just pursuit` for pure pursuit, `just race --grip-seed 42` for
 repeatable slippery patches, or `just graph` to inspect the Copper missions.
 
+## Inspect the racing LUTs
+
+1. Run `just race`, finish the survey, drive a race, and close the simulator.
+   Run `just debug` to serve both missions from `logs/racer.copper`.
+2. In Timetraveler, choose **Attach to Running** and select the **race** run under **cu-racing**.
+3. In **Tasks**, click **+** beside **race** to add the calibration layout.
+   Switch between front and rear cornering in the upper left. Scrub the
+   recording to compare the braking and acceleration limits at each speed.
+4. Press Ctrl+C in the example terminal to stop the server.
+
+The tire panels show front and rear cornering gain versus wheel load and
+traction versus combined demand. The predictor queries them many times per
+search, so there is no single recorded tire query. The other two panels use
+the lap planner's braking and acceleration slices of the skidpad table.
+Markers evaluate those limits at the selected vehicle's forward speed in
+m/s. They are model estimates, not measured acceleration.
+
 ## Browser demo
 
 Run `just web` for the same Rust/Bevy simulator and telemetry panel.

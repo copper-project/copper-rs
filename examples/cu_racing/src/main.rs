@@ -4,6 +4,8 @@ use cu_racing::{car, drivetrain, grip, shell};
 mod camera;
 #[cfg(feature = "twin")]
 mod console;
+#[cfg(all(feature = "debug", not(any(test, feature = "pursuit"))))]
+mod debug;
 mod font;
 use font::HudFont;
 mod control;
@@ -40,6 +42,9 @@ use input::{manual_input, reset};
 
 #[derive(Parser)]
 struct Options {
+    #[cfg(all(feature = "debug", not(any(test, feature = "pursuit"))))]
+    #[command(flatten)]
+    replay: cu29::replay::ReplayArgs,
     /// Uniform dry asphalt or a reproducible slippery patch layout.
     #[arg(long, default_value = "dry")]
     grip_seed: grip::Grip,
@@ -70,6 +75,11 @@ fn driving(app: &mut App) {
 
 fn main() {
     let options = Options::parse();
+    #[cfg(all(feature = "debug", not(any(test, feature = "pursuit"))))]
+    if options.replay.debug_base.is_some() {
+        debug::run(options.replay).expect("racing debug session");
+        return;
+    }
     if let Some(path) = options.skidpad_report {
         if let Err(error) = skidpad::report(&path, std::io::stdout().lock()) {
             eprintln!("{error}");
@@ -100,7 +110,7 @@ fn main() {
     {
         std::fs::create_dir_all("logs").expect("create racing log directory");
         let logger =
-            cu29::supervisor::open_log(std::path::Path::new("logs/racer.copper"), Some(16 << 20))
+            cu29::supervisor::open_log(std::path::Path::new("logs/racer.copper"), Some(32 << 20))
                 .expect("open logs/racer.copper");
         app.insert_resource(navigation::RaceRecording(logger));
     }
