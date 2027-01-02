@@ -12,8 +12,10 @@ pub mod io_stats;
 #[cfg(feature = "mmap")]
 pub mod memmap;
 pub mod noop;
-#[cfg(feature = "mmap")]
+#[cfg(any(feature = "mmap", all(feature = "uring", target_os = "linux")))]
 mod slab;
+#[cfg(all(feature = "uring", target_os = "linux"))]
+pub mod uring;
 
 #[cfg(feature = "mmap")]
 mod compat {
