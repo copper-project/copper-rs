@@ -399,6 +399,9 @@ impl ByteStorage for UringStorage {
             start: offset,
             length: len,
             pending: false,
+            small: [0; PAGE],
+            small_at: 0,
+            used: 0,
         })
     }
     fn finish_growing(&mut self, header: &MainHeader, end: u64) -> CuResult<()> {
@@ -429,6 +432,11 @@ pub struct UringRegion {
     start: u64,
     length: u64,
     pending: bool,
+    // One fixed page per region. Scalar encoders can emit multiple tiny
+    // slices per pixel, particularly for variable-length integer depths.
+    small: [u8; PAGE],
+    small_at: u64,
+    used: usize,
 }
 
 impl UringRegion {
@@ -456,7 +464,16 @@ impl UringRegion {
             })
     }
 
+    fn flush_small(&mut self) -> CuResult<()> {
+        if self.used != 0 {
+            self.buffered_write(self.start + self.small_at, &self.small[..self.used])?;
+            self.used = 0;
+        }
+        Ok(())
+    }
+
     fn bulk(&mut self, offset: u64, source: Source<'_>) -> CuResult<()> {
+        self.flush_small()?;
         let bytes = source.bytes();
         let absolute = self.absolute(offset, bytes.len())?;
         if self.start == 0 {
@@ -499,7 +516,22 @@ impl ByteRegion for UringRegion {
             .map_err(|e| CuError::new_with_cause("Cannot read log bytes", e))
     }
     fn write(&mut self, offset: u64, bytes: &[u8]) -> CuResult<()> {
-        self.bulk(offset, Source::Borrowed(bytes))
+        if bytes.len() >= PAGE || self.start == 0 {
+            return self.bulk(offset, Source::Borrowed(bytes));
+        }
+        self.absolute(offset, bytes.len())?;
+        if self.used != 0
+            && (offset != self.small_at + self.used as u64 || self.used + bytes.len() > PAGE)
+        {
+            self.flush_small()?;
+        }
+        if self.used == 0 {
+            self.small_at = offset;
+        }
+        let end = self.used + bytes.len();
+        self.small[self.used..end].copy_from_slice(bytes);
+        self.used = end;
+        Ok(())
     }
     fn write_shared(&mut self, offset: u64, bytes: &SharedBytes) -> CuResult<()> {
         self.bulk(offset, Source::Shared(bytes))
@@ -508,13 +540,19 @@ impl ByteRegion for UringRegion {
         NonZeroUsize::new(8).unwrap_or(NonZeroUsize::MIN)
     }
     fn commit(&mut self) -> CuResult<()> {
+        self.flush_small()?;
         if self.pending {
             lock(&self.file.queue)?.drain()?;
             self.pending = false;
         }
         Ok(())
     }
-    fn abort_record(&mut self, _: u64) {
+    fn abort_record(&mut self, position: u64) {
+        // Keep the preceding records in this batch. A failed record may
+        // have started in the middle of the same buffered page.
+        self.used = self
+            .used
+            .min(position.saturating_sub(self.small_at) as usize);
         // A retry may overwrite pages of the failed record.
         let _ = self.commit();
     }
@@ -537,6 +575,33 @@ mod tests {
     #[cfg(feature = "mmap")]
     use crate::{UnifiedLogRead, UnifiedLoggerRead};
     use cu29_traits::UnifiedLogType;
+
+    #[test]
+    #[ignore = "requires io_uring, direct I/O, and 16 MiB locked memory"]
+    fn scalar_batch_keeps_prior_records_and_retries_at_the_same_offset() {
+        let dir = log_dir();
+        let path = dir.path().join("scalars.copper");
+        let (_logger, monitor) = create(&path, 2 * BULK).unwrap();
+        let storage = UringStorage {
+            file: monitor.0.clone(),
+            capacity: 2 * BULK as u64,
+            check_at: BULK as u64,
+        };
+        let mut region = storage.region(BULK as u64, BULK as u64).unwrap();
+        for i in 0..PAGE + 3 {
+            region.write(i as u64, &[5]).unwrap();
+        }
+        let pos = (PAGE + 3) as u64;
+        region.write(pos, &[6, 7]).unwrap();
+        region.abort_record(pos);
+        region.write(pos, &[8]).unwrap();
+        region.write(pos + 2, &[9]).unwrap();
+        region.commit().unwrap();
+        let mut data = [0; PAGE + 6];
+        region.read(0, &mut data).unwrap();
+        assert_eq!(&data[..PAGE + 3], &[5; PAGE + 3]);
+        assert_eq!(&data[PAGE + 3..], &[8, 0, 9]);
+    }
 
     #[test]
     fn staging_matches_direct_io_geometry() {
