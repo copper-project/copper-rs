@@ -108,7 +108,7 @@
 <a href=#108 id=108 data-nosnippet>108</a>        <span class="kw">let </span><span class="kw-2">mut </span>context = <span class="prelude-val">None</span>;
 <a href=#109 id=109 data-nosnippet>109</a>        <span class="kw">let </span><span class="kw-2">mut </span>config_source = RuntimeLifecycleConfigSource::BundledDefault;
 <a href=#110 id=110 data-nosnippet>110</a>        <span class="kw">loop </span>{
-<a href=#111 id=111 data-nosnippet>111</a>            <span class="kw">let </span>(header, content) = cu29_unifiedlog::UnifiedLogRead::raw_read_section(<span class="kw-2">&amp;mut </span>reader)<span class="question-mark">?</span>;
+<a href=#111 id=111 data-nosnippet>111</a>            <span class="kw">let </span>(header, content) = reader.read_section_view()<span class="question-mark">?</span>;
 <a href=#112 id=112 data-nosnippet>112</a>            <span class="kw">if </span>header.entry_type == UnifiedLogType::LastEntry {
 <a href=#113 id=113 data-nosnippet>113</a>                <span class="kw">break</span>;
 <a href=#114 id=114 data-nosnippet>114</a>            }
@@ -124,7 +124,7 @@
 <a href=#124 id=124 data-nosnippet>124</a>                )));
 <a href=#125 id=125 data-nosnippet>125</a>            }
 <a href=#126 id=126 data-nosnippet>126</a>            <span class="kw">if </span>header.entry_type == UnifiedLogType::RuntimeLifecycle {
-<a href=#127 id=127 data-nosnippet>127</a>                <span class="kw">let </span><span class="kw-2">mut </span>remaining = content.as_slice();
+<a href=#127 id=127 data-nosnippet>127</a>                <span class="kw">let </span><span class="kw-2">mut </span>remaining = content.as_ref();
 <a href=#128 id=128 data-nosnippet>128</a>                <span class="kw">while </span>!remaining.is_empty() {
 <a href=#129 id=129 data-nosnippet>129</a>                    <span class="kw">let </span>(record, used) = bincode::decode_from_slice::&lt;RuntimeLifecycleRecord, <span class="kw">_</span>&gt;(
 <a href=#130 id=130 data-nosnippet>130</a>                        remaining,

@@ -1180,7 +1180,7 @@
 <a href=#1180 id=1180 data-nosnippet>1180</a></span><span class="kw">pub struct </span>CuGraph(<span class="kw">pub </span>StableDiGraph&lt;Node, Cnx, NodeId&gt;);
 <a href=#1181 id=1181 data-nosnippet>1181</a>
 <a href=#1182 id=1182 data-nosnippet>1182</a><span class="kw">impl </span>CuGraph {
-<a href=#1183 id=1183 data-nosnippet>1183</a>    <span class="attr">#[cfg(feature = <span class="string">"std"</span>)]
+<a href=#1183 id=1183 data-nosnippet>1183</a>    <span class="attr">#[cfg(feature = <span class="string">"mmap"</span>)]
 <a href=#1184 id=1184 data-nosnippet>1184</a>    </span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>same_replay_layout(<span class="kw-2">&amp;</span><span class="self">self</span>, other: <span class="kw-2">&amp;</span><span class="self">Self</span>) -&gt; bool {
 <a href=#1185 id=1185 data-nosnippet>1185</a>        <span class="kw">fn </span>nodes(graph: <span class="kw-2">&amp;</span>CuGraph) -&gt; <span class="kw">impl </span>Iterator&lt;Item = (<span class="kw-2">&amp;</span>str, <span class="prelude-ty">Option</span>&lt;<span class="kw-2">&amp;</span>str&gt;, <span class="prelude-ty">Option</span>&lt;TaskKind&gt;)&gt; {
 <a href=#1186 id=1186 data-nosnippet>1186</a>            graph

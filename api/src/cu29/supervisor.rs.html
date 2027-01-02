@@ -131,7 +131,7 @@
 <a href=#131 id=131 data-nosnippet>131</a>        }
 <a href=#132 id=132 data-nosnippet>132</a>    }
 <a href=#133 id=133 data-nosnippet>133</a>
-<a href=#134 id=134 data-nosnippet>134</a>    <span class="attr">#[cfg(feature = <span class="string">"std"</span>)]
+<a href=#134 id=134 data-nosnippet>134</a>    <span class="attr">#[cfg(feature = <span class="string">"mmap"</span>)]
 <a href=#135 id=135 data-nosnippet>135</a>    </span><span class="kw">pub fn </span>with_unified_logger(
 <a href=#136 id=136 data-nosnippet>136</a>        <span class="self">self</span>,
 <a href=#137 id=137 data-nosnippet>137</a>        logger: Arc&lt;Mutex&lt;cu29_unifiedlog::UnifiedLoggerWrite&gt;&gt;,
@@ -144,7 +144,7 @@
 <a href=#144 id=144 data-nosnippet>144</a>        <span class="self">self</span>.with_logger(logger)
 <a href=#145 id=145 data-nosnippet>145</a>    }
 <a href=#146 id=146 data-nosnippet>146</a>
-<a href=#147 id=147 data-nosnippet>147</a>    <span class="attr">#[cfg(feature = <span class="string">"std"</span>)]
+<a href=#147 id=147 data-nosnippet>147</a>    <span class="attr">#[cfg(feature = <span class="string">"mmap"</span>)]
 <a href=#148 id=148 data-nosnippet>148</a>    </span><span class="doccomment">/// Open one archive shared by all mission runs, using the app builder's slab size default.
 <a href=#149 id=149 data-nosnippet>149</a>    </span><span class="kw">pub fn </span>with_log_path(
 <a href=#150 id=150 data-nosnippet>150</a>        <span class="self">self</span>,
@@ -349,7 +349,7 @@
 <a href=#349 id=349 data-nosnippet>349</a>    }
 <a href=#350 id=350 data-nosnippet>350</a>}
 <a href=#351 id=351 data-nosnippet>351</a>
-<a href=#352 id=352 data-nosnippet>352</a><span class="attr">#[cfg(feature = <span class="string">"std"</span>)]
+<a href=#352 id=352 data-nosnippet>352</a><span class="attr">#[cfg(feature = <span class="string">"mmap"</span>)]
 <a href=#353 id=353 data-nosnippet>353</a>#[doc(hidden)]
 <a href=#354 id=354 data-nosnippet>354</a></span><span class="kw">pub fn </span>open_log(
 <a href=#355 id=355 data-nosnippet>355</a>    path: <span class="kw-2">&amp;</span>std::path::Path,

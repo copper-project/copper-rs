@@ -39,7 +39,7 @@
 <a href=#39 id=39 data-nosnippet>39</a><span class="kw">impl </span>Lease {
 <a href=#40 id=40 data-nosnippet>40</a>    <span class="kw">fn </span>load(<span class="kw-2">&amp;</span><span class="self">self</span>, ordering: Ordering) -&gt; usize {
 <a href=#41 id=41 data-nosnippet>41</a>        <span class="kw">let </span>state = <span class="self">self</span>.state.load(ordering);
-<a href=#42 id=42 data-nosnippet>42</a>        <span class="attr">#[cfg(all(test, feature = <span class="string">"std"</span>))]
+<a href=#42 id=42 data-nosnippet>42</a>        <span class="attr">#[cfg(all(test, feature = <span class="string">"mmap"</span>))]
 <a href=#43 id=43 data-nosnippet>43</a>        </span>tests::lease_event(<span class="self">self</span>, tests::LeaseEvent::Loaded(state));
 <a href=#44 id=44 data-nosnippet>44</a>        state
 <a href=#45 id=45 data-nosnippet>45</a>    }
@@ -53,10 +53,10 @@
 <a href=#53 id=53 data-nosnippet>53</a>        success: Ordering,
 <a href=#54 id=54 data-nosnippet>54</a>        failure: Ordering,
 <a href=#55 id=55 data-nosnippet>55</a>    ) -&gt; <span class="prelude-ty">Result</span>&lt;usize, usize&gt; {
-<a href=#56 id=56 data-nosnippet>56</a>        <span class="attr">#[cfg(all(test, feature = <span class="string">"std"</span>))]
+<a href=#56 id=56 data-nosnippet>56</a>        <span class="attr">#[cfg(all(test, feature = <span class="string">"mmap"</span>))]
 <a href=#57 id=57 data-nosnippet>57</a>        </span>tests::lease_event(<span class="self">self</span>, tests::LeaseEvent::BeforeCompareExchange);
 <a href=#58 id=58 data-nosnippet>58</a>        <span class="kw">let </span>result = <span class="self">self</span>.state.compare_exchange(current, new, success, failure);
-<a href=#59 id=59 data-nosnippet>59</a>        <span class="attr">#[cfg(all(test, feature = <span class="string">"std"</span>))]
+<a href=#59 id=59 data-nosnippet>59</a>        <span class="attr">#[cfg(all(test, feature = <span class="string">"mmap"</span>))]
 <a href=#60 id=60 data-nosnippet>60</a>        </span>tests::lease_event(<span class="self">self</span>, tests::LeaseEvent::AfterCompareExchange);
 <a href=#61 id=61 data-nosnippet>61</a>        result
 <a href=#62 id=62 data-nosnippet>62</a>    }
@@ -1665,7 +1665,7 @@
 <a href=#1665 id=1665 data-nosnippet>1665</a>    }
 <a href=#1666 id=1666 data-nosnippet>1666</a>}
 <a href=#1667 id=1667 data-nosnippet>1667</a>
-<a href=#1668 id=1668 data-nosnippet>1668</a><span class="attr">#[cfg(all(test, feature = <span class="string">"std"</span>))]
+<a href=#1668 id=1668 data-nosnippet>1668</a><span class="attr">#[cfg(all(test, feature = <span class="string">"mmap"</span>))]
 <a href=#1669 id=1669 data-nosnippet>1669</a></span><span class="kw">mod </span>tests {
 <a href=#1670 id=1670 data-nosnippet>1670</a>    <span class="kw">use super</span>::<span class="kw-2">*</span>;
 <a href=#1671 id=1671 data-nosnippet>1671</a>    <span class="kw">use crate</span>::{

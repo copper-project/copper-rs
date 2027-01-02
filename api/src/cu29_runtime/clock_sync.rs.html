@@ -60,7 +60,7 @@
 <a href=#60 id=60 data-nosnippet>60</a>    <span class="prelude-val">Ok</span>(records)
 <a href=#61 id=61 data-nosnippet>61</a>}
 <a href=#62 id=62 data-nosnippet>62</a>
-<a href=#63 id=63 data-nosnippet>63</a><span class="attr">#[cfg(all(feature = <span class="string">"std"</span>, feature = <span class="string">"clock-sync"</span>))]
+<a href=#63 id=63 data-nosnippet>63</a><span class="attr">#[cfg(all(feature = <span class="string">"mmap"</span>, feature = <span class="string">"clock-sync"</span>))]
 <a href=#64 id=64 data-nosnippet>64</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>load_clock_sync_records(
 <a href=#65 id=65 data-nosnippet>65</a>    path: <span class="kw-2">&amp;</span>std::path::Path,
 <a href=#66 id=66 data-nosnippet>66</a>) -&gt; cu29_traits::CuResult&lt;alloc::vec::Vec&lt;ClockSyncRecord&gt;&gt; {
@@ -72,13 +72,13 @@
 <a href=#72 id=72 data-nosnippet>72</a>}
 <a href=#73 id=73 data-nosnippet>73</a>
 <a href=#74 id=74 data-nosnippet>74</a><span class="doccomment">/// Offline clock restoration used by debugger callbacks with a recorded counter.
-<a href=#75 id=75 data-nosnippet>75</a></span><span class="attr">#[cfg(all(feature = <span class="string">"std"</span>, feature = <span class="string">"clock-sync"</span>))]
+<a href=#75 id=75 data-nosnippet>75</a></span><span class="attr">#[cfg(all(feature = <span class="string">"mmap"</span>, feature = <span class="string">"clock-sync"</span>))]
 <a href=#76 id=76 data-nosnippet>76</a></span><span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">struct </span>ClockReplay {
 <a href=#77 id=77 data-nosnippet>77</a>    records: alloc::vec::Vec&lt;ClockSyncRecord&gt;,
 <a href=#78 id=78 data-nosnippet>78</a>    controller: <span class="prelude-ty">Option</span>&lt;cu29_clock::sync::ClockSync&gt;,
 <a href=#79 id=79 data-nosnippet>79</a>}
 <a href=#80 id=80 data-nosnippet>80</a>
-<a href=#81 id=81 data-nosnippet>81</a><span class="attr">#[cfg(all(feature = <span class="string">"std"</span>, feature = <span class="string">"clock-sync"</span>))]
+<a href=#81 id=81 data-nosnippet>81</a><span class="attr">#[cfg(all(feature = <span class="string">"mmap"</span>, feature = <span class="string">"clock-sync"</span>))]
 <a href=#82 id=82 data-nosnippet>82</a></span><span class="kw">impl </span>ClockReplay {
 <a href=#83 id=83 data-nosnippet>83</a>    <span class="kw">pub</span>(<span class="kw">crate</span>) <span class="kw">fn </span>new(records: alloc::vec::Vec&lt;ClockSyncRecord&gt;) -&gt; <span class="self">Self </span>{
 <a href=#84 id=84 data-nosnippet>84</a>        <span class="self">Self </span>{
