@@ -1,7 +1,7 @@
 [package]
 name = "cu29-runtime"
 description = "Copper Runtime Runtime crate. Copper is an engine for robotics."
-documentation = "https://docs.rs/cu29"
+documentation = "https://docs.rs/cu29-runtime"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
@@ -12,6 +12,10 @@ categories.workspace = true
 homepage.workspace = true
 repository.workspace = true
 
+
+[package.metadata.docs.rs]
+features = ["shared-memory", "mmap-writeback-stats", "mmap-fsync"]
+rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 cu-rerun = { path = "../../components/libs/cu_rerun", version = "~1.5.0-dev", optional = true }
@@ -116,9 +120,13 @@ async-cl-io = ["std", "dep:rtrb"]
 parallel-rt = ["std"]
 # CPU affinity + real-time scheduler policy/priority for thread pools.
 rt-scheduling = ["std", "dep:core_affinity", "dep:libc"]
+## Exchange pool buffers between processes using mapped temporary files.
 shared-memory = ["std", "dep:memmap2", "dep:tempfile"]
+## Enable the memory-mapped log reader and writer.
 mmap = ["std", "cu29-unifiedlog/mmap"]
+## Sample Linux page-cache writeback for mapped logs.
 mmap-writeback-stats = ["mmap", "cu29-unifiedlog/mmap-writeback-stats"]
+## Flush mapped ranges and synchronize files on section flush.
 mmap-fsync = ["mmap", "cu29-unifiedlog/mmap-fsync"]
 remote-debug = [
   "cu29-traits/rerun",
@@ -133,6 +141,7 @@ remote-debug = [
   "dep:minicbor-serde",
   "cu29-units/reflect",
 ]
+## Enable standard library support without choosing a file backend.
 std = [
   "dep:clap",
   "dep:html-escape",

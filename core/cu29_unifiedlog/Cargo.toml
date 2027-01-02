@@ -13,6 +13,10 @@ categories.workspace = true
 homepage.workspace = true
 repository.workspace = true
 
+[package.metadata.docs.rs]
+features = ["mmap-writeback-stats", "mmap-fsync"]
+rustdoc-args = ["--cfg", "docsrs"]
+
 [dependencies]
 cu29-clock = { workspace = true, optional = true }
 cu29-traits = { workspace = true }
@@ -46,9 +50,13 @@ tempfile = { workspace = true }
 [features]
 multi-build-log-append = []
 default = ["mmap", "compact"]
+## Enable standard library support without choosing a file backend.
 std = ["cu29-clock/std", "cu29-traits/std", "bincode/std"]
 # Favor compactness over pure memory page alignment in the log.
 compact = []
+## Enable the memory-mapped log reader and writer.
 mmap = ["std", "dep:memmap2", "dep:windows-sys"]
+## Sample Linux page-cache writeback for mapped logs.
 mmap-writeback-stats = ["mmap", "dep:libc", "dep:linux-raw-sys", "dep:heapless"]
+## Flush mapped ranges and synchronize files on section flush.
 mmap-fsync = ["mmap"]

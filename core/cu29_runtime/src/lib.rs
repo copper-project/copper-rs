@@ -1,4 +1,17 @@
+//! # Runtime feature flags
+//!
+//! - `std` enables host tasks, scheduling, and ordinary heap-backed pools.
+//! - `mmap` (default) adds mapped file logging, debugging, and replay to `std`.
+//! - `mmap-fsync` synchronizes mapped files on section flush.
+//! - `mmap-writeback-stats` samples Linux writeback for mapped logs.
+//! - `shared-memory` enables `std` and file-backed pools for interprocess transfers.
+//!   The Python task and Isaac Sim enable it. It is independent of log storage.
+//!
+//! With defaults disabled, enable `mmap` for file APIs or use a custom logger.
+//! Disable all features for the core `no_std` runtime.
+//!
 #![doc = include_str!("../README.md")]
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(not(feature = "std"), no_std)]
 
 #[cfg(all(feature = "parallel-rt", not(feature = "std")))]

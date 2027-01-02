@@ -33,6 +33,23 @@
 //! automatically. Ordinary host pools require only `std`.
 //!
 //! - `default` = `["mmap", "signal-handler", "textlogs", "units"]`
+//! - `mmap-fsync` synchronizes mapped files when flushing sections.
+//! - `mmap-writeback-stats` samples Linux writeback for mapped logs.
+//! - `logstream` streams records and supports replay from mapped archives.
+//! - `logstream-verify` checks reconstruction against the original output.
+//! - `telemetry` enables application-defined telemetry delivery.
+//! - `teleops` enables command delivery to the application.
+//! - `static-config` embeds component parameters and topology at compile time.
+//! - `clock-sync` records and replays clock corrections.
+//! - `memory_monitoring` counts heap allocations in generated task scopes.
+//! - `rt-scheduling` enables CPU affinity and scheduling policies for host workers.
+//! - `log-level-debug`, `log-level-info`, `log-level-warning`, `log-level-error`,
+//!   and `log-level-critical` select the minimum compiled log severity.
+//! - `defmt` enables embedded text logging.
+//! - `macro_debug` prints diagnostics during code generation.
+//! - `rtsan` instruments real-time code for the realtime sanitizer.
+//! - `disable-critical-update-checks` disables the build-time critical update check.
+//! - `rerun` is a compatibility alias for `remote-debug`.
 //! - `units`: exposes `cu29::units` (re-export of `cu29-units`)
 //! - `std`: host/runtime support that is also safe to compile for browser targets
 //! - `signal-handler`: desktop Ctrl-C integration for generated `run()` loops
@@ -82,6 +99,7 @@
 //! [Discord](https://discord.gg/VkCG7Sb9Kw) and hop into the #general channel.
 //!
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![cfg_attr(not(feature = "std"), no_std)]
 #[cfg(all(feature = "parallel-rt", not(feature = "std")))]
 compile_error!("feature `parallel-rt` requires `std`");

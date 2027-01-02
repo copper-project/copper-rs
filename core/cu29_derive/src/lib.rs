@@ -1,3 +1,8 @@
+//! Runtime generation for Copper applications. Select features through `cu29`.
+//! The `std` feature generates host support. The default `mmap` feature adds
+//! `with_log_path` and `with_unified_logger` to the generated builder.
+//! Use `with_logger` for a custom backend.
+
 #[cfg(feature = "clock-sync")]
 mod clock_sync;
 mod delivery;
