@@ -119,6 +119,10 @@ impl PIDController {
         self.integral += error * dt;
         let i_unbounded = self.ki * self.integral;
         let i = i_unbounded.clamp(-self.i_limit, self.i_limit);
+        if i != i_unbounded {
+            // Hold the integral at the limit so it can unwind as soon as the error changes sign.
+            self.integral = i / self.ki;
+        }
 
         // Derivative term (rate of change)
         let derivative = (error - self.last_error) / dt;
@@ -371,6 +375,29 @@ mod tests {
             last_tov: CuTime::from(17_u64),
             setpoint: 18.0,
             cutoff: 19.0,
+        }
+    }
+
+    #[test]
+    fn integral_leaves_its_limit_when_the_error_changes_sign() {
+        for ki in [0.01, -0.01] {
+            let step = CuDuration::from_millis(1);
+            let mut pid =
+                PIDController::new(0.0, ki, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, CuDuration::default());
+
+            // An error of 1 reaches the limit after 100 ms, then stays there for 10 s.
+            for _ in 0..10_000 {
+                pid.next_control_output(-1.0, step);
+            }
+            let limit = ki.signum();
+            assert_eq!(pid.next_control_output(-1.0, step).i, limit);
+
+            // The opposite error takes the same 100 ms to bring it back to zero.
+            for _ in 0..99 {
+                pid.next_control_output(1.0, step);
+            }
+            let i = pid.next_control_output(1.0, step).i;
+            assert!(i.abs() < 1e-3, "ki {ki}: integral term is {i}");
         }
     }
 
