@@ -1120,16 +1120,36 @@ where
 #[cfg(all(feature = "uring", target_os = "linux"))]
 impl<T: ArrayLike + Encode + 'static> Encode for CuHandle<T> {
     fn encode<E: Encoder>(&self, encoder: &mut E) -> Result<(), EncodeError> {
+        use bincode::config::{Config, Endianness};
+        use bincode::enc::write::{SharedBytes, Writer};
+
         let source = self.encoding_source();
-        if let Some(bytes) = (source as &dyn std::any::Any).downcast_ref::<Vec<u8>>() {
-            use bincode::enc::write::SharedBytes;
-            // SAFETY: Only a host Vec<u8> qualifies. The retained Arc keeps
-            // its exact allocation and pool lease alive, and Arc::get_mut
-            // excludes mutation until all readers and writes release it.
-            let shared = unsafe { SharedBytes::new(self.0.clone(), bytes.as_slice()) };
-            return shared.encode(encoder);
-        }
-        source.encode(encoder)
+        let host = source as &dyn std::any::Any;
+        let native = if cfg!(target_endian = "little") {
+            Endianness::Little
+        } else {
+            Endianness::Big
+        };
+        let bytes = if let Some(vec) = host.downcast_ref::<Vec<u8>>() {
+            vec.as_slice() as *const [u8]
+        } else if let Some(vec) = host.downcast_ref::<Vec<f32>>()
+            && encoder.config().endianness() == native
+        {
+            // Native f32 encoding preserves every bit, including NaN payloads.
+            std::ptr::slice_from_raw_parts(
+                vec.as_ptr().cast::<u8>(),
+                std::mem::size_of_val(vec.as_slice()),
+            )
+        } else {
+            return source.encode(encoder);
+        };
+        // Bincode prefixes a vector with its element count, even for floats.
+        Encode::encode(&(source.len() as u64), encoder)?;
+        // SAFETY: Both host vectors have initialized, padding-free elements.
+        // The retained Arc keeps the exact allocation and pool lease alive.
+        // Arc::get_mut excludes mutation until all readers and writes release it.
+        let shared = unsafe { SharedBytes::new(self.0.clone(), bytes) };
+        encoder.writer().write_shared(&shared)
     }
 }
 
@@ -1960,6 +1980,23 @@ mod tests {
         assert_eq!(pool.space_left(), 0);
         drop(handle);
         assert_eq!(pool.space_left(), 1);
+    }
+
+    #[test]
+    #[cfg(all(feature = "uring", target_os = "linux"))]
+    fn float_rasters_preserve_length_endianness_and_nan_bits() {
+        let values = vec![-0.0f32, 1.25, f32::from_bits(0x7fc01234)];
+        let handle = CuHandle::new_detached(values.clone());
+        let config = bincode::config::standard();
+        assert_eq!(
+            bincode::encode_to_vec(&handle, config).unwrap(),
+            bincode::encode_to_vec(&values, config).unwrap()
+        );
+        let config = config.with_big_endian().with_fixed_int_encoding();
+        assert_eq!(
+            bincode::encode_to_vec(&handle, config).unwrap(),
+            bincode::encode_to_vec(&values, config).unwrap()
+        );
     }
 
     #[test]
