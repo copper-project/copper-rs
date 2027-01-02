@@ -380,10 +380,11 @@ where
             .format
             .plane(plane_index)
             .ok_or_else(|| CuError::from(format!("Invalid image plane index {plane_index}")))?;
-        Ok(self.buffer_handle.with_inner_mut(|inner| {
-            let range = plane.byte_range();
-            f(&mut inner[range], plane)
-        }))
+        let inner = self
+            .buffer_handle
+            .get_mut()
+            .ok_or("Image buffer is shared")?;
+        Ok(f(&mut inner[plane.byte_range()], plane))
     }
 
     /// Builds an ImageBuffer from the image crate backed by the CuImage's pixel data.
@@ -421,8 +422,7 @@ where
     /// Wraps plane 0 as a read-only kornia [`Image`] without copying.
     ///
     /// The image holds a clone of this `CuImage`'s handle, so the buffer stays alive (and a
-    /// pooled buffer is not recycled) for as long as the image does. Writing to the buffer
-    /// through another handle clone while the image is alive is a data race; don't.
+    /// pooled buffer is not recycled) for as long as the image does.
     #[cfg(feature = "kornia")]
     pub fn as_kornia_image<T: Clone, const C: usize>(&self) -> CuResult<Image<T, C>> {
         let width = self.format.width as usize;
@@ -489,7 +489,7 @@ mod tests {
         assert_payload::<CuImage<CuSharedMemoryBuffer<u8>>>();
 
         let pool = CuSharedMemoryPool::new("image-clone-test", 1, 3).unwrap();
-        let handle = pool.acquire().unwrap();
+        let mut handle = pool.acquire().unwrap();
         handle.with_inner_mut(|bytes| bytes.copy_from_slice(&[12, 34, 56]));
         let mut image = CuImage::new(
             CuImageBufferFormat {

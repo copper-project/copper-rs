@@ -439,7 +439,7 @@ where
     /// Converts this map into a caller-provided target map.
     ///
     /// Only logical pixels are written; target row padding is left untouched.
-    /// This performs one source lock, one target lock, and no allocation.
+    /// The target must be exclusively owned. Conversion allocates no storage.
     pub fn convert_into<B, F>(&self, target: &mut CuDepthMap<B, F>) -> CuResult<()>
     where
         F: CuDepthEncoding,
@@ -471,23 +471,18 @@ where
             }
         };
 
-        if self.buffer_handle.storage_id() < target.buffer_handle.storage_id() {
-            self.with_samples(|source, source_format| {
-                target.with_samples_mut(|destination, destination_format| {
-                    convert(source, source_format, destination, destination_format);
-                });
-            });
-        } else {
-            target.with_samples_mut(|destination, destination_format| {
-                self.with_samples(|source, source_format| {
-                    convert(source, source_format, destination, destination_format);
-                });
-            });
-        }
+        let format = target.format;
+        let destination = target
+            .buffer_handle
+            .get_mut()
+            .ok_or("Depth target is shared")?;
+        self.with_samples(|source, source_format| {
+            convert(source, source_format, destination, format);
+        });
         Ok(())
     }
 
-    /// Accesses all samples under a single buffer lock.
+    /// Accesses all samples in one borrow.
     ///
     /// The slice covers exactly [`CuDepthMapFormat::required_elements`], including
     /// any row padding described by [`CuDepthMapFormat::stride`].
@@ -497,7 +492,7 @@ where
             .with_inner(|inner| f(&inner[..format.required_elements()], format))
     }
 
-    /// Mutably accesses all samples under a single buffer lock.
+    /// Mutably accesses all samples in one borrow.
     ///
     /// The slice covers exactly [`CuDepthMapFormat::required_elements`], including
     /// any row padding described by [`CuDepthMapFormat::stride`].

@@ -2278,6 +2278,7 @@ pub fn cu29_runtime::pool::AlignedBuffer<E>::drop(&mut self)
 pub struct cu29_runtime::pool::CuHandle<T: core::fmt::Debug + core::marker::Send + core::marker::Sync>(_)
 impl<T: core::fmt::Debug + core::marker::Send + core::marker::Sync> cu29_runtime::pool::CuHandle<T>
 pub fn cu29_runtime::pool::CuHandle<T>::apply_handle_content_policy(&self, mode: cu29_runtime::config::HandleContent)
+pub fn cu29_runtime::pool::CuHandle<T>::get_mut(&mut self) -> core::option::Option<&mut cu29_runtime::pool::CuHandleInner<T>>
 pub fn cu29_runtime::pool::CuHandle<T>::is_unique(&self) -> bool
 pub fn cu29_runtime::pool::CuHandle<T>::logging_mode(&self) -> cu29_runtime::config::HandleContent
 pub fn cu29_runtime::pool::CuHandle<T>::mark_touched(&self)
@@ -2290,7 +2291,7 @@ pub fn cu29_runtime::pool::CuHandle<T>::storage_id(&self) -> usize
 pub fn cu29_runtime::pool::CuHandle<T>::strong_count(&self) -> usize
 pub fn cu29_runtime::pool::CuHandle<T>::was_touched(&self) -> bool
 pub fn cu29_runtime::pool::CuHandle<T>::with_inner<R>(&self, f: impl core::ops::function::FnOnce(&cu29_runtime::pool::CuHandleInner<T>) -> R) -> R
-pub fn cu29_runtime::pool::CuHandle<T>::with_inner_mut<R>(&self, f: impl core::ops::function::FnOnce(&mut cu29_runtime::pool::CuHandleInner<T>) -> R) -> R
+pub fn cu29_runtime::pool::CuHandle<T>::with_inner_mut<R>(&mut self, f: impl core::ops::function::FnOnce(&mut cu29_runtime::pool::CuHandleInner<T>) -> R) -> R
 pub fn cu29_runtime::pool::CuHandle<T>::with_touched_inner<R>(&self, f: impl core::ops::function::FnOnce(&cu29_runtime::pool::CuHandleInner<T>) -> R) -> R
 impl<'de, U: cu29_runtime::pool::ElementType + cu_bincode::de::Decode<()> + 'static> cu_bincode::de::BorrowDecode<'de, ()> for cu29_runtime::pool::CuHandle<alloc::vec::Vec<U>>
 pub fn cu29_runtime::pool::CuHandle<alloc::vec::Vec<U>>::borrow_decode<D: cu_bincode::de::BorrowDecoder<'de, Context = ()>>(decoder: &mut D) -> core::result::Result<Self, cu_bincode::error::DecodeError>
@@ -2307,7 +2308,7 @@ pub fn cu29_runtime::pool::CuHandle<T>::clone(&self) -> Self
 impl<T: core::fmt::Debug + core::marker::Send + core::marker::Sync> core::default::Default for cu29_runtime::pool::CuHandle<T>
 pub fn cu29_runtime::pool::CuHandle<T>::default() -> Self
 impl<T: core::fmt::Debug + core::marker::Send + core::marker::Sync> core::ops::deref::Deref for cu29_runtime::pool::CuHandle<T>
-pub type cu29_runtime::pool::CuHandle<T>::Target = std::sync::poison::mutex::Mutex<cu29_runtime::pool::CuHandleInner<T>>
+pub type cu29_runtime::pool::CuHandle<T>::Target = cu29_runtime::pool::CuHandleInner<T>
 pub fn cu29_runtime::pool::CuHandle<T>::deref(&self) -> &Self::Target
 impl<T: core::fmt::Debug + core::marker::Send + core::marker::Sync> cu29_runtime::pool::HandleContentAware for cu29_runtime::pool::CuHandle<T>
 impl<T: cu29_runtime::pool::ArrayLike + cu_bincode::enc::Encode> cu_bincode::enc::Encode for cu29_runtime::pool::CuHandle<T> where <T as cu29_runtime::pool::ArrayLike>::Element: 'static
@@ -2320,8 +2321,21 @@ impl<U> serde_core::ser::Serialize for cu29_runtime::pool::CuHandle<alloc::vec::
 pub fn cu29_runtime::pool::CuHandle<alloc::vec::Vec<U>>::serialize<S: serde_core::ser::Serializer>(&self, serializer: S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
 impl<U> serde_core::ser::Serialize for cu29_runtime::pool::CuHandle<cu29_runtime::pool::CuSharedMemoryBuffer<U>> where U: cu29_runtime::pool::ElementType + serde_core::ser::Serialize + 'static
 pub fn cu29_runtime::pool::CuHandle<cu29_runtime::pool::CuSharedMemoryBuffer<U>>::serialize<S: serde_core::ser::Serializer>(&self, serializer: S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
+pub struct cu29_runtime::pool::CuHandleMut<T: core::fmt::Debug + core::marker::Send + core::marker::Sync>(_)
+impl<T: core::fmt::Debug + core::marker::Send + core::marker::Sync> cu29_runtime::pool::CuHandleMut<T>
+pub fn cu29_runtime::pool::CuHandleMut<T>::new_detached(inner: T) -> Self
+pub fn cu29_runtime::pool::CuHandleMut<T>::try_into_handle(self) -> core::result::Result<cu29_runtime::pool::CuHandle<T>, Self>
+pub fn cu29_runtime::pool::CuHandleMut<T>::with_inner<R>(&self, f: impl core::ops::function::FnOnce(&cu29_runtime::pool::CuHandleInner<T>) -> R) -> R
+pub fn cu29_runtime::pool::CuHandleMut<T>::with_inner_mut<R>(&self, f: impl core::ops::function::FnOnce(&mut cu29_runtime::pool::CuHandleInner<T>) -> R) -> R
+impl<T: core::fmt::Debug + core::marker::Send + core::marker::Sync> core::clone::Clone for cu29_runtime::pool::CuHandleMut<T>
+pub fn cu29_runtime::pool::CuHandleMut<T>::clone(&self) -> Self
+impl<T: cu29_runtime::pool::ArrayLike + cu_bincode::enc::Encode> cu_bincode::enc::Encode for cu29_runtime::pool::CuHandleMut<T>
+pub fn cu29_runtime::pool::CuHandleMut<T>::encode<E: cu_bincode::enc::Encoder>(&self, encoder: &mut E) -> core::result::Result<(), cu_bincode::error::EncodeError>
+impl<U: cu29_runtime::pool::ElementType + cu_bincode::de::Decode<()> + 'static> cu_bincode::de::Decode<()> for cu29_runtime::pool::CuHandleMut<alloc::vec::Vec<U>>
+pub fn cu29_runtime::pool::CuHandleMut<alloc::vec::Vec<U>>::decode<D: cu_bincode::de::Decoder<Context = ()>>(decoder: &mut D) -> core::result::Result<Self, cu_bincode::error::DecodeError>
 pub struct cu29_runtime::pool::CuHostMemoryPool<T>
 impl<T: cu29_runtime::pool::ArrayLike + 'static> cu29_runtime::pool::CuHostMemoryPool<T>
+pub fn cu29_runtime::pool::CuHostMemoryPool<T>::acquire_mutable(&self) -> core::option::Option<cu29_runtime::pool::CuHandleMut<T>>
 pub fn cu29_runtime::pool::CuHostMemoryPool<T>::new<F>(id: &str, size: usize, buffer_initializer: F) -> cu29_traits::CuResult<alloc::sync::Arc<Self>> where F: core::ops::function::Fn() -> T
 impl<T: cu29_runtime::pool::ArrayLike> cu29_runtime::pool::CuPool<T> for cu29_runtime::pool::CuHostMemoryPool<T>
 pub fn cu29_runtime::pool::CuHostMemoryPool<T>::acquire(&self) -> core::option::Option<cu29_runtime::pool::CuHandle<T>>

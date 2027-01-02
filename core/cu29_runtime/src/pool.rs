@@ -722,7 +722,7 @@ impl<T: ArrayLike> DerefMut for CuHandleInner<T> {
 // reach for the config module.
 pub use crate::config::HandleContent;
 
-/// Backing storage for a [`CuHandle`]: the payload mutex plus the per-handle touched flag
+/// Backing storage for a [`CuHandle`]: the payload plus the per-handle touched flag
 /// and logging mode. Shared across handle clones via [`Arc`].
 ///
 /// `mode` is stored as an [`AtomicU8`] so the runtime can override it once after the
@@ -732,18 +732,17 @@ pub use crate::config::HandleContent;
 struct CuHandleCell<T: Debug + Send + Sync> {
     touched: AtomicBool,
     mode: AtomicU8,
-    inner: Mutex<CuHandleInner<T>>,
+    inner: CuHandleInner<T>,
 }
 
 /// A shareable handle to a pooled or detached object.
 ///
-/// When `T: ArrayLike`, the handle also participates in Copper's buffer pool APIs.
+/// Fill a fresh handle, then clone it for readers. Reads never take a lock.
+/// A pooled slot returns to the pool when the final owner drops. Reinitialize
+/// its contents on acquisition. For shared writes use [`CuHandleMut`].
 #[derive(Debug)]
 #[cfg_attr(feature = "reflect", derive(bevy_reflect::Reflect))]
-#[cfg_attr(
-    feature = "reflect",
-    reflect(opaque, from_reflect = false, type_path = false)
-)]
+#[cfg_attr(feature = "reflect", reflect(opaque, type_path = false))]
 pub struct CuHandle<T: Debug + Send + Sync>(Arc<CuHandleCell<T>>);
 
 #[cfg(feature = "reflect")]
@@ -767,7 +766,7 @@ impl<T: Debug + Send + Sync> Clone for CuHandle<T> {
 }
 
 impl<T: Debug + Send + Sync> Deref for CuHandle<T> {
-    type Target = Mutex<CuHandleInner<T>>;
+    type Target = CuHandleInner<T>;
 
     fn deref(&self) -> &Self::Target {
         &self.0.inner
@@ -780,7 +779,7 @@ impl<T: Debug + Send + Sync> CuHandle<T> {
         CuHandle(Arc::new(CuHandleCell {
             touched: AtomicBool::new(false),
             mode: AtomicU8::new(mode as u8),
-            inner: Mutex::new(inner),
+            inner,
         }))
     }
 
@@ -804,14 +803,20 @@ impl<T: Debug + Send + Sync> CuHandle<T> {
 
     /// Safely access the inner value, applying a closure to it.
     pub fn with_inner<R>(&self, f: impl FnOnce(&CuHandleInner<T>) -> R) -> R {
-        let lock = lock_unpoison(&self.0.inner);
-        f(&*lock)
+        f(&self.0.inner)
     }
 
-    /// Mutably access the inner value, applying a closure to it.
-    pub fn with_inner_mut<R>(&self, f: impl FnOnce(&mut CuHandleInner<T>) -> R) -> R {
-        let mut lock = lock_unpoison(&self.0.inner);
-        f(&mut *lock)
+    /// Borrow the buffer exclusively, without copying or waiting for other owners.
+    pub fn get_mut(&mut self) -> Option<&mut CuHandleInner<T>> {
+        Arc::get_mut(&mut self.0).map(|cell| &mut cell.inner)
+    }
+
+    /// Fill an exclusively owned buffer, typically just after acquisition.
+    ///
+    /// # Panics
+    /// Panics if another owner exists. Use [`Self::get_mut`] for conditional reuse.
+    pub fn with_inner_mut<R>(&mut self, f: impl FnOnce(&mut CuHandleInner<T>) -> R) -> R {
+        f(self.get_mut().expect("Cannot write a shared CuHandle"))
     }
 
     /// Serialize a handle-backed value while allowing the remote debugger to replace
@@ -819,13 +824,13 @@ impl<T: Debug + Send + Sync> CuHandle<T> {
     ///
     /// Outside a `remote-debug` build this compiles down to normal inner-value
     /// serialization. Handle-backed payload wrappers should use this instead of
-    /// locking and serializing the inner value themselves.
+    /// accessing and serializing the inner value themselves.
     pub fn serialize_value<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         T: Serialize,
         S: Serializer,
     {
-        let inner = lock_unpoison(&self.0.inner);
+        let inner = &self.0.inner;
         let value = inner.inner_ref();
 
         #[cfg(feature = "remote-debug")]
@@ -953,7 +958,7 @@ where
     U: ElementType + Serialize + 'static,
 {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let inner = lock_unpoison(&self.0.inner);
+        let inner = &self.0.inner;
         let values = inner.inner_ref();
 
         #[cfg(feature = "remote-debug")]
@@ -981,7 +986,7 @@ where
     U: ElementType + Serialize + 'static,
 {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let inner = lock_unpoison(&self.0.inner);
+        let inner = &self.0.inner;
         let buffer = inner.inner_ref();
 
         #[cfg(feature = "remote-debug")]
@@ -1066,11 +1071,63 @@ where
     <T as ArrayLike>::Element: 'static,
 {
     fn encode<E: Encoder>(&self, encoder: &mut E) -> Result<(), EncodeError> {
-        let inner = lock_unpoison(&self.0.inner);
+        let inner = &self.0.inner;
         crate::monitoring::record_payload_handle_bytes(
             inner.inner_ref().len() * size_of::<T::Element>(),
         );
         inner.inner_ref().encode(encoder)
+    }
+}
+
+/// Explicit shared mutation for iterative work across tasks. Clones share
+/// one mutex. Encoding holds the lock and writes borrowed bytes synchronously.
+#[derive(Debug)]
+pub struct CuHandleMut<T: Debug + Send + Sync>(Arc<Mutex<CuHandleInner<T>>>);
+
+impl<T: Debug + Send + Sync> Clone for CuHandleMut<T> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<T: Debug + Send + Sync> CuHandleMut<T> {
+    pub fn new_detached(inner: T) -> Self {
+        Self(Arc::new(Mutex::new(CuHandleInner::Detached(Box::new(
+            inner,
+        )))))
+    }
+
+    pub fn with_inner<R>(&self, f: impl FnOnce(&CuHandleInner<T>) -> R) -> R {
+        f(&lock_unpoison(&self.0))
+    }
+
+    pub fn with_inner_mut<R>(&self, f: impl FnOnce(&mut CuHandleInner<T>) -> R) -> R {
+        f(&mut lock_unpoison(&self.0))
+    }
+
+    /// Move a unique lease into a fresh read-only handle header. Allocates
+    /// the header only. The buffer and its pool slot stay in place.
+    pub fn try_into_handle(self) -> Result<CuHandle<T>, Self> {
+        let mutex = Arc::try_unwrap(self.0).map_err(Self)?;
+        let inner = mutex
+            .into_inner()
+            .unwrap_or_else(|poison| poison.into_inner());
+        Ok(CuHandle::from_inner(inner, HandleContent::default()))
+    }
+}
+
+impl<T: ArrayLike + Encode> Encode for CuHandleMut<T> {
+    fn encode<E: Encoder>(&self, encoder: &mut E) -> Result<(), EncodeError> {
+        self.with_inner(|inner| {
+            crate::monitoring::record_payload_handle_bytes(inner.len() * size_of::<T::Element>());
+            inner.inner_ref().encode(encoder)
+        })
+    }
+}
+
+impl<U: ElementType + Decode<()> + 'static> Decode<()> for CuHandleMut<Vec<U>> {
+    fn decode<D: Decoder<Context = ()>>(decoder: &mut D) -> Result<Self, DecodeError> {
+        Vec::<U>::decode(decoder).map(Self::new_detached)
     }
 }
 
@@ -1149,6 +1206,13 @@ pub struct CuHostMemoryPool<T> {
 }
 
 impl<T: ArrayLike + 'static> CuHostMemoryPool<T> {
+    /// Acquire a mutex-backed slot for tasks that intentionally share writes.
+    pub fn acquire_mutable(&self) -> Option<CuHandleMut<T>> {
+        self.pool
+            .try_pull_owned()
+            .map(|slot| CuHandleMut(Arc::new(Mutex::new(CuHandleInner::Pooled(slot)))))
+    }
+
     pub fn new<F>(id: &str, size: usize, buffer_initializer: F) -> CuResult<Arc<Self>>
     where
         F: Fn() -> T,
@@ -1196,12 +1260,8 @@ impl<T: ArrayLike> CuPool<T> for CuHostMemoryPool<T> {
     }
 
     fn copy_from<O: ArrayLike<Element = T::Element>>(&self, from: &mut CuHandle<O>) -> CuHandle<T> {
-        let to_handle = self.acquire().expect("No available buffers in the pool");
-        {
-            let from_lock = lock_unpoison(&from.0.inner);
-            let mut to_lock = lock_unpoison(&to_handle.0.inner);
-            to_lock.inner_mut().copy_from_slice(from_lock.inner_ref());
-        }
+        let mut to_handle = self.acquire().expect("No available buffers in the pool");
+        to_handle.with_inner_mut(|dst| dst.copy_from_slice(from));
         to_handle
     }
 }
@@ -1276,12 +1336,8 @@ impl<E: ElementType> CuPool<CuSharedMemoryBuffer<E>> for CuSharedMemoryPool<E> {
     where
         O: ArrayLike<Element = E>,
     {
-        let to_handle = self.acquire().expect("No available buffers in the pool");
-        {
-            let from_lock = lock_unpoison(&from.0.inner);
-            let mut to_lock = lock_unpoison(&to_handle.0.inner);
-            to_lock.inner_mut().copy_from_slice(from_lock.inner_ref());
-        }
+        let mut to_handle = self.acquire().expect("No available buffers in the pool");
+        to_handle.with_inner_mut(|dst| dst.copy_from_slice(from));
         to_handle
     }
 }
@@ -1503,28 +1559,15 @@ pub mod cuda {
         where
             O: ArrayLike<Element = E>,
         {
-            let to_handle = self.acquire().expect("No available buffers in the pool");
+            let mut to_handle = self.acquire().expect("No available buffers in the pool");
 
-            {
-                let from_lock = lock_unpoison(&from_handle.0.inner);
-                let mut to_lock = lock_unpoison(&to_handle.0.inner);
-
-                match &mut *to_lock {
-                    CuHandleInner::Detached(to) => {
-                        let wrapper = Self::get_host_slice_wrapper(&*from_lock);
-                        self.stream
-                            .memcpy_htod(&wrapper, to.deref_mut().as_cuda_slice_mut())
-                            .expect("Failed to copy data to device");
-                    }
-                    CuHandleInner::Pooled(to) => {
-                        let wrapper = Self::get_host_slice_wrapper(&*from_lock);
-                        self.stream
-                            .memcpy_htod(&wrapper, to.deref_mut().as_mut().as_cuda_slice_mut())
-                            .expect("Failed to copy data to device");
-                    }
-                }
-            } // locks are dropped here
-            to_handle // now we can safely return to_handle
+            let wrapper = Self::get_host_slice_wrapper(from_handle);
+            to_handle.with_inner_mut(|dst| {
+                self.stream
+                    .memcpy_htod(&wrapper, dst.inner_mut().as_cuda_slice_mut())
+                    .expect("Failed to copy data to device");
+            });
+            to_handle
         }
     }
 
@@ -1541,17 +1584,9 @@ pub mod cuda {
         where
             O: ArrayLike<Element = E>,
         {
-            let device_lock = device_handle.lock().map_err(|e| {
-                CuError::from("Device handle mutex poisoned").add_cause(&e.to_string())
-            })?;
-            let mut host_lock = host_handle.lock().map_err(|e| {
-                CuError::from("Host handle mutex poisoned").add_cause(&e.to_string())
-            })?;
-            let src = match &*device_lock {
-                CuHandleInner::Pooled(source) => source.deref().as_ref().as_cuda_slice(),
-                CuHandleInner::Detached(source) => source.deref().as_cuda_slice(),
-            };
-            let mut wrapper = Self::get_host_slice_mut_wrapper(&mut *host_lock);
+            let src = device_handle.inner_ref().as_cuda_slice();
+            let dst = host_handle.get_mut().ok_or("Host handle is shared")?;
+            let mut wrapper = Self::get_host_slice_mut_wrapper(dst);
             self.stream.memcpy_dtoh(src, &mut wrapper).map_err(|e| {
                 CuError::from("Failed to copy data from device to host").add_cause(&e.to_string())
             })?;
@@ -1822,6 +1857,51 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "reflect")]
+    #[test]
+    fn reflection_shares_the_lease() {
+        use bevy_reflect::FromReflect;
+        let handle = CuHandle::new_detached(vec![37u8; 4]);
+        let reflected = Option::<CuHandle<Vec<u8>>>::from_reflect(&Some(handle.clone()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(handle.storage_id(), reflected.storage_id());
+    }
+
+    #[test]
+    fn shared_reads_prevent_writes_until_the_last_reader_drops() {
+        let pool = CuHostMemoryPool::new("exclusive", 1, || vec![0u8; 4]).unwrap();
+        let mut handle = pool.acquire().unwrap();
+        handle.with_inner_mut(|bytes| bytes[0] = 7);
+        let reader = handle.clone();
+        assert!(handle.get_mut().is_none());
+        assert_eq!(reader[0], 7);
+        drop(reader);
+        handle.get_mut().unwrap()[0] = 9;
+        assert_eq!(handle[0], 9);
+        drop(handle);
+        assert_eq!(pool.space_left(), 1);
+    }
+
+    #[test]
+    fn mutable_clones_share_writes_and_transfer_the_original_lease() {
+        let pool = CuHostMemoryPool::new("mutable", 1, || vec![0u8; 4]).unwrap();
+        let handle = pool.acquire_mutable().unwrap();
+        let writer = handle.clone();
+        let handle = handle.try_into_handle().unwrap_err();
+        let ptr = writer.with_inner_mut(|bytes| {
+            bytes[0] = 42;
+            bytes.as_ptr()
+        });
+        assert_eq!(handle.with_inner(|bytes| bytes[0]), 42);
+        drop(writer);
+        let handle = handle.try_into_handle().unwrap();
+        assert_eq!(handle.as_ptr(), ptr);
+        assert_eq!(pool.space_left(), 0);
+        drop(handle);
+        assert_eq!(pool.space_left(), 1);
+    }
+
     #[test]
     fn test_pool() {
         use std::cell::RefCell;
@@ -1834,14 +1914,14 @@ mod tests {
         let obj1 = pool.acquire().unwrap();
         {
             let obj2 = pool.acquire().unwrap();
-            assert!(objs_as_slices.contains(&obj1.lock().unwrap().deref().deref()));
-            assert!(objs_as_slices.contains(&obj2.lock().unwrap().deref().deref()));
+            assert!(objs_as_slices.contains(&obj1.deref().deref()));
+            assert!(objs_as_slices.contains(&obj2.deref().deref()));
             assert_eq!(pool.space_left(), 1);
         }
         assert_eq!(pool.space_left(), 2);
 
         let obj3 = pool.acquire().unwrap();
-        assert!(objs_as_slices.contains(&obj3.lock().unwrap().deref().deref()));
+        assert!(objs_as_slices.contains(&obj3.deref().deref()));
 
         assert_eq!(pool.space_left(), 1);
 
@@ -1890,14 +1970,7 @@ mod tests {
 
         let cuda_handle = {
             let mut initial_handle = host_pool.acquire().unwrap();
-            {
-                let mut inner_initial_handle = initial_handle.lock().unwrap();
-                if let CuHandleInner::Pooled(ref mut pooled) = *inner_initial_handle {
-                    pooled[0] = 42.0;
-                } else {
-                    panic!();
-                }
-            }
+            initial_handle.with_inner_mut(|bytes| bytes[0] = 42.0);
 
             // send that to the GPU
             cuda_pool.copy_from(&mut initial_handle)
@@ -1909,7 +1982,7 @@ mod tests {
             .copy_to_host_pool(&cuda_handle, &mut final_handle)
             .unwrap();
 
-        let value = final_handle.lock().unwrap().deref().deref()[0];
+        let value = final_handle[0];
         assert_eq!(value, 42.0);
     }
 }
