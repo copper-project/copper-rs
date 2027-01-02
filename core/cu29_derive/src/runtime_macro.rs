@@ -3300,8 +3300,10 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                             reservations.recycle(recycled);
                         }
                         if let Some((clid, error)) = lanes.take_failure() {
-                            fatal_error = Some(error);
-                            failed_clid = Some(clid);
+                            if failed_clid.is_none_or(|prev| clid < prev) {
+                                fatal_error = Some(error);
+                                failed_clid = Some(clid);
+                            }
                             stop_launching = true;
                         }
 

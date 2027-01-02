@@ -1,0 +1,7 @@
+(
+    runtime: (planner: (kind: Pipeline, config: {"max_in_flight": 2})),
+    logging: (enable_task_logging: false, enable_keyframe_logging: false),
+    monitors: [(type: "ShutdownOnError")],
+    tasks: [(id: "source", type: "Source"), (id: "sink", type: "Sink")],
+    cnx: [(src: "source", dst: "sink", msg: "u32")],
+)
