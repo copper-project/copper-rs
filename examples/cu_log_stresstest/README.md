@@ -82,3 +82,22 @@ short run. After the timed run, the verifier restores each recorded keyframe int
 fresh tasks, runs one iteration, and compares its marker with the matching
 CopperList. With keyframe logging enabled, a nonempty run requires at least
 one recoverable keyframe.
+
+## Debug read benchmark
+
+Run from the workspace root with at least 1 GiB free.
+
+```sh
+cargo +stable run --release -p cu-log-stresstest --no-default-features --example debug_read
+```
+
+The example records 2,048 iterations with 256 KiB payloads, 4 MiB sections
+and keyframes every 64 iterations in a temporary directory under the current
+directory. Recording finishes before timing starts. Each pass opens a fresh
+local debug session with a four-section cache, steps through the recording,
+then uses the same 256 deterministic random positions for timeline reads
+(`cl_at`) and stateful seeks (`goto_cl`). The miss count covers timeline
+reads only. Replay injects recorded source messages and skips sink I/O.
+
+Discard pass 0 as warmup and compare medians across passes 1–7.
+Times include decoding. The file cache stays warm and no RPC transport runs.
