@@ -607,6 +607,8 @@ pub cu29_runtime::config::ThreadPoolConfig::id: alloc::string::String
 pub cu29_runtime::config::ThreadPoolConfig::on_error: cu29_runtime::config::OnError
 pub cu29_runtime::config::ThreadPoolConfig::policy: cu29_runtime::config::SchedulingPolicy
 pub cu29_runtime::config::ThreadPoolConfig::threads: usize
+impl cu29_runtime::config::ThreadPoolConfig
+pub const cu29_runtime::config::ThreadPoolConfig::AUTO_THREADS: usize
 pub struct cu29_runtime::config::Value(_)
 impl core::convert::From<alloc::string::String> for cu29_runtime::config::Value
 pub fn cu29_runtime::config::Value::from(value: alloc::string::String) -> Self

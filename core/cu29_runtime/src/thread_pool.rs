@@ -28,8 +28,16 @@ use rayon::ThreadPool;
 
 /// Builds a rayon thread pool from a declarative [`ThreadPoolConfig`], applying
 /// the configured CPU affinity and scheduling policy/priority to each worker.
+///
+/// `threads: auto` depends on the mission, so it must be resolved to a count
+/// before the pool is built.
 pub fn build_pool(spec: &ThreadPoolConfig) -> CuResult<ThreadPool> {
     let id = spec.id.clone();
+    if spec.threads == ThreadPoolConfig::AUTO_THREADS {
+        return Err(CuError::from(format!(
+            "Thread pool '{id}' has an unresolved `threads: auto`"
+        )));
+    }
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(spec.threads)
         .thread_name({
@@ -259,6 +267,15 @@ mod tests {
     fn builds_plain_pool_with_requested_thread_count() {
         let pool = build_pool(&spec("plain", 3)).unwrap();
         assert_eq!(pool.current_num_threads(), 3);
+    }
+
+    #[test]
+    fn auto_thread_count_must_be_resolved_before_building() {
+        let auto = spec("auto", ThreadPoolConfig::AUTO_THREADS);
+        assert!(build_pool(&auto).is_err());
+
+        let pool = build_pool(&auto.resolve_auto_threads(4)).unwrap();
+        assert_eq!(pool.current_num_threads(), 4);
     }
 
     #[test]

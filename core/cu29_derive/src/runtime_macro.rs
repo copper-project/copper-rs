@@ -5707,7 +5707,19 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
         // indexed positionally to the config's pool order. Reserved pool ids
         // (such as `"rt"`, applied directly to parallel-rt stage workers) leave
         // a `None` slot so background-task pool indices stay aligned.
+        // `threads: auto` is sized from this mission's own background tasks.
         let thread_pools_instanciator = if std {
+            let mut background_tasks_per_pool = BTreeMap::<&str, usize>::new();
+            for (pool_name, _) in task_specs
+                .background_pools
+                .iter()
+                .zip(&task_specs.background_flags)
+                .filter(|(_, background)| **background)
+            {
+                *background_tasks_per_pool.entry(pool_name).or_default() += 1;
+            }
+            let pool_names = background_tasks_per_pool.keys();
+            let pool_task_counts = background_tasks_per_pool.values();
             quote! {
                 pub fn thread_pools_instanciator(
                     config: &CuConfig,
@@ -5722,7 +5734,13 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                             pools.push(None);
                             continue;
                         }
-                        let pool = cu29::thread_pool::build_pool(pool_spec)?;
+                        let background_tasks: usize = match pool_spec.id.as_str() {
+                            #(#pool_names => #pool_task_counts,)*
+                            _ => 0,
+                        };
+                        let pool = cu29::thread_pool::build_pool(
+                            &pool_spec.resolve_auto_threads(background_tasks),
+                        )?;
                         pools.push(Some(Arc::new(pool)));
                     }
                     Ok(pools)
