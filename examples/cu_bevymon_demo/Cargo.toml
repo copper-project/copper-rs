@@ -16,7 +16,7 @@ publish = false
 [dependencies]
 bevy_ecs = { workspace = true }
 cu29 = { path = "../../core/cu29", version = "~1.5.0-dev", default-features = false, features = [
-  "std",
+  "mmap",
   "textlogs",
 ] }
 bincode = { workspace = true }

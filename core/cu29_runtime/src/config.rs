@@ -1180,7 +1180,7 @@ impl From<CuDirection> for petgraph::Direction {
 pub struct CuGraph(pub StableDiGraph<Node, Cnx, NodeId>);
 
 impl CuGraph {
-    #[cfg(feature = "std")]
+    #[cfg(feature = "mmap")]
     pub(crate) fn same_replay_layout(&self, other: &Self) -> bool {
         fn nodes(graph: &CuGraph) -> impl Iterator<Item = (&str, Option<&str>, Option<TaskKind>)> {
             graph

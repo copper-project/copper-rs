@@ -8,7 +8,8 @@ the same log container format in another project.
 
 ## Features
 
-- `std` (default): enables memory-mapped file logging backend.
+- `std` enables standard library support without selecting a file backend.
+- `mmap` (default) enables `std` and the memory-mapped reader and writer.
 - `compact` (default): favors compact log layout.
 
 ## Measuring sustained write bandwidth

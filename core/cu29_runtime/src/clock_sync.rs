@@ -60,7 +60,7 @@ pub fn read_clock_sync_records(
     Ok(records)
 }
 
-#[cfg(all(feature = "std", feature = "clock-sync"))]
+#[cfg(all(feature = "mmap", feature = "clock-sync"))]
 pub(crate) fn load_clock_sync_records(
     path: &std::path::Path,
 ) -> cu29_traits::CuResult<alloc::vec::Vec<ClockSyncRecord>> {
@@ -72,13 +72,13 @@ pub(crate) fn load_clock_sync_records(
 }
 
 /// Offline clock restoration used by debugger callbacks with a recorded counter.
-#[cfg(all(feature = "std", feature = "clock-sync"))]
+#[cfg(all(feature = "mmap", feature = "clock-sync"))]
 pub(crate) struct ClockReplay {
     records: alloc::vec::Vec<ClockSyncRecord>,
     controller: Option<cu29_clock::sync::ClockSync>,
 }
 
-#[cfg(all(feature = "std", feature = "clock-sync"))]
+#[cfg(all(feature = "mmap", feature = "clock-sync"))]
 impl ClockReplay {
     pub(crate) fn new(records: alloc::vec::Vec<ClockSyncRecord>) -> Self {
         Self {

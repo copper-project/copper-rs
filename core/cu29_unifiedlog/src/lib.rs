@@ -7,11 +7,11 @@ extern crate core;
 pub mod byte_log;
 #[cfg(feature = "std")]
 pub mod io_stats;
-#[cfg(feature = "std")]
+#[cfg(feature = "mmap")]
 pub mod memmap;
 pub mod noop;
 
-#[cfg(feature = "std")]
+#[cfg(feature = "mmap")]
 mod compat {
     // backward compatibility for the std implementation
     pub use crate::memmap::LogPosition;
@@ -22,7 +22,7 @@ mod compat {
     pub use crate::memmap::UnifiedLoggerIOReader;
 }
 
-#[cfg(feature = "std")]
+#[cfg(feature = "mmap")]
 pub use compat::*;
 pub use noop::{NoopLogger, NoopSectionStorage};
 

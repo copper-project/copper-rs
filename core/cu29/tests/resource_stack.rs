@@ -1,3 +1,5 @@
+#![cfg(feature = "mmap")]
+
 use cu29::prelude::*;
 
 pub struct Base;

@@ -18,7 +18,21 @@
 //!
 //! ## Feature flags
 //!
-//! - `default` = `["std", "signal-handler", "textlogs", "units"]`
+//! With default features disabled, select the capabilities the application uses.
+//! Each branch enables its own dependencies.
+//!
+//! ```text
+//! std
+//! ├── mmap (default)     file logging and replay, via memmap2
+//! └── shared-memory      interprocess buffer pools, via memmap2 and tempfile
+//! ```
+//!
+//! Applications that selected only `std` before 1.5 need `mmap` for
+//! `with_log_path` and the mapped reader. Select `shared-memory` to use
+//! `CuSharedMemoryPool` or `CuSharedMemoryBuffer`. The Python task enables it
+//! automatically. Ordinary host pools require only `std`.
+//!
+//! - `default` = `["mmap", "signal-handler", "textlogs", "units"]`
 //! - `units`: exposes `cu29::units` (re-export of `cu29-units`)
 //! - `std`: host/runtime support that is also safe to compile for browser targets
 //! - `signal-handler`: desktop Ctrl-C integration for generated `run()` loops
@@ -98,9 +112,9 @@ pub use cu29_runtime::cubridge;
 pub use cu29_runtime::curuntime;
 pub use cu29_runtime::cutask;
 pub use cu29_runtime::cutask_anytime;
-#[cfg(feature = "std")]
+#[cfg(feature = "mmap")]
 pub use cu29_runtime::debug;
-#[cfg(feature = "std")]
+#[cfg(feature = "mmap")]
 pub use cu29_runtime::distributed_replay;
 #[doc(hidden)]
 pub use cu29_runtime::fanout;
@@ -360,7 +374,7 @@ pub mod prelude {
         RuntimeStopReason,
     };
     pub use cu29_runtime::cutask::*;
-    #[cfg(feature = "std")]
+    #[cfg(feature = "mmap")]
     pub use cu29_runtime::debug::*;
     pub use cu29_runtime::input_msg;
     pub use cu29_runtime::monitoring::*;
@@ -395,7 +409,7 @@ pub mod prelude {
         abort_observed_encode, begin_observed_encode, finish_observed_encode,
         observed_encode_bytes, record_observed_encode_bytes, with_cause,
     };
-    #[cfg(feature = "std")]
+    #[cfg(feature = "mmap")]
     pub use cu29_unifiedlog::memmap;
     pub use cu29_unifiedlog::*;
     #[cfg(feature = "decode-catalog")]

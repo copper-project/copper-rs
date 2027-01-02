@@ -29,9 +29,9 @@ pub mod cubridge;
 pub mod curuntime;
 pub mod cutask;
 pub mod cutask_anytime;
-#[cfg(feature = "std")]
+#[cfg(feature = "mmap")]
 pub mod debug;
-#[cfg(feature = "std")]
+#[cfg(feature = "mmap")]
 pub mod distributed_replay;
 #[doc(hidden)]
 pub mod fanout;

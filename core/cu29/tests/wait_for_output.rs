@@ -1,5 +1,5 @@
 //! Recording barriers preserve typed lifecycles and wait for output completion.
-#![cfg(feature = "std")]
+#![cfg(feature = "mmap")]
 
 use cu29::prelude::*;
 use cu29::simulation::SimOverride;

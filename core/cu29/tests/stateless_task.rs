@@ -1,4 +1,4 @@
-#![cfg(all(test, feature = "std"))]
+#![cfg(all(test, feature = "mmap"))]
 
 use cu29::bincode::Decode;
 use cu29::bincode::de::Decoder;

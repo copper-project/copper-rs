@@ -19,7 +19,10 @@ domains = ["algorithm/prototyping", "language/python"]
 environments = ["host"]
 
 [dependencies]
-cu29 = { workspace = true, features = ["reflect"] }
+cu29 = { path = "../../../core/cu29", version = "~1.5.0-dev", default-features = false, features = [
+  "shared-memory",
+  "reflect",
+] }
 cu29-value = { workspace = true, features = ["python"] }
 bincode = { workspace = true }
 minicbor = { workspace = true, features = ["alloc"] }

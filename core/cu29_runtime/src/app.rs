@@ -33,6 +33,7 @@ mod imp {
     pub use crate::config::CuConfig;
     pub use crate::simulation::SimOverride;
     pub use cu29_clock::RobotClock;
+    #[cfg(feature = "mmap")]
     pub use cu29_unifiedlog::memmap::MmapSectionStorage;
     pub use std::sync::{Arc, Mutex};
 }
@@ -40,13 +41,13 @@ mod imp {
 use imp::*;
 
 /// Convenience trait for CuApplication when it is just a std App
-#[cfg(feature = "std")]
+#[cfg(feature = "mmap")]
 pub trait CuStdApplication:
     CuApplication<MmapSectionStorage, cu29_unifiedlog::UnifiedLoggerWrite>
 {
 }
 
-#[cfg(feature = "std")]
+#[cfg(feature = "mmap")]
 impl<T> CuStdApplication for T where
     T: CuApplication<MmapSectionStorage, cu29_unifiedlog::UnifiedLoggerWrite>
 {
@@ -382,6 +383,8 @@ pub trait CuDistributedReplayApplication<S: SectionStorage, L: UnifiedLogWrite<S
 /// # Example
 ///
 /// ```rust
+/// # #[cfg(feature = "mmap")]
+/// # mod example {
 /// use cu29_runtime::app::{CuApplicationOutput, CuStdAppLifecycle, CuStdApplication, Running};
 /// use cu29_traits::CuResult;
 ///
@@ -391,6 +394,7 @@ pub trait CuDistributedReplayApplication<S: SectionStorage, L: UnifiedLogWrite<S
 ///     app.run_one_iteration()?;
 ///     app.wait_for_output()
 /// }
+/// # }
 /// ```
 #[cfg(feature = "std")]
 pub trait CuApplicationOutput {
@@ -499,7 +503,7 @@ impl<S, L, A, State> fmt::Debug for CuAppLifecycle<S, L, A, State> {
 
 /// Convenience alias for applications using the default std unified logger,
 /// mirroring [`CuStdApplication`].
-#[cfg(feature = "std")]
+#[cfg(feature = "mmap")]
 pub type CuStdAppLifecycle<A, State = Initialized> =
     CuAppLifecycle<MmapSectionStorage, cu29_unifiedlog::UnifiedLoggerWrite, A, State>;
 
@@ -768,7 +772,7 @@ impl<S, L, A, State> fmt::Debug for CuSimAppLifecycle<S, L, A, State> {
 
 /// Convenience alias for simulation applications using the default std
 /// unified logger, mirroring [`CuStdAppLifecycle`].
-#[cfg(feature = "std")]
+#[cfg(feature = "mmap")]
 pub type CuStdSimAppLifecycle<A, State = Initialized> =
     CuSimAppLifecycle<MmapSectionStorage, cu29_unifiedlog::UnifiedLoggerWrite, A, State>;
 
@@ -1214,7 +1218,8 @@ mod lifecycle_tests {
         assert!(matches!(waited, Err(CuWaitError::Timeout)));
         assert_eq!(observations, 2);
     }
-    type Lifecycle = CuStdAppLifecycle<MockApp>;
+    type Lifecycle =
+        CuAppLifecycle<cu29_unifiedlog::NoopSectionStorage, cu29_unifiedlog::NoopLogger, MockApp>;
 
     #[test]
     fn full_cycle_with_restart() {
@@ -1344,7 +1349,11 @@ mod lifecycle_tests {
         }
     }
 
-    type SimLifecycle = CuStdSimAppLifecycle<MockSimApp>;
+    type SimLifecycle = CuSimAppLifecycle<
+        cu29_unifiedlog::NoopSectionStorage,
+        cu29_unifiedlog::NoopLogger,
+        MockSimApp,
+    >;
 
     #[test]
     fn sim_full_cycle_threads_the_callback() {

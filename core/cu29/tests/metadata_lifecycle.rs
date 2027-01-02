@@ -1,4 +1,4 @@
-#![cfg(feature = "std")]
+#![cfg(feature = "mmap")]
 use cu29::prelude::*;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};

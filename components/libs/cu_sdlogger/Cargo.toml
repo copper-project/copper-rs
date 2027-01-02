@@ -36,5 +36,5 @@ eh1 = ["dep:embedded-sdmmc-eh1"]
 textlogs = ["cu29/textlogs"]
 
 [dev-dependencies]
-cu29-unifiedlog = { workspace = true, features = ["std"] }
+cu29-unifiedlog = { workspace = true, features = ["mmap"] }
 tempfile = { workspace = true }

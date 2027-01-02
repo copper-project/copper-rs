@@ -45,14 +45,10 @@ tempfile = { workspace = true }
 
 [features]
 multi-build-log-append = []
-default = ["std", "compact"]
-std = [
-  "cu29-clock/std",
-  "dep:memmap2",
-  "dep:windows-sys",
-  "cu29-traits/std",
-  "bincode/std",
-]
-compact = [] # favor compactness over pure memory page alignment in the log
-mmap-writeback-stats = ["std", "dep:libc", "dep:linux-raw-sys", "dep:heapless"]
-mmap-fsync = ["std"]
+default = ["mmap", "compact"]
+std = ["cu29-clock/std", "cu29-traits/std", "bincode/std"]
+# Favor compactness over pure memory page alignment in the log.
+compact = []
+mmap = ["std", "dep:memmap2", "dep:windows-sys"]
+mmap-writeback-stats = ["mmap", "dep:libc", "dep:linux-raw-sys", "dep:heapless"]
+mmap-fsync = ["mmap"]

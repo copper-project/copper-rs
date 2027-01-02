@@ -103,7 +103,7 @@ static-config = ["dep:heapless"]
 rerun = ["remote-debug"]
 clock-sync = ["cu29-clock/clock-sync", "dep:rtrb"]
 self-describing-logs = ["cu29-value/self-describing-logs"]
-default = ["std"]
+default = ["mmap"]
 # Optional worker handles; absent from monitoring contexts when streaming is disabled.
 logstream-monitoring = ["std"]
 defmt = ["cu29-log/defmt", "cu29-log-derive/defmt", "cu29-traits/defmt"]
@@ -116,12 +116,14 @@ async-cl-io = ["std", "dep:rtrb"]
 parallel-rt = ["std"]
 # CPU affinity + real-time scheduler policy/priority for thread pools.
 rt-scheduling = ["std", "dep:core_affinity", "dep:libc"]
-mmap-writeback-stats = ["std", "cu29-unifiedlog/mmap-writeback-stats"]
-mmap-fsync = ["std", "cu29-unifiedlog/mmap-fsync"]
+shared-memory = ["std", "dep:memmap2", "dep:tempfile"]
+mmap = ["std", "cu29-unifiedlog/mmap"]
+mmap-writeback-stats = ["mmap", "cu29-unifiedlog/mmap-writeback-stats"]
+mmap-fsync = ["mmap", "cu29-unifiedlog/mmap-fsync"]
 remote-debug = [
   "cu29-traits/rerun",
   "dep:cu-rerun",
-  "std",
+  "mmap",
   "reflect",
   "dep:libc",
   "dep:cu29-intern-strs",
@@ -136,9 +138,7 @@ std = [
   "dep:html-escape",
   "dep:rayon",
   "rtrb?/std",
-  "dep:tempfile",
   "dep:object-pool",
-  "dep:memmap2",
   "ron/std",
   "portable-atomic/std",
   "portable-atomic/require-cas",
