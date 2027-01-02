@@ -117,10 +117,14 @@ handle best-effort seals it; any storage failure prevents a clean logger close.
 
 ## Experimental Linux bulk writer
 
-See the [design and benchmark results](../../doc/design/io-uring.md) for
+See the [design and benchmark results](https://github.com/copper-project/copper-rs/blob/master/doc/design/io-uring.md) for
 buffer ownership, current limits and the cross-platform test plan.
 
-Enable `cu29/uring` on Linux. For a **new** grow-only log,
+Enable `cu29/uring` on Linux. To omit both mapped logs and shared-memory
+pools, disable default features and select only `uring` on `cu29`.
+Check the resolved features if another dependency enables either capability.
+
+For a **new** grow-only log,
 `uring::create(path, growth_bytes)` returns the logger and a byte counter
 monitor. Pass the logger in an `Arc<Mutex<_>>` to the generated builder's
 `with_logger`. Creation replaces the target log family. Use the normal mmap
@@ -158,5 +162,5 @@ can be absent from an interrupted recording. Commit waits for completions,
 including other streams on this ring. Queue pressure and section flushes
 can block. Use asynchronous CopperList logging and avoid forking while
 direct writes are in flight. Like normal mmap mode, a clean close does
-not guarantee power-loss durability. The [benchmark](../../examples/cu_log_stresstest/README.md#linux-io_uring-experiment)
+not guarantee power-loss durability. The [benchmark](https://github.com/copper-project/copper-rs/blob/master/examples/cu_log_stresstest/README.md#linux-io_uring-experiment)
 syncs each backing file explicitly.
