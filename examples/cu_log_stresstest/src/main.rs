@@ -11,6 +11,14 @@ struct App {}
 /// Exercise Copper logging at a fixed offered payload bandwidth and verify the recovered log.
 #[derive(Parser)]
 struct Args {
+    #[cfg(all(feature = "uring", target_os = "linux"))]
+    #[arg(long, conflicts_with = "calibrate_gib")]
+    /// Use the Linux io_uring bulk writer.
+    uring: bool,
+    #[cfg(all(feature = "uring", target_os = "linux"))]
+    #[arg(long,conflicts_with_all=["calibrate_gib","f32_payload"])]
+    /// Reuse an immutable handle-backed byte payload.
+    handle: bool,
     /// Directory for Copper slab files
     #[arg(default_value = "logs")]
     directory: PathBuf,
@@ -38,7 +46,7 @@ struct Args {
     /// Capture task state every N CopperLists
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
     keyframe_interval: Option<u32>,
-    /// Override the sparse log slab size in MiB
+    /// Override mmap slab size or io_uring growth increment in MiB
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
     slab_mib: Option<u64>,
     /// Fail if the runtime drops more than this many CopperLists
@@ -71,13 +79,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let logging = config.logging.get_or_insert_with(Default::default);
     logging.sustained_write_mib_s = args.sustained_write_mib_s.or(logging.sustained_write_mib_s);
     logging.keyframe_interval = args.keyframe_interval.or(logging.keyframe_interval);
-    let keyframe_interval = logging.enable_keyframe_logging.then(|| {
-        u64::from(
-            logging
-                .keyframe_interval
-                .unwrap_or(cu29::config::DEFAULT_KEYFRAME_INTERVAL),
-        )
-    });
+    #[cfg(all(feature = "uring", target_os = "linux"))]
+    if args.uring {
+        if args.shedding_lag_target_ms.unwrap_or(0) > 0 {
+            return Err("io_uring does not support mmap writeback shedding".into());
+        }
+        logging.shedding_lag_target_ms = Some(0);
+    }
     let lag_ms = args
         .shedding_lag_target_ms
         .or(logging.shedding_lag_target_ms)
@@ -128,6 +136,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let record_bytes = bytes + 4096;
     let slab_mib = match args.slab_mib {
         Some(mib) => mib,
+        #[cfg(all(feature = "uring", target_os = "linux"))]
+        None if args.uring => 256,
         None => target
             .checked_mul(10)
             .ok_or("ten-second slab size overflow")?
@@ -137,26 +147,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .checked_mul(1 << 20)
         .and_then(|n| usize::try_from(n).ok())
         .ok_or("slab size exceeds the address space")?;
-    let opened = UnifiedLoggerBuilder::new()
-        .file_base_name(&path)
-        .write(true)
-        .create(true)
-        .preallocated_size(slab_bytes)
-        .build()?;
-    let UnifiedLogger::Write(logger) = opened else {
-        unreachable!("write logger requested")
-    };
-    let logger = std::sync::Arc::new(std::sync::Mutex::new(logger));
     logging.slab_size_mib = Some(slab_mib);
-    #[cfg(all(feature = "writeback-stats", target_os = "linux"))]
-    let monitor = {
-        let mut storage = io_stats::StorageProfile::default();
-        storage.sustained_write_bytes_per_second = sustained_rate;
-        logger
-            .lock()
-            .map_err(|_| "logger lock poisoned")?
-            .monitor_io(&clock, &storage)
-    };
     let offered_mib = (bytes * args.hz) as f64 / 1048576.0;
     println!(
         "Offering {offered_mib:.2} MiB/s at {} Hz {}",
@@ -172,17 +163,85 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .div_ceil(1 << 20)
         .max(8);
     logging.section_size_mib = Some(section_mib);
-    println!("Log geometry: {slab_mib} MiB slabs, {section_mib} MiB CopperList sections");
     let graph = config.get_graph_mut(None)?;
     let source = graph.get_node_mut(0).unwrap();
     source.set_param("payload_bytes", bytes);
     if args.f32_payload {
         source.set_param("f32_elements", bytes / element_bytes);
     }
-    let replay_config = source.get_instance_config().unwrap().clone();
+
+    #[cfg(all(feature = "uring", target_os = "linux"))]
+    if args.handle {
+        source.set_param("handle_bytes", bytes);
+    }
+    #[cfg(all(feature = "uring", target_os = "linux"))]
+    if args.uring {
+        println!("Log growth {slab_mib} MiB, CopperList sections {section_mib} MiB");
+        let (logger, stats) = uring::create(&path, slab_bytes)?;
+        let result = run(args, path, clock, config, logger);
+        println!("Writer {:?}", stats.stats()?);
+        return result;
+    }
+    println!("Log geometry: {slab_mib} MiB slabs, {section_mib} MiB CopperList sections");
+    let opened = UnifiedLoggerBuilder::new()
+        .file_base_name(&path)
+        .write(true)
+        .create(true)
+        .preallocated_size(slab_bytes)
+        .build()?;
+    let UnifiedLogger::Write(logger) = opened else {
+        unreachable!("write logger requested")
+    };
+
+    run(args, path, clock, config, logger)
+}
+
+fn run<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static>(
+    args: Args,
+    path: tempfile::TempPath,
+    clock: RobotClock,
+    config: CuConfig,
+    logger: L,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let logging = config
+        .logging
+        .as_ref()
+        .ok_or("Missing logging configuration")?;
+    let lag_ms = logging.shedding_lag_target_ms.unwrap_or(0);
+    #[cfg(all(feature = "writeback-stats", target_os = "linux"))]
+    let sustained_rate = logging.sustained_write_rate();
+    let replay_config = config
+        .get_graph(None)?
+        .get_node(0)
+        .unwrap()
+        .get_instance_config()
+        .unwrap()
+        .clone();
+    let bytes = replay_config
+        .get::<u64>("payload_bytes")?
+        .ok_or("Missing payload size")?;
+    let offered_mib = (bytes * args.hz) as f64 / 1048576.;
+    let keyframe_interval = logging.enable_keyframe_logging.then(|| {
+        u64::from(
+            logging
+                .keyframe_interval
+                .unwrap_or(cu29::config::DEFAULT_KEYFRAME_INTERVAL),
+        )
+    });
+    let logger = std::sync::Arc::new(std::sync::Mutex::new(logger));
+
+    #[cfg(all(feature = "writeback-stats", target_os = "linux"))]
+    let monitor = {
+        let mut storage = io_stats::StorageProfile::default();
+        storage.sustained_write_bytes_per_second = sustained_rate;
+        logger
+            .lock()
+            .map_err(|_| "logger lock poisoned")?
+            .monitor_io(&clock, &storage)
+    };
     let app = App::builder()
         .with_clock(clock)
-        .with_unified_logger(logger)
+        .with_logger::<S, L>(logger)
         .with_config(config)
         .build()?;
     let mut app = app.start()?;

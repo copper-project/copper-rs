@@ -60,7 +60,7 @@ target in milliseconds. The shutdown summary compares the prediction at producer
 stop with elapsed time through final sync. Run `cargo run --release -p cu-log-stresstest -- --help` for all parameters.
 
 Each scheduled iteration offers one payload. The graph has eight
-CopperList slots. The default slab holds 10 seconds of offered payload, rounded
+CopperList slots. The default mmap slab holds 10 seconds of offered payload, rounded
 up to a whole MiB. Use `--slab-mib` to set its size directly.
 CopperList sections normally batch four payloads and the startup
 summary prints both sizes. The payload is mostly
@@ -101,3 +101,90 @@ reads only. Replay injects recorded source messages and skips sink I/O.
 
 Discard pass 0 as warmup and compare medians across passes 1–7.
 Times include decoding. The file cache stays warm and no RPC transport runs.
+
+## Linux io_uring experiment
+
+The [design note](../../doc/design/io-uring.md) records the first NVMe
+measurements from the multi-file prototype. The current `staged` and
+`uring` modes grow a single `_0.copper` file in 256 MiB increments. The
+paced application also defaults to 256 MiB with `--uring`. Use `--slab-mib`
+to change the initial length and rounding increment. The writer automatically
+extends the sparse file ahead of recent demand. Check the background and
+synchronous extension counts when comparing runs. A synchronous extension
+means that the section still needed more space after any pending resize.
+Physical space can still run out during writes.
+
+Build both writers into one headless binary from the repository root. Use a
+directory on the target filesystem, with at least the requested payload size
+plus section and slab overhead free. Each pass writes a new log, reads it
+back and removes it. Use a recording length that takes the drive past its
+initial burst, and monitor free space and temperature for long passes.
+
+```sh
+mkdir -p target/log-volume
+cargo build -r -p cu-log-stresstest --no-default-features --features async-cl-io,uring \
+    --bin cu-log-stresstest --example storage
+for writer in mmap staged uring; do
+    target/release/examples/storage target/log-volume "$writer" \
+        --frame-kib 1024 --total-mib 8192 --window-mib 1024
+done
+```
+
+This short example checks the setup. For the sustained test we used
+`--total-mib 196608 --window-mib 4096` (192 GiB per writer). Repeat with the
+order reversed to check for effects of drive history. Each writer feeds the
+same 16 deterministic pooled frames and sequence numbers through LogStream
+without pacing. The 16-byte record prefix for large frames preserves 4-byte
+alignment. `staged` forces the registered-buffer copy, while `uring` passes
+immutable handles. The verifier compares every frame with the input.
+
+Window rates count accepted payload bytes and Linux block device write
+sectors for the filesystem, including other activity. The device rate is
+unavailable on filesystems without a matching sysfs counter. Only the final
+window includes shutdown and sync of all slabs. Compare the same late range
+of payload bytes across runs using bytes divided by elapsed time. Report
+the initial burst separately. CPU seconds and minor faults cover the
+benchmark process through sync, excluding readback and external kernel
+workers.
+
+To measure runtime drops, deadline misses and keyframe replay, run the
+regular application twice, adding `--uring` to the second command.
+
+```sh
+target/release/cu-log-stresstest target/log-volume --handle --hz 2048 \
+    --mib-per-second 2048 --slab-mib 512 --seconds 3 --shedding-lag-target-ms 0
+```
+
+`--handle` reuses one immutable byte payload. Omit it to benchmark ordinary
+borrowed encoder slices. CopperList metadata changes the alignment of frame
+data. The buffered count is the misaligned subset of shared bytes. Writeback-based
+shedding is unavailable on this experimental backend.
+
+### Independent fio reference
+
+For a Linux filesystem baseline, use the same directory and sequential
+1 MiB transfers. This example runs for up to 90 seconds, can overwrite its
+own 256 GiB test file on wrap and may write substantially more than 256 GiB.
+Allow enough free space. Run separately from Copper and other disk workloads.
+
+```sh
+file=$(mktemp target/log-volume/fio.XXXXXXXX) &&
+fio --name=copper-sustained --filename="$file" --kb_base=1000 \
+    --rw=write --bs=1MiB --ioengine=io_uring --direct=1 \
+    --iodepth=16 --numjobs=1 --fallocate=none --size=256GiB \
+    --time_based --runtime=90s --ss_ramp=30s --ss_dur=40s --ss_interval=5s \
+    --ss=bw:10% --end_fsync=1 --write_bw_log=target/fio-sustained \
+    --log_avg_msec=1000 --output-format=json --output=target/fio-sustained.json \
+    --unlink=1
+```
+
+Check that fio exits successfully and reports zero job errors. We leave
+fixed buffers disabled because fio 3.43 returned `EINVAL` during the final
+sync with fixed buffers on our test system.
+
+The [fio steady-state check](https://fio.readthedocs.io/en/latest/fio_doc.html#steady-state)
+starts after 30 seconds. We chose a 40-second window with every 5-second
+sample within 10% of the window mean. Check whether fio reached this
+criterion. A job can end at the runtime limit without reaching steady state.
+Inspect the one-second bandwidth log for stalls. The whole-job average
+includes the initial burst.

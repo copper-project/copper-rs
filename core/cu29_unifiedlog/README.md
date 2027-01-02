@@ -114,3 +114,55 @@ Under `Grow` and `StopWhenFull`, a section handle owns its commit block until
 flush or drop, so ordinary appends need no reclamation CAS. Explicit logger close
 requires live append-only handles to be flushed or dropped first. Dropping a
 handle best-effort seals it; any storage failure prevents a clean logger close.
+
+## Experimental Linux bulk writer
+
+See the [design and benchmark results](https://github.com/copper-project/copper-rs/blob/master/doc/design/io-uring.md) for
+buffer ownership, current limits and the cross-platform test plan.
+
+Enable `cu29/uring` on Linux. To omit both mapped logs and shared-memory
+pools, disable default features and select only `uring` on `cu29`.
+Check the resolved features if another dependency enables either capability.
+
+For a **new** grow-only log,
+`uring::create(path, growth_bytes)` returns the logger and a byte counter
+monitor. Pass the logger in an `Arc<Mutex<_>>` to the generated builder's
+`with_logger`. Creation replaces the target log family. Use the normal mmap
+reader after close. The writer needs 4 KiB pages, a page-aligned growth increment,
+io_uring, 16 MiB of registerable memory and a filesystem reporting compatible
+direct I/O alignment via statx. Setup failure is an error.
+
+The writer automatically extends a sparse `_0.copper` file. The increment
+sets its initial length and rounds up subsequent extensions. The writer queues
+resizes on the write ring and targets four seconds of recent section growth, with a minimum of
+one increment. At 12 GiB/s the target is 48 GiB ahead. File length stays
+within the process file-size limit sampled at creation and the signed file
+offset range. The writer extends synchronously if demand exceeds the
+confirmed length after a resize or the kernel lacks io_uring truncate
+support. Check `monitor.stats()?.growth` for
+background extensions, synchronous extensions and background errors.
+
+Sparse growth does not reserve disk blocks. Monitor free space throughout
+recording. A failed data write prevents clean close. On drop, the writer
+trims unused length unless a live mmap reader holds a shared lock.
+
+The writer keeps the v3 format. Finish capture before sharing a
+`CuHandle<Vec<u8>>`. Encoding forwards the same lease automatically, even
+through `CuImage`. Host `Vec<f32>` handles follow the same path when
+the encoder uses native byte order. Variable-length depth samples still
+need scalar encoding. Each region coalesces small writes in one fixed
+4 KiB page. Headers, short writes and partial pages use buffered
+positional writes. For writes of at least 64 KiB, aligned shared interior
+pages use direct I/O. Misaligned shared pages use buffered io_uring from
+the original pointer. Only borrowed bulk data needs registered staging.
+`buffered_shared_bytes` is a subset of `shared_bytes`.
+
+The backend can hold up to 16 outstanding 1 MiB chunks. Size input pools
+for outstanding writes as well as live readers. CopperList sections publish
+committed lengths every eight records and on flush, so up to seven records
+can be absent from an interrupted recording. Commit waits for completions,
+including other streams on this ring. Queue pressure and section flushes
+can block. Use asynchronous CopperList logging and avoid forking while
+direct writes are in flight. Like normal mmap mode, a clean close does
+not guarantee power-loss durability. The [benchmark](https://github.com/copper-project/copper-rs/blob/master/examples/cu_log_stresstest/README.md#linux-io_uring-experiment)
+syncs each backing file explicitly.

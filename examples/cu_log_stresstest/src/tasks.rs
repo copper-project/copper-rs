@@ -4,10 +4,13 @@ use serde::{Deserialize, Serialize};
 use std::hint::black_box;
 
 #[derive(Default, Debug, Clone, Encode, Decode, Serialize, Deserialize, Reflect)]
+#[bincode(decode_context = "()")]
 pub struct BenchPayload {
     pub marker: u64,
     pub bytes: Vec<u8>,
     pub samples: Vec<f32>,
+    #[cfg(all(feature = "uring", target_os = "linux"))]
+    pub handle: Option<CuHandle<Vec<u8>>>,
 }
 
 #[derive(Reflect)]
@@ -15,6 +18,9 @@ pub struct BenchSource {
     payload_bytes: usize,
     f32_elements: usize,
     next_marker: u64,
+    #[cfg(all(feature = "uring", target_os = "linux"))]
+    #[reflect(ignore)]
+    handle: Option<CuHandle<Vec<u8>>>,
 }
 
 impl Freezable for BenchSource {
@@ -53,6 +59,12 @@ impl CuSrcTask for BenchSource {
                 .flatten()
                 .unwrap_or(0) as usize,
             next_marker: 0,
+            #[cfg(all(feature = "uring", target_os = "linux"))]
+            handle: config
+                .map(|cfg| cfg.get::<u64>("handle_bytes"))
+                .transpose()?
+                .flatten()
+                .map(|n| CuHandle::new_detached(vec![0x5a; n as usize])),
         })
     }
 
@@ -62,6 +74,12 @@ impl CuSrcTask for BenchSource {
             .payload_mut()
             .get_or_insert_with(BenchPayload::default);
         payload.marker = self.next_marker;
+        #[cfg(all(feature = "uring", target_os = "linux"))]
+        if let Some(frame) = &self.handle {
+            payload.handle = Some(frame.clone());
+            self.next_marker = self.next_marker.wrapping_add(1);
+            return Ok(());
+        }
         if self.f32_elements > 0 {
             fill_payload(&mut payload.samples, self.f32_elements, self.next_marker);
         } else {
