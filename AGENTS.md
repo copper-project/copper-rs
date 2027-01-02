@@ -27,6 +27,16 @@ do not silently install skills.
 
 ## Always apply
 
+- Never put explanatory prose or instructions in a UI. Use symbols, layout,
+  hierarchy, and interaction first. Give every plot a readable title, axis
+  labels, and units. Keep text to concise names, values, and actionable
+  errors. Put explanations in documentation. Check the rendered UI at its
+  intended size for clipping, overlap, and unreadable labels.
+
+- Never pair gold and cyan anywhere in Copper unless the user explicitly requests
+  this combination. This includes examples, twins, web pages, apps, terminal UI,
+  charts, diagrams, documentation, and generated assets.
+
 - Source authority: code > rustdoc/API > wiki/book. Start with `README.md`,
   `justfile`, and `CONTRIBUTING.md`; narrative docs live in `../copper-rs.wiki`
   and `../copper-rs-book/book/src`.
@@ -34,6 +44,14 @@ do not silently install skills.
   with breaking changes and call them out in the handoff. If a change affects
   a released version or a known deployment, confirm which APIs, formats, and
   existing user data must remain compatible.
+- Treat missing units as a safety issue during design, implementation and
+  review. For every physical value, identify the quantity and the unit at
+  each boundary. If unclear, flag the exact field and ask before guessing
+  (e.g. does thrust mean newtons or kilogram-force?).
+- Use zero-cost `cu29-units` types throughout, including calibration axes,
+  outputs, derivatives and messages. Extend `cu29-units` when support is
+  missing. Keep raw scalars inside typed numeric kernels or at explicit
+  conversion boundaries. Show units during inspection from static metadata.
 - Preserve static typed wiring, deterministic replay, and `no_std`. Require
   explicit user approval for added hot-path copies, allocation, serialization,
   or latency; keep offline/debug costs outside the real-time path.

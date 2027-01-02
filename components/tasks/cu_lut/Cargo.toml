@@ -1,0 +1,39 @@
+[package]
+name = "cu-lut"
+description = "Embedded multidimensional lookup tables for Copper."
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+keywords.workspace = true
+categories.workspace = true
+homepage.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/cu-lut"
+
+[package.metadata.docs.rs]
+features = ["csv", "smooth"]
+
+[package.metadata.copper]
+kind = "task"
+domains = ["algorithm/control"]
+environments = ["host", "embedded"]
+
+[features]
+default = ["std"]
+std = ["cu29/std"]
+reflect = ["cu29/reflect"]
+rerun = ["std", "reflect", "cu29/remote-debug", "dep:cu-rerun"]
+smooth = []
+csv = ["dep:cu-lut-derive", "cu-lut-derive/csv"]
+
+[dependencies]
+cu-rerun = { path = "../../libs/cu_rerun", version = "~1.5.0-dev", optional = true }
+cu-lut-derive = { workspace = true, optional = true }
+cu29 = { path = "../../../core/cu29", version = "~1.5.0-dev", default-features = false, features = [
+  "units",
+] }
+
+[build-dependencies]
+cu29-build = { workspace = true }

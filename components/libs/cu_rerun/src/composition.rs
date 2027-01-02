@@ -7,10 +7,11 @@ use cu29_traits::debug_representation::{
 };
 use cu29_traits::{CuError, CuResult};
 use rerun::external::re_sdk_types::blueprint::archetypes::{
-    ContainerBlueprint, ViewBlueprint, ViewContents, ViewportBlueprint,
+    ContainerBlueprint, ViewBlueprint, ViewContents, ViewportBlueprint, VisualBounds2D,
 };
 use rerun::external::re_sdk_types::blueprint::components::{ContainerKind, RootContainer};
-use rerun::external::re_sdk_types::encodings::Uuid;
+use rerun::external::re_sdk_types::encodings::{Range2D, Uuid};
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -18,13 +19,23 @@ use std::sync::Arc;
 pub enum Composition<'a> {
     Field(&'a str, &'a dyn Reflect),
     Entity(
-        &'a str,
+        Cow<'a, str>,
         ViewClassIdentifier,
         Box<dyn rerun::AsComponents + 'a>,
     ),
-    Container(ContainerKind, Vec<Composition<'a>>),
+    Container(ContainerKind, Option<Cow<'a, str>>, Vec<Composition<'a>>),
     /// Several entities selected by one native Rerun view.
-    Overlay(Vec<Composition<'a>>),
+    Overlay(Option<Cow<'a, str>>, Option<Range2D>, Vec<Composition<'a>>),
+}
+
+impl Composition<'_> {
+    /// Encode a borrowed task view at the requested CopperList and clock time.
+    pub fn snapshot(
+        self,
+        context: &DebugRepresentationContext<'_>,
+    ) -> CuResult<CompositionSnapshot> {
+        snapshot(|rec, entities| encode(self, context, Some(rec), entities, &mut HashSet::new()))
+    }
 }
 
 /// Reuse a reflected field's representation under its stable field name.
@@ -34,10 +45,10 @@ pub fn field<'a>(name: &'a str, value: &'a dyn Reflect) -> Composition<'a> {
 
 /// Emit computed data with an explicit native Rerun view class.
 pub fn entity<'a, V: rerun::external::re_sdk_types::View>(
-    name: &'a str,
+    name: impl Into<Cow<'a, str>>,
     value: impl rerun::AsComponents + 'a,
 ) -> Composition<'a> {
-    Composition::Entity(name, V::identifier(), Box::new(value))
+    Composition::Entity(name.into(), V::identifier(), Box::new(value))
 }
 
 /// Arrange children with any native Rerun container kind, including tabs and grids.
@@ -45,7 +56,16 @@ pub fn container<'a>(
     kind: ContainerKind,
     children: impl IntoIterator<Item = Composition<'a>>,
 ) -> Composition<'a> {
-    Composition::Container(kind, children.into_iter().collect())
+    Composition::Container(kind, None, children.into_iter().collect())
+}
+
+/// Give a group a native tab title independent of its entity paths.
+pub fn named_container<'a>(
+    kind: ContainerKind,
+    title: impl Into<Cow<'a, str>>,
+    children: impl IntoIterator<Item = Composition<'a>>,
+) -> Composition<'a> {
+    Composition::Container(kind, Some(title.into()), children.into_iter().collect())
 }
 
 /// Place children side by side using a native Rerun horizontal container.
@@ -60,7 +80,34 @@ pub fn vertical<'a>(children: impl IntoIterator<Item = Composition<'a>>) -> Comp
 
 /// Select compatible entities in one native view sharing the parent's coordinates.
 pub fn overlay<'a>(children: impl IntoIterator<Item = Composition<'a>>) -> Composition<'a> {
-    Composition::Overlay(children.into_iter().collect())
+    Composition::Overlay(None, None, children.into_iter().collect())
+}
+
+/// Give a shared view a native title independent of its space origin.
+pub fn named_overlay<'a>(
+    title: impl Into<Cow<'a, str>>,
+    children: impl IntoIterator<Item = Composition<'a>>,
+) -> Composition<'a> {
+    Composition::Overlay(Some(title.into()), None, children.into_iter().collect())
+}
+
+/// Open a 2D overlay at fixed initial bounds, including space for axis labels.
+/// The viewer still supports pan and zoom.
+pub fn plot_2d<'a>(
+    title: impl Into<Cow<'a, str>>,
+    x_range: [f64; 2],
+    y_range: [f64; 2],
+    children: impl IntoIterator<Item = Composition<'a>>,
+) -> Composition<'a> {
+    let bounds = Range2D {
+        x_range: x_range.into(),
+        y_range: y_range.into(),
+    };
+    Composition::Overlay(
+        Some(title.into()),
+        Some(bounds),
+        children.into_iter().collect(),
+    )
 }
 
 /// Attach a composition with `#[reflect(@cu_rerun::composite(Self::compose))]`.
@@ -70,15 +117,7 @@ pub fn composite<T: Reflect>(compose: for<'a> fn(&'a T) -> Composition<'a>) -> D
             let value = value
                 .downcast_ref::<T>()
                 .ok_or_else(|| CuError::from("composition type mismatch"))?;
-            snapshot(|rec, entities| {
-                encode(
-                    compose(value),
-                    context,
-                    Some(rec),
-                    entities,
-                    &mut HashSet::new(),
-                )
-            })
+            compose(value).snapshot(context)
         }),
     }
 }
@@ -103,7 +142,7 @@ fn merge(children: Vec<CompositionSnapshot>) -> CuResult<CompositionSnapshot> {
             .into_iter()
             .flatten()
             .collect();
-        log_container(rec, ContainerKind::Vertical, paths)
+        log_container(rec, ContainerKind::Vertical, None, paths)
     })
 }
 
@@ -129,7 +168,7 @@ fn snapshot(
         });
     };
     // The native viewport always references a container, including single views.
-    let root = log_container(&rec, ContainerKind::Tabs, vec![root])?
+    let root = log_container(&rec, ContainerKind::Tabs, None, vec![root])?
         .ok_or_else(|| CuError::from("missing blueprint root"))?;
     let id = root
         .trim_start_matches("container/")
@@ -158,17 +197,19 @@ fn snapshot(
 fn log_container(
     rec: &rerun::RecordingStream,
     kind: ContainerKind,
+    title: Option<&str>,
     children: Vec<String>,
 ) -> CuResult<Option<String>> {
     if children.is_empty() {
         return Ok(None);
     }
     let path = format!("container/{}", Uuid::random());
-    rec.log(
-        path.clone(),
-        &ContainerBlueprint::new(kind).with_contents(children),
-    )
-    .map_err(|e| CuError::new_with_cause("serialize blueprint container", e))?;
+    let mut blueprint = ContainerBlueprint::new(kind).with_contents(children);
+    if let Some(title) = title {
+        blueprint = blueprint.with_display_name(title);
+    }
+    rec.log(path.clone(), &blueprint)
+        .map_err(|e| CuError::new_with_cause("serialize blueprint container", e))?;
     Ok(Some(path))
 }
 
@@ -176,14 +217,16 @@ fn log_view(
     rec: &rerun::RecordingStream,
     class: ViewClassIdentifier,
     origin: &str,
+    title: Option<&str>,
     paths: Vec<String>,
 ) -> CuResult<String> {
     let path = format!("view/{}", Uuid::random());
-    rec.log(
-        path.clone(),
-        &ViewBlueprint::new(class.as_str()).with_space_origin(origin),
-    )
-    .map_err(|e| CuError::new_with_cause("serialize blueprint view", e))?;
+    let mut blueprint = ViewBlueprint::new(class.as_str()).with_space_origin(origin);
+    if let Some(title) = title {
+        blueprint = blueprint.with_display_name(title);
+    }
+    rec.log(path.clone(), &blueprint)
+        .map_err(|e| CuError::new_with_cause("serialize blueprint view", e))?;
     rec.log(
         format!("{path}/ViewContents"),
         &ViewContents::new(
@@ -241,10 +284,10 @@ fn encode(
         }
         Composition::Entity(name, class, value) => {
             let mut path = String::new();
-            let context = child_context(name, context, names, &mut path)?;
+            let context = child_context(&name, context, names, &mut path)?;
             let bytes = super::encode_components(value.as_ref(), &context)?;
             let view = rec
-                .map(|rec| log_view(rec, class, &path, vec![path.clone()]))
+                .map(|rec| log_view(rec, class, &path, None, vec![path.clone()]))
                 .transpose()?;
             entities.push(RepresentationEntity {
                 path,
@@ -253,7 +296,7 @@ fn encode(
             });
             Ok(view)
         }
-        Composition::Container(kind, children) => {
+        Composition::Container(kind, title, children) => {
             let paths = children
                 .into_iter()
                 .map(|child| encode(child, context, rec, entities, names))
@@ -262,11 +305,11 @@ fn encode(
                 .flatten()
                 .collect();
             match rec {
-                Some(rec) => log_container(rec, kind, paths),
+                Some(rec) => log_container(rec, kind, title.as_deref(), paths),
                 None => Ok(None),
             }
         }
-        Composition::Overlay(children) => {
+        Composition::Overlay(title, bounds, children) => {
             let start = entities.len();
             for child in children {
                 encode(child, context, None, entities, names)?;
@@ -286,12 +329,21 @@ fn encode(
             let Some(rec) = rec else {
                 return Ok(None);
             };
-            Ok(Some(log_view(
+            let path = log_view(
                 rec,
                 first.view_class,
                 context.entity_path,
+                title.as_deref(),
                 added.iter().map(|entity| entity.path.clone()).collect(),
-            )?))
+            )?;
+            if let Some(bounds) = bounds {
+                rec.log(
+                    format!("{path}/VisualBounds2D"),
+                    &VisualBounds2D::new(bounds),
+                )
+                .map_err(|e| CuError::new_with_cause("serialize plot bounds", e))?;
+            }
+            Ok(Some(path))
         }
     }
 }
@@ -364,11 +416,12 @@ fn import(
                     rec,
                     entity.view_class,
                     &entity.path,
+                    None,
                     vec![entity.path.clone()],
                 )
             })
             .collect::<CuResult<Vec<_>>>()?;
-        log_container(rec, ContainerKind::Vertical, views)?
+        log_container(rec, ContainerKind::Vertical, None, views)?
     };
     entities.extend(snapshot.entities);
     Ok(root)
@@ -574,11 +627,15 @@ mod tests {
             time_ns: 1,
         };
         let result = composed(
-            overlay([field("left", &pose), field("right", &pose)]),
+            named_overlay("Poses", [field("left", &pose), field("right", &pose)]),
             &context,
         )
         .unwrap();
         assert_eq!(blueprint_components::<ViewClass>(&result).len(), 1);
+        assert_eq!(
+            blueprint_components::<rerun::components::Name>(&result),
+            [rerun::components::Name::from("Poses")]
+        );
         assert_eq!(blueprint_components::<QueryExpression>(&result).len(), 2);
         assert_eq!(paths(&result), ["root/left", "root/right"]);
     }

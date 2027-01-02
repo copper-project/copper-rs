@@ -25,6 +25,7 @@
         (name: "cu-gstreamer", source: GitHub(path: "components/sources/cu_gstreamer")),
         (name: "cu-hc12", source: GitHub(path: "components/res/cu_hc12")),
         (name: "cu-hesai", source: GitHub(path: "components/sources/cu_hesai")),
+        (name: "cu-hokuyo", source: GitHub(path: "components/sources/cu_hokuyo")),
         (name: "cu-iceoryx2-bridge", source: GitHub(path: "components/bridges/cu_iceoryx2_bridge")),
         (name: "cu-ist8310", source: GitHub(path: "components/sources/cu_ist8310")),
         (
@@ -116,6 +117,7 @@
         (name: "cu-tuimon", source: GitHub(path: "components/libs/cu_tuimon")),
         (name: "cu-udp-inject", source: GitHub(path: "components/testing/cu_udp_inject")),
         (name: "cu-v4l", source: GitHub(path: "components/sources/cu_v4l")),
+        (name: "cu-vesc", source: GitHub(path: "components/bridges/cu_vesc")),
         (
             name: "cu-visloc",
             source: GitHub(

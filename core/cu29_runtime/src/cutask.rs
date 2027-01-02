@@ -444,6 +444,20 @@ impl<T: CuMsgPayload + 'static> CuStampedData<T, CuMsgMetadata> {
 /// The internal state of a task needs to be serializable
 /// so the framework can take a snapshot of the task graph.
 pub trait Freezable {
+    /// Move live state to a freshly constructed component before its first start.
+    ///
+    /// Explicit migrations normally replace both stop and start. Transfer all
+    /// live ownership and leave the source safe to drop. On error the source
+    /// must remain stoppable. Set continuous to false for stop/migrate/start.
+    /// Snapshot restore never calls this hook. Unimplemented transfers fail
+    /// closed so a driver cannot silently skip initialization.
+    fn migrate(&mut self, _next: &mut Self) -> CuResult<()>
+    where
+        Self: Sized,
+    {
+        Err("Component does not implement Freezable::migrate".into())
+    }
+
     /// This method is called by the framework when it wants to save the task state.
     /// The default implementation is to encode nothing (stateless).
     /// If you have a state, you need to implement this method.
@@ -550,12 +564,29 @@ pub trait CuSrcTask: Freezable + Reflect {
     }
 }
 
+/// On-demand view of one task and its wired messages at a debug cursor.
+/// Only the composition lives beyond the callback, borrowing the same messages.
+#[cfg(feature = "remote-debug")]
+pub type TaskRepresentation<T, I, O> =
+    for<'a> fn(&'a T, &'a I, &'a O) -> CuResult<cu_rerun::Composition<'a>>;
+
 /// This is the most generic Task of copper. It is a "transform" task deriving an output from an input.
 pub trait CuTask: Freezable + Reflect {
     type Input<'m>: CuMsgPack;
     type Output<'m>: CuMsgPayload;
     /// Resources required by the task.
     type Resources<'r>;
+
+    /// Optionally compose a view from the task and this CopperList's typed messages.
+    /// Called by the debugger only. Missing payloads are passed through unchanged.
+    #[cfg(feature = "remote-debug")]
+    fn task_representation<'m>()
+    -> Option<TaskRepresentation<Self, Self::Input<'m>, Self::Output<'m>>>
+    where
+        Self: Sized,
+    {
+        None
+    }
 
     /// Registers the reflected type used as this task's debug-state contract.
     ///
@@ -646,6 +677,17 @@ pub trait CuStatelessTask: Reflect + Send + Sync {
     type Output<'m>: CuMsgPayload;
     /// Resources required by the task.
     type Resources<'r>;
+
+    /// Optionally compose a view from the task and this CopperList's typed messages.
+    /// Called by the debugger only. Missing payloads are passed through unchanged.
+    #[cfg(feature = "remote-debug")]
+    fn task_representation<'m>()
+    -> Option<TaskRepresentation<Self, Self::Input<'m>, Self::Output<'m>>>
+    where
+        Self: Sized,
+    {
+        None
+    }
 
     /// Registers the reflected type used as this task's debug-state contract.
     fn register_debug_state_types(registry: &mut TypeRegistry)

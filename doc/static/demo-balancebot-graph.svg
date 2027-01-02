@@ -1,0 +1,428 @@
+<svg height="716.7" viewBox="0 0 2590.8 716.7" width="2590.8" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+<defs>
+<marker id="startarrow" markerHeight="7" markerWidth="10" orient="auto" refX="2" refY="3.5">
+<polygon fill="context-stroke" points="10 0, 10 7, 0 3.5"/>
+</marker>
+<marker id="endarrow" markerHeight="7" markerWidth="10" orient="auto" refX="8" refY="3.5">
+<polygon fill="context-stroke" points="0 0, 10 3.5, 0 7"/>
+</marker>
+<style type="text/css">
+.edge-hover .edge-tooltip {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease-out;
+}
+.edge-hover:hover .edge-tooltip {
+  opacity: 1;
+}
+.edge-hover .edge-hover-point {
+  opacity: 0.65;
+  pointer-events: none;
+  transition: opacity 120ms ease-out;
+}
+.edge-hover:hover .edge-hover-point {
+  opacity: 0.95;
+}
+</style>
+</defs>
+<rect fill="#000000" height="716.7" width="2590.8" x="0" y="0"/>
+<g>
+<rect fill="none" height="439.7" rx="10" ry="10" stroke="#6c7086" stroke-width="1" width="2458.8" x="20" y="20"/>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="12px" font-weight="bold" text-anchor="start" x="26" y="32">
+Mission: Default
+</text>
+<path d="M425.4,146.5 C436.06668,146.5,446.73334,146.5,457.4,146.5 C573.18,146.5,672.42,111,788.2,111 C798.86664,111,809.5333,111,820.2,111" fill="none" id="arrow0" marker-end="url(#endarrow)" stroke="#89b4fa" stroke-width="1"/>
+<path d="M1195,111 C1205.6666,111,1216.3334,111,1227,111 C1341.66,111,1439.94,137.5,1554.6,137.5 C1565.2667,137.5,1575.9333,137.5,1586.6,137.5" fill="none" id="arrow1" marker-end="url(#endarrow)" stroke="#a6e3a1" stroke-width="1"/>
+<path d="M1969.4,137.5 C1980.0667,137.5,1990.7333,137.5,2001.4,137.5 C2088.9,137.5,2163.9,129.5,2251.4,129.5 C2262.0667,129.5,2272.7334,129.5,2283.4,129.5" fill="none" id="arrow2" marker-end="url(#endarrow)" stroke="#f38ba8" stroke-width="1"/>
+<path d="M409.4,368.7 C420.06668,368.7,430.73334,368.7,441.4,368.7 C562.78,368.7,666.82,350.7,788.2,350.7 C798.86664,350.7,809.5333,350.7,820.2,350.7" fill="none" id="arrow3" marker-end="url(#endarrow)" stroke="#eba0ac" stroke-width="1"/>
+<path d="M1195,350.7 C1205.6666,350.7,1216.3334,350.7,1227,350.7 C1341.66,350.7,1439.94,155.5,1554.6,155.5 C1565.2667,155.5,1575.9333,155.5,1586.6,155.5" fill="none" id="arrow4" marker-end="url(#endarrow)" stroke="#a6adc8" stroke-width="1"/>
+<rect fill="#1e1e2e" height="68" stroke="none" stroke-width="0" width="380" x="40" y="87.5"/>
+<rect fill="#a6e3a1" height="32" stroke="none" stroke-width="0" width="380" x="40" y="87.5"/>
+<rect fill="none" height="32" stroke="#6c7086" stroke-width="1" width="380" x="40" y="87.5"/>
+<text dominant-baseline="middle" fill="#11111b" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="12px" font-weight="bold" text-anchor="middle" x="230" y="98.5">
+balpos
+</text>
+<text dominant-baseline="middle" fill="#313244" font-family="&apos;Noto Sans Mono&apos;" font-size="8px" font-weight="normal" text-anchor="middle" x="230" y="110.5">
+cu_ads7883_new::ADS7883
+</text>
+<rect fill="#313244" height="18" stroke="none" stroke-width="0" width="58" x="40" y="119.5"/>
+<rect fill="none" height="18" stroke="#6c7086" stroke-width="1" width="58" x="40" y="119.5"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="8px" font-weight="normal" text-anchor="start" x="46" y="128.5">
+Inputs
+</text>
+<rect fill="none" height="18" stroke="#6c7086" stroke-width="0.6" width="58" x="40" y="137.5"/>
+<text dominant-baseline="middle" fill="#45475a" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="8px" font-weight="normal" text-anchor="start" x="46" y="146.5">
+—
+</text>
+<rect fill="#313244" height="18" stroke="none" stroke-width="0" width="322" x="98" y="119.5"/>
+<rect fill="none" height="18" stroke="#6c7086" stroke-width="1" width="322" x="98" y="119.5"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="8px" font-weight="normal" text-anchor="end" x="414" y="128.5">
+Outputs
+</text>
+<rect fill="none" height="18" stroke="#6c7086" stroke-width="0.6" width="322" x="98" y="137.5"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="8px" font-weight="normal" text-anchor="end" x="414" y="146.5">
+out0: cu_ads7883_new::ADSReadingPayload
+</text>
+<rect fill="none" height="68" stroke="#6c7086" stroke-width="1.3" width="380" x="40" y="87.5"/>
+<rect fill="#1e1e2e" height="112" stroke="none" stroke-width="0" width="348" x="56" y="309.7"/>
+<rect fill="#a6e3a1" height="32" stroke="none" stroke-width="0" width="348" x="56" y="309.7"/>
+<rect fill="none" height="32" stroke="#6c7086" stroke-width="1" width="348" x="56" y="309.7"/>
+<text dominant-baseline="middle" fill="#11111b" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="12px" font-weight="bold" text-anchor="middle" x="230" y="320.7">
+railpos
+</text>
+<text dominant-baseline="middle" fill="#313244" font-family="&apos;Noto Sans Mono&apos;" font-size="8px" font-weight="normal" text-anchor="middle" x="230" y="332.7">
+cu_rp_encoder::Encoder
+</text>
+<rect fill="#313244" height="18" stroke="none" stroke-width="0" width="58" x="56" y="341.7"/>
+<rect fill="none" height="18" stroke="#6c7086" stroke-width="1" width="58" x="56" y="341.7"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="8px" font-weight="normal" text-anchor="start" x="62" y="350.7">
+Inputs
+</text>
+<rect fill="none" height="18" stroke="#6c7086" stroke-width="0.6" width="58" x="56" y="359.7"/>
+<text dominant-baseline="middle" fill="#45475a" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="8px" font-weight="normal" text-anchor="start" x="62" y="368.7">
+—
+</text>
+<rect fill="#313244" height="18" stroke="none" stroke-width="0" width="290" x="114" y="341.7"/>
+<rect fill="none" height="18" stroke="#6c7086" stroke-width="1" width="290" x="114" y="341.7"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="8px" font-weight="normal" text-anchor="end" x="398" y="350.7">
+Outputs
+</text>
+<rect fill="none" height="18" stroke="#6c7086" stroke-width="0.6" width="290" x="114" y="359.7"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="8px" font-weight="normal" text-anchor="end" x="398" y="368.7">
+out0: cu_rp_encoder::EncoderPayload
+</text>
+<rect fill="#313244" height="18" stroke="none" stroke-width="0" width="348" x="56" y="377.7"/>
+<rect fill="none" height="18" stroke="#6c7086" stroke-width="1" width="348" x="56" y="377.7"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="8px" font-weight="normal" text-anchor="start" x="62" y="386.7">
+Config
+</text>
+<rect fill="none" height="26" stroke="#6c7086" stroke-width="0.6" width="247.3734939759036" x="56" y="395.7"/>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="bold" text-anchor="start" x="62" y="404.2">
+clk_pin
+</text>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="bold" text-anchor="start" x="62" y="413.2">
+dat_pin
+</text>
+<rect fill="none" height="26" stroke="#6c7086" stroke-width="0.6" width="100.62650602409639" x="303.37349397590356" y="395.7"/>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="normal" text-anchor="start" x="309.37349397590356" y="404.2">
+26
+</text>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="normal" text-anchor="start" x="309.37349397590356" y="413.2">
+20
+</text>
+<rect fill="none" height="112" stroke="#6c7086" stroke-width="1.3" width="348" x="56" y="309.7"/>
+<rect fill="#1e1e2e" height="139" stroke="none" stroke-width="0" width="364" x="825.6000000000001" y="52"/>
+<rect fill="#b4befe" height="32" stroke="none" stroke-width="0" width="364" x="825.6000000000001" y="52"/>
+<rect fill="none" height="32" stroke="#6c7086" stroke-width="1" width="364" x="825.6000000000001" y="52"/>
+<text dominant-baseline="middle" fill="#11111b" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="12px" font-weight="bold" text-anchor="middle" x="1007.6000000000001" y="63">
+balpos_pid
+</text>
+<text dominant-baseline="middle" fill="#313244" font-family="&apos;Noto Sans Mono&apos;" font-size="8px" font-weight="normal" text-anchor="middle" x="1007.6000000000001" y="75">
+tasks::BalPID
+</text>
+<rect fill="#313244" height="18" stroke="none" stroke-width="0" width="58" x="825.6000000000001" y="84"/>
+<rect fill="none" height="18" stroke="#6c7086" stroke-width="1" width="58" x="825.6000000000001" y="84"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="8px" font-weight="normal" text-anchor="start" x="831.6000000000001" y="93">
+Inputs
+</text>
+<rect fill="none" height="18" stroke="#6c7086" stroke-width="0.6" width="58" x="825.6000000000001" y="102"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="8px" font-weight="normal" text-anchor="start" x="831.6000000000001" y="111">
+in
+</text>
+<rect fill="#313244" height="18" stroke="none" stroke-width="0" width="306" x="883.6000000000001" y="84"/>
+<rect fill="none" height="18" stroke="#6c7086" stroke-width="1" width="306" x="883.6000000000001" y="84"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="8px" font-weight="normal" text-anchor="end" x="1183.6000000000001" y="93">
+Outputs
+</text>
+<rect fill="none" height="18" stroke="#6c7086" stroke-width="0.6" width="306" x="883.6000000000001" y="102"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="8px" font-weight="normal" text-anchor="end" x="1183.6000000000001" y="111">
+out0: cu_pid::PIDControlOutputPayload
+</text>
+<rect fill="#313244" height="18" stroke="none" stroke-width="0" width="364" x="825.6000000000001" y="120"/>
+<rect fill="none" height="18" stroke="#6c7086" stroke-width="1" width="364" x="825.6000000000001" y="120"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="8px" font-weight="normal" text-anchor="start" x="831.6000000000001" y="129">
+Config
+</text>
+<rect fill="none" height="53" stroke="#6c7086" stroke-width="0.6" width="216.43243243243242" x="825.6000000000001" y="138"/>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="bold" text-anchor="start" x="831.6000000000001" y="146.5">
+cutoff
+</text>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="bold" text-anchor="start" x="831.6000000000001" y="155.5">
+kd
+</text>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="bold" text-anchor="start" x="831.6000000000001" y="164.5">
+ki
+</text>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="bold" text-anchor="start" x="831.6000000000001" y="173.5">
+kp
+</text>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="bold" text-anchor="start" x="831.6000000000001" y="182.5">
+setpoint
+</text>
+<rect fill="none" height="53" stroke="#6c7086" stroke-width="0.6" width="147.56756756756758" x="1042.0324324324326" y="138"/>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="normal" text-anchor="start" x="1048.0324324324326" y="146.5">
+170
+</text>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="normal" text-anchor="start" x="1048.0324324324326" y="155.5">
+0.01
+</text>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="normal" text-anchor="start" x="1048.0324324324326" y="164.5">
+0
+</text>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="normal" text-anchor="start" x="1048.0324324324326" y="173.5">
+0.015
+</text>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="normal" text-anchor="start" x="1048.0324324324326" y="182.5">
+3072
+</text>
+<rect fill="none" height="139" stroke="#6c7086" stroke-width="1.3" width="364" x="825.6000000000001" y="52"/>
+<rect fill="#1e1e2e" height="148" stroke="none" stroke-width="0" width="364" x="825.6000000000001" y="291.7"/>
+<rect fill="#b4befe" height="32" stroke="none" stroke-width="0" width="364" x="825.6000000000001" y="291.7"/>
+<rect fill="none" height="32" stroke="#6c7086" stroke-width="1" width="364" x="825.6000000000001" y="291.7"/>
+<text dominant-baseline="middle" fill="#11111b" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="12px" font-weight="bold" text-anchor="middle" x="1007.6000000000001" y="302.7">
+railpos_pid
+</text>
+<text dominant-baseline="middle" fill="#313244" font-family="&apos;Noto Sans Mono&apos;" font-size="8px" font-weight="normal" text-anchor="middle" x="1007.6000000000001" y="314.7">
+tasks::PosPID
+</text>
+<rect fill="#313244" height="18" stroke="none" stroke-width="0" width="58" x="825.6000000000001" y="323.7"/>
+<rect fill="none" height="18" stroke="#6c7086" stroke-width="1" width="58" x="825.6000000000001" y="323.7"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="8px" font-weight="normal" text-anchor="start" x="831.6000000000001" y="332.7">
+Inputs
+</text>
+<rect fill="none" height="18" stroke="#6c7086" stroke-width="0.6" width="58" x="825.6000000000001" y="341.7"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="8px" font-weight="normal" text-anchor="start" x="831.6000000000001" y="350.7">
+in
+</text>
+<rect fill="#313244" height="18" stroke="none" stroke-width="0" width="306" x="883.6000000000001" y="323.7"/>
+<rect fill="none" height="18" stroke="#6c7086" stroke-width="1" width="306" x="883.6000000000001" y="323.7"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="8px" font-weight="normal" text-anchor="end" x="1183.6000000000001" y="332.7">
+Outputs
+</text>
+<rect fill="none" height="18" stroke="#6c7086" stroke-width="0.6" width="306" x="883.6000000000001" y="341.7"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="8px" font-weight="normal" text-anchor="end" x="1183.6000000000001" y="350.7">
+out0: cu_pid::PIDControlOutputPayload
+</text>
+<rect fill="#313244" height="18" stroke="none" stroke-width="0" width="364" x="825.6000000000001" y="359.7"/>
+<rect fill="none" height="18" stroke="#6c7086" stroke-width="1" width="364" x="825.6000000000001" y="359.7"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="8px" font-weight="normal" text-anchor="start" x="831.6000000000001" y="368.7">
+Config
+</text>
+<rect fill="none" height="62" stroke="#6c7086" stroke-width="0.6" width="227.8273381294964" x="825.6000000000001" y="377.7"/>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="bold" text-anchor="start" x="831.6000000000001" y="386.2">
+cutoff
+</text>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="bold" text-anchor="start" x="831.6000000000001" y="395.2">
+kd
+</text>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="bold" text-anchor="start" x="831.6000000000001" y="404.2">
+ki
+</text>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="bold" text-anchor="start" x="831.6000000000001" y="413.2">
+kp
+</text>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="bold" text-anchor="start" x="831.6000000000001" y="422.2">
+sampling_ms
+</text>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="bold" text-anchor="start" x="831.6000000000001" y="431.2">
+setpoint
+</text>
+<rect fill="none" height="62" stroke="#6c7086" stroke-width="0.6" width="136.1726618705036" x="1053.4273381294965" y="377.7"/>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="normal" text-anchor="start" x="1059.4273381294965" y="386.2">
+1000
+</text>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="normal" text-anchor="start" x="1059.4273381294965" y="395.2">
+0.8
+</text>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="normal" text-anchor="start" x="1059.4273381294965" y="404.2">
+0
+</text>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="normal" text-anchor="start" x="1059.4273381294965" y="413.2">
+0.0005
+</text>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="normal" text-anchor="start" x="1059.4273381294965" y="422.2">
+100
+</text>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="normal" text-anchor="start" x="1059.4273381294965" y="431.2">
+0
+</text>
+<rect fill="none" height="148" stroke="#6c7086" stroke-width="1.3" width="364" x="825.6000000000001" y="291.7"/>
+<rect fill="#1e1e2e" height="86" stroke="none" stroke-width="0" width="372" x="1592" y="78.5"/>
+<rect fill="#b4befe" height="32" stroke="none" stroke-width="0" width="372" x="1592" y="78.5"/>
+<rect fill="none" height="32" stroke="#6c7086" stroke-width="1" width="372" x="1592" y="78.5"/>
+<text dominant-baseline="middle" fill="#11111b" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="12px" font-weight="bold" text-anchor="middle" x="1778" y="89.5">
+merge_pids
+</text>
+<text dominant-baseline="middle" fill="#313244" font-family="&apos;Noto Sans Mono&apos;" font-size="8px" font-weight="normal" text-anchor="middle" x="1778" y="101.5">
+tasks::PIDMerger
+</text>
+<rect fill="#313244" height="18" stroke="none" stroke-width="0" width="58" x="1592" y="110.5"/>
+<rect fill="none" height="18" stroke="#6c7086" stroke-width="1" width="58" x="1592" y="110.5"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="8px" font-weight="normal" text-anchor="start" x="1598" y="119.5">
+Inputs
+</text>
+<rect fill="none" height="18" stroke="#6c7086" stroke-width="0.6" width="58" x="1592" y="128.5"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="8px" font-weight="normal" text-anchor="start" x="1598" y="137.5">
+in.0
+</text>
+<rect fill="none" height="18" stroke="#6c7086" stroke-width="0.6" width="58" x="1592" y="146.5"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="8px" font-weight="normal" text-anchor="start" x="1598" y="155.5">
+in.1
+</text>
+<rect fill="#313244" height="18" stroke="none" stroke-width="0" width="314" x="1650" y="110.5"/>
+<rect fill="none" height="18" stroke="#6c7086" stroke-width="1" width="314" x="1650" y="110.5"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="8px" font-weight="normal" text-anchor="end" x="1958" y="119.5">
+Outputs
+</text>
+<rect fill="none" height="18" stroke="#6c7086" stroke-width="0.6" width="314" x="1650" y="128.5"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="8px" font-weight="normal" text-anchor="end" x="1958" y="137.5">
+out0: cu_rp_sn754410_new::MotorPayload
+</text>
+<rect fill="none" height="18" stroke="#6c7086" stroke-width="0.6" width="314" x="1650" y="146.5"/>
+<text dominant-baseline="middle" fill="#45475a" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="8px" font-weight="normal" text-anchor="end" x="1958" y="155.5">
+—
+</text>
+<rect fill="none" height="86" stroke="#6c7086" stroke-width="1.3" width="372" x="1592" y="78.5"/>
+<rect fill="#1e1e2e" height="122" stroke="none" stroke-width="0" width="170" x="2288.8" y="60.5"/>
+<rect fill="#89b4fa" height="42" stroke="none" stroke-width="0" width="170" x="2288.8" y="60.5"/>
+<rect fill="none" height="42" stroke="#6c7086" stroke-width="1" width="170" x="2288.8" y="60.5"/>
+<text dominant-baseline="middle" fill="#11111b" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="12px" font-weight="bold" text-anchor="middle" x="2373.8" y="71.5">
+motor
+</text>
+<text dominant-baseline="middle" fill="#313244" font-family="&apos;Noto Sans Mono&apos;" font-size="8px" font-weight="normal" text-anchor="middle" x="2373.8" y="83.5">
+cu_rp_sn754410_new::
+</text>
+<text dominant-baseline="middle" fill="#313244" font-family="&apos;Noto Sans Mono&apos;" font-size="8px" font-weight="normal" text-anchor="middle" x="2373.8" y="93.5">
+SN754410
+</text>
+<rect fill="#313244" height="18" stroke="none" stroke-width="0" width="79.51612903225806" x="2288.8" y="102.5"/>
+<rect fill="none" height="18" stroke="#6c7086" stroke-width="1" width="79.51612903225806" x="2288.8" y="102.5"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="8px" font-weight="normal" text-anchor="start" x="2294.8" y="111.5">
+Inputs
+</text>
+<rect fill="none" height="18" stroke="#6c7086" stroke-width="0.6" width="79.51612903225806" x="2288.8" y="120.5"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="8px" font-weight="normal" text-anchor="start" x="2294.8" y="129.5">
+in
+</text>
+<rect fill="#313244" height="18" stroke="none" stroke-width="0" width="90.48387096774194" x="2368.3161290322582" y="102.5"/>
+<rect fill="none" height="18" stroke="#6c7086" stroke-width="1" width="90.48387096774194" x="2368.3161290322582" y="102.5"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="8px" font-weight="normal" text-anchor="end" x="2452.7999999999997" y="111.5">
+Outputs
+</text>
+<rect fill="none" height="18" stroke="#6c7086" stroke-width="0.6" width="90.48387096774194" x="2368.3161290322582" y="120.5"/>
+<text dominant-baseline="middle" fill="#45475a" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="8px" font-weight="normal" text-anchor="end" x="2452.7999999999997" y="129.5">
+—
+</text>
+<rect fill="#313244" height="18" stroke="none" stroke-width="0" width="170" x="2288.8" y="138.5"/>
+<rect fill="none" height="18" stroke="#6c7086" stroke-width="1" width="170" x="2288.8" y="138.5"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="8px" font-weight="normal" text-anchor="start" x="2294.8" y="147.5">
+Config
+</text>
+<rect fill="none" height="26" stroke="#6c7086" stroke-width="0.6" width="101.08108108108108" x="2288.8" y="156.5"/>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="bold" text-anchor="start" x="2294.8" y="165">
+deadzone
+</text>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="bold" text-anchor="start" x="2294.8" y="174">
+dryrun
+</text>
+<rect fill="none" height="26" stroke="#6c7086" stroke-width="0.6" width="68.91891891891892" x="2389.8810810810814" y="156.5"/>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="normal" text-anchor="start" x="2395.8810810810814" y="165">
+0.3
+</text>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="normal" text-anchor="start" x="2395.8810810810814" y="174">
+false
+</text>
+<rect fill="none" height="122" stroke="#6c7086" stroke-width="1.3" width="170" x="2288.8" y="60.5"/>
+<rect fill="#1e1e2e" height="217" rx="6" ry="6" stroke="#6c7086" stroke-width="0.6" width="200.20000000000002" x="2278.6000000000004" y="479.7"/>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="11px" font-weight="bold" text-anchor="start" x="2286.6000000000004" y="493.2">
+Legend
+</text>
+<rect fill="#a6e3a1" height="10" rx="2" ry="2" stroke="#6c7086" stroke-width="0.6" width="10" x="2286.6000000000004" y="504.7"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="10px" font-weight="normal" text-anchor="start" x="2300.6000000000004" y="509.7">
+Source
+</text>
+<rect fill="#b4befe" height="10" rx="2" ry="2" stroke="#6c7086" stroke-width="0.6" width="10" x="2286.6000000000004" y="520.7"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="10px" font-weight="normal" text-anchor="start" x="2300.6000000000004" y="525.7">
+Task
+</text>
+<rect fill="#cba6f7" height="10" rx="2" ry="2" stroke="#6c7086" stroke-width="0.6" width="10" x="2286.6000000000004" y="536.7"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="10px" font-weight="normal" text-anchor="start" x="2300.6000000000004" y="541.7">
+Stateless task
+</text>
+<rect fill="#b4befe" height="10" rx="2" ry="2" stroke="none" stroke-width="0" width="10" x="2286.6000000000004" y="552.7"/>
+<rect class="anytime-legend" fill="none" height="10" stroke="#cba6f7" stroke-dasharray="4,3" stroke-width="1.2" width="10" x="2286.6000000000004" y="552.7"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="10px" font-weight="normal" text-anchor="start" x="2300.6000000000004" y="557.7">
+Anytime task
+</text>
+<rect fill="#89b4fa" height="10" rx="2" ry="2" stroke="#6c7086" stroke-width="0.6" width="10" x="2286.6000000000004" y="568.7"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="10px" font-weight="normal" text-anchor="start" x="2300.6000000000004" y="573.7">
+Sink
+</text>
+<rect fill="#f5c2e7" height="10" rx="2" ry="2" stroke="#6c7086" stroke-width="0.6" width="10" x="2286.6000000000004" y="584.7"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="10px" font-weight="normal" text-anchor="start" x="2300.6000000000004" y="589.7">
+Bridge
+</text>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="10px" font-weight="bold" text-anchor="start" x="2286.6000000000004" y="613.7">
+Resources
+</text>
+<rect fill="#313244" height="10" rx="2" ry="2" stroke="#6c7086" stroke-width="0.6" width="10" x="2286.6000000000004" y="624.7"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="10px" font-weight="normal" text-anchor="start" x="2300.6000000000004" y="629.7">
+Exclusive
+</text>
+<rect fill="#313244" height="10" rx="2" ry="2" stroke="#6c7086" stroke-width="0.6" width="10" x="2286.6000000000004" y="640.7"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="10px" font-weight="normal" text-anchor="start" x="2300.6000000000004" y="645.7">
+Shared
+</text>
+<rect fill="#313244" height="10" rx="2" ry="2" stroke="#6c7086" stroke-width="0.6" width="10" x="2286.6000000000004" y="656.7"/>
+<text dominant-baseline="middle" fill="#cdd6f4" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="10px" font-weight="normal" text-anchor="start" x="2300.6000000000004" y="661.7">
+Unused
+</text>
+<line stroke="#45475a" stroke-width="0.5" x1="2286.6000000000004" x2="2470.8" y1="677.7" y2="677.7"/>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="10px" font-weight="normal" text-anchor="end" x="2349" y="688.7">
+Created with
+</text>
+<a href="https://github.com/copper-project/copper-rs" rel="noopener noreferrer" target="_blank">
+<svg height="16" width="16" x="2353" xmlns="http://www.w3.org/2000/svg" y="680.7">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 23.818493 23.818493" fill="#cdd6f4" font-family="Orbitron, sans-serif">
+  <rect width="23.818493" height="23.818493" ry="1.845107" fill="#89b4fa"/>
+  <rect x="1.909247" y="1.909247" width="20" height="20" fill="none" stroke="#cdd6f4" stroke-width="0.595"/>
+  <text x="19.75963" y="7.028927" font-size="3.52778" font-weight="bold" text-anchor="end">29</text>
+  <text x="4.65727" y="16.269581" font-size="9.17222" letter-spacing="0.552979" stroke="#cdd6f4" stroke-width="0.495" stroke-linejoin="miter">Cu</text>
+</svg>
+</svg>
+<text dominant-baseline="middle" fill="#89b4fa" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="10px" font-weight="normal" text-anchor="end" text-decoration="underline" text-decoration-thickness="0.6" text-underline-offset="1" x="2418.8" y="688.7">
+Copper-rs
+</text>
+</a>
+<text dominant-baseline="middle" fill="#a6adc8" font-family="&apos;Noto Sans&apos;, sans-serif" font-size="10px" font-weight="normal" text-anchor="end" x="2470.8" y="688.7">
+v1.5.0-dev
+</text>
+</g>
+<g>
+<text dominant-baseline="middle" fill="#B2CEFC" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="bold" paint-order="stroke" stroke="#000000" stroke-linejoin="round" stroke-width="3" text-anchor="middle" x="622.8000000000001" y="120.75">
+cu_ads7883_new⠶ADSReadingPayload
+</text>
+<text dominant-baseline="middle" fill="#C5EDC2" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="bold" paint-order="stroke" stroke="#000000" stroke-linejoin="round" stroke-width="3" text-anchor="middle" x="1390.8000000000002" y="116.24999999999999">
+cu_pid⠶PIDControlOutputPayload
+</text>
+<text dominant-baseline="middle" fill="#F7B4C6" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="bold" paint-order="stroke" stroke="#000000" stroke-linejoin="round" stroke-width="3" text-anchor="middle" x="2126.4" y="125.5">
+cu_rp_sn754410_new⠶MotorPayload
+</text>
+<text dominant-baseline="middle" fill="#F2C1C9" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="bold" paint-order="stroke" stroke="#000000" stroke-linejoin="round" stroke-width="3" text-anchor="middle" x="614.8000000000001" y="351.7">
+cu_rp_encoder⠶EncoderPayload
+</text>
+<text dominant-baseline="middle" fill="#C5CADB" font-family="&apos;Noto Sans Mono&apos;" font-size="7px" font-weight="bold" paint-order="stroke" stroke="#000000" stroke-linejoin="round" stroke-width="3" text-anchor="middle" x="1390.8000000000002" y="245.09999999999997">
+cu_pid⠶PIDControlOutputPayload
+</text>
+<circle cx="420" cy="146.5" fill="#6c7086" r="2.6"/>
+<circle cx="404" cy="368.7" fill="#6c7086" r="2.6"/>
+<circle cx="825.6000000000001" cy="111" fill="#6c7086" r="2.6"/>
+<circle cx="1189.6000000000001" cy="111" fill="#6c7086" r="2.6"/>
+<circle cx="825.6000000000001" cy="350.7" fill="#6c7086" r="2.6"/>
+<circle cx="1189.6000000000001" cy="350.7" fill="#6c7086" r="2.6"/>
+<circle cx="1592" cy="137.5" fill="#6c7086" r="2.6"/>
+<circle cx="1592" cy="155.5" fill="#6c7086" r="2.6"/>
+<circle cx="1964" cy="137.5" fill="#6c7086" r="2.6"/>
+<circle cx="2288.8" cy="129.5" fill="#6c7086" r="2.6"/>
+</g>
+</svg>

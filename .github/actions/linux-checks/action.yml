@@ -80,6 +80,13 @@ runs:
       if: inputs.task == 'clippy' && inputs.cuda != 'true'
       shell: bash
       run: cargo +${{ inputs.toolchain }} check -p cu-bevymon-demo --all-targets --features cu29/disable-critical-update-checks,cu29/async-cl-io
+    - name: Test Copper Racing
+      if: inputs.task == 'test' && inputs.cuda != 'true'
+      shell: bash
+      run: |
+        cargo +${{ inputs.toolchain }} test -p cu-racing --all-targets --features cu29/disable-critical-update-checks,survey-keyframe
+        cargo +${{ inputs.toolchain }} test -p cu-racing --bin cu-racing --features cu29/disable-critical-update-checks,pursuit
+        cargo +${{ inputs.toolchain }} check -p cu-racing --no-default-features --bin cu-racing --features cu29/disable-critical-update-checks
     - name: Run size-optimized runtime and keyframe restore
       if: inputs.task == 'test' && inputs.cuda != 'true'
       shell: bash

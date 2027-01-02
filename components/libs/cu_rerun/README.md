@@ -133,3 +133,34 @@ Blueprint recordings contain no activation command. Apply them when the user add
 a composite with (+), preserving their existing layout during subsequent samples
 and replay. Timetraveler must implement blueprint import and parent/child (+)
 actions separately.
+
+## Task views
+
+A synchronous `CuTask` or `CuStatelessTask` can organize its own fields, inputs
+and outputs into one view. Enable `cu29/remote-debug` and `cu-rerun` in the
+application's debug feature. For example, inside a task with two represented
+fields and a single output, add this method.
+
+```rust
+#[cfg(feature = "rerun")]
+fn task_representation<'m>()
+    -> Option<TaskRepresentation<Self, Self::Input<'m>, Self::Output<'m>>>
+{
+    Some(|task, _, output| {
+        use cu_rerun::{field, horizontal, vertical};
+        Ok(vertical([
+            horizontal([field("left", &task.left), field("right", &task.right)]),
+            field("result", output),
+        ]))
+    })
+}
+```
+
+Return a composition with unique child names. Use `field` for reflected
+representations and `entity` for computed geometry or private data. The
+generated graph binds the same input ports as `process`. The callback borrows
+the reconstructed task and either recorded or replayed messages at one cursor.
+Check `payload()` for missing samples. Return a complete snapshot each time,
+omitting absent children to clear them when seeking. No query cache or extra
+task messages are needed. The separate `task_state` view remains available.
+Background and anytime wrappers do not expose this hook.

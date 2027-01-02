@@ -35,49 +35,49 @@ Already flying, driving, swimming, spacefaring, powering humanoids, and moving r
   <tr>
     <td width="50%" valign="top">
       <a href="https://cdn.copper-robotics.com/demo/fc-forest/index.html">
-        <img src="doc/static/demo-forest-browser.jpg" alt="Drone flying through the forest with the ViTFly depth view and Copper monitor alongside" width="100%" />
+        <img src="doc/static/demo-forest-browser.webp" alt="Drone banking past a pine with the ViTFly depth view and Copper monitor alongside" width="100%" />
       </a>
       <br />
       <strong><a href="https://cdn.copper-robotics.com/demo/fc-forest/index.html">Autonomous forest flight</a></strong>
       <br />
       Watch ViTFly guide a drone through the forest! Follow in the depth camera view to see how it steers around trees.
       <br />
-      <a href="examples/cu_flight_controller">Source code</a>
+      <a href="https://raw.githubusercontent.com/copper-project/copper-rs/master/doc/static/demo-forest-graph.svg">Copper graph</a> · <a href="examples/cu_flight_controller">Source code</a>
     </td>
     <td width="50%" valign="top">
       <a href="https://cdn.copper-robotics.com/demo/drone-show/index.html">
-        <img src="doc/static/demo-drone-show-browser.png" alt="200 drones flying a green and violet double helix beside the fleet console" width="100%" />
+        <img src="doc/static/demo-drone-show-browser.webp" alt="200 drones shifting from a double helix into a running cheetah" width="100%" />
       </a>
       <br />
       <strong><a href="https://cdn.copper-robotics.com/demo/drone-show/index.html">Deterministic Autonomous Robot Swarm</a></strong>
       <br />
       Start a 200-drone show! Press <kbd>A</kbd> to launch, then <kbd>S</kbd> for a sphere, <kbd>H</kbd> for a DNA helix, or <kbd>R</kbd> for a running cheetah. Select a few drones in the console, press <kbd>Enter</kbd> to disable them, and watch the formation heal itself.
       <br />
-      <a href="examples/cu_drone_show">Source code</a>
+      <a href="https://raw.githubusercontent.com/copper-project/copper-rs/master/doc/static/demo-drone-show-graph.svg">Copper graph</a> · <a href="examples/cu_drone_show">Source code</a>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <a href="https://cdn.copper-robotics.com/demo/balancebot/index.html">
-        <img src="doc/static/demo-balancebot-browser.png" alt="BalanceBot browser demo" width="100%" />
+        <img src="doc/static/demo-balancebot-browser.webp" alt="BalanceBot moving its cart to catch the rod after a nudge" width="100%" />
       </a>
       <br />
       <strong><a href="https://cdn.copper-robotics.com/demo/balancebot/index.html">BalanceBot</a></strong>
       <br />
       See Copper in action with a simple balancing robot! Click and drag the rod to give it a nudge, then watch the cart move to keep it upright. If the robot enters safety mode, press <kbd>R</kbd> to reset.
       <br />
-      <a href="examples/cu_rp_balancebot">Source code</a>
+      <a href="https://raw.githubusercontent.com/copper-project/copper-rs/master/doc/static/demo-balancebot-graph.svg">Copper graph</a> · <a href="examples/cu_rp_balancebot">Source code</a>
     </td>
     <td width="50%" valign="top">
-      <a href="https://cdn.copper-robotics.com/demo/fc-urban/index.html">
-        <img src="doc/static/demo-flight-controller-browser.png" alt="Flight controller browser demo" width="100%" />
+      <a href="https://cdn.copper-robotics.com/demo/racing/index.html">
+        <img src="doc/static/demo-racing-browser.webp" alt="A 1:10 truck drifting through a turn at Laguna Seca beside live Copper telemetry" width="100%" />
       </a>
       <br />
-      <strong><a href="https://cdn.copper-robotics.com/demo/fc-urban/index.html">Fly the city in FPV</a></strong>
+      <strong><a href="https://cdn.copper-robotics.com/demo/racing/index.html">Copper Racing at Laguna Seca</a></strong>
       <br />
-      Take the controls! Once calibration finishes, hold <kbd>Space</kbd> to lift off. Steer with <kbd>WASD</kbd> and press <kbd>V</kbd> to switch between the onboard camera and a chase view.
+      Watch a 1:10 truck finish mapping the track with LiDAR, cross the line and switch to racing. Hold <kbd>X</kbd> to see the full circuit or <kbd>I</kbd> to see how the tires slip through a turn.
       <br />
-      <a href="examples/cu_flight_controller">Source code</a>
+      <a href="https://raw.githubusercontent.com/copper-project/copper-rs/master/doc/static/demo-racing-graph.svg">Copper graph</a> · <a href="examples/cu_racing">Source code</a>
     </td>
   </tr>
 </table>

@@ -1,0 +1,35 @@
+[package]
+name = "cu-hokuyo"
+description = "Read 1,081 ranges per scan from the Hokuyo UST-10LX 2D LiDAR over SCIP 2.0 TCP."
+readme = "README.md"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+keywords.workspace = true
+categories.workspace = true
+homepage.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/cu-hokuyo"
+
+[package.metadata.copper]
+kind = "source"
+domains = ["sensor/lidar"]
+environments = ["host"]
+
+[dependencies]
+serde.workspace = true
+bincode.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+cu29.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+cu29 = { path = "../../../core/cu29", version = "~1.5.0-dev", default-features = false, features = [
+  "std",
+  "units",
+] }
+
+[build-dependencies]
+cu29-build.workspace = true

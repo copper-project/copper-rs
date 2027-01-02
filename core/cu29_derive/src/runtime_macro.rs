@@ -228,6 +228,10 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
         )
     };
 
+    let transitions = copper_config.mission_transitions();
+    let live_ids = missions::continuous_ids(&transitions);
+    let live_count = live_ids.len();
+    let live_init = (live_count != 0).then(||quote!{ __cu_live: [false;#live_count], });
     // This is common for all the mission as it will be inserted in the respective modules with their local CuTasks, CuStampedDataSet etc...
     #[cfg(feature = "macro_debug")]
     eprintln!("[build runtime field]");
@@ -253,6 +257,9 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
     match &mut application_struct.fields {
         Named(fields_named) => {
             fields_named.named.push(runtime_field);
+            if live_count != 0 {
+                fields_named.named.push(parse_quote!{ pub(super) __cu_live: [bool;#live_count] });
+            }
             fields_named.named.extend(fixed_field);
             fields_named.named.push(lifecycle_sink_field);
             fields_named.named.push(parse_quote! { lifecycle_running: bool });
@@ -316,6 +323,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
         Ok(plan) => plan,
         Err(error) => return return_error(format!("Could not compute copperlist plan: {error}")),
     };
+    let mut migration_slots = BTreeMap::new();
     let mut all_missions_tokens = Vec::<proc_macro2::TokenStream>::new();
     for (mission_index, (mission, graph)) in all_missions.iter().enumerate() {
         let mission_index = mission_index as u32;
@@ -391,6 +399,17 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
             }
         }
         let task_specs = task_specs;
+        if !transitions.is_empty() {
+            let value = distributed_selected.then(|| quote!(.value));
+            for (index,id) in task_specs.ids.iter().enumerate() {
+                let slot = syn::Index::from(index);
+                migration_slots.insert((mission.clone(), id.clone()), quote!(tasks.#slot #value));
+            }
+            for bridge in &culist_bridge_specs {
+                let slot = syn::Index::from(bridge.tuple_index);
+                migration_slots.insert((mission.clone(),bridge.id.clone()), quote!(bridges.#slot #value));
+            }
+        }
         let schedule_max_in_flight = lane_plan
             .map(|plan| plan.max_in_flight as usize)
             .unwrap_or(1);
@@ -1960,6 +1979,14 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
         start_calls.extend(task_start_calls);
         let mut stop_calls = task_stop_calls;
         stop_calls.extend(bridge_stop_calls);
+        let hook_task_ids = task_specs.ids.iter().map(String::as_str);
+        let hook_bridge_ids = culist_bridge_specs.iter().map(|b|b.id.as_str());
+        let migration_lifecycle = missions::lifecycle(
+            &live_ids, mission,
+            hook_bridge_ids.clone().chain(hook_task_ids.clone()).zip(&mut start_calls),
+            hook_task_ids.chain(hook_bridge_ids).zip(&mut stop_calls),
+            sim_mode,
+        );
         let mut preprocess_calls = bridge_preprocess_calls;
         preprocess_calls.extend(task_preprocess_calls);
         let mut postprocess_calls = task_postprocess_calls;
@@ -2385,6 +2412,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
 
         let sim_support = if sim_mode {
             Some(gen_sim_support(
+                !transitions.is_empty(),
                 culist_schedule.reservation_horizon > 0,
                 &culist_plan,
                 &culist_exec_entities,
@@ -3786,9 +3814,22 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 Ok(())
             }
         };
+        let mission_event = |event:proc_macro2::TokenStream| {
+            if sim_mode && !transitions.is_empty() {
+                quote! {
+                    let record = self.record_lifecycle_event(#event)?;
+                    let _ = sim_callback(SimStep::MissionLifecycle { mission:#mission, record });
+                }
+            } else {
+                quote! { self.log_runtime_lifecycle_event(#event)?; }
+            }
+        };
+        let started = mission_event(quote!(RuntimeLifecycleEvent::MissionStarted));
+        let stopped = mission_event(quote!(RuntimeLifecycleEvent::MissionStopped {reason:self.stop_reason}));
         let stop_components_sig = if sim_mode {
-            quote! { fn stop_components(&mut self, sim_callback: &mut impl FnMut(SimStep) -> SimOverride) -> CuResult<()> }
-        } else { quote! { fn stop_components(&mut self) -> CuResult<()> } };
+            quote! { pub(super) fn stop_components(&mut self, sim_callback: &mut impl FnMut(SimStep) -> SimOverride) -> CuResult<()> }
+        } else { quote! { pub(super) fn stop_components(&mut self) -> CuResult<()> } };
+        let take_live = (live_count!=0).then(||quote!{let __cu_live = ::core::mem::replace(&mut self.__cu_live,[false;#live_count]);});
         let stop_components = quote! {
             #stop_components_sig {
                 let _log_scope = self.logger_runtime.enter();
@@ -3823,7 +3864,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 } else { result };
                 match result {
                     Ok(()) => {
-                        self.log_runtime_lifecycle_event(RuntimeLifecycleEvent::MissionStopped { reason: self.stop_reason })?;
+                        #stopped
                         self.lifecycle_running = false;
                         self.stop_reason = cu29::curuntime::RuntimeStopReason::Requested;
                         Ok(())
@@ -3852,6 +3893,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
             impl Drop for #application_name {
                 fn drop(&mut self) {
                     if self.shutdown_completed { return; }
+                    #migration_lifecycle
                     #drop_panic
                     if self.lifecycle_running && #drop_stop.is_err() { return; }
                     if let Err(error) = self.log_shutdown_completed() {
@@ -3897,6 +3939,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
             #start_all_tasks {
                 let _log_scope = self.logger_runtime.enter();
                 self.lifecycle_running = true;
+                #take_live
                 let result: CuResult<()> = (|| {
                 #clock_start
                 let lifecycle_clid = self.copper_runtime.copperlists_manager.last_cl_id();
@@ -3916,7 +3959,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 })();
                 match result {
                     Ok(()) => {
-                        self.log_runtime_lifecycle_event(RuntimeLifecycleEvent::MissionStarted)?;
+                        #started
                         self.lifecycle_running = true;
                         Ok(())
                     }
@@ -4581,6 +4624,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                 #configure_manual
                 let application = Ok(#application_name {
                     #manual_init
+                    #live_init
                     copper_runtime,
                     #fixed_capture_field
                     #clock_maintenance_init
@@ -4687,11 +4731,17 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                     &mut self,
                     event: RuntimeLifecycleEvent,
                 ) -> CuResult<()> {
+                    self.record_lifecycle_event(event).map(drop)
+                }
+
+                fn record_lifecycle_event(&mut self,event:RuntimeLifecycleEvent) -> CuResult<RuntimeLifecycleRecord> {
                     let timestamp = self.copper_runtime.clock_ref().now();
                     let Some(sink) = self.runtime_lifecycle_sink.as_mut() else {
                         return Err(CuError::from("Runtime lifecycle stream is not initialized"));
                     };
-                    sink.log(&RuntimeLifecycleRecord { timestamp, event })
+                    let record = RuntimeLifecycleRecord { timestamp, event };
+                    sink.log(&record)?;
+                    Ok(record)
                 }
 
                 /// Select the typed reason for this construction's next successful stop.
@@ -4792,10 +4842,76 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
             }
         };
 
+        // Use the process binding generator so port ordering and absent mission
+        // inputs agree with execution. Only synchronous transform tasks opt in.
+        let mut represented_types = Vec::new();
+        let mut represented_tasks = Vec::new();
+        for unit in &culist_plan.steps {
+            let CuExecutionUnit::Step(step) = unit else {
+                continue;
+            };
+            let ExecutionEntityKind::Task { task_index: i } =
+                &culist_exec_entities[step.node_id as usize].kind
+            else {
+                continue;
+            };
+            let i = *i;
+            if step.task_type != CuTaskType::Regular
+                || task_specs.background_flags[i]
+                || task_specs.anytime_configs[i].is_some()
+            {
+                continue;
+            }
+            let id = &task_specs.ids[i];
+            let ty = &runtime_task_types[i];
+            let task_trait = task_trait_for_specs(&task_specs, i);
+            let index = syn::Index::from(i);
+            let value = distributed_selected.then(|| quote!(.value));
+            let GeneratedTaskInput { setup, expr } = generate_task_input_binding(
+                step, mission.as_str(), &output_pack_sizes, &task_input_layouts,
+            );
+            let output = int2sliceindex(step.output_msg_pack.as_ref().expect("regular task output").culist_index);
+            let hook = quote!(<#ty as #task_trait>::task_representation());
+            represented_types.push(quote! {
+                #id => #hook.map(|_| core::any::type_name::<#ty>()),
+            });
+            represented_tasks.push(quote! {
+                #id => {
+                    #setup
+                    let compose = #hook.ok_or("task has no representation")?;
+                    compose(&self.copper_runtime.tasks.#index #value, #expr, &msgs.#output)?.snapshot(context)
+                }
+            });
+        }
         let app_runtime_copperlist_impl = quote! {
             impl cu29::app::CurrentRuntimeCopperList<#mission_mod::CuStampedDataSet>
                 for #application_name
             {
+                cu29::app::__cu_debug_methods! {
+                    fn represented_task_type(task_id: &str) -> Option<&'static str> {
+                        match task_id {
+                            #(#represented_types)*
+                            _ => None,
+                        }
+                    }
+                    fn represent_task(&self, task_id: &str, messages: &#mission_mod::CuStampedDataSet,
+                        context: &cu29::app::DebugRepresentationContext<'_>,
+                    ) -> cu29::prelude::CuResult<cu29::app::CompositionSnapshot> {
+                        #[allow(unused_variables)]
+                        let msgs = &messages.0;
+                        #[allow(unused_macros)]
+                        macro_rules! __cu_input {
+                            #serial_reads
+                            ($field:tt) => { &msgs.$field };
+                            ($field:tt, $port:tt) => { &msgs.$field.$port };
+                        }
+                        match task_id {
+                            #(#represented_tasks)*
+                            _ => Err("unknown task representation".into()),
+                        }
+                    }
+                }
+
                 fn current_runtime_copperlist_bytes(&self) -> Option<&[u8]> {
                     self.copper_runtime.copperlists_manager.last_completed_encoded()
                 }
@@ -5655,7 +5771,8 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
             let telemetry = logstream_enabled.then(|| quote!(builder.logstream = settings.telemetry.as_mut().map(|open| open()).transpose()?;));
             quote! {
                 pub(super) fn start_supervised<S: SectionStorage + 'static, L: UnifiedLogWrite<S> + 'static, Local: #local_sink_bound>(
-                    settings: &mut ::cu29::supervisor::MissionSettings<'_>, logger: Arc<Mutex<L>>
+                    settings: &mut ::cu29::supervisor::MissionSettings<'_>, logger: Arc<Mutex<L>>,
+                    migrate: impl FnOnce(&mut #application_name) -> CuResult<()>
                 ) -> CuResult<::cu29::app::CuAppLifecycle<S,L,#application_name,::cu29::app::Running>> {
                     let mut builder = #application_name::builder()
                         .with_local_sink::<S,L,Local>(logger)
@@ -5666,7 +5783,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                     #reference
                     #telemetry
                     #manual_telemetry
-                    let app = if let Some(resources) = settings.resources.as_mut() {
+                    let mut app = if let Some(resources) = settings.resources.as_mut() {
                         builder.with_resources(resources).build()?
                     } else {
                         builder.build()?
@@ -5674,6 +5791,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
                     if settings.clock.is_none() {
                         settings.clock = Some(app.clock());
                     }
+                    migrate(app.inner_mut())?;
                     ::cu29::app::start_managed(app)
                 }
             }
@@ -5854,9 +5972,13 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
         .collect::<BTreeSet<_>>();
     let root_constant_modules = constant_modules.root_modules_except(&mission_module_names);
 
+    let migrations = match missions::migrations(application_name, &transitions, &migration_slots, &live_ids, sim_mode) {
+        Ok(tokens) => tokens,
+        Err(error) => return return_error(error),
+    };
     let mission_api = if !sim_mode && all_missions.iter().any(|(name, _)| name != "default") {
         let modules = all_missions.iter().map(|(name, _)| parse_str::<Ident>(name).unwrap()).collect::<Vec<_>>();
-        missions::generate(application_name, &application_struct.vis, &modules)
+        missions::generate(application_name, &application_struct.vis, &modules, &transitions, &live_ids)
     } else {
         quote!()
     };
@@ -5864,6 +5986,7 @@ pub fn copper_runtime(args: TokenStream, input: TokenStream) -> TokenStream {
     let result: proc_macro2::TokenStream = quote! {
         #root_constant_modules
         #mission_api
+        #migrations
         #(#all_missions_tokens)*
         #default_application_tokens
     };

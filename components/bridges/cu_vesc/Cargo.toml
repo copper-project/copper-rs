@@ -1,0 +1,32 @@
+[package]
+name = "cu-vesc"
+description = "Read motor and IMU telemetry and send steering and current commands to open-source VESC firmware over serial."
+readme = "README.md"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[package.metadata.copper]
+kind = "bridge"
+domains = ["actuator/motor"]
+environments = ["host", "embedded"]
+
+[dependencies]
+embedded-io = { version = "0.7.1", default-features = false }
+cu29 = { path = "../../../core/cu29", version = "~1.5.0-dev", default-features = false }
+cu-serial = { workspace = true }
+bincode = { workspace = true }
+serde = { workspace = true }
+
+[features]
+default = ["std"]
+std = ["cu29/std", "cu-serial/std"]
+
+[build-dependencies]
+cu29-build = { workspace = true }

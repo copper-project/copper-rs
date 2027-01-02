@@ -15,6 +15,7 @@ members = [
   "components/res/cu_hc12",
   "components/res/cu29_logstream_serial",
   "components/bridges/cu_serial_bridge",
+  "components/bridges/cu_vesc",
 
   "core/cu29",
   "core/cu29_build",
@@ -80,6 +81,7 @@ members = [
   "components/sources/cu_gnss_ublox",
   "components/sources/cu_gstreamer",
   "components/sources/cu_hesai",
+  "components/sources/cu_hokuyo",
   "components/sources/cu_livox",
   "components/sources/cu_mpu9250",
   "components/sources/cu_v4l",
@@ -96,6 +98,8 @@ members = [
   "components/tasks/cu_peer_range_accumulator",
   "components/tasks/cu_peer_triangulation",
   "components/tasks/cu_flight_control",
+  "components/tasks/cu_lut",
+  "components/tasks/cu_lut_derive",
   "components/tasks/cu_pid",
   "components/tasks/cu_python_task",
   "components/tasks/cu_ratelimit",
@@ -157,6 +161,7 @@ members = [
   "examples/cu_peer_triangulation",
   "examples/cu_python_task_demo",
   "examples/cu_run_in_sim",
+  "examples/cu_racing",
   "examples/cu_rp_balancebot",
   "examples/cu_standalone_structlog",
   "examples/cu_zenoh",
@@ -283,6 +288,7 @@ cu29 = { path = "core/cu29", version = "~1.5.0-dev" } # default std
 cu29-build = { path = "core/cu29_build", version = "~1.5.0-dev" }
 cu29-reflect-derive = { path = "core/cu29_reflect_derive", version = "~1.5.0-dev" }
 cu29-clock = { path = "core/cu29_clock", default-features = false, version = "~1.5.0-dev" }
+cu-lut-derive = { path = "components/tasks/cu_lut_derive", default-features = false, version = "~1.5.0-dev" }
 cu29-derive = { path = "core/cu29_derive", default-features = false, version = "~1.5.0-dev" }
 cu29-export = { path = "core/cu29_export", version = "~1.5.0-dev" } # std only
 cu29-intern-strs = { path = "core/cu29_intern_strs", version = "~1.5.0-dev" } # std only
@@ -328,6 +334,7 @@ cu-zenoh-bridge = { path = "components/bridges/cu_zenoh_bridge", version = "~1.5
 cu-sensor-payloads = { path = "components/payloads/cu_sensor_payloads", version = "~1.5.0-dev" }
 cu-gnss-payloads = { path = "components/payloads/cu_gnss_payloads", version = "~1.5.0-dev" }
 cu-ros2-payloads = { path = "components/payloads/cu_ros2_payloads", version = "~1.5.0-dev" }
+cu-lut = { path = "components/tasks/cu_lut", version = "~1.5.0-dev", default-features = false }
 cu-pid = { path = "components/tasks/cu_pid", version = "~1.5.0-dev" }
 
 # Serialization

@@ -1,0 +1,8 @@
+(
+    includes: [
+        (path: "missions.ron"),
+        (path: "race.ron", params: {"controller": "Mpcc"}, when: Not(Feature("pursuit"))),
+        (path: "race.ron", params: {"controller": "PurePursuit"}, when: Feature("pursuit")),
+    ],
+    logging: (section_size_mib: 1, enable_keyframe_logging: false),
+)

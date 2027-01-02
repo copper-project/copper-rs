@@ -257,12 +257,49 @@ pub trait CuSimApplication<S: SectionStorage, L: UnifiedLogWrite<S> + 'static> {
     fn restore_keyframe(&mut self, freezer: &KeyFrame) -> CuResult<()>;
 }
 
+#[cfg(feature = "remote-debug")]
+#[doc(hidden)]
+pub use cu29_traits::debug_representation::{CompositionSnapshot, DebugRepresentationContext};
+
+// Gate generated methods on the runtime feature, independent of downstream feature names.
+#[doc(hidden)]
+#[macro_export]
+#[cfg(feature = "remote-debug")]
+macro_rules! __cu_debug_methods {
+    ($($item:item)*) => { $($item)* };
+}
+#[doc(hidden)]
+#[macro_export]
+#[cfg(not(feature = "remote-debug"))]
+macro_rules! __cu_debug_methods {
+    ($($tokens:tt)*) => {};
+}
+#[doc(hidden)]
+pub use crate::__cu_debug_methods;
+
 /// Optional introspection hook exposing the latest runtime-generated CopperList snapshot.
 ///
 /// This is remote-debug-only: debugger conveniences must not add unconditional
 /// runtime-path overhead to normal Copper builds. Non-`remote-debug` builds
 /// should implement this as a cheap `None`.
 pub trait CurrentRuntimeCopperList<P: CopperListTuple> {
+    #[cfg(feature = "remote-debug")]
+    #[doc(hidden)]
+    fn represented_task_type(_task_id: &str) -> Option<&'static str> {
+        None
+    }
+
+    #[cfg(feature = "remote-debug")]
+    #[doc(hidden)]
+    fn represent_task(
+        &self,
+        _task_id: &str,
+        _messages: &P,
+        _context: &cu29_traits::debug_representation::DebugRepresentationContext<'_>,
+    ) -> CuResult<cu29_traits::debug_representation::CompositionSnapshot> {
+        Err("unknown task representation".into())
+    }
+
     fn current_runtime_copperlist_bytes(&self) -> Option<&[u8]>;
 
     fn set_current_runtime_copperlist_bytes(&mut self, snapshot: Option<Vec<u8>>) {
@@ -530,6 +567,11 @@ impl<S, L, A, State> CuAppLifecycle<S, L, A, State> {
     /// compile-time lifecycle tracking.
     pub fn into_inner(self) -> A {
         *self.app
+    }
+
+    /// Take ownership without moving a potentially large runtime onto the stack.
+    pub fn into_boxed(self) -> Box<A> {
+        self.app
     }
 }
 
@@ -799,6 +841,11 @@ impl<S, L, A, State> CuSimAppLifecycle<S, L, A, State> {
     pub fn into_inner(self) -> A {
         *self.app
     }
+
+    /// Take ownership without moving a potentially large runtime onto the stack.
+    pub fn into_boxed(self) -> Box<A> {
+        self.app
+    }
 }
 
 #[cfg(feature = "std")]
@@ -808,6 +855,11 @@ where
     L: UnifiedLogWrite<S> + 'static,
     A: CuSimApplication<S, L>,
 {
+    /// Configure a simulation before its first start, including mission handoffs.
+    pub fn inner_mut(&mut self) -> &mut A {
+        &mut self.app
+    }
+
     /// Wraps a freshly built simulation application in the `Initialized` state.
     pub fn new(app: A) -> Self {
         CuSimAppLifecycle {

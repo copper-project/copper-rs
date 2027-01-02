@@ -1,0 +1,66 @@
+[package]
+name = "cu-racing"
+description = "Autonomous and manual 1:10 racing simulator"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[package.metadata.copper]
+environments = ["host"]
+ci_exclude_workspace = true
+
+[dependencies]
+cu-vesc = { path = "../../components/bridges/cu_vesc" }
+cu-hokuyo = { path = "../../components/sources/cu_hokuyo" }
+avian3d = { workspace = true, features = ["3d", "parry-f32"] }
+bevy = { workspace = true, features = [
+  "std",
+  "serialize",
+  "multi_threaded",
+  "x11",
+  "wayland",
+  "bevy_winit",
+  "bevy_gilrs",
+  "bevy_gizmos_render",
+  "bevy_pbr",
+  "png",
+  "bevy_ui_render",
+  "default_font",
+  "bevy_log",
+] }
+clap.workspace = true
+cu-lut.workspace = true
+serde = { workspace = true, features = ["rc"] }
+bincode = { workspace = true, features = ["serde"] }
+cu29 = { workspace = true, features = ["logstream"] }
+cu29-export.workspace = true
+cu29-logstream-udp = { workspace = true, optional = true }
+cu-sensor-payloads.workspace = true
+
+[[example]]
+name = "build-lut"
+path = "src/build_lut.rs"
+
+[dev-dependencies]
+cu-linux-resources.workspace = true
+serialport.workspace = true
+tempfile.workspace = true
+cu-serial.workspace = true
+cu-lut = { workspace = true, features = ["std"] }
+blake3.workspace = true
+serde_json.workspace = true
+
+[build-dependencies]
+cu29-build.workspace = true
+
+[features]
+default = ["twin"]
+twin = ["bevy/bevy_sprite_render", "dep:cu29-logstream-udp"]
+pursuit = []
+survey-keyframe = []
+
+[[example]]
+name = "vesc"
+path = "src/vesc.rs"

@@ -1,0 +1,9 @@
+(
+    logging: (enable_task_logging: false, enable_keyframe_logging: false),
+    tasks: [
+        (id: "src", type: "Source"),
+        (id: "gain", type: "GainTask", kind: stateless_task),
+        (id: "sink", type: "Sink"),
+    ],
+    cnx: [(src: "src", dst: "gain", msg: "[f32; 1]"), (src: "gain", dst: "sink", msg: "[f32; 1]")],
+)

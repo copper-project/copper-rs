@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Copper Racing · Laguna Seca</title>
+<link rel="icon" href="data:,">
+<style>
+body { margin:0; background:black; color:#cba6f7; font:16px monospace }
+main { position:relative; width:100vw; height:100dvh; min-height:580px; min-width:720px; display:grid; place-items:center }
+canvas { position:absolute; inset:0; width:100% !important; height:100% !important; outline:none; touch-action:none }
+</style>
+<main>
+    <div>Loading Copper Racing…<br>Requires WebGPU on localhost or HTTPS.</div>
+    <canvas id="bevy" tabindex="0" autofocus aria-label="Copper Racing simulator and telemetry"></canvas>
+</main>
+<script type="module">
+import init from "./racing.js";
+await init();
+</script>
+</html>
