@@ -140,15 +140,16 @@ impl<const SNAPSHOT_N: usize, const ANCHOR_N: usize> PeerTriangulation3dTask<SNA
         let mut ata = [[0.0_f32; 3]; 3];
         let mut atb = [0.0_f32; 3];
 
+        // Solve relative to the reference anchor: squaring absolute coordinates would cancel
+        // out most of the f32 precision when the anchors are far from the origin.
         for matched in matched[1..matched_len].iter().flatten() {
             let (sample, anchor) = *matched;
-            let xi = anchor.x_m();
-            let yi = anchor.y_m();
-            let zi = anchor.z_m();
+            let dx = anchor.x_m() - x0;
+            let dy = anchor.y_m() - y0;
+            let dz = anchor.z_m() - z0;
             let ri = sample.observation.distance.get::<meter>();
-            let row = [2.0 * (xi - x0), 2.0 * (yi - y0), 2.0 * (zi - z0)];
-            let b =
-                (r0 * r0 - ri * ri) - (x0 * x0 + y0 * y0 + z0 * z0) + (xi * xi + yi * yi + zi * zi);
+            let row = [2.0 * dx, 2.0 * dy, 2.0 * dz];
+            let b = (r0 * r0 - ri * ri) + (dx * dx + dy * dy + dz * dz);
 
             for i in 0..3 {
                 atb[i] += row[i] * b;
@@ -158,9 +159,10 @@ impl<const SNAPSHOT_N: usize, const ANCHOR_N: usize> PeerTriangulation3dTask<SNA
             }
         }
 
-        let Some([x, y, z]) = solve_3x3(ata, atb) else {
+        let Some([dx, dy, dz]) = solve_3x3(ata, atb) else {
             return Err(PeerTriangulationError::DegenerateGeometry);
         };
+        let (x, y, z) = (x0 + dx, y0 + dy, z0 + dz);
         let rms_residual = self.rms_residual_m(&matched[..matched_len], x, y, z);
 
         if let Some(max_rms_residual) = self.max_rms_residual
@@ -369,6 +371,33 @@ mod tests {
         assert!((position.y.get::<meter>() - 1.0).abs() < 0.001);
         assert!((position.z.get::<meter>() - 1.0).abs() < 0.001);
         assert!(position.rms_residual.get::<meter>() < 0.001);
+    }
+
+    #[test]
+    fn moving_the_anchors_moves_the_estimate_by_the_same_amount() {
+        for offset in [0.0, 100.0, 1_000.0, 5_000.0] {
+            let task = PeerTriangulation3dTask::<5, 5>::new_with_anchors(
+                &[
+                    anchor("A", offset, offset, 0.0),
+                    anchor("B", offset + 4.0, offset, 0.0),
+                    anchor("C", offset, offset + 3.0, 0.0),
+                    anchor("D", offset, offset, 4.0),
+                ],
+                None,
+            )
+            .unwrap();
+            let mut snapshot = PeerRangeSnapshot::<5>::new();
+            snapshot.push(sample("A", 2.449_489_8)).unwrap();
+            snapshot.push(sample("B", 2.449_489_8)).unwrap();
+            snapshot.push(sample("C", 3.0)).unwrap();
+            snapshot.push(sample("D", 3.741_657_5)).unwrap();
+
+            let position = task.estimate(&snapshot).unwrap().unwrap();
+
+            assert!((position.x.get::<meter>() - offset - 2.0).abs() < 0.001);
+            assert!((position.y.get::<meter>() - offset - 1.0).abs() < 0.001);
+            assert!((position.z.get::<meter>() - 1.0).abs() < 0.001);
+        }
     }
 
     #[test]
