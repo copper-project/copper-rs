@@ -223,23 +223,16 @@ mod imp {
 mod lanes {
     use super::{CachePadded, ProcessStepOutcome, ProcessStepResult};
     use alloc::vec::Vec;
-    use core::cell::UnsafeCell;
     use core::sync::atomic::AtomicBool;
     use core::sync::atomic::AtomicPtr;
-    use core::sync::atomic::AtomicU8;
     use core::sync::atomic::AtomicU64;
     use core::sync::atomic::AtomicUsize;
     use core::sync::atomic::Ordering;
     use cu29_traits::CuError;
-    use std::sync::OnceLock;
+    use std::sync::{Mutex, OnceLock};
     use std::thread::Thread;
 
     const SPIN_ROUNDS: u32 = 256;
-
-    const ERROR_EMPTY: u8 = 0;
-    const ERROR_WRITING: u8 = 1;
-    const ERROR_READY: u8 = 2;
-    const ERROR_TAKEN: u8 = 3;
 
     #[repr(align(128))]
     struct LaneSlot {
@@ -250,16 +243,20 @@ mod lanes {
         clid: AtomicU64,
     }
 
-    struct FailureSlot {
-        state: AtomicU8,
-        clid: AtomicU64,
-        error: UnsafeCell<Option<CuError>>,
+    struct FailureState {
+        lowest_clid: Option<u64>,
+        pending: Option<(u64, CuError)>,
     }
 
-    // One worker claims the cell with ERROR_WRITING. The dispatcher reads it
-    // only after the release store of ERROR_READY. Admission stops immediately,
-    // while workers finish CopperLists older than the failing one.
-    unsafe impl Sync for FailureSlot {}
+    // Healthy runs only load `pending` (`false`) and never touch the mutex.
+    // On failure, workers record the lowest failed `clid` under the mutex so a
+    // later error on an older CopperList supersedes a higher-`clid` error
+    // instead of being dropped and stranding the dispatcher waiting for the
+    // older CopperList to complete.
+    struct FailureSlot {
+        pending: AtomicBool,
+        state: Mutex<FailureState>,
+    }
 
     /// Preallocated admission, dependency, and completion state for workers.
     pub struct LaneExecutor {
@@ -305,9 +302,11 @@ mod lanes {
                 dispatcher: std::thread::current(),
                 worker_threads: (0..workers).map(|_| OnceLock::new()).collect(),
                 failure: CachePadded::new(FailureSlot {
-                    state: AtomicU8::new(ERROR_EMPTY),
-                    clid: AtomicU64::new(u64::MAX),
-                    error: UnsafeCell::new(None),
+                    pending: AtomicBool::new(false),
+                    state: Mutex::new(FailureState {
+                        lowest_clid: None,
+                        pending: None,
+                    }),
                 }),
             }
         }
@@ -468,21 +467,17 @@ mod lanes {
         }
 
         pub fn publish_error(&self, clid: u64, error: CuError) {
-            if self
-                .failure
-                .state
-                .compare_exchange(
-                    ERROR_EMPTY,
-                    ERROR_WRITING,
-                    Ordering::AcqRel,
-                    Ordering::Acquire,
-                )
-                .is_ok()
             {
-                // SAFETY: this worker exclusively claimed the error cell above.
-                unsafe { *self.failure.error.get() = Some(error) };
-                self.failure.clid.store(clid, Ordering::Relaxed);
-                self.failure.state.store(ERROR_READY, Ordering::Release);
+                let mut state = self
+                    .failure
+                    .state
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if state.lowest_clid.is_none_or(|prev| clid < prev) {
+                    state.lowest_clid = Some(clid);
+                    state.pending = Some((clid, error));
+                    self.failure.pending.store(true, Ordering::Release);
+                }
             }
             self.stop_admitting();
             self.wake_dispatcher();
@@ -499,17 +494,16 @@ mod lanes {
         }
 
         pub fn take_failure(&self) -> Option<(u64, CuError)> {
-            if self.failure.state.load(Ordering::Acquire) != ERROR_READY {
+            if !self.failure.pending.load(Ordering::Acquire) {
                 return None;
             }
-            let clid = self.failure.clid.load(Ordering::Acquire);
-            // SAFETY: ERROR_READY publishes the value, and only the dispatcher
-            // calls this method.
-            let error = unsafe { &mut *self.failure.error.get() }
-                .take()
-                .expect("lane error state without an error");
-            self.failure.state.store(ERROR_TAKEN, Ordering::Release);
-            Some((clid, error))
+            let mut state = self
+                .failure
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            self.failure.pending.store(false, Ordering::Release);
+            state.pending.take()
         }
 
         pub fn abort(&self, clid: u64) {
@@ -722,6 +716,48 @@ mod tests {
         let (clid, error) = lanes.take_failure().expect("published failure");
         assert_eq!(clid, 7);
         assert!(error.to_string().contains("worker failed"));
+    }
+
+    #[cfg(all(feature = "std", feature = "parallel-rt"))]
+    #[test]
+    fn lower_clid_error_supersedes_higher_clid_error_even_after_take() {
+        use cu29_traits::CuError;
+
+        let lanes = LaneExecutor::new(0, 4, 1, 2);
+
+        // Worker A fails on clid 1 first; dispatcher consumes it.
+        lanes.publish_error(1, CuError::from("cl1 failed"));
+        let (clid, err) = lanes.take_failure().expect("initial failure");
+        assert_eq!(clid, 1);
+        assert!(err.to_string().contains("cl1 failed"));
+        assert!(lanes.take_failure().is_none());
+
+        // A higher-clid failure must not replace clid 1.
+        lanes.publish_error(2, CuError::from("cl2 failed"));
+        assert!(lanes.take_failure().is_none());
+
+        // A lower-clid failure (older CopperList 0) must supersede clid 1 so
+        // the dispatcher stops waiting for clid 0 to commit (Hang 1 of #1935).
+        let gen_before = lanes.progress_generation();
+        lanes.publish_error(0, CuError::from("cl0 failed"));
+        assert_ne!(lanes.progress_generation(), gen_before);
+        let (clid, err) = lanes.take_failure().expect("older failure supersedes");
+        assert_eq!(clid, 0);
+        assert!(err.to_string().contains("cl0 failed"));
+        assert!(lanes.take_failure().is_none());
+
+        // Same-clid failure must not overwrite the recorded failure.
+        lanes.publish_error(0, CuError::from("cl0 second error"));
+        assert!(lanes.take_failure().is_none());
+
+        // Out-of-order errors before the dispatcher polls: lowest clid wins.
+        let lanes2 = LaneExecutor::new(0, 4, 1, 2);
+        lanes2.publish_error(5, CuError::from("cl5 failed"));
+        lanes2.publish_error(2, CuError::from("cl2 failed"));
+        lanes2.publish_error(4, CuError::from("cl4 failed"));
+        let (clid, err) = lanes2.take_failure().expect("lowest clid wins");
+        assert_eq!(clid, 2);
+        assert!(err.to_string().contains("cl2 failed"));
     }
 
     #[cfg(not(all(feature = "std", feature = "parallel-rt")))]
