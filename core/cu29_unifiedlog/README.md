@@ -129,11 +129,13 @@ io_uring, 16 MiB of registerable memory and a filesystem reporting compatible
 direct I/O alignment via statx. Setup failure is an error.
 
 The writer automatically extends a sparse `_0.copper` file. The increment
-sets its initial length and rounds up subsequent extensions. A background
-worker targets four seconds of recent section growth, with a minimum of
+sets its initial length and rounds up subsequent extensions. The writer queues
+resizes on the write ring and targets four seconds of recent section growth, with a minimum of
 one increment. At 12 GiB/s the target is 48 GiB ahead. File length stays
 within the process file-size limit sampled at creation and the signed file
-offset range. The writer can extend synchronously during a burst. Check `monitor.stats()?.growth` for
+offset range. The writer extends synchronously if demand exceeds the
+confirmed length after a resize or the kernel lacks io_uring truncate
+support. Check `monitor.stats()?.growth` for
 background extensions, synchronous extensions and background errors.
 
 Sparse growth does not reserve disk blocks. Monitor free space throughout

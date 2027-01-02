@@ -12,14 +12,12 @@ descriptors point at the same inode. The initial length and rounding
 increment are in bytes. Extending the file leaves all section offsets
 valid. A record can cross any number of growth increments.
 
-The writer reports the exclusive end offset of each new section. This
-includes headers, padding and small records. A worker samples that offset
-every 20 ms and estimates demand over the last 50 samples. During startup
-it uses at least 100 ms as the divisor to limit the effect of the first
-few sections. The worker targets four seconds of measured section growth,
-with a minimum of one increment. It restores the full lead when the remaining
-length drops below half the target. At 12 GiB/s it refills below 24 GiB
-and aims for 48 GiB of sparse headroom, plus rounding.
+At section boundaries the writer compares the requested end offset with
+a byte threshold. Crossing it triggers a demand estimate from bytes added
+since the last check, including headers and padding. The minimum sampling
+interval used in the calculation is 100 ms. The writer targets four seconds
+of demand or one increment, whichever is larger. At 12 GiB/s it requests
+48 GiB of sparse headroom when less than 24 GiB remains.
 
 The same calculation applies across camera counts and storage layouts.
 At creation the writer reads the process file-size limit (`RLIMIT_FSIZE`).
@@ -27,18 +25,20 @@ It bounds the absolute file length by that limit and the signed file offset
 range, rounded down to a page. The mmap reader needs enough virtual address
 space to map the entire file, including speculative length.
 
-Only extensions share a resize lock. The writer checks length before
-publishing each section and extends synchronously if demand gets ahead
-of the worker. Each extension rechecks length under the lock so a stale
-target cannot shrink the file. A speculative extension error increments
-a counter. Failure to cover a required section stops publication.
+The writer submits one asynchronous `IORING_OP_FTRUNCATE` at a time on
+the write ring. Writes inside the confirmed length can continue. Before
+publishing a section beyond that length, the writer waits for the resize
+completion and extends synchronously if necessary. This ordering keeps
+an earlier resize from shrinking a later extension. Kernels that reject
+the opcode fall back to synchronous growth. Failure to cover a required
+section stops publication.
 
-Sparse extension with `set_len` leaves allocation of disk blocks to writes.
+Sparse extension leaves allocation of disk blocks to writes.
 Free space can run out inside an existing section. Buffered write failures
 and failed direct completions fault the queue. Inspect `monitor.stats()?.growth`
 to measure background extensions, synchronous catch-up and background errors.
 
-On drop, the writer joins the worker and publishes compact bounds before
+On drop, the writer waits for any pending resize and publishes compact bounds before
 trimming spare length. An existing mmap reader holds a shared lock and
 prevents trimming. The base path points to `_0.copper` and the standard
 reader opens the v3 file.

@@ -111,7 +111,7 @@ paced application also defaults to 256 MiB with `--uring`. Use `--slab-mib`
 to change the initial length and rounding increment. The writer automatically
 extends the sparse file ahead of recent demand. Check the background and
 synchronous extension counts when comparing runs. A synchronous extension
-means that a section exceeded the file length before the worker extended it.
+means that the section still needed more space after any pending resize.
 Physical space can still run out during writes.
 
 Build both writers into one headless binary from the repository root. Use a
