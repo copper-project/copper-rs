@@ -17,9 +17,10 @@ use bincode::error::DecodeError;
 use cu29_clock::{CuTime, RobotClock, RobotClockMock};
 use cu29_traits::{CopperListTuple, CuError, CuResult, UnifiedLogType};
 use cu29_unifiedlog::{
-    LogPosition, SectionHeader, SectionStorage, UnifiedLogRead, UnifiedLogWrite, UnifiedLogger,
+    LogPosition, SectionHeader, SectionStorage, UnifiedLogWrite, UnifiedLogger,
     UnifiedLoggerBuilder, UnifiedLoggerRead,
 };
+use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::marker::PhantomData;
@@ -1053,9 +1054,9 @@ pub(crate) fn build_read_logger(log_base: &Path) -> CuResult<UnifiedLoggerRead> 
 pub(crate) fn read_section_at(
     log_reader: &mut UnifiedLoggerRead,
     pos: LogPosition,
-) -> CuResult<(SectionHeader, Vec<u8>)> {
+) -> CuResult<(SectionHeader, Cow<'_, [u8]>)> {
     log_reader.seek(pos)?;
-    log_reader.raw_read_section()
+    log_reader.read_section_view()
 }
 
 /// Build a section-level index in one pass (copperlists + keyframes).
@@ -1193,7 +1194,7 @@ where
 
     loop {
         let pos = dl.position();
-        let (header, data) = dl.raw_read_section()?;
+        let (header, data) = dl.read_section_view()?;
         if header.entry_type == UnifiedLogType::LastEntry {
             break;
         }

@@ -3,6 +3,7 @@ use crate::byte_log::{
     ByteLogger, ByteRegion, ByteSection, ByteStorage, publish_main, read_main, read_section_header,
 };
 use crate::{ApplicationMetadata, CapacityPolicy, MainHeader, SectionHeader, UnifiedLogRead};
+use alloc::borrow::Cow;
 use alloc::sync::Arc;
 use bincode::{config::standard, decode_from_slice};
 use cu29_traits::{CuError, CuResult, UnifiedLogType};
@@ -45,7 +46,7 @@ struct MappedFile {
     length: usize,
 }
 // SAFETY: Sections receive disjoint ranges and exclusive generation leases. Header
-// access uses the same lease. The mapping never exposes borrowed payload slices.
+// access uses the same lease. Only read-only mappings expose borrowed payload slices.
 unsafe impl Send for MappedFile {}
 unsafe impl Sync for MappedFile {}
 impl MappedFile {
@@ -266,6 +267,37 @@ fn slab_path(path: &Path, index: usize) -> io::Result<PathBuf> {
     Ok(path.with_file_name(format!("{stem}_{index}.{extension}")))
 }
 impl MmapStorage {
+    fn payload_view(&self, offset: u64, len: usize) -> CuResult<Cow<'_, [u8]>> {
+        if len == 0 {
+            return Ok(Cow::Borrowed(&[]));
+        }
+        let stride = self.slab_size as u64;
+        let start = (offset % stride) as usize;
+        if len > self.slab_size - start {
+            // Separate files have independent mappings, even when adjacent in memory.
+            return self.copy_payload(offset, len).map(Cow::Owned);
+        }
+        let index = usize::try_from(offset / stride)
+            .map_err(|_| CuError::from("Offset exceeds address space"))?;
+        let slab = self
+            .maps
+            .get(index)
+            .ok_or_else(|| CuError::from("Missing mapped slab"))?;
+        let Mapping::Read(map) = &slab.mapping else {
+            return Err(CuError::from("Cannot borrow a writable mapping"));
+        };
+        map.get(start..start + len)
+            .map(Cow::Borrowed)
+            .ok_or_else(|| CuError::from("Truncated mapped slab"))
+    }
+
+    fn copy_payload(&self, offset: u64, len: usize) -> CuResult<Vec<u8>> {
+        let region = self.region(offset, len as u64)?;
+        let mut bytes = vec![0; len];
+        region.read(0, &mut bytes)?;
+        Ok(bytes)
+    }
+
     fn open(path: &Path, append_slab_size: Option<usize>) -> io::Result<Self> {
         let writable = append_slab_size.is_some();
         let reader_guard = if writable {
@@ -768,16 +800,41 @@ impl MmapUnifiedLoggerRead {
         }
         Ok(h)
     }
-    fn advance(&mut self, h: &SectionHeader) -> CuResult<()> {
+    /// Internal debug reader for stable recordings. Keep the log unchanged during
+    /// replay. Open sections and logs without a clean close use the snapshot path.
+    #[doc(hidden)]
+    pub fn read_section_view(&mut self) -> CuResult<(SectionHeader, Cow<'_, [u8]>)> {
+        if self.cursor == 0 {
+            return Ok((self.raw_skip_section()?, Cow::Borrowed(&[])));
+        }
+        let header = self.section_header(self.cursor)?;
+        let next = self.next_cursor(&header)?;
+        let offset = self.cursor + u64::from(header.block_size);
+        let len = header.used as usize;
+        let bytes = if self.main_header.clean_close && !header.is_open {
+            self.storage.payload_view(offset, len)?
+        } else {
+            Cow::Owned(self.storage.copy_payload(offset, len)?)
+        };
+        self.cursor = next;
+        self.remaining -= 1;
+        Ok((header, bytes))
+    }
+
+    fn next_cursor(&self, h: &SectionHeader) -> CuResult<u64> {
         if self.remaining == 0 {
             return Err(CuError::from("Cyclic section links"));
         }
-        self.remaining -= 1;
-        self.cursor = if self.cursor < self.main_header.sections_begin && h.next_section == 0 {
-            self.main_header.head_section
+        if self.cursor < self.main_header.sections_begin && h.next_section == 0 {
+            Ok(self.main_header.head_section)
         } else {
-            h.next_section
-        };
+            Ok(h.next_section)
+        }
+    }
+
+    fn advance(&mut self, h: &SectionHeader) -> CuResult<()> {
+        self.cursor = self.next_cursor(h)?;
+        self.remaining -= 1;
         Ok(())
     }
     pub fn raw_skip_section(&mut self) -> CuResult<SectionHeader> {
@@ -821,10 +878,9 @@ impl UnifiedLogRead for MmapUnifiedLoggerRead {
             return Ok((self.raw_skip_section()?, Vec::new()));
         }
         let h = self.section_header(self.cursor)?;
-        let mut bytes = vec![0; h.used as usize];
-        self.storage
-            .region(self.cursor + u64::from(h.block_size), h.used as u64)?
-            .read(0, &mut bytes)?;
+        let bytes = self
+            .storage
+            .copy_payload(self.cursor + u64::from(h.block_size), h.used as usize)?;
         self.advance(&h)?;
         Ok((h, bytes))
     }
