@@ -887,7 +887,7 @@ mod linux_impl {
         resolution: Resolution,
         format: CuImageBufferFormat,
     ) -> CuResult<ImageSlot> {
-        let handle = CuHandle::new_detached(vec![0u8; format.byte_size()]);
+        let mut handle = CuHandle::new_detached(vec![0u8; format.byte_size()]);
         let stride_bytes = format.stride as usize;
         let stride_elems = stride_bytes / size_of::<Rgba8>();
         if stride_elems * size_of::<Rgba8>() != stride_bytes {
@@ -916,7 +916,7 @@ mod linux_impl {
     }
 
     fn build_raster_slot(resolution: Resolution, format: ZedRasterFormat) -> CuResult<RasterSlot> {
-        let handle = CuHandle::new_detached(vec![0f32; format.len_elements()]);
+        let mut handle = CuHandle::new_detached(vec![0f32; format.len_elements()]);
         let (ptr, len_elements) = handle.with_inner_mut(|inner| (inner.as_mut_ptr(), inner.len()));
         let mat = unsafe {
             Mat::from_external_cpu_buffer(resolution, format.stride as usize, len_elements, ptr)
@@ -927,7 +927,7 @@ mod linux_impl {
     }
 
     fn build_depth_slot(resolution: Resolution, format: CuDepthMapFormat) -> CuResult<DepthSlot> {
-        let handle = CuHandle::new_detached(vec![0u16; format.required_elements()]);
+        let mut handle = CuHandle::new_detached(vec![0u16; format.required_elements()]);
         let (ptr, len_elements) = handle.with_inner_mut(|inner| (inner.as_mut_ptr(), inner.len()));
         let mat = unsafe {
             Mat::from_external_cpu_buffer(resolution, format.stride as usize, len_elements, ptr)

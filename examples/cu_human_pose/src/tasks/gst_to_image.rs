@@ -150,7 +150,7 @@ impl CuTask for GstToCuImage {
         }
 
         // Acquire a buffer from the pool instead of allocating
-        let handle = self
+        let mut handle = self
             .pool
             .acquire()
             .ok_or_else(|| CuError::from("Failed to acquire buffer from image pool"))?;

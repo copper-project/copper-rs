@@ -156,19 +156,24 @@ impl CuSrcTask for StereoSrc {
     }
 
     fn process(&mut self, ctx: &CuContext, output: &mut Self::Output<'_>) -> CuResult<()> {
-        let left_handle = self.pool.acquire().ok_or_else(|| {
+        let mut left_handle = self.pool.acquire().ok_or_else(|| {
             CuError::from("StereoSrc pool exhausted while acquiring the left image")
         })?;
-        let right_handle = self.pool.acquire().ok_or_else(|| {
+        let mut right_handle = self.pool.acquire().ok_or_else(|| {
             CuError::from("StereoSrc pool exhausted while acquiring the right image")
         })?;
 
         if self.pairs.is_empty() {
-            fill_synthetic_pair(&left_handle, &right_handle, self.format, self.sequence);
+            fill_synthetic_pair(
+                &mut left_handle,
+                &mut right_handle,
+                self.format,
+                self.sequence,
+            );
         } else {
             let (left_path, right_path) = &self.pairs[self.next_pair];
-            load_image(left_path, &left_handle, self.format)?;
-            load_image(right_path, &right_handle, self.format)?;
+            load_image(left_path, &mut left_handle, self.format)?;
+            load_image(right_path, &mut right_handle, self.format)?;
             self.next_pair = (self.next_pair + 1) % self.pairs.len();
         }
 
@@ -1086,7 +1091,7 @@ fn load_gt_disparity(path: &Path) -> CuResult<GtDisparity> {
 
 fn load_image(
     path: &Path,
-    handle: &CuHandle<Vec<u8>>,
+    handle: &mut CuHandle<Vec<u8>>,
     format: CuImageBufferFormat,
 ) -> CuResult<()> {
     let image = image::open(path)
@@ -1098,8 +1103,8 @@ fn load_image(
 }
 
 fn fill_synthetic_pair(
-    left: &CuHandle<Vec<u8>>,
-    right: &CuHandle<Vec<u8>>,
+    left: &mut CuHandle<Vec<u8>>,
+    right: &mut CuHandle<Vec<u8>>,
     format: CuImageBufferFormat,
     sequence: u64,
 ) {

@@ -39,13 +39,13 @@ pub struct MandelbrotStripe {
     /// Number of iterations already completed by upstream compute stages.
     pub completed_iters: u16,
     /// Mutable `z.re` state for every pixel in the stripe.
-    pub z_re: CuHandle<Vec<f32>>,
+    pub z_re: CuHandleMut<Vec<f32>>,
     /// Mutable `z.im` state for every pixel in the stripe.
-    pub z_im: CuHandle<Vec<f32>>,
+    pub z_im: CuHandleMut<Vec<f32>>,
     /// Escape iteration for every pixel, or `0` while the pixel is still active.
-    pub escape_iter: CuHandle<Vec<u16>>,
+    pub escape_iter: CuHandleMut<Vec<u16>>,
     /// Final RGB bytes for the stripe; filled by the last compute stage.
-    pub pixels_rgb: CuHandle<Vec<u8>>,
+    pub pixels_rgb: CuHandleMut<Vec<u8>>,
 }
 
 /// Compact, lossless codec for the source's freshly zeroed stripe buffers.
@@ -128,10 +128,10 @@ impl CuLogCodec<MandelbrotStripe> for MandelbrotSourceLogCodec {
             span_x: wire.span_x,
             max_iter: wire.max_iter,
             completed_iters: wire.completed_iters,
-            z_re: CuHandle::new_detached(vec![0.0; pixels]),
-            z_im: CuHandle::new_detached(vec![0.0; pixels]),
-            escape_iter: CuHandle::new_detached(vec![0; pixels]),
-            pixels_rgb: CuHandle::new_detached(vec![0; rgb]),
+            z_re: CuHandleMut::new_detached(vec![0.0; pixels]),
+            z_im: CuHandleMut::new_detached(vec![0.0; pixels]),
+            escape_iter: CuHandleMut::new_detached(vec![0; pixels]),
+            pixels_rgb: CuHandleMut::new_detached(vec![0; rgb]),
         })
     }
 }
@@ -188,10 +188,10 @@ impl Default for MandelbrotStripe {
             span_x: 0.0,
             max_iter: 0,
             completed_iters: 0,
-            z_re: CuHandle::new_detached(Vec::new()),
-            z_im: CuHandle::new_detached(Vec::new()),
-            escape_iter: CuHandle::new_detached(Vec::new()),
-            pixels_rgb: CuHandle::new_detached(Vec::new()),
+            z_re: CuHandleMut::new_detached(Vec::new()),
+            z_im: CuHandleMut::new_detached(Vec::new()),
+            escape_iter: CuHandleMut::new_detached(Vec::new()),
+            pixels_rgb: CuHandleMut::new_detached(Vec::new()),
         }
     }
 }
@@ -314,10 +314,10 @@ impl<'de> Deserialize<'de> for MandelbrotStripe {
             span_x: wire.span_x,
             max_iter: wire.max_iter,
             completed_iters: wire.completed_iters,
-            z_re: CuHandle::new_detached(wire.z_re),
-            z_im: CuHandle::new_detached(wire.z_im),
-            escape_iter: CuHandle::new_detached(wire.escape_iter),
-            pixels_rgb: CuHandle::new_detached(wire.pixels_rgb),
+            z_re: CuHandleMut::new_detached(wire.z_re),
+            z_im: CuHandleMut::new_detached(wire.z_im),
+            escape_iter: CuHandleMut::new_detached(wire.escape_iter),
+            pixels_rgb: CuHandleMut::new_detached(wire.pixels_rgb),
         })
     }
 }

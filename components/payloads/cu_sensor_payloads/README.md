@@ -65,3 +65,25 @@ Unsupported formats, malformed layouts, and short buffers clear the previous ima
 
 Generate a sample recording with `cargo run -p cu-sensor-payloads --features rerun
 --example rerun_image -- image.rrd`, then open `image.rrd` in Rerun.
+
+### Filling and sharing images
+
+Acquire a mutable binding, fill the buffer, then move the handle into the image.
+
+```rust
+let mut handle = pool.acquire().ok_or("Image pool exhausted")?;
+handle.with_inner_mut(|pixels| pixels.copy_from_slice(frame));
+output.set_payload(CuImage::new(format, handle));
+```
+
+Readers can borrow `&image.buffer_handle[..]` or use `with_inner`. Cloning an
+image shares the same buffer. Replace older `.lock()` reads with a borrow.
+Use `get_mut()` for conditional reuse. It returns `None` while any other
+owner holds the buffer, including a pending log write. Calling
+`with_inner_mut` on a shared handle panics. The final owner returns the
+slot to the pool without clearing its contents.
+
+For iterative tasks that intentionally modify the same storage across
+clones, use `CuHostMemoryPool::acquire_mutable()` and `CuHandleMut<T>`.
+See the Mandelbrot example. A unique mutable handle can transfer its slot
+to a new `CuHandle` with `try_into_handle()`, allocating only the new header.

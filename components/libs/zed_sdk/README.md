@@ -12,7 +12,7 @@ This crate wraps the low-level `sl_zed_c` interface in a typed Rust API for:
 ## Requirements
 
 - Linux
-- the proprietary ZED SDK installed under `/usr/local/zed` or `/opt/zed-sdk`
+- the proprietary ZED SDK installed under `/usr/local/zed`, `/opt/zed-sdk`, or `/opt/zed`
 - a working CUDA/ZED runtime suitable for your camera and chosen depth mode
 
 The sibling `zed-sdk-sys` crate links against an installed `libsl_zed_c` if it is already present.

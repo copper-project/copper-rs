@@ -328,7 +328,7 @@ mod linux_impl {
             for _ in 0..1000 {
                 let _output = v4l.process(&ctx, &mut msg);
                 if let Some(frame) = msg.payload() {
-                    let slice: &[u8] = &frame.buffer_handle.lock().unwrap();
+                    let slice: &[u8] = &frame.buffer_handle;
                     let blob = Blob::from(slice);
                     let rerun_img = ImageBuffer::from(blob);
                     let image = Image::new(rerun_img, format);

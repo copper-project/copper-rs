@@ -2,7 +2,7 @@ use cu_gstreamer::CuGstBuffer;
 use cu_sensor_payloads::{CuImage, CuImageBufferFormat};
 use cu29::prelude::*;
 use std::cmp::{max, min};
-use std::ops::DerefMut;
+
 use std::sync::Arc;
 
 pub trait PixelReadAccess<U> {
@@ -168,15 +168,14 @@ impl CuTask for DynThreshold {
             )));
         }
 
-        let handle = self
+        let mut handle = self
             .pool
             .acquire()
             .ok_or(CuError::from("Failed to acquire buffer from pool"))?;
         {
-            let mut dst = handle
-                .lock()
-                .map_err(|e| CuError::from("Failed to lock buffer").add_cause(&e.to_string()))?;
-            let dst = dst.deref_mut().deref_mut();
+            let dst = handle
+                .get_mut()
+                .ok_or("Threshold output buffer is shared")?;
 
             integral_image(src, &mut self.integral_img, self.width, self.height);
             adaptive_threshold(
@@ -214,7 +213,6 @@ mod tests {
     use cu_sensor_payloads::CuImage;
     use cu29::prelude::*;
     use gstreamer::Buffer;
-    use std::ops::Deref;
 
     #[test]
     fn test_dynthreshold_bicolor() -> Result<(), Box<dyn std::error::Error>> {
@@ -248,8 +246,7 @@ mod tests {
         assert!(result.is_ok());
 
         let output_image = output.payload().unwrap();
-        let hold = output_image.buffer_handle.lock().unwrap();
-        let output_data = hold.deref().deref();
+        let output_data = &output_image.buffer_handle[..];
 
         let expected_output = vec![
             0, 0, 255, 255, // L1

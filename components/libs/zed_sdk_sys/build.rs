@@ -4,6 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+const SDK_ROOTS: [&str; 3] = ["/usr/local/zed", "/opt/zed-sdk", "/opt/zed"];
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=src/local_shim.cpp");
@@ -12,8 +14,9 @@ fn main() {
     println!("cargo:rerun-if-changed=vendor/zed-c-api/include/sl/c_api/types_c.h");
     println!("cargo:rerun-if-changed=vendor/zed-c-api/src/zed_interface.cpp");
     println!("cargo:rerun-if-changed=vendor/zed-c-api/src/ZEDController.cpp");
-    println!("cargo:rerun-if-changed=/usr/local/zed");
-    println!("cargo:rerun-if-changed=/opt/zed-sdk");
+    for root in SDK_ROOTS {
+        println!("cargo:rerun-if-changed={root}");
+    }
     println!("cargo:rerun-if-changed=/usr/lib/cmake/zed/zed-config.cmake");
     println!("cargo:rerun-if-env-changed=ZED_DIR");
     println!("cargo:rustc-check-cfg=cfg(zed_sdk_sys_has_native)");
@@ -57,7 +60,7 @@ fn emit_native_link(lib_dir: &Path) {
 
 fn build_local_shim() -> Result<(), String> {
     let sdk_root = find_sdk_root().ok_or_else(|| {
-        "expected the ZED SDK under /usr/local/zed or /opt/zed-sdk; install the Stereolabs SDK first"
+        "expected the ZED SDK under /usr/local/zed, /opt/zed-sdk, or /opt/zed; install the Stereolabs SDK first"
             .to_owned()
     })?;
     let manifest_dir =
@@ -90,24 +93,14 @@ fn build_local_shim() -> Result<(), String> {
 }
 
 fn find_installed_wrapper() -> Option<PathBuf> {
-    let candidates = [
-        "/usr/local/zed/lib/libsl_zed_c.so",
-        "/usr/local/zed/lib/libsl_zed_c.so.1",
-        "/opt/zed-sdk/lib/libsl_zed_c.so",
-        "/opt/zed-sdk/lib/libsl_zed_c.so.1",
-    ];
-
-    candidates
+    SDK_ROOTS
         .iter()
-        .map(Path::new)
-        .find(|path| path.exists())
-        .and_then(Path::parent)
-        .map(Path::to_path_buf)
+        .map(|root| Path::new(root).join("lib"))
+        .find(|dir| dir.join("libsl_zed_c.so").exists() || dir.join("libsl_zed_c.so.1").exists())
 }
 
 fn find_sdk_root() -> Option<PathBuf> {
-    let candidates = ["/usr/local/zed", "/opt/zed-sdk"];
-    candidates
+    SDK_ROOTS
         .iter()
         .map(Path::new)
         .find(|path| path.join("include").exists() && path.join("lib").exists())
@@ -123,7 +116,12 @@ fn find_zed_cmake_dir() -> Option<PathBuf> {
         }
     }
 
-    let candidates = ["/usr/lib/cmake/zed", "/opt/zed-sdk", "/usr/local/zed"];
+    let candidates = [
+        "/usr/lib/cmake/zed",
+        "/opt/zed-sdk",
+        "/usr/local/zed",
+        "/opt/zed",
+    ];
     candidates
         .iter()
         .map(Path::new)
@@ -159,7 +157,7 @@ fn try_build_vendored_wrapper() -> Result<PathBuf, String> {
     }
 
     let sdk_root = find_sdk_root().ok_or_else(|| {
-        "expected the ZED SDK under /usr/local/zed or /opt/zed-sdk; install the Stereolabs SDK first"
+        "expected the ZED SDK under /usr/local/zed, /opt/zed-sdk, or /opt/zed; install the Stereolabs SDK first"
             .to_owned()
     })?;
 

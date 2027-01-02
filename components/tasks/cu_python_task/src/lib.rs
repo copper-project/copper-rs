@@ -1861,7 +1861,7 @@ def stop(ctx, state):\n    state = state + ctx.cl_id\n",
              \x20\x20\x20\x20view[0] = 9\n",
         );
         let pool = CuSharedMemoryPool::<u8>::new("py_shm_test", 1, 4).expect("shared pool");
-        let handle = pool.acquire().expect("pooled handle");
+        let mut handle = pool.acquire().expect("pooled handle");
         handle.with_inner_mut(|inner| inner.copy_from_slice(&[1, 2, 3, 4]));
 
         let mut backend = ProcessBackend::start(&script).expect("start backend");

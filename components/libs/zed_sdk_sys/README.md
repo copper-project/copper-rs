@@ -4,7 +4,7 @@ Raw Rust FFI bindings for the Stereolabs ZED C API (`sl_zed_c`).
 
 This crate vendors the open-source `zed-c-api` wrapper under
 `vendor/zed-c-api`. The proprietary ZED SDK itself is not vendored; it still
-needs to be installed separately under `/usr/local/zed` or `/opt/zed-sdk`.
+needs to be installed separately under `/usr/local/zed`, `/opt/zed-sdk`, or `/opt/zed`.
 
 ## Vendoring
 
@@ -21,8 +21,8 @@ The C wrapper sources are included in the checkout.
 
 At build time the flow is:
 
-1. If `libsl_zed_c.so` is already present under `/usr/local/zed/lib` or
-   `/opt/zed-sdk/lib`, the crate links against that installed wrapper directly.
+1. If `libsl_zed_c.so` is already present under `/usr/local/zed/lib`,
+   `/opt/zed-sdk/lib`, or `/opt/zed/lib`, the crate links against that installed wrapper directly.
 2. Otherwise, the build script configures and builds `sl_zed_c` from the
    vendored `vendor/zed-c-api` sources with CMake.
 3. That vendored build still depends on the native ZED SDK headers and

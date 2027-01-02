@@ -48,7 +48,7 @@ On non-Linux targets, `cu_zed::Zed` still exists so Copper configs can compile, 
 
 You need both:
 
-- The proprietary Stereolabs ZED SDK installed under `/usr/local/zed` or `/opt/zed-sdk`
+- The proprietary Stereolabs ZED SDK installed under `/usr/local/zed`, `/opt/zed-sdk`, or `/opt/zed`
 - The vendored `zed-c-api` sources under `components/libs/zed_sdk_sys/vendor/zed-c-api`
 
 Useful repo-local commands:
@@ -65,7 +65,7 @@ What they do:
 
 Notes:
 
-- The native library is normally detected under `/usr/local/zed/lib` or `/opt/zed-sdk/lib`.
+- The native library is normally detected under `/usr/local/zed/lib`, `/opt/zed-sdk/lib`, or `/opt/zed/lib`.
 - If the native wrapper is not preinstalled, `zed-sdk-sys` can build `sl_zed_c` from the vendored `zed-c-api` sources.
 - A final binary that links the camera driver still needs the native ZED SDK available on the machine.
 

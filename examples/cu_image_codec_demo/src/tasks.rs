@@ -98,7 +98,7 @@ impl CuSrcTask for SyntheticImageSrc {
         self.tick = self.tick.wrapping_add(1);
         let phase = self.tick as f32 * 0.08;
 
-        let handle = self.pool.acquire().ok_or_else(|| {
+        let mut handle = self.pool.acquire().ok_or_else(|| {
             CuError::from(format!(
                 "SyntheticImageSrc pool exhausted (pool_id={IMAGE_POOL_ID}, slots={IMAGE_POOL_SLOTS})"
             ))
