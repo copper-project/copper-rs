@@ -1099,90 +1099,37 @@ where
     }
 }
 
-#[cfg(all(feature = "uring", target_os = "linux"))]
-mod frozen {
-    use super::*;
-    use bincode::enc::write::SharedBytes;
-
-    /// Read-only host handle with the wire format of `Vec<u8>`.
-    #[derive(Clone)]
-    #[cfg_attr(feature = "reflect", derive(bevy_reflect::Reflect))]
-    #[cfg_attr(feature = "reflect", reflect(opaque))]
-    pub struct CuFrozenBytes(SharedBytes);
-
-    impl Debug for CuFrozenBytes {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.debug_struct("CuFrozenBytes")
-                .field("len", &self.as_ref().len())
-                .finish()
-        }
-    }
-    impl AsRef<[u8]> for CuFrozenBytes {
-        fn as_ref(&self) -> &[u8] {
-            self.0.as_ref()
-        }
-    }
-    impl Encode for CuFrozenBytes {
-        fn encode<E: Encoder>(&self, encoder: &mut E) -> Result<(), EncodeError> {
-            crate::monitoring::record_payload_handle_bytes(self.as_ref().len());
-            self.0.encode(encoder)
-        }
-    }
-    impl<C> Decode<C> for CuFrozenBytes {
-        fn decode<D: Decoder<Context = C>>(decoder: &mut D) -> Result<Self, DecodeError> {
-            CuHandle::new_detached(Vec::<u8>::decode(decoder)?)
-                .try_freeze_bytes()
-                .map_err(|_| DecodeError::Other("Cannot freeze decoded bytes"))
-        }
-    }
-    bincode::impl_borrow_decode!(CuFrozenBytes);
-    impl bincode::ValueDecode for CuFrozenBytes {
-        const DECODE: &'static bincode::ValueDecodeSpec = <Vec<u8> as bincode::ValueDecode>::DECODE;
-    }
-    impl Serialize for CuFrozenBytes {
-        fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-            self.as_ref().serialize(s)
-        }
-    }
-    impl<'de> Deserialize<'de> for CuFrozenBytes {
-        fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-            CuHandle::new_detached(Vec::<u8>::deserialize(d)?)
-                .try_freeze_bytes()
-                .map_err(|_| serde::de::Error::custom("Cannot freeze decoded bytes"))
-        }
-    }
-
-    impl CuHandle<Vec<u8>> {
-        /// Consume exclusive access before sharing an immutable payload with storage.
-        /// The same pool slot is returned when the last reader or write completes.
-        pub fn try_freeze_bytes(mut self) -> Result<CuFrozenBytes, Self> {
-            let Some(cell) = Arc::get_mut(&mut self.0) else {
-                return Err(self);
-            };
-            let Ok(inner) = cell.inner.get_mut() else {
-                return Err(self);
-            };
-            let bytes = inner.inner_ref().as_slice() as *const [u8];
-            // SAFETY: get_mut excludes other handles (including weak references).
-            // The erased owner never exposes the mutex again. The Vec and its
-            // pooled lease live until the final SharedBytes clone is dropped.
-            Ok(CuFrozenBytes(unsafe { SharedBytes::new(self.0, bytes) }))
-        }
+impl<T: ArrayLike> CuHandle<T> {
+    fn encoding_source(&self) -> &T {
+        let source = self.0.inner.inner_ref();
+        crate::monitoring::record_payload_handle_bytes(source.len() * size_of::<T::Element>());
+        source
     }
 }
-#[cfg(all(feature = "uring", target_os = "linux"))]
-pub use frozen::CuFrozenBytes;
 
+#[cfg(not(all(feature = "uring", target_os = "linux")))]
 impl<T: ArrayLike + Encode> Encode for CuHandle<T>
 where
     <T as ArrayLike>::Element: 'static,
 {
     fn encode<E: Encoder>(&self, encoder: &mut E) -> Result<(), EncodeError> {
-        let inner = &self.0.inner;
-        crate::monitoring::record_payload_handle_bytes(
-            inner.inner_ref().len() * size_of::<T::Element>(),
-        );
-        inner.inner_ref().encode(encoder)
+        self.encoding_source().encode(encoder)
+    }
+}
+
+#[cfg(all(feature = "uring", target_os = "linux"))]
+impl<T: ArrayLike + Encode + 'static> Encode for CuHandle<T> {
+    fn encode<E: Encoder>(&self, encoder: &mut E) -> Result<(), EncodeError> {
+        let source = self.encoding_source();
+        if let Some(bytes) = (source as &dyn std::any::Any).downcast_ref::<Vec<u8>>() {
+            use bincode::enc::write::SharedBytes;
+            // SAFETY: Only a host Vec<u8> qualifies. The retained Arc keeps
+            // its exact allocation and pool lease alive, and Arc::get_mut
+            // excludes mutation until all readers and writes release it.
+            let shared = unsafe { SharedBytes::new(self.0.clone(), bytes.as_slice()) };
+            return shared.encode(encoder);
+        }
+        source.encode(encoder)
     }
 }
 
@@ -2017,36 +1964,42 @@ mod tests {
 
     #[test]
     #[cfg(all(feature = "uring", target_os = "linux"))]
-    fn frozen_bytes_keep_pool_storage_and_match_the_vec_wire_format() {
-        let pool = CuHostMemoryPool::new("frozen-test", 1, || vec![37u8; 2048]).unwrap();
-        let handle = pool.acquire().unwrap();
-        let ptr = handle.with_inner(|bytes| bytes.as_ptr());
-        assert!(handle.clone().try_freeze_bytes().is_err());
-        let frame = handle.try_freeze_bytes().unwrap();
-        assert_eq!(frame.as_ref().as_ptr(), ptr);
+    fn byte_handles_forward_the_lease_and_preserve_vector_encoding() {
+        use bincode::enc::write::{SharedBytes, Writer};
+        #[derive(Default)]
+        struct Pending(Option<SharedBytes>);
+        impl Writer for Pending {
+            fn write(&mut self, _: &[u8]) -> Result<(), EncodeError> {
+                Ok(())
+            }
+            fn write_shared(&mut self, bytes: &SharedBytes) -> Result<(), EncodeError> {
+                self.0 = Some(bytes.clone());
+                Ok(())
+            }
+        }
+        let pool = CuHostMemoryPool::new("pending-test", 1, || vec![37u8; 2048]).unwrap();
+        let mut handle = pool.acquire().unwrap();
         let config = bincode::config::standard();
-        let encoded = bincode::encode_to_vec(&frame, config).unwrap();
+        let encoded = bincode::encode_to_vec(&handle, config).unwrap();
         assert_eq!(
             encoded,
             bincode::encode_to_vec(vec![37u8; 2048], config).unwrap()
         );
-        let (decoded, _) =
-            bincode::decode_from_slice::<CuFrozenBytes, _>(&encoded, config).unwrap();
-        assert_eq!(decoded.as_ref(), frame.as_ref());
-        #[cfg(feature = "reflect")]
-        let pending = {
-            use bevy_reflect::FromReflect;
-            let reflected = Option::<CuFrozenBytes>::from_reflect(&Some(frame.clone()))
-                .unwrap()
-                .unwrap();
-            assert_eq!(reflected.as_ref().as_ptr(), ptr);
-            reflected
-        };
-        #[cfg(not(feature = "reflect"))]
-        let pending = frame.clone();
-        drop(frame);
-        assert!(pool.acquire().is_none());
+        let mut pending = Pending::default();
+        bincode::encode_into_writer(handle.clone(), &mut pending, config).unwrap();
+        assert_eq!(
+            pending.0.as_ref().unwrap().as_ref().as_ptr(),
+            handle.as_ptr()
+        );
+        assert!(handle.get_mut().is_none());
+        drop(handle);
+        assert_eq!(pool.space_left(), 0);
         drop(pending);
+        assert_eq!(pool.space_left(), 1);
+        let mutable = pool.acquire_mutable().unwrap();
+        let mut writer = Pending::default();
+        bincode::encode_into_writer(mutable, &mut writer, config).unwrap();
+        assert!(writer.0.is_none());
         assert_eq!(pool.space_left(), 1);
     }
 
@@ -2079,13 +2032,14 @@ mod tests {
         )
         .unwrap();
         assert!(stream.log(&Failed).is_err());
-        let frame = pool.acquire().unwrap().try_freeze_bytes().unwrap();
+        let camera = pool.acquire().unwrap();
+        let frame = camera.clone();
         // Place the start of the data on a page boundary regardless of
         // the device's required buffer alignment.
-        let address = frame.as_ref().as_ptr() as usize;
+        let address = frame.with_inner(|bytes| bytes.as_ptr() as usize);
         let pad = (address.wrapping_sub(512 + 1024 + 5)) % 4096;
         use bincode::enc::write::Writer;
-        struct Padded<'a>(usize, &'a CuFrozenBytes);
+        struct Padded<'a>(usize, &'a CuHandle<Vec<u8>>);
         impl Encode for Padded<'_> {
             fn encode<E: Encoder>(&self, encoder: &mut E) -> Result<(), EncodeError> {
                 encoder.writer().write(&[0; 4096][..self.0])?;
@@ -2093,8 +2047,16 @@ mod tests {
             }
         }
         stream.log(&Padded(pad, &frame)).unwrap();
+        let aligned = monitor.stats().unwrap();
+        assert!(aligned.shared_bytes > 0);
+        assert_eq!(aligned.buffered_shared_bytes, 0);
+        // The next vector prefix shifts the file offset by five bytes.
+        stream.log(&frame).unwrap();
+        let stats = monitor.stats().unwrap();
+        assert!(stats.buffered_shared_bytes > 0);
+        assert_eq!(stats.staged_bytes, aligned.staged_bytes);
         drop(frame);
-        assert!(monitor.stats().unwrap().shared_bytes > 0);
+        drop(camera);
         assert!(pool.acquire().is_none());
         WriteStream::<u8>::flush(&mut stream).unwrap();
         assert_eq!(pool.space_left(), 1);
@@ -2108,7 +2070,8 @@ mod tests {
         let (bytes, n) =
             bincode::decode_from_slice::<Vec<u8>, _>(&data[pad..], bincode::config::standard())
                 .unwrap();
-        assert_eq!(n + pad, data.len());
+        assert_eq!(n * 2 + pad, data.len());
+        assert_eq!(&data[pad..pad + n], &data[pad + n..]);
         assert_eq!(bytes, vec![29u8; 128 * 1024]);
     }
 
