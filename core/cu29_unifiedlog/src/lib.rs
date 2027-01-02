@@ -12,6 +12,8 @@ pub mod io_stats;
 #[cfg(feature = "mmap")]
 pub mod memmap;
 pub mod noop;
+#[cfg(feature = "mmap")]
+mod slab;
 
 #[cfg(feature = "mmap")]
 mod compat {

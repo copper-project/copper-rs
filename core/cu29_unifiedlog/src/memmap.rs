@@ -2,6 +2,7 @@
 use crate::byte_log::{
     ByteLogger, ByteRegion, ByteSection, ByteStorage, publish_main, read_main, read_section_header,
 };
+use crate::slab::{publish_slab_family, slab_path};
 use crate::{ApplicationMetadata, CapacityPolicy, MainHeader, SectionHeader, UnifiedLogRead};
 use alloc::borrow::Cow;
 use alloc::sync::Arc;
@@ -255,17 +256,6 @@ pub struct MmapStorage {
     // Keep slab zero shared-locked while a reader can still use the old bounds.
     _reader_guard: Option<File>,
 }
-fn slab_path(path: &Path, index: usize) -> io::Result<PathBuf> {
-    let stem = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .ok_or_else(|| io::Error::other("Invalid log file name"))?;
-    let extension = path
-        .extension()
-        .and_then(|s| s.to_str())
-        .ok_or_else(|| io::Error::other("Log file requires an extension"))?;
-    Ok(path.with_file_name(format!("{stem}_{index}.{extension}")))
-}
 impl MmapStorage {
     fn payload_view(&self, offset: u64, len: usize) -> CuResult<Cow<'_, [u8]>> {
         if len == 0 {
@@ -361,24 +351,7 @@ impl MmapStorage {
             _reader_guard: None,
         };
         storage.grow(slab_size as u64).map_err(io::Error::other)?;
-        // Remove old suffixes only for this explicitly replaced log.
-        for index in 1.. {
-            match std::fs::remove_file(slab_path(path, index)?) {
-                Ok(()) => {}
-                Err(e) if e.kind() == io::ErrorKind::NotFound => break,
-                Err(e) => return Err(e),
-            }
-        }
-        match std::fs::remove_file(path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e),
-        }
-        let target = slab_path(path, 0)?;
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(target.file_name().unwrap(), path)?;
-        #[cfg(not(unix))]
-        std::fs::hard_link(target, path)?;
+        publish_slab_family(path)?;
         Ok(storage)
     }
 }
