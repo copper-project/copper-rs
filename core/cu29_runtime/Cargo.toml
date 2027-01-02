@@ -14,7 +14,7 @@ repository.workspace = true
 
 
 [package.metadata.docs.rs]
-features = ["shared-memory", "mmap-writeback-stats", "mmap-fsync"]
+features = ["uring", "shared-memory", "mmap-writeback-stats", "mmap-fsync"]
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
@@ -128,6 +128,8 @@ mmap = ["std", "cu29-unifiedlog/mmap"]
 mmap-writeback-stats = ["mmap", "cu29-unifiedlog/mmap-writeback-stats"]
 ## Flush mapped ranges and synchronize files on section flush.
 mmap-fsync = ["mmap", "cu29-unifiedlog/mmap-fsync"]
+## Enable the Linux io_uring writer and immutable host pool buffers.
+uring = ["std", "cu29-unifiedlog/uring"]
 remote-debug = [
   "cu29-traits/rerun",
   "dep:cu-rerun",

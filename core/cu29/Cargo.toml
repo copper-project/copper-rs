@@ -23,7 +23,7 @@ required-features = ["safety-ids"]
 scope = "bare-metal-no-std"
 
 [package.metadata.docs.rs]
-features = ["shared-memory", "mmap-writeback-stats", "mmap-fsync"]
+features = ["uring", "shared-memory", "mmap-writeback-stats", "mmap-fsync"]
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
@@ -110,6 +110,8 @@ reflect = [
 ]
 remote-debug = ["mmap", "reflect", "cu29-runtime/remote-debug"]
 async-cl-io = ["std", "cu29-derive/async-cl-io", "cu29-runtime/async-cl-io"]
+## Enable the Linux io_uring writer and immutable host pool buffers.
+uring = ["std", "cu29-runtime/uring"]
 parallel-rt = ["std", "cu29-derive/parallel-rt", "cu29-runtime/parallel-rt"]
 rt-scheduling = ["std", "cu29-runtime/rt-scheduling"]
 ## Exchange pool buffers between processes using mapped temporary files.

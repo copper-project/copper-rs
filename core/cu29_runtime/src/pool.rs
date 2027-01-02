@@ -1099,16 +1099,57 @@ where
     }
 }
 
+impl<T: ArrayLike> CuHandle<T> {
+    fn encoding_source(&self) -> &T {
+        let source = self.0.inner.inner_ref();
+        crate::monitoring::record_payload_handle_bytes(source.len() * size_of::<T::Element>());
+        source
+    }
+}
+
+#[cfg(not(all(feature = "uring", target_os = "linux")))]
 impl<T: ArrayLike + Encode> Encode for CuHandle<T>
 where
     <T as ArrayLike>::Element: 'static,
 {
     fn encode<E: Encoder>(&self, encoder: &mut E) -> Result<(), EncodeError> {
-        let inner = &self.0.inner;
-        crate::monitoring::record_payload_handle_bytes(
-            inner.inner_ref().len() * size_of::<T::Element>(),
-        );
-        inner.inner_ref().encode(encoder)
+        self.encoding_source().encode(encoder)
+    }
+}
+
+#[cfg(all(feature = "uring", target_os = "linux"))]
+impl<T: ArrayLike + Encode + 'static> Encode for CuHandle<T> {
+    fn encode<E: Encoder>(&self, encoder: &mut E) -> Result<(), EncodeError> {
+        use bincode::config::{Config, Endianness};
+        use bincode::enc::write::{SharedBytes, Writer};
+
+        let source = self.encoding_source();
+        let host = source as &dyn std::any::Any;
+        let native = if cfg!(target_endian = "little") {
+            Endianness::Little
+        } else {
+            Endianness::Big
+        };
+        let bytes = if let Some(vec) = host.downcast_ref::<Vec<u8>>() {
+            vec.as_slice() as *const [u8]
+        } else if let Some(vec) = host.downcast_ref::<Vec<f32>>()
+            && encoder.config().endianness() == native
+        {
+            // Native f32 encoding preserves every bit, including NaN payloads.
+            std::ptr::slice_from_raw_parts(
+                vec.as_ptr().cast::<u8>(),
+                std::mem::size_of_val(vec.as_slice()),
+            )
+        } else {
+            return source.encode(encoder);
+        };
+        // Bincode prefixes a vector with its element count, even for floats.
+        Encode::encode(&(source.len() as u64), encoder)?;
+        // SAFETY: Both host vectors have initialized, padding-free elements.
+        // The retained Arc keeps the exact allocation and pool lease alive.
+        // Arc::get_mut excludes mutation until all readers and writes release it.
+        let shared = unsafe { SharedBytes::new(self.0.clone(), bytes) };
+        encoder.writer().write_shared(&shared)
     }
 }
 
@@ -1939,6 +1980,136 @@ mod tests {
         assert_eq!(pool.space_left(), 0);
         drop(handle);
         assert_eq!(pool.space_left(), 1);
+    }
+
+    #[test]
+    #[cfg(all(feature = "uring", target_os = "linux"))]
+    fn float_rasters_preserve_length_endianness_and_nan_bits() {
+        let values = vec![-0.0f32, 1.25, f32::from_bits(0x7fc01234)];
+        let handle = CuHandle::new_detached(values.clone());
+        let config = bincode::config::standard();
+        assert_eq!(
+            bincode::encode_to_vec(&handle, config).unwrap(),
+            bincode::encode_to_vec(&values, config).unwrap()
+        );
+        let config = config.with_big_endian().with_fixed_int_encoding();
+        assert_eq!(
+            bincode::encode_to_vec(&handle, config).unwrap(),
+            bincode::encode_to_vec(&values, config).unwrap()
+        );
+    }
+
+    #[test]
+    #[cfg(all(feature = "uring", target_os = "linux"))]
+    fn byte_handles_forward_the_lease_and_preserve_vector_encoding() {
+        use bincode::enc::write::{SharedBytes, Writer};
+        #[derive(Default)]
+        struct Pending(Option<SharedBytes>);
+        impl Writer for Pending {
+            fn write(&mut self, _: &[u8]) -> Result<(), EncodeError> {
+                Ok(())
+            }
+            fn write_shared(&mut self, bytes: &SharedBytes) -> Result<(), EncodeError> {
+                self.0 = Some(bytes.clone());
+                Ok(())
+            }
+        }
+        let pool = CuHostMemoryPool::new("pending-test", 1, || vec![37u8; 2048]).unwrap();
+        let mut handle = pool.acquire().unwrap();
+        let config = bincode::config::standard();
+        let encoded = bincode::encode_to_vec(&handle, config).unwrap();
+        assert_eq!(
+            encoded,
+            bincode::encode_to_vec(vec![37u8; 2048], config).unwrap()
+        );
+        let mut pending = Pending::default();
+        bincode::encode_into_writer(handle.clone(), &mut pending, config).unwrap();
+        assert_eq!(
+            pending.0.as_ref().unwrap().as_ref().as_ptr(),
+            handle.as_ptr()
+        );
+        assert!(handle.get_mut().is_none());
+        drop(handle);
+        assert_eq!(pool.space_left(), 0);
+        drop(pending);
+        assert_eq!(pool.space_left(), 1);
+        let mutable = pool.acquire_mutable().unwrap();
+        let mut writer = Pending::default();
+        bincode::encode_into_writer(mutable, &mut writer, config).unwrap();
+        assert!(writer.0.is_none());
+        assert_eq!(pool.space_left(), 1);
+    }
+
+    #[test]
+    #[cfg(all(feature = "uring", target_os = "linux"))]
+    #[ignore = "requires io_uring, direct I/O, and 16 MiB locked memory"]
+    fn io_uring_retains_pool_slot_through_completion_and_retries_failed_records() {
+        use cu29_traits::{UnifiedLogType, WriteStream};
+        use cu29_unifiedlog::{LogStream, UnifiedLogRead, UnifiedLoggerRead, uring};
+
+        struct Failed;
+        impl Encode for Failed {
+            fn encode<E: Encoder>(&self, encoder: &mut E) -> Result<(), EncodeError> {
+                vec![17u8; 256 * 1024].encode(encoder)?;
+                Err(EncodeError::Other("rollback"))
+            }
+        }
+
+        let root =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/uring-tests");
+        std::fs::create_dir_all(&root).unwrap();
+        let dir = tempfile::tempdir_in(root).unwrap();
+        let path = dir.path().join("pool.copper");
+        let pool = CuHostMemoryPool::new("pending-uring", 1, || vec![29u8; 128 * 1024]).unwrap();
+        let (log, monitor) = uring::create(&path, 128 * 1024).unwrap();
+        let mut stream = LogStream::new(
+            UnifiedLogType::CopperList,
+            Arc::new(Mutex::new(log)),
+            512 * 1024,
+        )
+        .unwrap();
+        assert!(stream.log(&Failed).is_err());
+        let camera = pool.acquire().unwrap();
+        let frame = camera.clone();
+        // Place the start of the data on a page boundary regardless of
+        // the device's required buffer alignment.
+        let address = frame.with_inner(|bytes| bytes.as_ptr() as usize);
+        let pad = (address.wrapping_sub(512 + 1024 + 5)) % 4096;
+        use bincode::enc::write::Writer;
+        struct Padded<'a>(usize, &'a CuHandle<Vec<u8>>);
+        impl Encode for Padded<'_> {
+            fn encode<E: Encoder>(&self, encoder: &mut E) -> Result<(), EncodeError> {
+                encoder.writer().write(&[0; 4096][..self.0])?;
+                self.1.encode(encoder)
+            }
+        }
+        stream.log(&Padded(pad, &frame)).unwrap();
+        let aligned = monitor.stats().unwrap();
+        assert!(aligned.shared_bytes > 0);
+        assert_eq!(aligned.buffered_shared_bytes, 0);
+        // The next vector prefix shifts the file offset by five bytes.
+        stream.log(&frame).unwrap();
+        let stats = monitor.stats().unwrap();
+        assert!(stats.buffered_shared_bytes > 0);
+        assert_eq!(stats.staged_bytes, aligned.staged_bytes);
+        drop(frame);
+        drop(camera);
+        assert!(pool.acquire().is_none());
+        WriteStream::<u8>::flush(&mut stream).unwrap();
+        assert_eq!(pool.space_left(), 1);
+        drop(stream);
+        let mut reader = UnifiedLoggerRead::new(&path).unwrap();
+        assert!(reader.raw_main_header().clean_close);
+        let data = reader
+            .read_next_section_type(UnifiedLogType::CopperList)
+            .unwrap()
+            .unwrap();
+        let (bytes, n) =
+            bincode::decode_from_slice::<Vec<u8>, _>(&data[pad..], bincode::config::standard())
+                .unwrap();
+        assert_eq!(n * 2 + pad, data.len());
+        assert_eq!(&data[pad..pad + n], &data[pad + n..]);
+        assert_eq!(bytes, vec![29u8; 128 * 1024]);
     }
 
     #[test]

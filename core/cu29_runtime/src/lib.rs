@@ -4,6 +4,7 @@
 //! - `mmap` (default) adds mapped file logging, debugging, and replay to `std`.
 //! - `mmap-fsync` synchronizes mapped files on section flush.
 //! - `mmap-writeback-stats` samples Linux writeback for mapped logs.
+//! - `uring` enables the Linux io_uring writer and automatic shared writes for `CuHandle<Vec<u8>>`.
 //! - `shared-memory` enables `std` and file-backed pools for interprocess transfers.
 //!   The Python task and Isaac Sim enable it. It is independent of log storage.
 //!
