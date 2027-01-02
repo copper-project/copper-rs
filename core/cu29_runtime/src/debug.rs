@@ -140,27 +140,7 @@ where
         build_callback: CB,
         time_of: TF,
     ) -> CuResult<Self> {
-        Self::from_log_with_progress(
-            log_base,
-            app,
-            robot_clock,
-            clock_mock,
-            build_callback,
-            time_of,
-            |_| {},
-        )
-    }
-
-    pub(crate) fn from_log_with_progress(
-        log_base: &Path,
-        app: App,
-        robot_clock: RobotClock,
-        clock_mock: RobotClockMock,
-        build_callback: CB,
-        time_of: TF,
-        progress: impl FnMut(LogIndexProgress),
-    ) -> CuResult<Self> {
-        Self::from_log_run_with_progress(
+        Self::from_log_run(
             log_base,
             None,
             app,
@@ -168,7 +148,6 @@ where
             clock_mock,
             build_callback,
             time_of,
-            progress,
         )
     }
 
@@ -188,55 +167,17 @@ where
         build_callback: CB,
         time_of: TF,
     ) -> CuResult<Self> {
-        Self::from_log_run_with_progress(
+        Self::from_plan(
             log_base,
-            run,
+            plan_log_index(log_base, RunSelection::Index(run))?,
             app,
             robot_clock,
             clock_mock,
             build_callback,
             time_of,
+            None,
             |_| {},
         )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn from_log_run_with_progress(
-        log_base: &Path,
-        run: Option<usize>,
-        app: App,
-        robot_clock: RobotClock,
-        clock_mock: RobotClockMock,
-        build_callback: CB,
-        time_of: TF,
-        mut progress: impl FnMut(LogIndexProgress),
-    ) -> CuResult<Self> {
-        let _ = crate::logcodec::seed_effective_config_from_log::<P>(log_base)?;
-        let (sections, recovery) = index_log_with_progress::<P, _, _>(
-            log_base,
-            &time_of,
-            RunSelection::Index(run),
-            &mut progress,
-        )?;
-        let log_reader = build_read_logger(log_base)?;
-        #[allow(unused_mut)]
-        let mut session = Self::new(
-            log_reader,
-            app,
-            robot_clock,
-            clock_mock,
-            sections,
-            recovery,
-            build_callback,
-            time_of,
-        );
-        #[cfg(feature = "clock-sync")]
-        {
-            session.clock_replay = crate::clock_sync::ClockReplay::new(
-                crate::clock_sync::load_clock_sync_records(log_base)?,
-            );
-        }
-        Ok(session)
     }
 
     /// Build a session directly from a log, with an explicit cache size.
@@ -249,36 +190,36 @@ where
         time_of: TF,
         cache_cap: usize,
     ) -> CuResult<Self> {
-        Self::from_log_with_cache_cap_and_progress(
+        Self::from_plan(
             log_base,
+            plan_log_index(log_base, RunSelection::Index(None))?,
             app,
             robot_clock,
             clock_mock,
             build_callback,
             time_of,
-            cache_cap,
+            Some(cache_cap),
             |_| {},
         )
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn from_log_with_cache_cap_and_progress(
+    pub(crate) fn from_plan(
         log_base: &Path,
+        plan: LogIndexPlan,
         app: App,
         robot_clock: RobotClock,
         clock_mock: RobotClockMock,
         build_callback: CB,
         time_of: TF,
-        cache_cap: usize,
-        mut progress: impl FnMut(LogIndexProgress),
+        cache_cap: Option<usize>,
+        progress: impl FnMut(LogIndexProgress),
     ) -> CuResult<Self> {
+        #[cfg(feature = "clock-sync")]
+        let run_id = plan.run_id;
         let _ = crate::logcodec::seed_effective_config_from_log::<P>(log_base)?;
-        let (sections, recovery) = index_log_with_progress::<P, _, _>(
-            log_base,
-            &time_of,
-            RunSelection::Index(None),
-            &mut progress,
-        )?;
+        let (sections, recovery) =
+            index_planned_log::<P, _, _>(log_base, &time_of, plan, progress)?;
         let log_reader = build_read_logger(log_base)?;
         #[allow(unused_mut)]
         let mut session = Self::new_with_cache_cap(
@@ -290,44 +231,26 @@ where
             recovery,
             build_callback,
             time_of,
-            cache_cap,
+            cache_cap.unwrap_or(DEFAULT_SECTION_CACHE_CAP),
         );
         #[cfg(feature = "clock-sync")]
         {
-            session.clock_replay = crate::clock_sync::ClockReplay::new(
-                crate::clock_sync::load_clock_sync_records(log_base)?,
-            );
+            session.clock_replay = crate::clock_sync::ClockReplay::new(match run_id {
+                Some(id) => crate::clock_sync::read_clock_sync_records(
+                    cu29_unifiedlog::UnifiedLoggerIOReader::for_run(
+                        build_read_logger(log_base)?,
+                        UnifiedLogType::RuntimeLifecycle,
+                        id,
+                    ),
+                )?,
+                None => Vec::new(),
+            });
         }
         Ok(session)
     }
 
-    /// Create a new session from prebuilt indices.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn new(
-        log_reader: UnifiedLoggerRead,
-        app: App,
-        robot_clock: RobotClock,
-        clock_mock: RobotClockMock,
-        sections: Vec<SectionIndexEntry>,
-        recovery: ReplayRecovery,
-        build_callback: CB,
-        time_of: TF,
-    ) -> Self {
-        Self::new_with_cache_cap(
-            log_reader,
-            app,
-            robot_clock,
-            clock_mock,
-            sections,
-            recovery,
-            build_callback,
-            time_of,
-            DEFAULT_SECTION_CACHE_CAP,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn new_with_cache_cap(
+    fn new_with_cache_cap(
         log_reader: UnifiedLoggerRead,
         app: App,
         robot_clock: RobotClock,
@@ -1080,24 +1003,144 @@ pub(crate) enum RunSelection {
     Index(Option<usize>),
 }
 
-/// Pick a run id from the run ids found in a log, in order of first appearance.
-fn select_run_id(run_ids: &[u64], requested: Option<usize>) -> CuResult<u64> {
-    let index = match requested {
-        Some(index) => index,
-        None if run_ids.len() <= 1 => 0,
-        None => {
-            return Err(CuError::from(format!(
-                "Log contains {} recorded runs; select one with a run index",
-                run_ids.len()
-            )));
+/// Run indices follow first section appearance, as in cu29-logreader list-runs.
+#[derive(Debug, Default, serde::Serialize)]
+pub(crate) struct RecordedRun {
+    pub index: usize,
+    pub run_id: u64,
+    pub mission_index: u32,
+    pub mission: Option<String>,
+    pub copperlist_bytes: u64,
+    pub keyframe_bytes: u64,
+    pub started_at_ns: Option<u64>,
+    pub stopped_at_ns: Option<u64>,
+    pub duration_ns: Option<u64>,
+}
+
+pub(crate) struct LogInventory {
+    total_bytes: u64,
+    pub runs: Vec<RecordedRun>,
+}
+
+impl LogInventory {
+    pub fn read(path: &Path, include_times: bool) -> CuResult<Self> {
+        let mut reader = build_read_logger(path)?;
+        let mut metadata = reader.application_metadata()?;
+        let mut total_bytes = 0u64;
+        let mut runs = Vec::<RecordedRun>::new();
+        let mut remaining = reader.raw_main_header().sections_end / 512 + 1;
+        loop {
+            remaining = remaining
+                .checked_sub(1)
+                .ok_or_else(|| CuError::from("Cyclic section links"))?;
+            let position = reader.position();
+            let header = reader.raw_skip_section()?;
+            total_bytes = total_bytes.saturating_add(header.used as u64);
+            match header.entry_type {
+                UnifiedLogType::LastEntry => break,
+                UnifiedLogType::ApplicationMetadata => {
+                    if !header.is_open {
+                        metadata = Some(reader.application_metadata_at(position.0)?);
+                    }
+                    continue;
+                }
+                UnifiedLogType::ValueDecodeCatalog => continue,
+                _ => {}
+            }
+            let context = header.context;
+            let index = runs
+                .iter()
+                .position(|r| r.run_id == context.run_id)
+                .unwrap_or(runs.len());
+            if index == runs.len() {
+                runs.push(RecordedRun {
+                    index,
+                    run_id: context.run_id,
+                    mission_index: context.mission_index,
+                    mission: metadata
+                        .as_ref()
+                        .and_then(|m| m.missions.get(context.mission_index as usize))
+                        .cloned(),
+                    copperlist_bytes: 0,
+                    keyframe_bytes: 0,
+                    started_at_ns: None,
+                    stopped_at_ns: None,
+                    duration_ns: None,
+                });
+            }
+            let run = &mut runs[index];
+            if context.run_id != 0 && run.mission_index != context.mission_index {
+                return Err("Run contains inconsistent mission identities".into());
+            }
+            match header.entry_type {
+                UnifiedLogType::RuntimeLifecycle if include_times => {
+                    use crate::curuntime::{RuntimeLifecycleEvent, RuntimeLifecycleRecord};
+                    reader.seek(position)?;
+                    let (_, data) = reader.raw_read_section()?;
+                    let mut bytes = data.as_slice();
+                    while !bytes.is_empty() {
+                        let (record, used) =
+                            bincode::decode_from_slice::<RuntimeLifecycleRecord, _>(
+                                bytes,
+                                standard(),
+                            )
+                            .map_err(|e| {
+                                CuError::new_with_cause("Invalid runtime lifecycle record", e)
+                            })?;
+                        match record.event {
+                            RuntimeLifecycleEvent::MissionStarted => {
+                                run.started_at_ns.get_or_insert(record.timestamp.as_nanos());
+                            }
+                            RuntimeLifecycleEvent::MissionStopped { .. } => {
+                                run.stopped_at_ns = Some(record.timestamp.as_nanos());
+                            }
+                            _ => {}
+                        }
+                        bytes = &bytes[used..];
+                    }
+                    run.duration_ns = run
+                        .started_at_ns
+                        .zip(run.stopped_at_ns)
+                        .and_then(|(start, end)| end.checked_sub(start));
+                }
+                UnifiedLogType::CopperList => run.copperlist_bytes += u64::from(header.used),
+                UnifiedLogType::FrozenTasks => run.keyframe_bytes += u64::from(header.used),
+                _ => {}
+            }
         }
-    };
-    run_ids.get(index).copied().ok_or_else(|| {
-        CuError::from(format!(
-            "Recorded run {index} does not exist; the log has {} run(s)",
-            run_ids.len()
-        ))
-    })
+        Ok(Self { total_bytes, runs })
+    }
+
+    pub fn plan(&self, selection: RunSelection) -> CuResult<LogIndexPlan> {
+        let run_id = match selection {
+            RunSelection::All => None,
+            RunSelection::Index(None) if self.runs.is_empty() => None,
+            RunSelection::Index(None) if self.runs.len() > 1 => {
+                return Err(CuError::from(format!(
+                    "Log contains {} recorded runs; select one with a run index",
+                    self.runs.len()
+                )));
+            }
+            RunSelection::Index(requested) => {
+                let index = requested.unwrap_or(0);
+                Some(
+                    self.runs
+                        .get(index)
+                        .ok_or_else(|| {
+                            CuError::from(format!(
+                                "Recorded run {index} does not exist; the log has {} run(s)",
+                                self.runs.len()
+                            ))
+                        })?
+                        .run_id,
+                )
+            }
+        };
+        Ok(LogIndexPlan {
+            total_bytes: self.total_bytes,
+            run_id,
+        })
+    }
 }
 
 /// Index a log, optionally scoped to one recorded run.
@@ -1118,46 +1161,12 @@ where
 
 pub(crate) struct LogIndexPlan {
     pub(crate) total_bytes: u64,
-    run_id: Option<u64>,
+    pub(crate) run_id: Option<u64>,
 }
 
 /// Read section headers once so a group can report a single byte total before decoding.
 pub(crate) fn plan_log_index(log_base: &Path, selection: RunSelection) -> CuResult<LogIndexPlan> {
-    let sizing_logger = UnifiedLoggerBuilder::new()
-        .file_base_name(log_base)
-        .build()
-        .map_err(|e| CuError::new_with_cause("Failed to open unified log", e))?;
-    let UnifiedLogger::Read(mut sizing_reader) = sizing_logger else {
-        return Err(CuError::from("Expected read-only unified logger"));
-    };
-    let mut total_bytes = 0u64;
-    // Run ids in order of first appearance; the same order `cu29-logreader list-runs` uses.
-    let mut run_ids = Vec::<u64>::new();
-    loop {
-        let header = sizing_reader.raw_skip_section()?;
-        if header.entry_type == UnifiedLogType::LastEntry {
-            break;
-        }
-        total_bytes = total_bytes.saturating_add(header.used as u64);
-        if !matches!(
-            header.entry_type,
-            UnifiedLogType::ApplicationMetadata | UnifiedLogType::ValueDecodeCatalog
-        ) && !run_ids.contains(&header.context.run_id)
-        {
-            run_ids.push(header.context.run_id);
-        }
-    }
-    let run_id = match selection {
-        RunSelection::All => None,
-        // A log with no recorded sections has nothing to scope.
-        RunSelection::Index(None) if run_ids.is_empty() => None,
-        RunSelection::Index(requested) => Some(select_run_id(&run_ids, requested)?),
-    };
-
-    Ok(LogIndexPlan {
-        total_bytes,
-        run_id,
-    })
+    LogInventory::read(log_base, false)?.plan(selection)
 }
 
 pub(crate) fn index_planned_log<P, TF, PF>(
@@ -1403,6 +1412,7 @@ mod tests {
     /// Write two runs into one log. Each run restarts CopperList ids at 0 and has its own
     /// keyframe, and run `n` carries payloads `100 * (n + 1) + id`.
     fn two_run_log(dir: &Path) -> std::path::PathBuf {
+        use crate::curuntime::{RuntimeLifecycleEvent, RuntimeLifecycleRecord, RuntimeStopReason};
         use cu29_traits::WriteStream;
         use cu29_unifiedlog::{ApplicationMetadata, stream_write_context};
         use std::sync::Mutex;
@@ -1429,17 +1439,43 @@ mod tests {
                     subsystem_id: None,
                     subsystem_code: 0,
                     effective_config_ron: "(tasks:[])".into(),
-                    missions: vec!["alpha".into()],
+                    missions: vec!["alpha".into(), "beta".into()],
                 },
                 None::<&u8>,
             )
             .unwrap();
         let contexts = [
             logger.construction_context(1, 0).unwrap(),
-            logger.construction_context(2, 0).unwrap(),
+            logger.construction_context(2, 1).unwrap(),
         ];
         let logger = Arc::new(Mutex::new(logger));
         for (run, context) in contexts.into_iter().enumerate() {
+            let mut lifecycle = stream_write_context::<
+                RuntimeLifecycleRecord,
+                cu29_unifiedlog::memmap::MmapSectionStorage,
+            >(
+                logger.clone(),
+                UnifiedLogType::RuntimeLifecycle,
+                4096,
+                context,
+            )
+            .unwrap();
+            lifecycle
+                .log(&RuntimeLifecycleRecord {
+                    timestamp: CuTime::from_nanos(10 + run as u64),
+                    event: RuntimeLifecycleEvent::MissionStarted,
+                })
+                .unwrap();
+            if run == 0 {
+                lifecycle
+                    .log(&RuntimeLifecycleRecord {
+                        timestamp: CuTime::from_nanos(35),
+                        event: RuntimeLifecycleEvent::MissionStopped {
+                            reason: RuntimeStopReason::Completed,
+                        },
+                    })
+                    .unwrap();
+            }
             let mut copperlists =
                 stream_write_context::<
                     crate::copperlist::CopperList<RunTestList>,
@@ -1469,6 +1505,34 @@ mod tests {
         }
         drop(logger);
         base
+    }
+
+    #[test]
+    fn run_inventory_preserves_order_and_missing_lifecycle_boundaries() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = two_run_log(dir.path());
+        let inventory = LogInventory::read(&path, true).unwrap();
+        let runs = &inventory.runs;
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0].mission.as_deref(), Some("alpha"));
+        assert_eq!(runs[0].started_at_ns, Some(10));
+        assert_eq!(runs[0].stopped_at_ns, Some(35));
+        assert_eq!(runs[0].duration_ns, Some(25));
+        assert_eq!(runs[1].mission.as_deref(), Some("beta"));
+        assert_eq!(runs[1].started_at_ns, Some(11));
+        assert_eq!(runs[1].duration_ns, None);
+        let mut source = cu29_unifiedlog::UnifiedLoggerIOReader::for_run(
+            build_read_logger(&path).unwrap(),
+            UnifiedLogType::FrozenTasks,
+            runs[1].run_id,
+        );
+        let frame: KeyFrame = decode_from_std_read(&mut source, standard()).unwrap();
+        assert_eq!(frame.timestamp, CuTime::from_nanos(1));
+        assert_eq!(std::io::Read::read(&mut source, &mut [0]).unwrap(), 0);
+        assert!(
+            runs.iter()
+                .all(|run| run.copperlist_bytes > 0 && run.keyframe_bytes > 0)
+        );
     }
 
     #[test]

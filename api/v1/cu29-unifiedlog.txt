@@ -54,6 +54,7 @@ pub fn cu29_unifiedlog::memmap::MmapUnifiedLoggerRead::raw_read_section(&mut sel
 pub fn cu29_unifiedlog::memmap::MmapUnifiedLoggerRead::read_next_section_type(&mut self, kind: cu29_traits::UnifiedLogType) -> cu29_traits::CuResult<core::option::Option<alloc::vec::Vec<u8>>>
 pub struct cu29_unifiedlog::memmap::UnifiedLoggerIOReader
 impl cu29_unifiedlog::memmap::UnifiedLoggerIOReader
+pub fn cu29_unifiedlog::memmap::UnifiedLoggerIOReader::for_run(logger: cu29_unifiedlog::memmap::MmapUnifiedLoggerRead, log_type: cu29_traits::UnifiedLogType, run_id: u64) -> Self
 pub fn cu29_unifiedlog::memmap::UnifiedLoggerIOReader::new(logger: cu29_unifiedlog::memmap::MmapUnifiedLoggerRead, log_type: cu29_traits::UnifiedLogType) -> Self
 impl std::io::Read for cu29_unifiedlog::memmap::UnifiedLoggerIOReader
 pub fn cu29_unifiedlog::memmap::UnifiedLoggerIOReader::read(&mut self, bytes: &mut [u8]) -> std::io::error::Result<usize>
@@ -221,6 +222,7 @@ pub fn cu29_unifiedlog::memmap::MmapUnifiedLoggerBuilder::rollover(self, size: u
 pub fn cu29_unifiedlog::memmap::MmapUnifiedLoggerBuilder::write(self, write: bool) -> Self
 pub struct cu29_unifiedlog::UnifiedLoggerIOReader
 impl cu29_unifiedlog::memmap::UnifiedLoggerIOReader
+pub fn cu29_unifiedlog::memmap::UnifiedLoggerIOReader::for_run(logger: cu29_unifiedlog::memmap::MmapUnifiedLoggerRead, log_type: cu29_traits::UnifiedLogType, run_id: u64) -> Self
 pub fn cu29_unifiedlog::memmap::UnifiedLoggerIOReader::new(logger: cu29_unifiedlog::memmap::MmapUnifiedLoggerRead, log_type: cu29_traits::UnifiedLogType) -> Self
 impl std::io::Read for cu29_unifiedlog::memmap::UnifiedLoggerIOReader
 pub fn cu29_unifiedlog::memmap::UnifiedLoggerIOReader::read(&mut self, bytes: &mut [u8]) -> std::io::error::Result<usize>

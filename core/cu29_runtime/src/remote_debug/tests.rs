@@ -773,3 +773,46 @@ fn builtin_debug_schema_supports_compact_status_strings() {
             .expect("CuCompactString builtin schema");
     assert_eq!(schema["type"], "string");
 }
+
+#[test]
+fn remote_run_selection_respects_missions_and_explicit_indices() {
+    use super::{SessionOpenParams, select_session_run};
+    let params: SessionOpenParams = super::from_params(&serde_json::json!({
+        "log_base":"test.copper", "run":0, "cache_cap":32
+    }))
+    .unwrap();
+    let run = |index, name: &str, bytes| crate::debug::RecordedRun {
+        index,
+        mission: Some(name.into()),
+        copperlist_bytes: bytes,
+        ..Default::default()
+    };
+    let runs = [
+        run(0, "survey", 20),
+        run(1, "race", 10),
+        run(2, "race", 0),
+        run(3, "race", 8),
+    ];
+    assert_eq!(
+        select_session_run(&runs, params.run, Some("survey"))
+            .unwrap()
+            .index,
+        0
+    );
+    assert_eq!(
+        select_session_run(&runs[..3], None, Some("race"))
+            .unwrap()
+            .index,
+        1
+    );
+    assert!(select_session_run(&runs, None, Some("race")).is_err());
+    assert!(select_session_run(&runs, Some(0), Some("race")).is_err());
+    assert!(select_session_run(&runs, Some(2), Some("race")).is_err());
+    assert!(select_session_run(&runs, Some(4), None).is_err());
+    assert_eq!(
+        select_session_run(&runs, Some(3), Some("race"))
+            .unwrap()
+            .index,
+        3
+    );
+}

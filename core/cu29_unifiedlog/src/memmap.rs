@@ -885,9 +885,18 @@ impl UnifiedLogRead for MmapUnifiedLoggerRead {
         Ok((h, bytes))
     }
     fn read_next_section_type(&mut self, kind: UnifiedLogType) -> CuResult<Option<Vec<u8>>> {
+        self.read_matching_section(kind, None)
+    }
+}
+impl MmapUnifiedLoggerRead {
+    fn read_matching_section(
+        &mut self,
+        kind: UnifiedLogType,
+        run_id: Option<u64>,
+    ) -> CuResult<Option<Vec<u8>>> {
         while self.cursor != 0 {
             let h = self.section_header(self.cursor)?;
-            if h.entry_type == kind {
+            if h.entry_type == kind && run_id.is_none_or(|id| id == h.context.run_id) {
                 return self.raw_read_section().map(|(_, bytes)| Some(bytes));
             }
             self.advance(&h)?;
@@ -896,16 +905,26 @@ impl UnifiedLogRead for MmapUnifiedLoggerRead {
     }
 }
 pub struct UnifiedLoggerIOReader {
+    run_id: Option<u64>,
     logger: MmapUnifiedLoggerRead,
     log_type: UnifiedLogType,
     buffer: Vec<u8>,
     buffer_pos: usize,
 }
 impl UnifiedLoggerIOReader {
+    /// Stream only sections belonging to this recorded construction.
+    pub fn for_run(logger: MmapUnifiedLoggerRead, log_type: UnifiedLogType, run_id: u64) -> Self {
+        Self {
+            run_id: Some(run_id),
+            ..Self::new(logger, log_type)
+        }
+    }
+
     pub fn new(logger: MmapUnifiedLoggerRead, log_type: UnifiedLogType) -> Self {
         Self {
             logger,
             log_type,
+            run_id: None,
             buffer: Vec::new(),
             buffer_pos: 0,
         }
@@ -919,7 +938,7 @@ impl Read for UnifiedLoggerIOReader {
         while self.buffer_pos == self.buffer.len() {
             match self
                 .logger
-                .read_next_section_type(self.log_type)
+                .read_matching_section(self.log_type, self.run_id)
                 .map_err(io::Error::other)?
             {
                 Some(buffer) => {

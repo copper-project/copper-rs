@@ -106,14 +106,14 @@ type Factory = Box<dyn Fn(&Path) -> CuResult<DistributedReplayBuilder> + Send + 
 
 // The transport and attachment collection are shared. Only the typed replay
 // state changes when the selected participant belongs to a different graph.
-type Dispatch = Box<dyn FnMut(&DebugRpcRequest, WireCodec) -> DebugRpcResponse>;
+pub(super) type Dispatch = Box<dyn FnMut(&DebugRpcRequest, WireCodec) -> DebugRpcResponse>;
 pub(super) type OpenLocal =
     Box<dyn Fn(&Participant, &DebugRpcRequest, u64) -> (DebugRpcResponse, Dispatch)>;
 
-struct LocalSession {
-    id: String,
-    touched: Instant,
-    dispatch: Dispatch,
+pub(super) struct LocalSession {
+    pub(super) id: String,
+    pub(super) touched: Instant,
+    pub(super) dispatch: Dispatch,
 }
 
 #[derive(Default)]
